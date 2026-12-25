@@ -17,7 +17,7 @@ import {
 import { mapTrainingKeys } from './trainingStore';
 import { recogniser } from './trainingSuggestions';
 import { fileOfKey } from './climbCollections';
-import { TSX_ARGS } from './platform';
+import { endChild, TSX_ARGS } from './platform';
 import type { PythonCheck } from './pythonCheck';
 import { writeFileAtomic } from './safeFileWriter';
 import { readVisual } from './visualService';
@@ -254,11 +254,11 @@ export class GeneratorService {
     if(!job||!this.cancellable())return false;
     this.cancelRequested=true;
     try {
-      if(!job.send?.({cancel:true}))job.kill();
-    } catch { job.kill(); }
+      if(!job.send?.({cancel:true}))endChild(job);
+    } catch { endChild(job); }
     // A driver that cannot answer, for example during a long synchronous scan,
     // must not keep the GPU and the training mutex.
-    const timer=setTimeout(()=>{ if(this.job===job)job.kill(); },20_000);
+    const timer=setTimeout(()=>{ if(this.job===job)endChild(job); },20_000);
     timer.unref();
     return true;
   }
