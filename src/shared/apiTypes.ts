@@ -1,5 +1,6 @@
 import type { MapAiMode } from './mapgen/api';
 import type { FaultKind, MapFaults } from './mapFaults';
+import type { MapWork } from './mapWork';
 import type { CopyDecision } from './nearCopyTypes';
 import type { OwnWordFilter } from './ownWord';
 import type { StudioProjectData } from './studioProjectData';
@@ -609,6 +610,8 @@ export interface MapQueryRequest {
   aiMinStars?: number;
   /** Only maps the owner gave stars or a category or did not, or only the ones he excluded */
   ownWord?: OwnWordFilter;
+  /** Only maps the program did one of these things to */
+  works?: MapWork[];
   /** `snapshot` of the first page: the later ones follow the ratings as they were then, whatever was rated since */
   snapshot?: number;
   sortField?: MapSortField;
@@ -633,6 +636,8 @@ export interface AiCategorySummary {
   categories: AiCategoryCount[];
   /** Maps that pass the star filter */
   total: number;
+  /** How many of them the program did this to */
+  works: Record<MapWork, number>;
 }
 
 export interface MapQueryResponse {

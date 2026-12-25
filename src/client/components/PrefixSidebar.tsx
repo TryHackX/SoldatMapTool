@@ -9,10 +9,12 @@ import type {
   UserTagCount,
 } from '@shared/apiTypes';
 import { AlertTriangle, Ban, Bot, ChevronDown, ChevronRight, CircleDot, CloudRain, Copy, HardDrive, Search, Star, Tag, Tags } from 'lucide-react';
+import type { MapWork } from '@shared/mapWork';
 import type { OwnWordFilter } from '@shared/ownWord';
 import { locale, t, tName, tr } from '../i18n';
 import { prefixName, statusName, WEATHERS, type ExtraFilterState, type SidebarView } from '../utils/useLibraryFilters';
 import { AiCategoryList } from './AiCategoryList';
+import { FilterCheck } from './FilterCheck';
 import { MenuItem } from './Menu';
 import { OwnWordFields } from './OwnWordChoice';
 import { SavedViews, type SavedViewsProps } from './SavedViews';
@@ -67,6 +69,9 @@ interface PrefixSidebarProps extends SavedViewsProps {
   /** Maps with or without his stars or his category, or the ones he excluded */
   ownWord?: OwnWordFilter;
   onChangeOwnWord: (word?: OwnWordFilter) => void;
+  /** Only maps the program did one of these things to */
+  works: MapWork[];
+  onChangeWorks: (works: MapWork[]) => void;
   aiRefreshKey: unknown;
 
   view: SidebarView;
@@ -81,16 +86,6 @@ function FoldHead({ open, onToggle, children }: { open: boolean; onToggle: () =>
       <Arrow className="h-3.5 w-3.5 text-zinc-500" />
       {children}
     </button>
-  );
-}
-
-function FilterCheck({ checked, onChange, icon, children }: { checked: boolean; onChange: (on: boolean) => void; icon?: ReactNode; children: ReactNode }) {
-  return (
-    <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer hover:text-zinc-100">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="rounded border-zinc-700 bg-zinc-900 text-emerald-500 focus:ring-0" />
-      {icon}
-      {children}
-    </label>
   );
 }
 
@@ -130,6 +125,8 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
   onChangeAiMinStars,
   ownWord,
   onChangeOwnWord,
+  works,
+  onChangeWorks,
   aiRefreshKey,
   view: { tab: navTab, groups: expandedGroups, search: prefixQuery, problems: problemsOpen, moreFilters: filtersOpen },
   onChangeView,
@@ -278,7 +275,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
             className={`py-1 rounded font-medium transition-colors cursor-pointer flex items-center justify-center gap-1 ${
               navTab === 'ai'
                 ? 'bg-zinc-800 text-cyan-300'
-                : aiCategories.length > 0 ? 'text-cyan-300 hover:text-cyan-200' : 'text-zinc-400 hover:text-zinc-200'
+                : aiCategories.length + works.length > 0 ? 'text-cyan-300 hover:text-cyan-200' : 'text-zinc-400 hover:text-zinc-200'
             }`}>
             <Bot className="w-3 h-3" />
             {t('ai')}
@@ -312,16 +309,15 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
           {tr('click_to_filter_ctrl_click_for_several', { ctrl: <kbd className="text-zinc-400">Ctrl</kbd> })}
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
-          {navTab === 'ai' && (
-            <AiCategoryList selected={aiCategories} alone={categoryCount === 1} onToggle={onToggleAiCategory} onSelectAll={(id) => onSelectMaps({ aiCategories: [id] })}
-              minStars={aiMinStars} refreshKey={aiRefreshKey} />
-          )}
-          {navTab === 'modes' && shownGroups.length === 0 && (
+        {navTab === 'ai' && (
+          <AiCategoryList selected={aiCategories} alone={categoryCount === 1} onToggle={onToggleAiCategory} onSelectAll={(id) => onSelectMaps({ aiCategories: [id] })}
+            works={works} onChangeWorks={onChangeWorks} minStars={aiMinStars} refreshKey={aiRefreshKey} />
+        )}
+        {navTab === 'modes' && <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
+          {shownGroups.length === 0 && (
             <p className="p-3 text-center text-[11px] text-zinc-500">{t('no_category_or_prefix')}</p>
           )}
-          {navTab === 'modes' &&
-            shownGroups.map((grp) => {
+          {shownGroups.map((grp) => {
               const isExpanded = Boolean(expandedGroups.includes(grp.id) || q);
               const hasSubList = grp.prefixes.length > 1 || (grp.prefixes.length === 1 && (grp.isCustom || !!q));
               const name = tName(grp.name);
@@ -363,7 +359,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
                 </div>
               );
             })}
-        </div>
+        </div>}
       </div>
 
       <div className="p-1.5 bg-zinc-950/40">

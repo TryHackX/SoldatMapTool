@@ -1,4 +1,5 @@
 import type { MapSortField, StatusFilterMode } from './apiTypes';
+import { cleanMapWorks, type MapWork } from './mapWork';
 import { cleanOwnWord, type OwnWordFilter } from './ownWord';
 
 export interface ExtraFilterState {
@@ -19,6 +20,7 @@ export interface SavedFilters {
   aiCategories?: string[];
   aiMinStars?: number;
   ownWord?: OwnWordFilter;
+  works?: MapWork[];
   extraFilters?: ExtraFilterState;
   searchQuery?: string;
 }
@@ -56,6 +58,7 @@ export function cleanFilters(value: unknown): SavedFilters {
     aiCategories: list('aiCategories'),
     aiMinStars: leastStars(raw.aiMinStars),
     ownWord: cleanOwnWord(raw.ownWord),
+    works: cleanMapWorks(raw.works),
     extraFilters: {
       weather: Number.isInteger(extra.weather) ? extra.weather as number : 'any',
       requireColliders: extra.requireColliders === true, requireWaypoints: extra.requireWaypoints === true, requireCaseMismatch: extra.requireCaseMismatch === true,

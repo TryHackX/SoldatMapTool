@@ -1,7 +1,7 @@
 import type { SavedFilters } from '@shared/savedViews';
 import { parseSearchQuery } from '@shared/searchQuery';
 import { locale, searchFilters, t, tName, tp } from '../i18n';
-import { aiCategoryName } from './modeNames';
+import { aiCategoryName, WORK_NAMES } from './modeNames';
 import { ownWordParts, statusName } from './useLibraryFilters';
 
 const MOST_LETTERS = 60;
@@ -15,7 +15,7 @@ export function packNameOf(filters: SavedFilters, nameOfGroup: (id: string) => s
   const words = [
     ...(filters.selectedModeGroupIds ?? []).map((id) => short(tName(nameOfGroup(id)))),
     ...(filters.selectedPrefixes ?? []).filter((prefix) => prefix !== '__none__'), ...(filters.selectedSubprefixes ?? []),
-    ...(filters.aiCategories ?? []).map(aiCategoryName),
+    ...(filters.aiCategories ?? []).map(aiCategoryName), ...(filters.works ?? []).map((work) => t(WORK_NAMES[work][0]).split(' (')[0]),
     ...parseSearchQuery(searchQuery, searchFilters()).terms.flatMap((term) => ('value' in term && typeof term.value === 'string' && !term.negate ? [term.value] : [])),
     ...(status === 'all' ? [] : [statusName(status)]), ...ownWordParts(ownWord).map(({ label }) => label),
     // Half a star counts like two of them: "4.5 stars", in Polish too

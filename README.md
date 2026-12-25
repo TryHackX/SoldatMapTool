@@ -53,8 +53,8 @@ be typed in. Soldat from Steam (Proton, also Flatpak) is found by itself. For Op
 ## What it does
 
 - **Library**: tens of thousands of maps by game mode, prefix and category, with a search such as
-  `ctf props>300 tex:ananas`, tags, favourites, stars, missing files, duplicates and maps the game will not load. A set of filters can be saved
-  under a name, and the keys **1–5** and **X** rate or exclude the open map right in the list. Every scenery picture leads
+  `ctf props>300 tex:ananas`, tags, favourites, stars, missing files, duplicates, maps the program changed and maps the game will not
+  load. A set of filters can be saved under a name, and the keys **1–5** and **X** rate or exclude the open map right in the list. Every scenery picture leads
   to all maps that have it.
 - **Exact view** (WebGL2): the drawing order, edges, weather and moving pictures of Soldat 1.7.1, with polygon types, spawn
   points, flags, colliders and bot paths on top. Two maps side by side or with a slider, and a list of what differs.

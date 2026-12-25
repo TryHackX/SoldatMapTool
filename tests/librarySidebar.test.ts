@@ -3,6 +3,7 @@ import { test, type TestContext } from 'node:test';
 import { all, click, get, press, render, serve, settle, type } from './dom';
 import { act, createElement, useState } from 'react';
 import type { IndexMetaResponse, MapQueryRequest, ModeGroupCountItem, StatusFilterMode } from '../src/shared/apiTypes';
+import type { MapWork } from '../src/shared/mapWork';
 import { noOwnWords, type OwnWordFilter } from '../src/shared/ownWord';
 import { savedSidebar, useLibraryFilters, type ExtraFilterState } from '../src/client/utils/useLibraryFilters';
 import { PrefixSidebar } from '../src/client/components/PrefixSidebar';
@@ -25,13 +26,14 @@ async function sidebar(more: Partial<Props> = {}) {
     const [statusFilter, onChangeStatusFilter] = useState<StatusFilterMode>(more.statusFilter ?? 'all');
     const [extraFilters, onChangeExtraFilters] = useState<ExtraFilterState>(more.extraFilters ?? { weather: 'any', requireColliders: false, requireWaypoints: false, requireCaseMismatch: false });
     const [aiMinStars, onChangeAiMinStars] = useState(0);
+    const [works, onChangeWorks] = useState<MapWork[]>(more.works ?? []);
     const [view, setView] = useState(more.view ?? savedSidebar(undefined, {}));
     return createElement(PrefixSidebar, {
       totalMaps: 1300, customMapsCount: 1290, vanillaMapsCount: 10, brokenMapsCount: 0, duplicateMapsCount: 0, incompatibleMapsCount: 0, caseMismatchMapsCount: 0,
       favoriteMapsCount: 0, selectedCount: 0, userTags: [], onSearchTag() {}, modeGroups: groups, sources: [], unavailableSources: [], selectedModeGroupIds: [],
       selectedPrefixes: [], selectedSourceIds: [], onToggleModeGroup: (id, multi) => { toggled.push([id, multi]); }, onTogglePrefix: (id, multi) => { toggled.push([id, multi]); },
       onToggleSource() {}, onClearCategories() {}, onSelectMaps: (query) => { selected.push(query); }, onOpenPrefixStudio() {}, onOpenCaseTools() {}, aiCategories: [], views: [], suggestedViewName: '', onShowView() {}, onSaveView: async () => true, onRenameView: async () => true, onRemoveView() {}, onChangeOwnWord() {},
-      onToggleAiCategory: (id, multi) => { toggled.push([id, multi]); }, aiRefreshKey: 0, ...more, statusFilter, onChangeStatusFilter, extraFilters, onChangeExtraFilters, aiMinStars, onChangeAiMinStars, view, onChangeView: (patch) => setView((now) => ({ ...now, ...patch })),
+      onToggleAiCategory: (id, multi) => { toggled.push([id, multi]); }, aiRefreshKey: 0, ...more, statusFilter, onChangeStatusFilter, extraFilters, onChangeExtraFilters, aiMinStars, onChangeAiMinStars, works, onChangeWorks, view, onChangeView: (patch) => setView((now) => ({ ...now, ...patch })),
     });
   }
   await render(createElement(Whole));
@@ -45,10 +47,11 @@ test('a saved view opens without the category and the folder that are gone, and 
   let gone: string[] = [];
   await act(() => {
     gone = filters.openView({ id: 'v', name: 'Old', sortField: 'name', sortDir: 'asc', names: { custom_1: 'My arenas', src9: 'Old disk' },
-      filters: { selectedModeGroupIds: ['custom_1', 'trenchwars'], selectedSourceIds: ['src9'], aiMinStars: 4, ownWord: 'nonsense' as 'excluded', statusFilter: 'custom' } });
+      filters: { selectedModeGroupIds: ['custom_1', 'trenchwars'], selectedSourceIds: ['src9'], aiMinStars: 4, ownWord: 'nonsense' as 'excluded', works: ['fixed', 'nonsense' as 'merged'], statusFilter: 'custom' } });
   });
   assert.deepEqual(gone, ['My arenas', 'Old disk']);
-  const { modeGroupIds, sourceIds, aiMinStars, ownWord, statusFilter, searchQuery } = filters.query;
+  const { modeGroupIds, sourceIds, aiMinStars, ownWord, works, statusFilter, searchQuery } = filters.query;
+  assert.deepEqual([works, filters.active.map(({ label }) => label).filter((label) => /1\.7\.1/.test(label)), savedSidebar(undefined, filters.remembered).tab], [['fixed'], ['Repaired for 1.7.1 (_f)'], 'ai']);
   assert.deepEqual([modeGroupIds, sourceIds, aiMinStars, ownWord, statusFilter, searchQuery], [['trenchwars'], undefined, 4, undefined, 'custom', undefined]);
 });
 
@@ -118,7 +121,7 @@ test('the search of the categories finds a prefix inside a folded group', async 
 });
 
 test('the rating filter works in both tabs, and a category of the AI tab can be selected as a whole', async (t: TestContext) => {
-  const server = serve({ '/api/library/training/own-words': noOwnWords(), '/api/library/ai-categories': { available: true, total: 3, categories: [{ id: 'uncertain', count: 1, own: 0 }, { id: 'climb', count: 2, own: 1 }] } });
+  const server = serve({ '/api/library/training/own-words': noOwnWords(), '/api/library/ai-categories': { available: true, total: 3, categories: [{ id: 'uncertain', count: 1, own: 0 }, { id: 'climb', count: 2, own: 1 }], works: { merged: 7, fixed: 11, renamed: 3984 } } });
   t.after(server.restore);
   const { selected } = await sidebar();
   const stars = () => all('field')[0] as HTMLSelectElement;
@@ -129,6 +132,14 @@ test('the rating filter works in both tabs, and a category of the AI tab can be 
   assert.equal(server.calls.find(({ path }) => path === '/api/library/ai-categories')!.query.get('minStars'), '4');
   await click(get('button', 'Select all maps of Climb (2)'));
   assert.deepEqual(selected, [{ aiCategories: ['climb'] }]);
+  // What the program did with maps is asked beside the categories, and several answers add up
+  const boxes = () => (all('checkbox', /_(o|f|7aa8e)\)/) as HTMLInputElement[]).map((box) => [box.closest('label')!.textContent, box.checked]);
+  assert.deepEqual(boxes(), [['Merged layers (_o)7', false], ['Repaired for 1.7.1 (_f)11', false], ['Random ending (_7aa8e)3,984', false]]);
+  await click(get('checkbox', /^Random ending/));
+  await click(get('checkbox', /^Merged layers/));
+  assert.deepEqual(boxes().map(([, on]) => on), [true, false, true]);
+  await click(get('checkbox', /^Random ending/));
+  assert.deepEqual(boxes().map(([, on]) => on), [true, false, false]);
 });
 
 test('his stars and his category are two questions with the number of maps behind each answer, and the excluded maps a choice of their own', async (t: TestContext) => {

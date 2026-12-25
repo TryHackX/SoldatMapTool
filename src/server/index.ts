@@ -223,7 +223,7 @@ app.use('/api/library/training',training);
 app.get('/api/library/ai-categories', (req, res) => {
   if (!scanner.isIndexReady()) { res.status(503).json({ error: t('the_map_list_is_still_loading') }); return; }
   try {
-    res.json(aiCategorySummary(training.libraryView(), { aiMinStars: Number(req.query.minStars) }));
+    res.json(aiCategorySummary(training.libraryView(), { aiMinStars: Number(req.query.minStars) }, (id) => scanner.worksOf(id)));
   } catch (err) {
     sendError(res, err);
   }

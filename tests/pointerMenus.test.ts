@@ -241,7 +241,7 @@ test('a map of the list has its actions and its copies at the pointer', async t 
 test('a category has the filter and the selection of its maps at the pointer', async () => {
   const done: unknown[] = [];
   const group = (id: string): ModeGroupCountItem => ({ id, name: id, shortName: id, badgeColor: '#fff', count: 3, prefixes: [], isCustom: true } as unknown as ModeGroupCountItem);
-  const props = { modeGroups: [group('Climb'), group('CTF')], sources: [], unavailableSources: [], userTags: [], views: [], selectedPrefixes: [], selectedSourceIds: [], aiCategories: [], aiMinStars: 0,
+  const props = { modeGroups: [group('Climb'), group('CTF')], sources: [], unavailableSources: [], userTags: [], views: [], selectedPrefixes: [], selectedSourceIds: [], aiCategories: [], works: [], aiMinStars: 0,
     statusFilter: 'all', extraFilters: { weather: 'any' }, view: { tab: 'modes', groups: [], search: '', problems: false, moreFilters: false },
     onToggleModeGroup: (id: string, multi: boolean) => done.push([id, multi]), onSelectMaps: (query: unknown) => done.push(query), onOpenPrefixStudio: () => done.push('prefixes'),
     totalMaps: 6, customMapsCount: 6, vanillaMapsCount: 0, brokenMapsCount: 0, duplicateMapsCount: 0, incompatibleMapsCount: 0, caseMismatchMapsCount: 0, favoriteMapsCount: 0, selectedCount: 0 };

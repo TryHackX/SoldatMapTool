@@ -12,6 +12,7 @@ import {
   LOW_TRAINING_CONFIDENCE, SHEET_MOST, TRAINING_MODES, TRAINING_PAGE_SIZE, type TrainingCategory, type TrainingEdit, type TrainingEditResult, type TrainingMode,
   validDeferredMaps, type JudgedMap, type MapEstimates, type MapReviewQueue, type QualityHint, type TrainingFilter, type TrainingMap, type TrainingPage, type TrainingPageRequest, type TrainingRef, type TrainingSourceLabel, type TrainingSuggestion,
 } from '../shared/trainingLabels';
+import type { MapWork } from '../shared/mapWork';
 import { allowsOwnWord, cleanOwnWord, noOwnWords, ownWordOf, type OwnWordCounts, type OwnWordFilter } from '../shared/ownWord';
 import { browseOrder, browseStep, validBrowse, validBrowseSeed } from '../shared/trainingBrowse';
 import type { MapQueryLens, SoldatMapScanner } from './soldatScanner';
@@ -135,7 +136,7 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
     const q = f.query;
     check(q && typeof q === 'object' && !Array.isArray(q));
     check(q.searchQuery === undefined || (typeof q.searchQuery === 'string' && q.searchQuery.length <= 4096));
-    for (const a of [q.packMapIds,q.prefixes,q.subprefixes,q.sourceIds,q.modeGroupIds,q.aiCategories]) {
+    for (const a of [q.packMapIds,q.prefixes,q.subprefixes,q.sourceIds,q.modeGroupIds,q.aiCategories,q.works]) {
       check(a === undefined || (Array.isArray(a) && a.every(s => typeof s === 'string')));
     }
   }
@@ -637,20 +638,21 @@ export function libraryLens(view: ReadonlyMap<string, LibraryAiEntry> | undefine
 
 /** Map counts per "by AI" category for the sidebar */
 export function aiCategorySummary(view: ReadonlyMap<string, LibraryAiEntry> | undefined,
-  q: Pick<MapQueryRequest, 'aiMinStars'>): AiCategorySummary {
+  q: Pick<MapQueryRequest, 'aiMinStars'>, worksOf: (id: string) => readonly MapWork[]): AiCategorySummary {
   const {minStars} = aiOptions(q);
-  const counts = new Map<string, {count: number; own: number}>();
+  const counts = new Map<string, {count: number; own: number}>(), works = {merged: 0, fixed: 0, renamed: 0};
   let total = 0, available = false;
-  for (const entry of view?.values() ?? []) {
+  for (const [mapId, entry] of view ?? []) {
     if (entry.mode && !entry.own) available = true;
     if (minStars > 0 && !(entry.stars !== undefined && entry.stars >= minStars)) continue;
     total++;
+    for (const work of worksOf(mapId)) works[work]++;
     const id = aiCategoryId(entry), count = counts.get(id) ?? {count: 0, own: 0};
     count.count++;
     if (entry.own) count.own++;
     counts.set(id, count);
   }
-  return {available, total, categories: [...counts].map(([id, c]) => ({id, ...c}))};
+  return {available, total, categories: [...counts].map(([id, c]) => ({id, ...c})), works};
 }
 
 export function trainingLabelsRouter(dir: string, scanner: Library,

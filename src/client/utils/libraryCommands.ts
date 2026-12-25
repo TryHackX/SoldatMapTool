@@ -1,4 +1,5 @@
 import type { IndexMetaResponse, MapCompactEntry, MapIndexEntry, MapSortField, StatusFilterMode } from '@shared/apiTypes';
+import { MAP_WORKS } from '@shared/mapWork';
 import { MOST_SELECTED } from '@shared/nearCopyTypes';
 import { askOwnWord, GIVEN, type OwnWordFilter } from '@shared/ownWord';
 import type { SavedView } from '@shared/savedViews';
@@ -11,7 +12,7 @@ import { locale, t, tName } from '../i18n';
 import type { PaletteCommand } from './commandSearch';
 import { plain } from './commandSearch';
 import { jobRequest } from './jobRequest';
-import { aiCategoryName } from './modeNames';
+import { aiCategoryName, WORK_NAMES } from './modeNames';
 import { ownWordParts, statusName, WEATHERS, type useLibraryFilters } from './useLibraryFilters';
 
 /** What the program does whether a map is edited or not */
@@ -168,6 +169,7 @@ export function libraryCommands(app: LibraryCommands): PaletteCommand[] {
       run: () => { if (!filters.selectedSourceIds.includes(source.id)) filters.toggleSource(source.id); } })),
     ...(meta?.userTags ?? []).map(({ tag }): PaletteCommand => ({ id: 'tag-' + tag, label: '#' + tag, category: show, words: t('your_tag'), run: () => filters.searchTag(tag) })),
     ...WEATHERS.map(([weather, name]): PaletteCommand => ({ id: 'weather-' + weather, label: t(name), category: show, words: t('weather'), run: () => filters.setExtraFilters((now) => ({ ...now, weather })) })),
+    ...MAP_WORKS.map((work): PaletteCommand => ({ id: 'work-' + work, label: t(WORK_NAMES[work][0]), category: show, words: t('changed_by_the_program'), run: () => filters.setWorks([work]) })),
     { id: 'show-colliders', label: t('has_colliders'), category: show, run: () => filters.setExtraFilters((now) => ({ ...now, requireColliders: true })) },
     { id: 'show-waypoints', label: t('has_bot_waypoints'), category: show, run: () => filters.setExtraFilters((now) => ({ ...now, requireWaypoints: true })) },
     { id: 'show-case', label: t('letter_case_mismatch_linux'), category: show, run: () => filters.setExtraFilters((now) => ({ ...now, requireCaseMismatch: true })) },

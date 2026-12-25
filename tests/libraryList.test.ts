@@ -76,7 +76,7 @@ async function openLibrary(t: TestContext, remembered?: object, atOnce = false) 
       return { ...(ownWord && { snapshot }), items: list.slice(offset, offset + limit).map((id) => ({ ...row(id), rating: stars[id], excluded: excluded.has(id) || undefined })), totalFiltered: list.length, offset, limit,
         index: String(state), ...(locateId ? { locatedIndex: list.indexOf(locateId) } : {}) };
     },
-    '/api/library/manage': () => settings, '/api/library/ai-categories': { available: false, total: 0, categories: [] },
+    '/api/library/manage': () => settings, '/api/library/ai-categories': { available: false, total: 0, categories: [], works: { merged: 0, fixed: 0, renamed: 0 } },
     '/api/library/training/own-words': { excluded: 0, both: 0, stars: 0, category: 0, neither: 0 },
     '/api/library/training/revision': () => ({ ...labels, index: String(state) }),
     '/api/library/training/estimates': (body: unknown) => ({ revision: 0, estimates: Object.fromEntries((body as { ids: string[] }).ids.flatMap((id) => estimates[id] ? [[id, estimates[id]]] : [])) }),

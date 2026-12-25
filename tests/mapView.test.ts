@@ -735,7 +735,7 @@ test('the sidebar is drawn again for its own news only, and calls what is curren
     caseMismatchMapsCount: 0, selectedCount: 0, views: none, modeGroups: groups, sources: none, unavailableSources: none, selectedModeGroupIds: none, selectedPrefixes: none,
     selectedSourceIds: none, onToggleModeGroup: () => { called.push(who); }, onTogglePrefix() {}, onToggleSource() {},
     onClearCategories() {}, onSelectMaps() {}, onOpenPrefixStudio() {}, onOpenCaseTools() {}, statusFilter: 'all', onChangeStatusFilter() {},
-    extraFilters: extra, onChangeExtraFilters() {}, aiCategories: none, onToggleAiCategory() {}, aiMinStars: 0, onChangeAiMinStars() {}, aiRefreshKey: 1, view, onChangeView() {}, ...more,
+    extraFilters: extra, onChangeExtraFilters() {}, aiCategories: none, onToggleAiCategory() {}, works: none, aiMinStars: 0, onChangeAiMinStars() {}, aiRefreshKey: 1, view, onChangeView() {}, ...more,
   } as unknown as Parameters<typeof PrefixSidebar>[0]);
   const page = await render(sidebar('first'));
   const before = drawn;

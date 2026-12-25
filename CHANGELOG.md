@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.28.1 — 2026-12-26
+
+- **Changed by the program**: under the AI categories of the library three boxes find the maps whose scenery layers were merged (`_o`), the maps repaired for
+  Soldat 1.7.1 (`_f`) and the maps a clean archive gave a random ending (`_7aa8e`), with their numbers. They work together with every other filter, in saved views
+  and in the ratings window. Merged layers are recognised by the pictures inside a map, whatever it is called.
+
 ## 2.28.0 — 2026-12-25
 
 Build after a drawing of the Map AI or a sketch of your own, ground a soldier can run on, and a program whose every word stands in a language file.

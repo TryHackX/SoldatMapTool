@@ -619,7 +619,7 @@ test('the view by AI puts the word of the owner first, and a rating, a new recog
   let sure = .9;
   const training = trainingLabelsRouter(env.generatorDir, env.scanner, (_dir, entries) =>
     new Map(entries.map(entry => [entry.id, { mode: 'climb' as const, confidence: sure, examples: 0 }])));
-  const view = (minStars = 0) => aiCategorySummary(training.libraryView(), { aiMinStars: minStars });
+  const view = (minStars = 0) => aiCategorySummary(training.libraryView(), { aiMinStars: minStars }, (id) => env.scanner.worksOf(id));
   const listed = (query: MapQueryRequest) => [...libraryLens(training.libraryView(), query)!.allow!].sort();
   const counts = (minStars?: number) => Object.fromEntries(view(minStars).categories.map(({ id, count, own }) => [id, [count, own]]));
 
@@ -646,6 +646,24 @@ test('the view by AI puts the word of the owner first, and a rating, a new recog
 
   await env.copies(['ctf_later']);
   assert.deepEqual(counts(), { ctf: [2, 2], exclude: [1, 1], uncertain: [2, 0] });
+});
+
+test('maps the program changed are counted beside the AI categories and found together with other filters', async t => {
+  quiet(t);
+  const env = await library(t), training = trainingLabelsRouter(env.generatorDir, env.scanner, () => new Map());
+  const works = (minStars = 0) => aiCategorySummary(training.libraryView(), { aiMinStars: minStars }, (id) => env.scanner.worksOf(id)).works;
+  const listed = (query: MapQueryRequest) => env.scanner.queryMatchingIds(query, libraryLens(training.libraryView(), query)).sort();
+  assert.deepEqual(works(), { merged: 0, fixed: 0, renamed: 0 });
+  await env.copies(['ctf_rats_f', 'ctf_ex1_7aa8e487', 'tw_hill_5fc4a']);
+  fs.writeFileSync(path.join(env.maps, 'tw_village.pms'), buildSyntheticPms({ props: 1, title: 'Village', scenery: ['s_tw_village_o_b1_0j63u9gj2ri8c.png'] }));
+  await env.scanner.scanAsync(false);
+  assert.deepEqual(works(), { merged: 1, fixed: 1, renamed: 2 });
+  assert.deepEqual(listed({ works: ['renamed'] }), ['ctf_ex1_7aa8e487', 'tw_hill_5fc4a']);
+  assert.deepEqual(listed({ works: ['merged', 'fixed'] }), ['ctf_rats_f', 'tw_village'], 'several add up');
+  assert.deepEqual(listed({ works: ['renamed'], prefixes: ['tw_'] }), ['tw_hill_5fc4a'], 'a category narrows them');
+  assert.equal(listed({ works: ['nonsense' as 'fixed'] }).length, 8, 'an unknown one is no filter');
+  env.judge('ctf_rats_f', 1, 5);
+  assert.deepEqual(works(4), { merged: 0, fixed: 1, renamed: 0 }, 'the numbers follow the stars like those of the categories');
 });
 
 test('rows of the list carry the stars of the owner, and the list comes without them when they cannot be read', async t => {

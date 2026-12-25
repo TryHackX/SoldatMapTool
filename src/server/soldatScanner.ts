@@ -20,6 +20,7 @@ import {
   SubprefixCountItem,
   UserTagCount,
 } from '../shared/apiTypes';
+import { cleanMapWorks, worksOf, type MapWork } from '../shared/mapWork';
 import { checkSoldatMapLimits, parsePmsSummary, PmsSummaryData, soldatCrc32 } from '../shared/pmsParser';
 import {
   BUILTIN_MODE_GROUPS,
@@ -43,6 +44,8 @@ interface InternalIndexedMap {
   titleLower: string;
   textureLower: string;
   sceneryLower: string; // active scenery names joined with newlines
+  /** What the program did with the map, worked out when it is asked for */
+  works?: MapWork[];
   /** Digest of the pictures the map resolves to, part of its thumbnail key: those of its package, or its own ones in the game folder */
   renderKey?: string;
   /** What the record was built from: the same object as long as the file has not changed */
@@ -435,6 +438,15 @@ export class SoldatMapScanner {
 
   public getMapEntry(mapId: string): MapIndexEntry | null {
     return this.indexedById.get(mapId)?.full ?? null;
+  }
+
+  /** What the program did with this map (mapWork.ts) */
+  public worksOf(mapId: string): MapWork[] {
+    const item = this.indexedById.get(mapId);
+    return item ? this.worksOfItem(item) : [];
+  }
+  private worksOfItem(item: InternalIndexedMap): MapWork[] {
+    return item.works ??= worksOf(item.compact.baseName, item.sceneryLower);
   }
 
   /** Whether files have changed that the list of maps does not show yet */
@@ -1283,6 +1295,7 @@ export class SoldatMapScanner {
     const reqCol = Boolean(req.requireColliders);
     const reqWp = Boolean(req.requireWaypoints);
     const reqCase = Boolean(req.requireCaseMismatch);
+    const works = cleanMapWorks(req.works);
 
     const matched: InternalIndexedMap[] = [];
 
@@ -1316,6 +1329,7 @@ export class SoldatMapScanner {
       if (reqCol && m.activeColliderCount === 0) continue;
       if (reqWp && m.activeWaypointCount === 0) continue;
       if (reqCase && m.caseMismatchCount === 0) continue;
+      if (works.length > 0 && !this.worksOfItem(item).some((work) => works.includes(work))) continue;
 
       if (searchTerms.length > 0) {
         let allHit = true;

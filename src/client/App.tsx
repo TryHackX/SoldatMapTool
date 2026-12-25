@@ -1130,6 +1130,8 @@ export const App: React.FC = () => {
                 onChangeAiMinStars={filters.setAiMinStars}
                 ownWord={filters.ownWord}
                 onChangeOwnWord={filters.setOwnWord}
+                works={filters.works}
+                onChangeWorks={filters.setWorks}
                 views={views.views}
                 openViewId={views.open}
                 suggestedViewName={views.suggested}
