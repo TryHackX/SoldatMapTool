@@ -1,5 +1,6 @@
 /** Shared plumbing of the local training drivers: staged runs that can resume,
  * Python stages that report progress and can be cancelled, and GPU sampling. */
+import '../../src/server/programEnd';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';

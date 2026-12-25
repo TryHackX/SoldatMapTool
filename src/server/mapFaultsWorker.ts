@@ -1,3 +1,4 @@
+import './programEnd';
 import { readFaults } from './readFaults';
 
 /** Reads maps for the search for faults, a portion at a time, and ends with the server. */

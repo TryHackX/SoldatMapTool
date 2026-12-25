@@ -1,3 +1,4 @@
+import './programEnd';
 import { diskPathKey } from './diskPath';
 import { exportGuardedMap } from './wallProtectionExport';
 import { reviewMissingScenery } from './missingScenery';

@@ -1,4 +1,5 @@
 /** Looks a drawing over in a program of its own (drawingCheck.ts): can every flag be reached, and paths for bots. */
+import './programEnd';
 import { assembleMap } from '../shared/mapgen/assemble';
 import { mapAiFineness } from '../shared/mapgen/api';
 import { checkDrawing } from '../shared/mapgen/checkDrawing';

@@ -161,7 +161,7 @@ export async function exportDataset(options:ExportOptions&{library:Pick<Awaited<
   const identity=createHash('sha256').update(String(DATASET_VERSION));
   const rowIdentity:(string|undefined)[]=Array.from({length:jobs.length});
   let cursor=0,done=0,exported=0,rated=0,heldOut=0;
-  // Programs, not threads: Node now and then stands still or crashes as a whole when a thread that loads TypeScript ends
+  // Programs, not threads: Node now and then crashes as a whole when a thread is ended from outside
   const pool:ChildProcess[]=[];
   try {
     await Promise.all(Array.from({length:count},(_,shard)=>new Promise<void>((resolve,reject)=>{

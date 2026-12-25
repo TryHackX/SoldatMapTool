@@ -72,14 +72,9 @@ if args and args[0] == '-u':
 /** For tests in which the stand-ins run: without a Python nothing can stand in for the trainers */
 export const needsPython = { skip: spawnSync(PYTHON, ['-c', 'import sys; sys.exit(sys.version_info < (3, 10))'], { windowsHide: true }).status === 0 ? false : 'needs Python 3.10' };
 
-/** Runs a program of the project to its end. On Linux a Node 26 that was just started stands still now and then, before it has done
- * anything, and hears no signal but the last one: such a start is given up and made again. */
-export function runNode(args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, begun = () => false) {
-  for (let tries = 1; ; tries++) {
-    const result = spawnSync(process.execPath, args, { ...options, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' });
-    if (tries === 3 || result.signal !== 'SIGKILL' || result.stdout || result.stderr || begun()) return result;
-  }
-}
+/** Runs a program of the project to its end. One that does not get there is ended for certain: it may be past hearing a gentler signal. */
+export const runNode = (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) =>
+  spawnSync(process.execPath, args, { ...options, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' });
 
 /** A data folder and a Soldat folder with `count` maps of different ground, and what a test does with them. */
 export function mapAiLibrary(count: number) {
@@ -129,7 +124,7 @@ export function mapAiLibrary(count: number) {
     /** Runs the driver to its end and says which trainers it started. */
     train(...args: string[]) {
       fs.rmSync(path.join(root, 'started.txt'), { force: true });
-      const { status, stdout, stderr } = runNode([...command, ...args], { cwd: root, env }, () => started().length > 0);
+      const { status, stdout, stderr } = runNode([...command, ...args], { cwd: root, env });
       const runs = started();
       return { status, stdout, stderr, runs, started: runs.map(run => run[0]) };
     },
