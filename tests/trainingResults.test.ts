@@ -142,7 +142,10 @@ test('after a failure the line below the ratings and the panel say whether the t
     restore();
     return text;
   };
-  assert.match(await line({trainedAt:1,failure:'GPU fault',nextAt:Date.now()+3e6}),/brought no result\. Next attempt after \d/);
+  // Today the time is enough, on another day the date stands before it
+  const lateToday=new Date().setHours(23,59,59,0);
+  assert.match(await line({trainedAt:1,failure:'GPU fault',nextAt:lateToday}),/brought no result\. Next attempt after 11:59 PM\./);
+  assert.match(await line({trainedAt:1,failure:'GPU fault',nextAt:lateToday+864e5}),/brought no result\. Next attempt after \w+ \d+, 11:59 PM\./);
   assert.match(await line({failure:reason}),/The first training failed\. Settings → AI training says why/);
   assert.match(await line({}),/The last training brought no result\./);
 
