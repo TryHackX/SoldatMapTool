@@ -84,12 +84,18 @@ export class DialogUnavailableError extends Error {
   public readonly status = 501;
 }
 
+/** Ends a child process. One that could not be started has no number: Node 22 would send the signal to this program and to all that
+ * was started with it (Linux), or throw (Windows). */
+export function endChild(child: ChildProcess | undefined): void {
+  if (child?.pid) child.kill();
+}
+
 /** The windows for choosing a folder or a file that are open now */
 const pickers = new Set<ChildProcess>();
 export const pickerOpen = (): string | undefined =>
   pickers.size ? 'the choice in an open window for a folder or a file, which would be closed' : undefined;
 /** Closes them as if nothing was chosen */
-export function closePickers(): void { for (const picker of pickers) picker.kill(); }
+export function closePickers(): void { for (const picker of pickers) endChild(picker); }
 
 function run(command: string, args: string[], env?: Record<string, string>): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve, reject) => {

@@ -27,7 +27,7 @@ import { t } from './i18n';
 import type { KeptDrawings } from './keptDrawings';
 import type { SoldatMapScanner } from './soldatScanner';
 import { acquireTrainingLock, trainingLocked } from './trainingCheckpoint';
-import { PYTHON } from './platform';
+import { endChild, PYTHON } from './platform';
 import type { PythonCheck } from './pythonCheck';
 import { MANIFEST, manifestOf, REQUIRED } from '../../scripts/ai/mapgen/publish';
 import { artworkStem, barredArtwork } from './sceneryLabels';
@@ -140,7 +140,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
     }
     if(worker)leaving.add(worker);
     try { worker?.stdin.end(JSON.stringify({cmd:'quit'})+'\n'); } catch { /* Already gone. */ }
-    setTimeout(()=>worker?.kill(),3000).unref();
+    setTimeout(()=>endChild(worker),3000).unref();
     if(worker)abandon(worker);
   }
   release.add(()=>stop());

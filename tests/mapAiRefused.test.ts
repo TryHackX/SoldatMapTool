@@ -67,7 +67,7 @@ function waits(t:TestContext,stage:MapAiRefused['stage']='publish',at=new Date(A
   return {root,generator,models,run,compared};
 }
 const drive=(root:string,args:string[],env:NodeJS.ProcessEnv={})=>spawnSync(process.execPath,[...TSX_ARGS,path.resolve('scripts/ai/train-mapgen.ts'),...args],
-  {cwd:root,encoding:'utf8',timeout:60_000,env:{...process.env,TSX_TSCONFIG_PATH:path.resolve('tsconfig.json'),...env}});
+  {cwd:root,encoding:'utf8',timeout:60_000,env:{...process.env,NODE_NO_WARNINGS:'1',TSX_TSCONFIG_PATH:path.resolve('tsconfig.json'),...env}});
 
 test('a training that waits is installed as it is with --accept, and no other start touches it',t=>{
   const {root,generator,models,run,compared}=waits(t);

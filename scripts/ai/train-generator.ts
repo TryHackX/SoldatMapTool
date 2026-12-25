@@ -89,6 +89,8 @@ const readJson=<T>(name:string):T=>JSON.parse(fs.readFileSync(run.file(name),'ut
 
 try {
   progress('scan');
+  // Missing ratings are said at once, before Python is started
+  trainingLibrary(home,[]);
   if(wanted('recognition'))await runPython('mapgen/check.py',[device],{signal});
   await scanner.scanAsync(true);
   const entries=scanner.getAllEntries().map(e=>({...e,...users.get(e.id)}));

@@ -1,12 +1,13 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChildProcess, spawnSync, type ForkOptions } from 'node:child_process';
+import { ChildProcess, spawn, spawnSync, type ForkOptions } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEFAULT_AUTOMATIC_TRAINING, validTrainingStep } from '../src/shared/courseModel';
 import { GeneratorService } from '../src/server/generatorService';
-import { PYTHON, TSX_ARGS } from '../src/server/platform';
+import { endChild, PYTHON, TSX_ARGS } from '../src/server/platform';
 import { acquireTrainingLock, readTrainingFailure } from '../src/server/trainingCheckpoint';
 import { persistent, runPython, scriptDigest, sha256, StagedRun, TrainerRefused, TrainingCancelled, wakefulTimeout } from '../scripts/ai/pipeline';
 import { TRAINING_REASONS } from '../src/shared/trainingReasons';
@@ -326,4 +327,10 @@ test('a time limit does not count the hours in which the driver itself stood sti
   never();
   awake(5000);
   assert.equal(quick,1);
+});
+
+test('a program that could not be started is ended without a signal to anybody',async()=>{
+  const child=spawn('sms-no-such-program'),failed=once(child,'error');
+  endChild(child);
+  assert.equal(((await failed)[0] as NodeJS.ErrnoException).code,'ENOENT');
 });

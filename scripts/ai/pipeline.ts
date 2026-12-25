@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
 import { writeFileAtomic } from '../../src/server/safeFileWriter';
 import { acquireTrainingLock } from '../../src/server/trainingCheckpoint';
-import { PYTHON } from '../../src/server/platform';
+import { endChild, PYTHON } from '../../src/server/platform';
 import { TRAINING_REASONS } from '../../src/shared/trainingReasons';
 
 export class TrainingCancelled extends Error {
@@ -141,7 +141,7 @@ export function sampleGpu() {
     });
   } catch { child=undefined; }
   return ():GpuUsage|undefined=>{
-    child?.kill();
+    endChild(child);
     if(!util.length)return;
     return {samples:util.length,meanUtil:Math.round(util.reduce((a,b)=>a+b,0)/util.length),maxUtil:Math.max(...util),
       maxMemoryMiB:Math.max(...memory),baseMemoryMiB:memory[0]};
@@ -184,9 +184,9 @@ export function runPython(name:string,args:string[],options:PythonOptions={}):Pr
       env:{...process.env,PYTHONIOENCODING:'utf-8',...options.env}});
     let cancelled=false,expired=false;
     const reason=reasonReader();
-    const abort=()=>{cancelled=true;child.kill();};
+    const abort=()=>{cancelled=true;endChild(child);};
     signal?.addEventListener('abort',abort,{once:true});
-    const stopTimer=wakefulTimeout(timeoutMs,()=>{expired=true;child.kill();});
+    const stopTimer=wakefulTimeout(timeoutMs,()=>{expired=true;endChild(child);});
     createInterface({input:child.stdout!}).on('line',line=>{
       const match=/^@progress (\d+) (\d+)(?: (.*))?$/.exec(line);
       if(match)options.progress?.(Number(match[1]),Number(match[2]),match[3]??'');

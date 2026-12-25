@@ -222,6 +222,8 @@ try {
     fs.rmSync(refusedFile(install),{force:true});
   }
   progress('scan');
+  // Missing ratings are said at once, before Python is started
+  trainingLibrary(home,[]);
   // Without Python, PyTorch or the chosen device every trainer fails, however often it is started again.
   if(wanted('autoencoder'))await runPython('mapgen/check.py',[device],{signal});
   let begun:Begun,today:TrainingKeys;

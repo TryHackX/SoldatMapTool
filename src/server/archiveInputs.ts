@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { isInside } from './diskPath';
-import { PYTHON } from './platform';
+import { endChild, PYTHON } from './platform';
 import { withZipMembers, type ZipMember } from './archiveZipReader';
 
 export type ArchiveInputKind = 'map'|'scenery'|'texture'|'edge'|'image'|'overview'|'waypoint';
@@ -120,7 +120,7 @@ async function visitNative(files:string[],work:string,signal:AbortSignal|undefin
       }});
       child.stdin.write(ready?'n\n':'s\n');
     }
-  } finally { reader.close();child.stdin.end();if(child.exitCode===null)child.kill();await closed; }
+  } finally { reader.close();child.stdin.end();if(child.exitCode===null)endChild(child);await closed; }
 }
 
 class ConsumerFailure { constructor(readonly cause:unknown) {} }

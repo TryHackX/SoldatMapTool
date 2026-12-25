@@ -67,7 +67,7 @@ export function mapAiLibrary(count: number) {
     try { db.prepare('INSERT OR REPLACE INTO training_source(id,crc32,fileSize,rating,categoryId) VALUES(?,?,?,?,?)').run(`maps/arena${i}`, crc32, fileSize, rating, category); }
     finally { db.close(); }
   };
-  const env = { ...process.env, TSX_TSCONFIG_PATH: path.resolve('tsconfig.json'), PYTHONPATH: path.join(root, 'python') };
+  const env = { ...process.env, NODE_NO_WARNINGS: '1', TSX_TSCONFIG_PATH: path.resolve('tsconfig.json'), PYTHONPATH: path.join(root, 'python') };
   const command = [...TSX_ARGS, path.resolve('scripts/ai/train-mapgen.ts')];
   const started = () => (fs.existsSync(path.join(root, 'started.txt')) ? fs.readFileSync(path.join(root, 'started.txt'), 'utf8') : '')
     .split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]);

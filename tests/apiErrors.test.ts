@@ -20,7 +20,9 @@ async function answer(t: TestContext, work: () => unknown, fallback?: number) {
   await new Promise((resolve) => server.once('listening', resolve));
   try {
     const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
-    return { status: res.status, error: (await res.json() as { error: string }).error, logged: log.mock.calls.map((call) => call.arguments[1]) };
+    return { status: res.status, error: (await res.json() as { error: string }).error,
+      // Node 22 also says here that its SQLite is experimental
+      logged: log.mock.calls.filter((call) => !/ExperimentalWarning/.test(String(call.arguments[0]))).map((call) => call.arguments[1]) };
   } finally {
     server.close();
     log.mock.restore();

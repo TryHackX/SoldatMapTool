@@ -1,0 +1,42 @@
+# A tag such as v2.26.0 makes the release: the download for Windows is built from exactly that state.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: node scripts/portable.mjs
+      - name: Publish it with the changelog of this version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pages="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
+          {
+            echo "**Windows:** download the ZIP below, unpack it into a folder of its own and double-click \`Start Soldat Map Studio.bat\`. Nothing else has to be installed."
+            echo "**Linux, macOS or from the source:** see the [README]($pages/README.md#install-and-start)."
+            echo
+            # The first entry, every point in one line, because a release shows each line end
+            awk '/^## /{n++; next} n==1 && /^  /{sub(/^ +/, " "); printf "%s", $0; next} n==1{printf "\n%s", $0} END{print ""}' CHANGELOG.md |
+              sed -E "s#\]\(([A-Z][A-Z-]*\.md)#]($pages/\1#g"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/portable/*.zip --verify-tag --title "Soldat Map Studio ${GITHUB_REF_NAME#v}" --notes-file notes.md
+      - name: Only the newest release stays
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | tr -d '\r' | while read -r old; do
+            [ "$old" = "$GITHUB_REF_NAME" ] || gh release delete "$old" --cleanup-tag --yes
+          done

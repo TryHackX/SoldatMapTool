@@ -193,7 +193,8 @@ async function rateIn(t: TestContext, { count = 6, pageMs = 150, ai }: { count?:
   };
   let page = await show();
   const preview = () => get('dialog', 'Map preview in the ratings window');
-  const drawn = async () => { for (let i = 0; i < 50 && preview().querySelector('fieldset[disabled]'); i++) await settle(20); };
+  const open = () => all('dialog', 'Map preview in the ratings window').length;
+  const drawn = async () => { for (let i = 0; i < 250 && (!open() || preview().querySelector('fieldset[disabled]')); i++) await settle(20); };
   return {
     maps, asked, dir, preview, closed,
     /** Another window saves an edit */
