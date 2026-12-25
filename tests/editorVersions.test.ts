@@ -81,9 +81,13 @@ test('after "Save as" the list has the new file and the map that was opened, and
   assert.equal(service.versions.open(service.versions.of(to)[0].id).file, to);
 });
 
-test('over the limit for all maps the oldest go first, never the one just kept', () => {
+test('over the limit for all maps the oldest go first, never the one just kept', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   const size = bytesOf('m0').length, versions = new EditorVersions(tempDir('sms-versions-'), { perMap: 10, bytes: size * 3 });
-  for (const n of [0, 1, 2, 3]) versions.keep(`/maps/m${n}.pms`, bytesOf(`m${n}`), 1);
+  for (const n of [0, 1, 2, 3]) {
+    t.mock.timers.tick(1);
+    versions.keep(`/maps/m${n}.pms`, bytesOf(`m${n}`), 1);
+  }
   assert.deepEqual([0, 1, 2, 3].map((n) => versions.of(`/maps/m${n}.pms`).length), [0, 1, 1, 1]);
   const small = new EditorVersions(tempDir('sms-versions-'), { perMap: 10, bytes: 1 });
   small.keep('/maps/big.pms', bytesOf('big'), 1);

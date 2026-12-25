@@ -195,7 +195,8 @@ function halfway() {
     open:{name:'flow',digest:'f',done:4500,total:9000}}));
   const jobs:{args:unknown;child:ChildProcess}[]=[];
   const service=new GeneratorService(generator,()=>({}),((_url:unknown,args:unknown)=>{
-    const child=new ChildProcess();
+    // It was never started: a real signal would go to every program of the group (Node 22 on Linux)
+    const child=Object.assign(new ChildProcess(),{kill:()=>true});
     jobs.push({args,child});
     return child;
   }) as never);

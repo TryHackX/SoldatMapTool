@@ -146,7 +146,8 @@ test('while a Map AI waits the server starts no other training of it, and a refu
   const {generator,models,run}=waits(t);
   const jobs:{args:unknown;child:ChildProcess}[]=[];
   const service=new GeneratorService(generator,()=>({}),((_url:unknown,args:unknown)=>{
-    const child=new ChildProcess();
+    // It was never started: a real signal would go to every program of the group (Node 22 on Linux)
+    const child=Object.assign(new ChildProcess(),{kill:()=>true});
     jobs.push({args,child});
     return child;
   }) as never);
