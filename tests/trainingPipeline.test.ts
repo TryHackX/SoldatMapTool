@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { DEFAULT_AUTOMATIC_TRAINING, validTrainingStep } from '../src/shared/courseModel';
 import { GeneratorService } from '../src/server/generatorService';
 import { endChild, PYTHON, TSX_ARGS } from '../src/server/platform';
+import { runNode } from './mapAiDriver';
 import { acquireTrainingLock, readTrainingFailure } from '../src/server/trainingCheckpoint';
 import { persistent, runPython, scriptDigest, sha256, StagedRun, TrainerRefused, TrainingCancelled, wakefulTimeout } from '../scripts/ai/pipeline';
 import { TRAINING_REASONS } from '../src/shared/trainingReasons';
@@ -154,8 +155,8 @@ test('without Python the reason says what to install',async t=>{
 test('the drivers of the recognition and of the pictures end at once on a mistyped option, a taken card or a missing Python',t=>{
   const root=folder(t),generator=join(root,'data','generator');
   fs.mkdirSync(generator,{recursive:true});
-  const start=(name:string,...args:string[])=>spawnSync(process.execPath,[...TSX_ARGS,join(process.cwd(),'scripts','ai',name),...args],
-    {cwd:root,encoding:'utf8',timeout:60_000,env:{...process.env,TSX_TSCONFIG_PATH:join(process.cwd(),'tsconfig.json'),PATH:root,Path:root}});
+  const start=(name:string,...args:string[])=>runNode([...TSX_ARGS,join(process.cwd(),'scripts','ai',name),...args],
+    {cwd:root,env:{...process.env,TSX_TSCONFIG_PATH:join(process.cwd(),'tsconfig.json'),PATH:root,Path:root}});
   for(const name of ['train-generator.ts','train-visual.ts']){
     const typo=start(name,'cpu','--frehs');
     assert.deepEqual([typo.status,typo.stderr.split('.')[0]],[1,'Error: Unknown option --frehs'],name);

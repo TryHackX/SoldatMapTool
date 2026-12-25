@@ -1,7 +1,7 @@
 import { all, click, get, press, render, serve, settle } from './dom';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChildProcess, spawnSync } from 'node:child_process';
+import { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -22,7 +22,7 @@ import type { GeneratorStatus } from '../src/shared/courseModel';
 import type { MapAiMode, MapAiModelInfo, MapAiWaiting } from '../src/shared/mapgen/api';
 import { makeQuadPolys } from '../src/shared/emptyMap';
 import { mulberry32 } from '../src/shared/random';
-import { mapAiLibrary, needsPython } from './mapAiDriver';
+import { mapAiLibrary, needsPython, runNode } from './mapAiDriver';
 import { tempDir } from './scratch';
 
 const described=(dir:string)=>JSON.parse(fs.readFileSync(path.join(dir,'model.json'),'utf8')) as MapAiModelInfo;
@@ -244,8 +244,8 @@ test('from the command line no model is installed over one with a replaced file'
   const {generator,models}=ready(),root=path.resolve(generator,'..','..'),file=path.join(models,'model.json');
   // Somebody has put another map network there: it exists only once and must not be lost.
   fs.writeFileSync(file,JSON.stringify({...described(models),files:{'flow.pt':{bytes:3,sha256:'x'}}}));
-  const over=spawnSync(process.execPath,[...TSX_ARGS,path.resolve('scripts/ai/train-mapgen.ts'),'--install'],
-    {cwd:root,encoding:'utf8',timeout:25_000,env:{...process.env,NODE_NO_WARNINGS:'1',TSX_TSCONFIG_PATH:path.resolve('tsconfig.json')}});
+  const over=runNode([...TSX_ARGS,path.resolve('scripts/ai/train-mapgen.ts'),'--install'],
+    {cwd:root,env:{...process.env,NODE_NO_WARNINGS:'1',TSX_TSCONFIG_PATH:path.resolve('tsconfig.json')}});
   assert.equal(over.status,1);
   assert.match(over.stderr,/flow\.pt in data\/generator\/mapgen is not the file that model\.json describes/);
   assert.equal(fs.readFileSync(path.join(models,'flow.pt'),'utf8'),'old flow.pt');
