@@ -1,4 +1,4 @@
-// Texts of the interface: English stands in the code, languages/<id>.json holds the words of a language.
+// Texts of the interface: languages/en.json holds every text in English, languages/<id>.json the words of another language.
 //   node scripts/texts.mjs set "Keep both" "Zostaw obie"
 //   node scripts/texts.mjs set "{n} map|{n} maps" "{n} mapa" "{n} mapy" "{n} map"     one form per plural group (Polish: 1, 2-4, 5+)
 //   node scripts/texts.mjs set --file texts.json                                       {"Keep both": "Zostaw obie", ...}
@@ -28,6 +28,9 @@ function patiently(work) {
     }
   }
 }
+
+/** The English words of a text: a counted one is called by both of its forms. */
+const englishOf = (key, counted) => { const [one, other = one] = counted ? key.split('|') : [key]; return counted ? { one, other } : key; };
 
 /** Changes the file in one step, also while others change it: a folder stands as a lock for the moment of writing. */
 function change(id, work) {
@@ -147,6 +150,10 @@ export async function checkLanguage(id = 'pl') {
     return parts.every(part => { const at = key.indexOf(part, from); from = at + part.length; return at >= 0; });
   });
   const unused = Object.keys(texts).filter(key => !asked.has(key) && !literals.has(key) && !built(key));
+  // The English file is the pattern for every translation, so it has exactly the texts of the others
+  const pattern = readLanguage('en').texts;
+  for (const key of Object.keys(texts)) if (!(key in pattern)) missing.push(`languages/en.json ${JSON.stringify(key)}`);
+  for (const key of Object.keys(pattern)) if (!(key in texts)) missing.push(`languages/${id}.json ${JSON.stringify(key)}`);
   return { missing: [...new Set(missing)], damaged, unused, other: otherWords({ fixed, texts }) };
 }
 
@@ -165,6 +172,10 @@ async function main(args) {
         if (fault) refused.push(`${JSON.stringify(key)}: ${fault}`); else texts[key] = entry;
       }
     });
+    if (id !== 'en') {
+      const { texts: own } = readLanguage(id);
+      change('en', texts => { for (const key of Object.keys(given)) if (key in own) texts[key] ??= englishOf(key, typeof own[key] === 'object'); });
+    }
     console.log(`${Object.keys(given).length - refused.length} written to languages/${id}.json`);
     if (refused.length) { console.error(refused.join('\n')); process.exitCode = 1; }
   } else if (command === 'words') {
@@ -174,6 +185,7 @@ async function main(args) {
     console.log(`${Object.keys(given).length} written to languages/${id}.json`);
   } else if (command === 'remove') {
     change(id, texts => { for (const key of rest) { if (key in texts) { delete texts[key]; console.log(`removed ${JSON.stringify(key)}`); } else { console.error(`not there: ${JSON.stringify(key)}`); process.exitCode = 1; } } });
+    if (id !== 'en') change('en', texts => { for (const key of rest) delete texts[key]; });
   } else if (command === 'find') {
     const words = rest.join(' ').toLowerCase();
     for (const entry of Object.entries(readLanguage(id).texts)) if (JSON.stringify(entry).toLowerCase().includes(words)) console.log(JSON.stringify(entry[0]), '→', JSON.stringify(entry[1]));

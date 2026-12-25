@@ -49,18 +49,16 @@ const writeCookie = (id: string) => {
 
 /**
  * Loads the chosen language. It has to be there before any other module of the interface is read, because many of
- * them keep translated constants. Without an answer the interface stays English.
+ * them keep translated constants. Without an answer the interface speaks the English of the code.
  */
 export async function loadLanguage(): Promise<void> {
   const id = chosen();
   writeCookie(id);
-  if (id !== ENGLISH.id) {
-    try {
-      const response = await fetch(`/api/languages/${encodeURIComponent(id)}`);
-      if (response.ok) speak(await response.json() as Language);
-    } catch {
-      // The server is starting; the page tells about that itself
-    }
+  try {
+    const response = await fetch(`/api/languages/${encodeURIComponent(id)}`);
+    if (response.ok) speak(await response.json() as Language);
+  } catch {
+    // The server is starting; the page tells about that itself
   }
   document.documentElement.lang = lang;
 }

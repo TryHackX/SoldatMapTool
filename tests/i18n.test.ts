@@ -123,6 +123,16 @@ test('a language of the owner starts empty, falls back to English and survives b
   assert.deepEqual(fs.readdirSync(own), []);
 });
 
+test('the English file is the pattern for a translation: it has every text, and its words are the ones the interface shows', () => {
+  const store = new LanguageStore(folder()), english = store.get('en')!, polish = store.get('pl')!;
+  assert.deepEqual(Object.keys(english.texts).sort(), Object.keys(polish.texts).sort());
+  assert.deepEqual(store.keys().map(([key]) => key), Object.keys(english.texts));
+  assert.equal(english.texts['Keep both'], 'Keep both');
+  assert.deepEqual(store.change('en', { 'Keep both': 'Both stay' }), {});
+  assert.equal(store.get('en')!.texts['Keep both'], 'Both stay');
+  assert.deepEqual(store.own('en'), { 'Keep both': 'Both stay' });
+});
+
 test('a corrected Polish text lies in the folder of the owner, the rest stays as it comes with the program', () => {
   const own = folder();
   const store = new LanguageStore(own);

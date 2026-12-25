@@ -3,7 +3,13 @@
 For the maps of **Soldat** and **OpenSoldat** (`.pms`): browse a collection of thousands of maps, see them exactly as the
 game draws them, edit and repair them, sort out copies, pack them for a server, and let a network trained on your own maps
 draw new ones. The program runs on your own computer and opens in the browser at `http://127.0.0.1:4321`. Nothing is sent to
-the internet. It speaks English and Polish, and you can add a language of your own.
+the internet. It speaks English and Polish, and you can add a language of your own in **Settings → Language**.
+
+![The map editor with a map the program has drawn: green is the ground both teams can get to](https://raw.githubusercontent.com/TryHackX/SoldatMapTool/main/.github/pictures/editor.jpg)
+
+| The library | A map drawn by the Map AI |
+| --- | --- |
+| ![List, map and details of a collection](https://raw.githubusercontent.com/TryHackX/SoldatMapTool/main/.github/pictures/library.jpg) | ![A Capture the Flag map drawn by the network](https://raw.githubusercontent.com/TryHackX/SoldatMapTool/main/.github/pictures/ai-map.jpg) |
 
 ## Install and start
 
@@ -113,9 +119,9 @@ server answers only on `127.0.0.1` and refuses requests of other websites; the p
 | `npm run quality:climb`, `npm run quality:history` | checks of the tunnels and of undo on large maps |
 
 The server is in `src/server` (Express 5, `node:sqlite`, `sharp`), the interface in `src/client` (React 19, Vite, Tailwind,
-WebGL2), what both share in `src/shared` (`.pms` reader and writer, limits of the game, movement of the soldier). Every text
-stands in English in the code; the words of a language are one file in `languages/`, with a part
-`search` for finding pictures by what they show. Behaviour of the game is checked
+WebGL2), what both share in `src/shared` (`.pms` reader and writer, limits of the game, movement of the soldier). Every language
+is one file in `languages/`: `en.json` has all texts in English and is the pattern for a translation, another file has the same
+entries in its own words, and a part `search` for finding pictures by what they show. Behaviour of the game is checked
 against the OpenSoldat sources: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ## More to read

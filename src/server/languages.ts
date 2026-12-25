@@ -50,8 +50,8 @@ export function faultOf(key: string, words: unknown, locale: string, counted: bo
 
 /**
  * The languages of the interface. `languages/<id>.json` comes with the application; what the owner translates or
- * corrects himself lies in `data/languages/<id>.json`, so an update never touches it. The keys of the Polish file,
- * which a test keeps complete, are the list of all texts.
+ * corrects himself lies in `data/languages/<id>.json`, so an update never touches it. The English file,
+ * which a test keeps complete, is the list of all texts and the pattern for a translation.
  */
 export class LanguageStore {
   /** Grows with every change, so that readers know when to load again */
@@ -90,7 +90,7 @@ export class LanguageStore {
   }
 
   private all(): Texts {
-    return this.read(this.builtInDir, 'pl')?.texts ?? {};
+    return this.read(this.builtInDir, ENGLISH.id)?.texts ?? {};
   }
 
   /** Every English text of the application that can be translated, with true for the counted ones. */
@@ -99,13 +99,9 @@ export class LanguageStore {
   }
 
   get(id: string): Language | null {
-    if (id === ENGLISH.id) {
-      const own = this.read(this.ownDir, id);
-      return own ? { ...ENGLISH, texts: own.texts, search: own.search } : ENGLISH;
-    }
     const builtIn = this.read(this.builtInDir, id);
     const own = this.read(this.ownDir, id);
-    const base = builtIn ?? own;
+    const base = builtIn ?? (id === ENGLISH.id ? ENGLISH : own);
     return base && { id, name: own?.name || base.name, locale: base.locale, texts: { ...builtIn?.texts, ...own?.texts }, search: { ...builtIn?.search, ...own?.search } };
   }
 
@@ -115,14 +111,14 @@ export class LanguageStore {
   }
 
   list(): LanguageInfo[] {
-    const builtIn = new Set(['en', ...this.ids(this.builtInDir)]);
+    const builtIn = new Set([ENGLISH.id, ...this.ids(this.builtInDir)]);
     const total = this.keys();
     return [...new Set([...builtIn, ...this.ids(this.ownDir)])].flatMap(id => {
       const language = this.get(id);
       if (!language) return [];
       return [{
         id, name: language.name, locale: language.locale, builtIn: builtIn.has(id), own: Object.keys(this.own(id)).length,
-        translated: id === ENGLISH.id ? total.length : total.filter(([key]) => language.texts[key]).length, total: total.length,
+        translated: total.filter(([key]) => language.texts[key]).length, total: total.length,
       }];
     }).sort((a, b) => Number(b.builtIn) - Number(a.builtIn) || a.name.localeCompare(b.name));
   }
@@ -154,7 +150,7 @@ export class LanguageStore {
     const language = this.get(id);
     if (!language) throw new LanguageError('This language is not in the list.');
     const known = new Map(this.keys());
-    const builtIn = id === ENGLISH.id ? {} : this.read(this.builtInDir, id)?.texts ?? {};
+    const builtIn = this.read(this.builtInDir, id)?.texts ?? {};
     const own: Texts = { ...this.own(id) };
     const faults: Record<string, TextFault> = {};
     for (const [key, words] of Object.entries(texts)) {
