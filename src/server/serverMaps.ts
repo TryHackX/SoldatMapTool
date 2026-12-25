@@ -12,11 +12,12 @@ import type { ServerMap, ServerMapsAdded, ServerMapsRequest, ServerPack } from '
 import { errorText } from './apiErrors';
 import { followWrittenMap, type MapNotes } from './carriedRecords';
 import { portableSegment } from './diskPath';
-import { t, tp } from './i18n';
+import { t, tp, tText } from './i18n';
 import type { SoldatMapWorkshop } from './mapFixerOptimizer';
 import { packPreparedMaps } from './packBuilder';
 import { flushFile, placeNew, WorkshopError, writeFileAtomic, type GeneratedOutputRegistry } from './safeFileWriter';
 import type { SoldatMapScanner } from './soldatScanner';
+import { inEnglish } from '../shared/i18n';
 
 /** A page that was closed cannot end its run. The pack is there, only the copies wait here for "Add to the library". */
 const LEFT_ALONE_MS = 12 * 3600 * 1000;
@@ -72,7 +73,7 @@ export class ServerMaps {
   /** For the question before a restart */
   atWork(): string | undefined {
     return [...this.runs.values()].some(run => !run.packed && Date.now() - run.lastUsed < AT_WORK_MS)
-      ? 'the pack of maps for a server, which has to be started again' : undefined;
+      ? inEnglish('the_pack_of_maps_for_a_server') : undefined;
   }
 
   /** The folders are read again first, so that a picture just put there counts as found */
@@ -102,7 +103,7 @@ export class ServerMaps {
   /** One step after the other, so that ending a run never removes the folder under one */
   private async step<T>(id: string, work: (run: Run) => Promise<T>): Promise<T> {
     const run = this.runs.get(id);
-    if (!run) throw new WorkshopError(t('These copies are gone. Make the maps ready again.'), 404);
+    if (!run) throw new WorkshopError(t('these_copies_are_gone_make_the_maps'), 404);
     const done = run.work.catch(() => undefined).then(() => {
       run.ended.signal.throwIfAborted();
       // A pack of thousands of maps takes longer than any waiting time
@@ -137,32 +138,32 @@ export class ServerMaps {
 
   private async makeReady(run: Run, { id, merged, notMerged }: ServerMapsRequest['maps'][number]): Promise<ReadyMap> {
     const { scanner, workshop } = this.options, resolver = scanner.getResolver(), entry = scanner.getMapEntry(id);
-    if (!entry) throw new WorkshopError(t('The map is no longer in the library.'), 404);
+    if (!entry) throw new WorkshopError(t('the_map_is_no_longer_in_the_library'), 404);
     const line: ServerMap = { id, name: entry.baseName, state: 'fine', done: [], notes: [] };
-    if (notMerged) line.notes.push(t('The layers were not merged: {reason}', { reason: notMerged.slice(0, 400) }));
+    if (notMerged) line.notes.push(t('the_layers_were_not_merged_reason', { reason: notMerged.slice(0, 400) }));
 
     const original = readMap(entry.fullPath), mergedMap = merged === undefined ? undefined : this.mergedMap(run, merged);
     let bytes: Uint8Array = mergedMap ? readMap(mergedMap.file) : original, source = parseMap(bytes);
-    if (source.version !== 11) line.notes.push(t('The file says format {version} instead of 11. Try the map on your server first.', { version: source.version }));
-    if (source.parseWarnings.length) throw damaged(source.parseWarnings.map(warning => t(warning)).join(' '));
+    if (source.version !== 11) line.notes.push(t('the_file_says_format_version_instead', { version: source.version }));
+    if (source.parseWarnings.length) throw damaged(source.parseWarnings.map(warning => tText(warning)).join(' '));
     const summary = parsePmsSummary(bytes, { inspectSectorReferences: true });
     const grid = summary.invalidSectorReferences ? undefined : withMissingGrid(bytes);
     if (summary.invalidSectorReferences || (!grid && isBottomless(source))) {
-      throw new WorkshopError(t('The collision grid is damaged. Open the map in the editor and save it under another name, that repairs the grid.'), 400);
+      throw new WorkshopError(t('the_collision_grid_is_damaged_open'), 400);
     }
     // The merged layers were made from the right sizes already, and merging gives a map its missing grid
     const unmerged = mergedMap ? parseMap(original) : source;
-    if (isBottomless(unmerged)) line.done.push(t('Nothing was solid: players fell through the whole map. The copy has solid ground.'));
+    if (isBottomless(unmerged)) line.done.push(t('nothing_was_solid_players_fell_through'));
     if (grid) source = parseMap(bytes = grid);
 
     let { props, scenery }: { props: PmsProp[]; scenery: PmsSceneryDef[] } = source, changed = Boolean(mergedMap || grid);
     if (mergedMap) {
       const before = unmerged.props.filter(prop => isPropRenderable(prop, unmerged.scenery.length)).length;
-      line.done.push(t('Layers merged: {before} objects became {after}', { before, after: props.length }));
+      line.done.push(t('layers_merged_before_objects_became', { before, after: props.length }));
     }
     const sizes = await workshop.recommendedSizes(id, entry.baseName, unmerged);
     if (sizes.length) {
-      line.done.push(tp(sizes.length, '{n} object has the size meant for it again', '{n} objects have the size meant for them again'));
+      line.done.push(tp(sizes.length, 'objects_have_the_size_meant_for_them'));
       if (!mergedMap) {
         const fixes = new Map(sizes.map(fix => [fix.propIndex, fix]));
         props = props.map((prop, i) => {
@@ -196,16 +197,16 @@ export class ServerMaps {
       if (drawn.lostCount) line.done.push(lostText(drawn.lostCount));
       ({ props, scenery } = removeSceneryStyles({ props: drawn.props, scenery }, removed));
     }
-    if (found.length) line.done.push(tp(found.length, '{n} missing picture found under another ending: {files}', '{n} missing pictures found under another ending: {files}', { files: found.join(', ') }));
+    if (found.length) line.done.push(tp(found.length, 'missing_pictures_found_under_another', { files: found.join(', ') }));
     if (gone.size) {
-      line.done.push(tp(gone.size, '{n} missing picture taken out with its objects: {files}', '{n} missing pictures taken out with their objects: {files}',
+      line.done.push(tp(gone.size, 'missing_pictures_taken_out',
         { files: [...gone].map(([file, count]) => `${file} × ${count}`).join(', ') }));
       const unread = scanner.getScanStatus().unavailableSources;
       if (unread.length) {
-        line.notes.push(t('These map folders cannot be read now: {folders}. If the missing pictures lie there, connect the drive and make the pack again.',
+        line.notes.push(t('these_map_folders_cannot_be_read_now',
           { folders: unread.map(source => source.path).join(', ') }));
       }
-      if (!props.some(prop => isPropRenderable(prop, scenery.length))) line.notes.push(t('No scenery is left to see on the map.'));
+      if (!props.some(prop => isPropRenderable(prop, scenery.length))) line.notes.push(t('no_scenery_is_left_to_see_on_the_map'));
     }
 
     // The game counts every record. A map that is too full may fit without what nobody ever sees.
@@ -219,8 +220,8 @@ export class ServerMaps {
       }
       const pruned = pruneUnusedScenery({ props: next, scenery });
       if (lost.lostCount) line.done.push(lostText(lost.lostCount));
-      if (hidden) line.done.push(tp(hidden, '{n} switched-off object taken out, so that the map fits the limits of the game', '{n} switched-off objects taken out, so that the map fits the limits of the game'));
-      if (pruned.removedCount) line.done.push(tp(pruned.removedCount, '{n} scenery that no object uses taken off the list', '{n} sceneries that no object uses taken off the list'));
+      if (hidden) line.done.push(tp(hidden, 'switched_off_objects_taken_out_so'));
+      if (pruned.removedCount) line.done.push(tp(pruned.removedCount, 'sceneries_that_no_object_uses_taken_off'));
       if (lost.lostCount || hidden || pruned.removedCount) {
         changed = true;
         ({ props, scenery } = pruned);
@@ -228,16 +229,16 @@ export class ServerMaps {
     }
     const over = violations();
     if (over.length) {
-      throw new WorkshopError(t('The game does not load the map, it has too much of: {limits}.', { limits: over.map(v => `${t(v.label)} ${v.value} > ${v.limit}`).join(', ') }) +
-        (over.some(({ key }) => key === 'maxProps') && !mergedMap ? ' ' + t('Merging the layers would help.') : ''), 400);
+      throw new WorkshopError(t('the_game_does_not_load_the_map', { limits: over.map(v => `${tText(v.label)} ${v.value} > ${v.limit}`).join(', ') }) +
+        (over.some(({ key }) => key === 'maxProps') && !mergedMap ? ' ' + t('merging_the_layers_would_help') : ''), 400);
     }
 
     const texture = resolver.resolveMapAsset('textures', source.texture, source.polygons.length, packageRoot);
-    if (texture.status === 'missing') line.notes.push(t('The texture {file} is missing. Players see the default texture of the game instead.', { file: texture.referencedName }));
+    if (texture.status === 'missing') line.notes.push(t('the_texture_file_is_missing_players_see', { file: texture.referencedName }));
 
     const named = this.nameFor(run, entry, bytes, changed ? { map: source, props, scenery, layers, suffix: mergedMap?.suffix ?? '_f' } : undefined);
     if (changed) check(named.bytes, props, scenery);
-    if (!changed && named.name !== entry.baseName) line.notes.push(t('Another map in the pack has the same name, so this one gets a number.'));
+    if (!changed && named.name !== entry.baseName) line.notes.push(t('another_map_in_the_pack_has_the_same'));
     line.state = changed ? 'repaired' : 'fine';
     line.fileName = named.name + '.pms';
 
@@ -252,7 +253,7 @@ export class ServerMaps {
       return layer ? layerAsset(layer, asset.usedCount) : asset;
     });
     const misspelt = [described.textureInfo, ...pictures].filter(asset => asset.status === 'case-mismatch').length;
-    if (misspelt) line.done.push(tp(misspelt, '{n} file gets the letter case this map uses, for servers on Linux', '{n} files get the letter case this map uses, for servers on Linux'));
+    if (misspelt) line.done.push(tp(misspelt, 'files_get_the_letter_case_this_map_uses'));
     run.taken.add(line.fileName.toLowerCase());
     for (const layer of named.layers) run.taken.add(layer.name.toLowerCase());
     // The id leads the pack builder to the notes of the original about its missing files
@@ -263,7 +264,7 @@ export class ServerMaps {
   private mergedMap(run: Run, folder: string) {
     const base = path.join(run.dir, 'merged', portableSegment(path.basename(folder), 'map'));
     const names = fs.existsSync(path.join(base, 'maps')) ? fs.readdirSync(path.join(base, 'maps')).filter(name => name.endsWith('.pms')) : [];
-    if (names.length !== 1) throw new WorkshopError(t('The merged map is not there.'), 400);
+    if (names.length !== 1) throw new WorkshopError(t('the_merged_map_is_not_there'), 400);
     const name = names[0].slice(0, -4), pictures = path.join(base, 'scenery-gfx');
     return {
       file: path.join(base, 'maps', names[0]),
@@ -290,7 +291,7 @@ export class ServerMaps {
       const isCopy = (map: MapIndexEntry) => map.crc32 >>> 0 === soldatCrc32(copy) && map.fileSize === copy.byteLength;
       if (run.taken.has(key + '.pms')) {
         const other = [...run.ready.values()].find(({ line }) => line.fileName?.toLowerCase() === key + '.pms')!.entry!;
-        if (isCopy(other)) throw new WorkshopError(t('The same map is in the pack already.'), 409);
+        if (isCopy(other)) throw new WorkshopError(t('the_same_map_is_in_the_pack_already'), 409);
         continue;
       }
       // Only the first name of an unchanged map is its own
@@ -307,7 +308,7 @@ export class ServerMaps {
   pack(id: string, packName: string, signal: AbortSignal, downloadLink: (file: string) => string): Promise<ServerPack> {
     return this.step(id, async run => {
       const maps = [...run.ready.values()].flatMap(({ entry }) => entry ?? []);
-      if (!maps.length) throw new WorkshopError(t('No map is left for the pack.'), 400);
+      if (!maps.length) throw new WorkshopError(t('no_map_is_left_for_the_pack'), 400);
       const stop = AbortSignal.any([signal, run.ended.signal]);
       const { outputPath, fileName, sizeBytes, fileCount, warnings } = await packPreparedMaps({
         packName, mapIds: [], outputFormat: 'zip', excludeVanillaAssets: true, excludeUnusedScenery: false, includePngOverrides: true,
@@ -335,10 +336,10 @@ export class ServerMaps {
         const written: string[] = [], original = scanner.getMapEntry(line.id);
         await new Promise<void>(resolve => setImmediate(resolve));
         try {
-          if (!original) throw new WorkshopError(t('The map is no longer in the library.'), 404);
+          if (!original) throw new WorkshopError(t('the_map_is_no_longer_in_the_library'), 404);
           const target = path.join(path.dirname(original.fullPath), line.fileName!), bytes = fs.readFileSync(entry.fullPath);
           if (fs.existsSync(target)) {
-            if (!fs.readFileSync(target).equals(bytes)) throw new WorkshopError(t('Another map has the name {file} meanwhile.', { file: line.fileName! }), 409);
+            if (!fs.readFileSync(target).equals(bytes)) throw new WorkshopError(t('another_map_has_the_name_file_meanwhile', { file: line.fileName! }), 409);
           } else {
             flushFile(entry.fullPath);
             const pictures = path.join(scanner.getResolver().packageRootForMap(original.fullPath, original.sourceId) ?? scanner.getSoldatPath(), 'scenery-gfx');
@@ -348,15 +349,15 @@ export class ServerMaps {
               flushFile(layer.file);
               if (placeNew(layer.file, picture)) written.push(picture);
               else if (!fs.readFileSync(picture).equals(fs.readFileSync(layer.file))) {
-                throw new WorkshopError(t('Another picture has the name {file} meanwhile.', { file: layer.name }), 409);
+                throw new WorkshopError(t('another_picture_has_the_name_file', { file: layer.name }), 409);
               }
             }
             const follow = followWrittenMap(scanner, generatorDir, line.id, target, notes);
-            if (!placeNew(entry.fullPath, target)) throw new WorkshopError(t('Another map has the name {file} meanwhile.', { file: line.fileName! }), 409);
+            if (!placeNew(entry.fullPath, target)) throw new WorkshopError(t('another_map_has_the_name_file_meanwhile', { file: line.fileName! }), 409);
             written.length = 0;
             const records = follow(bytes, true);
             registry.record(target, bytes, { kind: layers.length ? '_o' : '_f', sourceMapId: line.id });
-            if (records?.error) result.failed.push({ name: line.fileName!, error: t('The map is saved, but its rating and category could not follow: {reason}', { reason: records.error }) });
+            if (records?.error) result.failed.push({ name: line.fileName!, error: t('the_map_is_saved_but_its_rating', { reason: records.error }) });
           }
           result.added.push(line.fileName!);
         } catch (err) {
@@ -374,25 +375,25 @@ export class ServerMaps {
 function readMap(file: string): Buffer {
   try { return fs.readFileSync(file); }
   catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new WorkshopError(t('The file of the map is gone.'), 404);
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new WorkshopError(t('the_file_of_the_map_is_gone'), 404);
     throw err;
   }
 }
 
-const damaged = (reason: string) => new WorkshopError(t('The file is damaged: {reason}', { reason }), 400);
+const damaged = (reason: string) => new WorkshopError(t('the_file_is_damaged_reason', { reason }), 400);
 
 function parseMap(bytes: Uint8Array): PmsMapData {
-  try { return parsePmsFull(bytes); } catch (err) { throw damaged(t(err instanceof Error ? err.message : String(err))); }
+  try { return parsePmsFull(bytes); } catch (err) { throw damaged(tText(err instanceof Error ? err.message : String(err))); }
 }
 
-const lostText = (count: number) => tp(count, '{n} object without a picture was left out. The game never drew it.', '{n} objects without a picture were left out. The game never drew them.');
+const lostText = (count: number) => tp(count, 'objects_without_a_picture_were_left_out');
 
 /** A repaired copy is read again before anybody gets it */
 function check(bytes: Uint8Array, props: PmsProp[], scenery: PmsSceneryDef[]) {
   const written = parsePmsSummary(bytes, { inspectSectorReferences: true });
   if (written.parseWarnings.length || written.invalidActivePropStyles || written.invalidSectorReferences ||
     written.propCount !== props.length || written.scenery.length !== scenery.length) {
-    throw new WorkshopError(t('The repaired copy did not pass the check, so the map stays out.'), 500);
+    throw new WorkshopError(t('the_repaired_copy_did_not_pass_the_check'), 500);
   }
 }
 
@@ -403,7 +404,7 @@ const layerAsset = ({ name, file }: { name: string; file: string }, usedCount: n
 
 function reportText(packName: string, lines: readonly ServerMap[], warnings: readonly string[]): string {
   const text = [packName, ''];
-  for (const [state, title] of [['repaired', t('Repaired')], ['left-out', t('Left out')], ['fine', t('Fine as they were')]] as const) {
+  for (const [state, title] of [['repaired', t('repaired')], ['left-out', t('left_out')], ['fine', t('fine_as_they_were')]] as const) {
     const group = lines.filter(line => line.state === state);
     if (!group.length) continue;
     text.push(`${title} (${group.length})`);
@@ -413,6 +414,6 @@ function reportText(packName: string, lines: readonly ServerMap[], warnings: rea
     }
     text.push('');
   }
-  if (warnings.length) text.push(t('Files of the pack'), ...warnings.map(warning => '  ' + warning), '');
+  if (warnings.length) text.push(t('files_of_the_pack'), ...warnings.map(warning => '  ' + warning), '');
   return text.join('\r\n');
 }

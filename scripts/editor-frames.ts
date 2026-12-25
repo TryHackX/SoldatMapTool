@@ -32,7 +32,7 @@ async function measure() {
       const selection={...emptySelection(),polygons:work.everything?map.polygons.map((_,i)=>i):[middle]};
       const state:EditorOverlayRenderState={activeTool:work.brush?'color_brush':'select',selection,selectionSummary:computeSelectionSummary(map,selection),
         gridSize:16,showEditorGrid:true,cursorWorld:null,snapIndicator:null,smartGuides:[],marqueeBox:null,lassoPoints:null,
-        laserPoints:null,laserPreview:[],draftPoints:[],brushRadius:work.brush?48:null,axis:null,bothHalves:false,validationFocus:null,ghostBounds:null,blueprint:null,playtest:null};
+        laserPoints:null,laserPreview:[],draftPoints:[],brushRadius:work.brush?48:null,axis:null,bothHalves:false,validationFocus:null,ghostBounds:null,playtest:null};
       let index=new EditorSpatialIndex(map);
       const paint:number[]=[],compute:number[]=[],intervals:number[]=[];
       let prior=0;

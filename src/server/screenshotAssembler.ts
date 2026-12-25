@@ -119,13 +119,13 @@ export function createTileSession(params: {
   const width = Math.round(Number(params.width));
   const height = Math.round(Number(params.height));
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
-    throw new Error(t('The size of the picture is not valid.'));
+    throw new Error(t('the_size_of_the_picture_is_not_valid'));
   }
   const format = params.format === 'jpeg' || params.format === 'webp' ? params.format : 'png';
   const limit = screenshotSideLimit(format);
   if (width > limit || height > limit) {
     throw new Error(
-      t('The {width}×{height} px picture is over the limit of {limit} px per side — make the scale smaller.', {
+      t('the_width_height_px_picture_is_over', {
         width,
         height,
         limit,
@@ -156,7 +156,7 @@ export function createTileSession(params: {
 function getOpenSession(id: string): TileSession {
   const session = sessions.get(id);
   if (!session || session.finalizing) {
-    throw new WorkshopError(t('The drawing in tiles was not found: {id}', {id}), session ? 409 : 404);
+    throw new WorkshopError(t('the_drawing_in_tiles_was_not_found_id', {id}), session ? 409 : 404);
   }
   return session;
 }
@@ -171,10 +171,10 @@ export function addSessionTile(
   const x = Math.round(left);
   const y = Math.round(top);
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= session.width || y >= session.height) {
-    throw new Error(t('The place of a tile is not valid.'));
+    throw new Error(t('the_place_of_a_tile_is_not_valid'));
   }
   if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) {
-    throw new Error(t('Empty tile.'));
+    throw new Error(t('empty_tile'));
   }
   const tilePath = path.join(session.tempDir, `tile_${x}_${y}.png`);
   writeFileAtomic(tilePath, pngBuffer, false);
@@ -208,7 +208,7 @@ export async function finalizeTileSession(
   session.finalizing = true;
   let staged: string | undefined;
   try {
-    if (!session.tiles.length) throw new WorkshopError(t('Empty tile.'), 400);
+    if (!session.tiles.length) throw new WorkshopError(t('empty_tile'), 400);
     const ext = session.format === 'jpeg' ? 'jpg' : session.format;
     const base = customFileName || `${session.mapName}_100pct`;
     const target = screenshotPath(outputDir, subfolder, base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`);
@@ -242,7 +242,7 @@ export async function finalizeTileSession(
     staged = path.join(path.dirname(target), '.screenshot-' + crypto.randomUUID() + '.tmp');
     const encoded = await pipeline.toFile(staged);
     // No asynchronous work between checking cancellation and publishing the completed image.
-    if (!sessions.has(sessionId)) throw new WorkshopError(t('The drawing in tiles was not found: {id}', {id:sessionId}), 404);
+    if (!sessions.has(sessionId)) throw new WorkshopError(t('the_drawing_in_tiles_was_not_found_id', {id:sessionId}), 404);
     return publishScreenshot(staged, target, ifExists, encoded.size);
   } finally {
     sessions.delete(sessionId);

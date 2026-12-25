@@ -21,11 +21,11 @@ function CopyEntries({ mapId, onCompare }: { mapId: string; onCompare: (id: stri
     return () => request.abort();
   }, [mapId]);
   if (!copies?.length) return (
-    <p role="status" className="px-3 py-1.5 text-zinc-400">{problem || (copies ? t('No copies in the library.') : t('Looking for copies…'))}</p>
+    <p role="status" className="px-3 py-1.5 text-zinc-400">{problem || (copies ? t('no_copies_in_the_library') : t('looking_for_copies'))}</p>
   );
   return copies.map(({ id, name, score }) => (
     <MenuItem key={id} icon={<SquareSplitHorizontal className={ICON + ' text-sky-300'} />} keys={Math.floor(score * 100).toLocaleString(locale) + '%'}
-      title={t('Compare {name} with this map', { name })} onSelect={() => onCompare(id)}>
+      title={t('compare_name_with_this_map', { name })} onSelect={() => onCompare(id)}>
       <span className="font-mono break-all">{name}</span>
     </MenuItem>
   ));
@@ -49,21 +49,21 @@ export function MapPointerMenu({ map, x, y, ticked, selectedCount, onTick, onRen
   onDeleteSelected?: () => void;
   onClose: () => void;
 }) {
-  const showFolder = () => { fetchMapDetails(map.id).then(({ fullPath }) => openPathInExplorer(fullPath)).catch((err) => window.alert(t('Could not open the folder: {error}', { error: reasonOf(err) }))); };
+  const showFolder = () => { fetchMapDetails(map.id).then(({ fullPath }) => openPathInExplorer(fullPath)).catch((err) => window.alert(t('could_not_open_the_folder_error', { error: reasonOf(err) }))); };
   return (
     <PointerMenu x={x} y={y} name={map.baseName} onClose={onClose}>
       <MenuGroup title={map.baseName}>
-        <MenuItem icon={<ListChecks className={ICON + ' text-violet-300'} />} onSelect={onTick}>{ticked ? t('Deselect') : t('Select')}</MenuItem>
-        <SubMenu icon={<Copy className={ICON} />} label={t('Copies of this map')}><CopyEntries mapId={map.id} onCompare={onCompareWith} /></SubMenu>
-        <MenuItem icon={<Wrench className={ICON + ' text-amber-400'} />} onSelect={onRepair}>{t('Repair and optimize')}</MenuItem>
-        <MenuItem icon={<FolderOpen className={ICON} />} onSelect={showFolder}>{t('Show in folder')}</MenuItem>
-        {onRename && <MenuItem icon={<FilePenLine className={ICON + ' text-cyan-300'} />} keys="F2" onSelect={onRename}>{t('Rename')}</MenuItem>}
-        {onDelete && <MenuItem icon={<Trash2 className={ICON + ' text-red-400'} />} keys="Del" onSelect={onDelete}>{t('Delete')}</MenuItem>}
+        <MenuItem icon={<ListChecks className={ICON + ' text-violet-300'} />} onSelect={onTick}>{ticked ? t('deselect') : t('select')}</MenuItem>
+        <SubMenu icon={<Copy className={ICON} />} label={t('copies_of_this_map')}><CopyEntries mapId={map.id} onCompare={onCompareWith} /></SubMenu>
+        <MenuItem icon={<Wrench className={ICON + ' text-amber-400'} />} onSelect={onRepair}>{t('repair_and_optimize')}</MenuItem>
+        <MenuItem icon={<FolderOpen className={ICON} />} onSelect={showFolder}>{t('show_in_folder')}</MenuItem>
+        {onRename && <MenuItem icon={<FilePenLine className={ICON + ' text-cyan-300'} />} keys="F2" onSelect={onRename}>{t('rename')}</MenuItem>}
+        {onDelete && <MenuItem icon={<Trash2 className={ICON + ' text-red-400'} />} keys="Del" onSelect={onDelete}>{t('delete')}</MenuItem>}
       </MenuGroup>
       {ticked && selectedCount > 1 && (
-        <MenuGroup title={tp(selectedCount, '{n} selected map', '{n} selected maps', { n: selectedCount.toLocaleString(locale) })}>
-          <MenuItem icon={<SquareSplitHorizontal className={ICON} />} disabled={selectedCount > MOST_SELECTED} onSelect={onCompareSelected}>{t('Compare')}</MenuItem>
-          {onDeleteSelected && <MenuItem icon={<Trash2 className={ICON + ' text-red-400'} />} onSelect={onDeleteSelected}>{t('Delete')}</MenuItem>}
+        <MenuGroup title={tp(selectedCount, 'selected_maps_4', { n: selectedCount.toLocaleString(locale) })}>
+          <MenuItem icon={<SquareSplitHorizontal className={ICON} />} disabled={selectedCount > MOST_SELECTED} onSelect={onCompareSelected}>{t('compare')}</MenuItem>
+          {onDeleteSelected && <MenuItem icon={<Trash2 className={ICON + ' text-red-400'} />} onSelect={onDeleteSelected}>{t('delete')}</MenuItem>}
         </MenuGroup>
       )}
     </PointerMenu>

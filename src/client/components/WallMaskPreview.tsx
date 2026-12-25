@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { PmsMapData } from '@shared/pmsParser';
 import { insertWallProtection, wallScope, wallSourceProblem, wallsFit, type WallPlan, type WallPoint, type WallScope, type WallSettings, type WallStroke } from '@shared/wallProtection';
-import { t } from '../i18n';
+import { t, tText, type TextKey } from '../i18n';
 import { WallResultCanvas } from './WallResultCanvas';
 
 const button='rounded border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800 disabled:opacity-40';
@@ -192,28 +192,28 @@ export function WallMaskPreview({map,settings,onStrokes,onExportable,onScope}:{
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-1.5">
       <button type="button" className={button+(wallScope(settings)==='all'?selected:'')} aria-pressed={wallScope(settings)==='all'}
-        onClick={()=>{onScope('all');setCamera(wholeMap);setShowStrips(true);setResultView(true);}}>{t('Auto-protect the whole map')}</button>
+        onClick={()=>{onScope('all');setCamera(wholeMap);setShowStrips(true);setResultView(true);}}>{t('auto_protect_the_whole_map')}</button>
       <button type="button" className={button+(wallScope(settings)==='painted'?selected:'')} aria-pressed={wallScope(settings)==='painted'}
-        onClick={()=>{onScope('painted');setResultView(false);setTool('include');}}>{t('Only painted areas')}</button>
+        onClick={()=>{onScope('painted');setResultView(false);setTool('include');}}>{t('only_painted_areas')}</button>
     </div>
     <div className="flex flex-wrap items-center gap-1.5">
-      <button type="button" className={button+(!resultView?selected:'')} aria-pressed={!resultView} onClick={()=>setResultView(false)}>{t('Edit mask')}</button>
+      <button type="button" className={button+(!resultView?selected:'')} aria-pressed={!resultView} onClick={()=>setResultView(false)}>{t('edit_mask')}</button>
       <button type="button" className={button+(resultView?selected:'')} aria-pressed={resultView} disabled={!ready || !!ready.error || !fits}
-        onClick={()=>setResultView(true)}>{t('Preview finished map')}</button>
+        onClick={()=>setResultView(true)}>{t('preview_finished_map')}</button>
       <span className="mx-1 h-5 border-l border-zinc-700"/>
       {!resultView && <>
         {(['include','exclude','guide','pan'] as const).map((mode,i)=><button type="button" key={mode} aria-pressed={mode===tool}
-          className={button+(mode===tool?selected:'')} onClick={()=>setTool(mode)}>{t(['Paint included area','Paint excluded area','Draw a strip','Pan'][i])}</button>)}
-        {tool!=='guide' && tool!=='pan' && <label>{t('Brush radius')} <select value={radius} onChange={e=>setRadius(Number(e.target.value))} className="bg-zinc-900">
+          className={button+(mode===tool?selected:'')} onClick={()=>setTool(mode)}>{t((['paint_included_area','paint_excluded_area','draw_a_strip','pan'] satisfies TextKey[])[i])}</button>)}
+        {tool!=='guide' && tool!=='pan' && <label>{t('brush_radius')} <select value={radius} onChange={e=>setRadius(Number(e.target.value))} className="bg-zinc-900">
           {radii.map(v=><option key={v} value={v}>{v}</option>)}</select></label>}
-        <label><input type="checkbox" checked={showMask} onChange={e=>setShowMask(e.target.checked)}/> {t('Show mask')}</label>
+        <label><input type="checkbox" checked={showMask} onChange={e=>setShowMask(e.target.checked)}/> {t('show_mask')}</label>
       </>}
-      <label><input type="checkbox" checked={showStrips} onChange={e=>setShowStrips(e.target.checked)}/> {t('Highlight strips')}</label>
-      <label><input type="checkbox" checked={showMesh} onChange={e=>setShowMesh(e.target.checked)}/> {t('Strip triangles')}</label>
+      <label><input type="checkbox" checked={showStrips} onChange={e=>setShowStrips(e.target.checked)}/> {t('highlight_strips')}</label>
+      <label><input type="checkbox" checked={showMesh} onChange={e=>setShowMesh(e.target.checked)}/> {t('strip_triangles')}</label>
     </div>
     <div className="relative h-[clamp(300px,57dvh,840px)] w-full overflow-hidden rounded border border-zinc-700 bg-zinc-950">
       {finished && <WallResultCanvas map={finished} view={view}/>}
-      <svg ref={svg} tabIndex={0} aria-label={t('Wall protection mask')} viewBox={[view.x-view.width/2,view.y-view.height/2,view.width,view.height].join(' ')}
+      <svg ref={svg} tabIndex={0} aria-label={t('wall_protection_mask')} viewBox={[view.x-view.width/2,view.y-view.height/2,view.width,view.height].join(' ')}
         className="absolute inset-0 h-full w-full touch-none outline-amber-400" style={{cursor:tool==='pan'||resultView?'grab':'crosshair'}}
         onPointerDown={down} onPointerMove={move} onPointerUp={e=>end(e,true)} onPointerCancel={e=>end(e,false)} onLostPointerCapture={e=>end(e,false)}
         onContextMenu={e=>e.preventDefault()} onKeyDown={key} onKeyUp={e=>{if(e.key===' ')space.current=false;}}
@@ -228,19 +228,19 @@ export function WallMaskPreview({map,settings,onStrokes,onExportable,onScope}:{
       </svg>
     </div>
     <div className="flex flex-wrap items-center gap-1.5">
-      <button type="button" className={button} aria-label={t('Zoom in')} onClick={()=>magnify(1.5)}>+</button>
+      <button type="button" className={button} aria-label={t('zoom_in')} onClick={()=>magnify(1.5)}>+</button>
       <span className="min-w-12 text-center tabular-nums">{Math.round(camera.zoom*100)}%</span>
-      <button type="button" className={button} aria-label={t('Zoom out')} onClick={()=>magnify(1/1.5)}>−</button>
-      <button type="button" className={button} onClick={()=>setCamera(resultView?wholeMap:initial)}>{t('Fit map')}</button>
-      {!resultView && <><button type="button" className={button} disabled={!settings.strokes.length && !undoStack.length} onClick={undo}>{t('Undo mask stroke')}</button>
-        <button type="button" className={button} disabled={!redoStack.length} onClick={redo}>{t('Redo mask stroke')}</button>
-        <button type="button" className={button} disabled={!settings.strokes.length} onClick={()=>commit([])}>{t('Clear mask')}</button></>}
+      <button type="button" className={button} aria-label={t('zoom_out')} onClick={()=>magnify(1/1.5)}>−</button>
+      <button type="button" className={button} onClick={()=>setCamera(resultView?wholeMap:initial)}>{t('fit_map')}</button>
+      {!resultView && <><button type="button" className={button} disabled={!settings.strokes.length && !undoStack.length} onClick={undo}>{t('undo_mask_stroke')}</button>
+        <button type="button" className={button} disabled={!redoStack.length} onClick={redo}>{t('redo_mask_stroke')}</button>
+        <button type="button" className={button} disabled={!settings.strokes.length} onClick={()=>commit([])}>{t('clear_mask')}</button></>}
     </div>
-    <p className="text-zinc-400">{t(resultView?'Drag to pan. Turn off the strip highlight to see the exported appearance.':'Wheel to zoom here · middle drag or Space + drag to pan · right drag to exclude · Shift + wheel for brush size.')}</p>
-    {!resultView && <p>{t('Shift + drag draws a straight strip between two points. Strips bend where clearance requires it.')}</p>}
-    <p role="status" className="text-amber-200">{ready ? (ready.error ? t(ready.error) : t('Preview (amber): {n} new Deadly polygons · {total}/5000 polygons.',{n:count,total:map.polygons.length+count})) : t('Calculating wall protection…')}</p>
-    {!!ready?.sectorRepairs.length && <p>{t('Missing wall collision entries restored along your stroke: {n}.',{n:ready.sectorRepairs.length})}</p>}
-    {ready && !fits && <p className="text-rose-300">{t('Too many polygons. Make the painted area smaller before you save.')}</p>}
-    {!resultView && <p className="text-zinc-400">{t(count===0 && ready && !ready.error?'No new strips here. Check the mask or move the stroke deeper into solid terrain.':'Pink excludes an area. Paint it green to include it again. The last brush wins where strokes overlap.')}</p>}
+    <p className="text-zinc-400">{t(resultView?'drag_to_pan_turn_off_the_strip_highlight':'wheel_to_zoom_here_middle_drag_or_space')}</p>
+    {!resultView && <p>{t('shift_drag_draws_a_straight_strip')}</p>}
+    <p role="status" className="text-amber-200">{ready ? (ready.error ? tText(ready.error) : t('preview_amber_new_deadly_polygons_total',{n:count,total:map.polygons.length+count})) : t('calculating_wall_protection')}</p>
+    {!!ready?.sectorRepairs.length && <p>{t('missing_wall_collision_entries_restored',{n:ready.sectorRepairs.length})}</p>}
+    {ready && !fits && <p className="text-rose-300">{t('too_many_polygons_make_the_painted_area')}</p>}
+    {!resultView && <p className="text-zinc-400">{t(count===0 && ready && !ready.error?'no_new_strips_here_check_the_mask':'pink_excludes_an_area_paint_it_green')}</p>}
   </div>;
 }

@@ -29,30 +29,30 @@ interface DockProps {
 export function TunnelDock({settings,setSettings,method,setMethod,path,setPath,draft,onExample,contextMap,onApply,locked,workspace}:DockProps) {
   const {draftReady,draftRun,markers,setMarkers}=workspace;
   const drawn=method==='draw';
-  return <section aria-label={t('Climb tunnel builder')} className="space-y-3 text-xs text-zinc-200">
-    <h2 className="flex items-center gap-2 text-sm font-bold text-cyan-200"><Mountain size={17}/>{t('Build climb tunnel')}</h2>
-    <TunnelChoices label={t('Tunnel path')} value={method} onChange={setMethod}
-      choices={[['draw','Draw my route'],['auto','Automatic route']]}/>
-    {!drawn ? <p className="leading-relaxed text-zinc-300">{t('The tunnel appears in the middle of the view. Move the map to choose its place.')}</p> : <>
-      <p className="leading-relaxed text-zinc-300">{t('Drag on the map from start to flag. Drag a knot to move the bend.')}</p>
+  return <section aria-label={t('climb_tunnel_builder')} className="space-y-3 text-xs text-zinc-200">
+    <h2 className="flex items-center gap-2 text-sm font-bold text-cyan-200"><Mountain size={17}/>{t('build_climb_tunnel')}</h2>
+    <TunnelChoices label={t('tunnel_path')} value={method} onChange={setMethod}
+      choices={[['draw','draw_my_route'],['auto','automatic_route']]}/>
+    {!drawn ? <p className="leading-relaxed text-zinc-300">{t('the_tunnel_appears_in_the_middle')}</p> : <>
+      <p className="leading-relaxed text-zinc-300">{t('drag_on_the_map_from_start_to_flag_drag')}</p>
       {path.length >= 2 && <p className="text-[11px] leading-relaxed text-zinc-400">
-        {t('Shift + click the line to add a bend. Alt + click an interior point to remove it.')}
+        {t('shift_click_the_line_to_add_a_bend_alt')}
       </p>}
-      {!!path.length && <button type="button" className="text-zinc-400" onClick={()=>setPath([])}><RotateCcw size={12} className="mr-1 inline"/>{t('Clear sketch')}</button>}
+      {!!path.length && <button type="button" className="text-zinc-400" onClick={()=>setPath([])}><RotateCcw size={12} className="mr-1 inline"/>{t('clear_sketch')}</button>}
     </>}
     {draft && <TunnelPreview draft={draft} run={draftRun} contextMap={drawn ? contextMap : undefined} markers={markers}
       onChooseSeed={seed=>setSettings(s=>({...s,seed}))}/>}
     <TunnelControls settings={settings} setSettings={setSettings}/>
     <button type="button" onClick={()=>setSettings(s=>({...s,seed:randomSeed()}))}
       className="flex w-full items-center justify-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 py-1.5 text-zinc-200 hover:bg-zinc-800">
-      <Dice5 size={15}/>{t('Another version')}</button>
-    <label className="flex items-center gap-2 text-zinc-300"><input type="checkbox" checked={markers} onChange={e=>setMarkers(e.target.checked)} className="accent-cyan-400"/>{t('Add spawn and flags')}</label>
-    <FoldSection title={t('More')}>
+      <Dice5 size={15}/>{t('another_version')}</button>
+    <label className="flex items-center gap-2 text-zinc-300"><input type="checkbox" checked={markers} onChange={e=>setMarkers(e.target.checked)} className="accent-cyan-400"/>{t('add_spawn_and_flags')}</label>
+    <FoldSection title={t('more')}>
       <div className="space-y-4">
         {drawn && <>
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-zinc-300">{t('Example')}</span>
-            <button type="button" className="text-cyan-300" onClick={onExample}><Mountain className="mr-1 inline" size={13}/>{t('Rolling hills')}</button>
+            <span className="text-zinc-300">{t('example')}</span>
+            <button type="button" className="text-cyan-300" onClick={onExample}><Mountain className="mr-1 inline" size={13}/>{t('rolling_hills')}</button>
           </div>
           <TunnelSketchCoordinates points={path} onChange={setPath}/>
         </>}
@@ -60,10 +60,10 @@ export function TunnelDock({settings,setSettings,method,setMethod,path,setPath,d
         <ClimbMoveLibrary/>
       </div>
     </FoldSection>
-    {locked && <p className="text-amber-200">{t('Unlock polygons to draw terrain.')}</p>}
+    {locked && <p className="text-amber-200">{t('unlock_polygons_to_draw_terrain')}</p>}
     <button type="button" disabled={!draft?.validation.ok || !draftReady || locked} onClick={()=>onApply(markers)}
       className="sticky bottom-0 w-full rounded-md bg-cyan-400 py-2 font-bold text-zinc-950 shadow-lg hover:bg-cyan-300 disabled:bg-zinc-800 disabled:text-zinc-500">
-      {t('Insert tunnel')}
+      {t('insert_tunnel')}
     </button>
   </section>;
 }

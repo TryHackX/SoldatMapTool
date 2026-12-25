@@ -2,18 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Columns2, X } from 'lucide-react';
 import type { MapQueryRequest } from '@shared/apiTypes';
 import { similarityCriteria, type DraftFilter, type LibraryPair, type SimilarityCriterion } from '@shared/librarySimilarity';
-import { locale, t, tText } from '../i18n';
+import { locale, t, tText, type TextKey } from '../i18n';
 import { jobRequest } from '../utils/jobRequest';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { SimilarityPairPreview } from './SimilarityPairPreview';
 
-const labels: Record<SimilarityCriterion, string> = {
-  names: 'Map names',
-  shape: 'Terrain shape',
-  sceneryNames: 'Scenery filenames',
-  sceneryImages: 'Scenery image appearance',
-  texture: 'Ground texture',
-  counts: 'Object counts',
+const labels: Record<SimilarityCriterion, TextKey> = {
+  names: 'map_names',
+  shape: 'terrain_shape',
+  sceneryNames: 'scenery_filenames',
+  sceneryImages: 'scenery_image_appearance',
+  texture: 'ground_texture',
+  counts: 'object_counts',
 };
 const initialCriteria = { names: true, shape: true, sceneryNames: true, sceneryImages: false, texture: false, counts: false };
 const imageCriteria = { names: false, shape: false, sceneryNames: false, sceneryImages: true, texture: false, counts: false };
@@ -40,9 +40,9 @@ export function MapSimilarityModal({ open, onClose, ...scope }: SimilarityScope 
     <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 shadow-2xl">
       <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-950/70 px-5 py-3">
         <h2 id="similar-maps-title" className="flex items-center gap-2 text-base font-bold text-zinc-100">
-          <Columns2 size={18} className="text-emerald-400"/>{t('Find similar maps')}
+          <Columns2 size={18} className="text-emerald-400"/>{t('find_similar_maps')}
         </h2>
-        <button type="button" title={t('Close')} aria-label={t('Close')} onClick={onClose} className="rounded p-1.5 hover:bg-zinc-800"><X size={17}/></button>
+        <button type="button" title={t('close')} aria-label={t('close')} onClick={onClose} className="rounded p-1.5 hover:bg-zinc-800"><X size={17}/></button>
       </div>
       <div className="space-y-4 overflow-y-auto p-4 sm:p-5">{search}</div>
     </div>
@@ -139,58 +139,58 @@ function useSimilaritySearch(mode: 'maps' | 'sceneries', open: boolean, { ids, q
   return <>
         <fieldset disabled={pending || running} className="space-y-3">
           <label className="flex flex-wrap items-center gap-2 font-semibold text-zinc-200">
-            {t('Maps to compare')}
+            {t('maps_to_compare')}
             <select value={scope} onChange={e => setChoice(e.target.value as Scope)} className="max-w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5">
-              <option value="pack" disabled={!ids.length}>{t('Checked maps ({n})', { n: ids.length.toLocaleString(locale) })}</option>
-              <option value="filter">{t('Whole current filter ({n})', { n: totalFiltered.toLocaleString(locale) })}</option>
-              <option value="current" disabled={!activeId}>{t('Current map ({name})', { name: activeName ?? '—' })}</option>
+              <option value="pack" disabled={!ids.length}>{t('checked_maps', { n: ids.length.toLocaleString(locale) })}</option>
+              <option value="filter">{t('whole_current_filter', { n: totalFiltered.toLocaleString(locale) })}</option>
+              <option value="current" disabled={!activeId}>{t('current_map_name', { name: activeName ?? '—' })}</option>
             </select>
           </label>
           {canSearchOutside &&
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={againstLibrary} onChange={e => setAgainstLibrary(e.target.checked)}/>
-              {t('Also compare with the rest of the library')}</label>}
+              {t('also_compare_with_the_rest')}</label>}
           <p className="text-zinc-400">{mode === 'sceneries'
-            ? t(compareOutsidePack ? 'Compares the scenery of these maps with the pictures of the whole library.' : 'Finds pairs of scenery files used by these maps, including files inside the same map.')
-            : t(oneFilteredMap ? 'One map matches this filter. Enable comparison with the rest of the library to find pairs.'
-              : compareOutsidePack ? 'Each result includes at least one map from this group.' : soloMap ? 'Compares this map with other maps in the library.'
-              : 'Looks for similar pairs within this group. The current filter includes every matching page.')}</p>
+            ? t(compareOutsidePack ? 'compares_the_scenery_of_these_maps' : 'finds_pairs_of_scenery_files_used')
+            : t(oneFilteredMap ? 'one_map_matches_this_filter_enable'
+              : compareOutsidePack ? 'each_result_includes_at_least_one_map' : soloMap ? 'compares_this_map_with_other_maps'
+              : 'looks_for_similar_pairs_within')}</p>
           <fieldset className="space-y-2">
-            <legend className="font-semibold text-zinc-200">{t('Compare by')}</legend>
+            <legend className="font-semibold text-zinc-200">{t('compare_by')}</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-2">{(mode === 'maps' ? similarityCriteria : spriteKeys).map(key =>
               <label key={key} className="flex items-center gap-1.5"><input type="checkbox" checked={criteria[key]}
                 onChange={e => setCriteria(old => ({ ...old, [key]: e.target.checked }))}/>{t(labels[key])}</label>)}</div>
           </fieldset>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <label className="flex items-center gap-2">{t('Minimum similarity')}
+            <label className="flex items-center gap-2">{t('minimum_similarity')}
               <input type="range" min={0} max={100} step={1} value={threshold} onChange={e => setThreshold(Number(e.target.value))}
                 className="w-24 accent-emerald-500"/><span className="w-12 font-mono">{threshold}/100</span>
             </label>
             <label className="flex flex-wrap items-center gap-2">
-              {t(mode === 'sceneries' ? 'Draft markers in scenery filenames' : 'Draft markers in names')}
+              {t(mode === 'sceneries' ? 'draft_markers_in_scenery_filenames' : 'draft_markers_in_names')}
               <select value={draftFilter} onChange={e => setDraftFilter(e.target.value as DraftFilter)}
                 className="max-w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5">
-                <option value="all">{t('Show all pairs')}</option>
-                <option value="only">{t('Only pairs with a draft marker')}</option>
-                <option value="exclude">{t('Hide pairs with a draft marker')}</option>
+                <option value="all">{t('show_all_pairs')}</option>
+                <option value="only">{t('only_pairs_with_a_draft_marker')}</option>
+                <option value="exclude">{t('hide_pairs_with_a_draft_marker')}</option>
               </select>
             </label>
           </div>
         </fieldset>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" disabled={!canSearch} className="rounded-md bg-emerald-600 px-3.5 py-2 font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
-            onClick={() => void submit(false)}>{t(mode === 'sceneries' ? 'Compare scenery files' : 'Compare maps')}</button>
-          {running && <button type="button" disabled={pending} className={button} onClick={() => void submit(true)}>{t('Cancel search')}</button>}
-          {running && <span role="status" className="font-mono text-zinc-400">{t('Processing {done} / {total}', { done: job!.done.toLocaleString(locale), total: job!.total.toLocaleString(locale) })}</span>}
-          {job?.status === 'cancelled' && <span role="status">{t('Search cancelled.')}</span>}
-          {changed && !running && <span className="text-amber-200">{t('Run again to apply the new selection or settings.')}</span>}
+            onClick={() => void submit(false)}>{t(mode === 'sceneries' ? 'compare_scenery_files' : 'compare_maps')}</button>
+          {running && <button type="button" disabled={pending} className={button} onClick={() => void submit(true)}>{t('cancel_search')}</button>}
+          {running && <span role="status" className="font-mono text-zinc-400">{t('processing_done_total', { done: job!.done.toLocaleString(locale), total: job!.total.toLocaleString(locale) })}</span>}
+          {job?.status === 'cancelled' && <span role="status">{t('search_cancelled')}</span>}
+          {changed && !running && <span className="text-amber-200">{t('run_again_to_apply_the_new_selection')}</span>}
         </div>
         {(error || job?.error) && <p role="alert" className="space-x-2 text-amber-200"><span>{error || tText(job!.error!)}</span>
-          {needsRetry && <button type="button" onClick={() => setRetry(v => v + 1)} className={button}>{t('Retry')}</button>}</p>}
+          {needsRetry && <button type="button" onClick={() => setRetry(v => v + 1)} className={button}>{t('retry')}</button>}</p>}
         {job?.status === 'complete' && <div className="space-y-3 border-t border-zinc-800 pt-3">
-          <h3 role="status" className="font-semibold text-zinc-100">{t('Matching pairs: {n}', { n: count.toLocaleString(locale) })}</h3>
-          {job.truncated && <p className="text-amber-200">{t('Showing the highest-ranked matches retained for this search.')}</p>}
-          {job.approximate && <p className="text-zinc-400">{t('This large search shortlisted candidate pairs first. Other matches may exist.')}</p>}
-          {count === 0 && <p className="text-zinc-400">{t('Try a lower score or different comparison criteria.')}</p>}
+          <h3 role="status" className="font-semibold text-zinc-100">{t('matching_pairs', { n: count.toLocaleString(locale) })}</h3>
+          {job.truncated && <p className="text-amber-200">{t('showing_the_highest_ranked_matches')}</p>}
+          {job.approximate && <p className="text-zinc-400">{t('this_large_search_shortlisted_candidate')}</p>}
+          {count === 0 && <p className="text-zinc-400">{t('try_a_lower_score_or_different')}</p>}
           {count > 0 && <div className="grid gap-4 md:grid-cols-[minmax(13rem,1fr)_minmax(0,2fr)]">
             <div className="min-w-0 space-y-2">
               <ul className="max-h-64 divide-y divide-zinc-800 overflow-y-auto rounded border border-zinc-800 md:max-h-96">
@@ -204,10 +204,10 @@ function useSimilaritySearch(mode: 'maps' | 'sceneries', open: boolean, { ids, q
                 </li>)}
               </ul>
               {count > pageSize && <div className="flex items-center justify-between gap-2">
-                <button type="button" aria-label={t('Previous page')} className={button} disabled={offset === 0}
+                <button type="button" aria-label={t('previous_page')} className={button} disabled={offset === 0}
                   onClick={() => selectPage(Math.max(0, offset - pageSize))}><ChevronLeft size={14}/></button>
-                <span>{t('Page {n} of {total}', { n: Math.floor(offset / pageSize) + 1, total: Math.ceil(count / pageSize) })}</span>
-                <button type="button" aria-label={t('Next page')} className={button} disabled={offset + pageSize >= count}
+                <span>{t('page_of_total', { n: Math.floor(offset / pageSize) + 1, total: Math.ceil(count / pageSize) })}</span>
+                <button type="button" aria-label={t('next_page')} className={button} disabled={offset + pageSize >= count}
                   onClick={() => selectPage(offset + pageSize)}><ChevronRight size={14}/></button>
               </div>}
             </div>

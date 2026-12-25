@@ -61,12 +61,13 @@ be typed in. Soldat from Steam (Proton, also Flatpak) is found by itself. For Op
 - **Editor**: polygons and their corners, all 26 polygon types, scenery, spawn points, colliders, bot paths and map settings, with
   unlimited undo, both halves of a symmetric map edited at once, named groups of objects that are moved, hidden and
   locked as one thing, a live check that repairs everything safe with one click, scenery found by what it shows ("wooden
-  bridge"), a picture turned into polygons where it lies on the map, projects and recovery drafts, and the last ten saves
-  of every map to go back to. A soldier walks the map as in the game, and colours show where he can get to. Paths for bots
-  are laid on their own, as a start to improve. The right button offers what can be done with the object under the pointer,
-  as it does with a map of the list. **F1** lists the keys.
+  bridge"), a see-through overlay to build after (a drawing of the Map AI, or a photo of your own sketch without its paper), a
+  picture turned into polygons where it lies on the map, projects and recovery drafts, and the last ten saves of every map to go
+  back to. A soldier walks the map as in the game, colours show where he can get to, and one click smooths ground that would hold
+  him. Paths for bots are laid on their own, as a start to improve. The right button offers what can be done with the object under
+  the pointer, as it does with a map of the list. **F1** lists the keys.
 - **Ctrl+K** finds every command, in the library also any map by its name. **Settings → Problems** says what is wrong, what
-  works on this computer, and restarts the program. **Alt+Shift** and a click correct a text of a translation where it stands.
+  works on this computer, and restarts the program. **Alt+Shift** and a click correct a text where it stands.
 - **Map AI**: draws whole maps for a game mode with networks trained on your own library, one at a time or many over night. It needs a trained model: see
   [MAP-AI.md](MAP-AI.md).
 - **Tunnels**: draws a climb route with obstacles and has a simulated soldier try it.
@@ -87,6 +88,26 @@ be typed in. Soldat from Steam (Proton, also Flatpak) is found by itself. For Op
   folders yourself show up without a refresh.
 
 Copies made by the program carry an ending (`_e` for the editor), and an original is only replaced when you agree.
+
+## Your own language
+
+The program speaks English and Polish. Another language is made of the English texts, in the program or in a text editor:
+
+1. **Settings → Language** has the way to the page of the languages, which needs no password. Add yours with its name and code, for
+   example Deutsch and `de`.
+2. Write your words beside the English ones there. Or choose **Save the English texts as a pattern**: a file with every text, its key,
+   the English words and an empty place for yours. Fill in as much as you like and load the file with the arrow beside your language, as
+   often as you want. What has no words yet is shown in English.
+3. What stands in curly brackets, such as `{name}`, is filled in by the program and has to stay. A text that counts something has a
+   form for each kind of number your language knows.
+
+The file also has `search` (words to find sceneries by what they show), `filters` (names of the filters in the map search, `width` or
+`is:fav`), `folders` (folders for screenshots and packs) and `marks` (words that mark a copy or a draft in a file name), each with its
+words separated by commas. A single text is also corrected where it stands, in English too: hold **Alt** and **Shift** and click it.
+
+Your words lie in `data/languages/` and stay there when the program is updated. To give a language to everybody, copy
+`languages/en.json` to `languages/<code>.json`, change `name` and `locale` and put your words in the place of the English ones; the
+keys stay. `node scripts/texts.mjs check --lang <code>` says what is missing or damaged.
 
 ## Your data
 
@@ -114,15 +135,20 @@ server answers only on `127.0.0.1` and refuses requests of other websites; the p
 |---|---|
 | `npm run dev` | server and interface with reload at `http://localhost:5173` |
 | `npm test`, `npm run typecheck` | tests (`node:test`) and types |
-| `node scripts/texts.mjs` | adds, finds and checks the texts of a language |
+| `node scripts/texts.mjs` | makes keys for new texts, sets, finds and checks the texts of a language |
 | `node scripts/portable.mjs` | makes the download for Windows from the last commit |
 | `npm run quality:climb`, `npm run quality:history` | checks of the tunnels and of undo on large maps |
 
 The server is in `src/server` (Express 5, `node:sqlite`, `sharp`), the interface in `src/client` (React 19, Vite, Tailwind,
-WebGL2), what both share in `src/shared` (`.pms` reader and writer, limits of the game, movement of the soldier). Every language
-is one file in `languages/`: `en.json` has all texts in English and is the pattern for a translation, another file has the same
-entries in its own words, and a part `search` for finding pictures by what they show. Behaviour of the game is checked
-against the OpenSoldat sources: [THIRD-PARTY.md](THIRD-PARTY.md).
+WebGL2), what both share in `src/shared` (`.pms` reader and writer, limits of the game, movement of the soldier). Behaviour of the
+game is checked against the OpenSoldat sources: [THIRD-PARTY.md](THIRD-PARTY.md).
+
+The code names a text by its key, `t('keep_both')`, and `languages/en.json` holds the English words of every key; a key that is
+not there does not pass the type check. A new text gets its key with `node scripts/texts.mjs new "Keep both"` and its words with `set`.
+What is stored or sent as a finished English sentence, such as the reason a training ended, comes from `inEnglish('key')` and is put into
+the chosen language when it is shown; when its English words change, the old sentence goes to `languages/earlier-keys.json`. English
+stays in the code only for what is no part of the interface: what the start and the training print in the terminal, log files, the
+report files of a clean archive, and errors that only a mistake in the program can cause.
 
 ## More to read
 

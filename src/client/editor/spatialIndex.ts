@@ -12,6 +12,7 @@ import { SoldierGround } from '@shared/soldierMotion';
 import { closestOnSegment, pointInRing, pointInTriInclusive, segmentsIntersect, triangleCentre } from '@shared/polygonGeometry';
 import { RenderLayerVisibility } from '../renderer/types';
 import { isLayerOpen, sceneryLayer, spawnLayer } from './layerLocks';
+import type { OverlayCatch } from './overlayCatch';
 import {
   ANGLE_STEP,
   EditorLayerLocks,
@@ -610,6 +611,8 @@ export class EditorSpatialIndex {
       excludePolys?: ReadonlySet<number>;
       excludeVertices?: ReadonlySet<string>;
       anchorPoint?: { x: number; y: number } | null;
+      /** For a corner of the ground, while the overlay catches them */
+      overlay?: OverlayCatch | null;
     }
   ): { x: number; y: number; indicator: SnapIndicator | null; guides: SmartGuideLine[] } {
     let x = wx;
@@ -656,6 +659,10 @@ export class EditorSpatialIndex {
       }
       if (indicator) return { x: indicator.x, y: indicator.y, indicator, guides };
     }
+
+    // The lines of the overlay
+    const onOverlay = options?.overlay?.({ x, y }, snapRadius);
+    if (onOverlay) return { x: onOverlay.x, y: onOverlay.y, indicator: onOverlay, guides };
 
     // 2. The axis of both halves; on the grid only where it is nearer than the next line
     if (this.axis) {

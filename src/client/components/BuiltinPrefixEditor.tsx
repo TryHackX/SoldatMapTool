@@ -3,7 +3,7 @@ import { BUILTIN_MODE_GROUPS, type BuiltinPrefixOverrides } from '@shared/prefix
 import { t, tText } from '../i18n';
 
 const GROUPS = BUILTIN_MODE_GROUPS.filter(g => g.defaultPrefixes.length);
-const labelOf = (prefix: string) => prefix === '__none__' ? t('(no prefix)') : prefix;
+const labelOf = (prefix: string) => prefix === '__none__' ? t('no_prefix') : prefix;
 
 export function BuiltinPrefixEditor({ saved, overrides, onChange }: {
   /** As they were when the window opened: these stand on top, so a click never moves a row away */
@@ -30,7 +30,7 @@ export function BuiltinPrefixEditor({ saved, overrides, onChange }: {
         {named && <span className="truncate font-sans text-zinc-400">{tText(home.shortName)}</span>}
         {changed && <span className="ml-auto font-sans text-amber-200">{assignment === null ? t('off') : t('changed')}</span>}
       </label>
-      <select aria-label={t('Group for {prefix}', { prefix: label })} value={assignment ?? home.id} disabled={assignment === null}
+      <select aria-label={t('group_for_prefix', { prefix: label })} value={assignment ?? home.id} disabled={assignment === null}
         className="w-40 min-w-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200 disabled:opacity-40"
         onChange={e => assign(prefix, home.id, e.target.value)}>
         {BUILTIN_MODE_GROUPS.map(g => <option key={g.id} value={g.id}>{tText(g.shortName)}</option>)}
@@ -46,14 +46,14 @@ export function BuiltinPrefixEditor({ saved, overrides, onChange }: {
   const onTop = shown.flatMap(({ group, prefixes }) => prefixes.filter(p => Object.hasOwn(saved, p)).map(p => row(p, group, true)));
   return <section className="shrink-0 space-y-3 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
     <div className="flex flex-wrap items-center gap-2">
-      <h3 className="mr-auto font-semibold text-zinc-100">{t('Built-in prefixes')}</h3>
-      <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={t('Find a prefix or a mode')}
+      <h3 className="mr-auto font-semibold text-zinc-100">{t('built_in_prefixes')}</h3>
+      <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={t('find_a_prefix_or_a_mode')}
         className="w-56 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-zinc-100 focus:border-emerald-500 focus:outline-none"/>
       <button type="button" disabled={!Object.keys(overrides).length} onClick={() => onChange({})}
-        className="rounded px-2 py-1 text-emerald-300 hover:bg-zinc-800 disabled:text-zinc-600">{t('Restore all built-in prefixes')}</button>
+        className="rounded px-2 py-1 text-emerald-300 hover:bg-zinc-800 disabled:text-zinc-600">{t('restore_all_built_in_prefixes')}</button>
     </div>
     {onTop.length > 0 && <div>
-      <h4 className="mb-1 text-amber-200">{t('Changed by you')}</h4>
+      <h4 className="mb-1 text-amber-200">{t('changed_by_you')}</h4>
       <div className={grid}>{onTop}</div>
     </div>}
     {shown.map(({ group, prefixes }) => {
@@ -63,6 +63,6 @@ export function BuiltinPrefixEditor({ saved, overrides, onChange }: {
         <div className={grid}>{rows.map(p => row(p, group))}</div>
       </div>;
     })}
-    {!shown.some(({ prefixes }) => prefixes.length) && <p className="text-zinc-400">{t('No built-in prefix fits.')}</p>}
+    {!shown.some(({ prefixes }) => prefixes.length) && <p className="text-zinc-400">{t('no_built_in_prefix_fits')}</p>}
   </section>;
 }

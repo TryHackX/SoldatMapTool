@@ -16,6 +16,7 @@ import {
 import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { mapMove } from '../src/shared/mapMove';
 import { changesPlay, playLabels, playsDifferently, type MapDifference, type NearCopyMember, type SelectedMaps } from '../src/shared/nearCopyTypes';
+import type { TextKey } from '../src/shared/i18n';
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-12;
 const same = (a: StageCamera, b: StageCamera) => near(a.zoom, b.zoom) && near(a.u, b.u) && near(a.v, b.v);
@@ -246,29 +247,29 @@ test('in the list of differences the left map stands before the arrow', () => {
   const list = (differences: MapDifference[], identicalBytes = false) => renderToStaticMarkup(createElement(PairDifferences, {
     comparison: { score: 1, terrain: 1, scenery: 1, mirrored: false, identicalBytes, shared: 1, alike: true, differences },
   }));
-  const changed: MapDifference = { message: '{label}: {count} of {total} changed', params: { label: 'Polygons', count: 1, total: 571 } };
+  const changed: MapDifference = { message: 'label_of_total_changed', params: { label: 'Polygons', count: 1, total: 571 } };
   // The server compares the map on the left with the map on the right, and the caption over the list uses the labels above the two maps
-  const values = list([{ message: '{label}: {left} → {right}', params: { label: 'Grenades', left: 0, right: 8 } }, changed]);
+  const values = list([{ message: 'label_left_right', params: { label: 'Grenades', left: 0, right: 8 } }, changed]);
   assert.match(values, /<ul[^>]*><li[^>]*>Grenades: 0 → 8<\/li><li[^>]*>Polygons: 1 of 571 changed<\/li>/);
-  assert.match(list([{ message: '{label}: {left} → {right}, {same} unchanged', params: { label: 'Colliders', left: 4, right: 6, same: 3 } }]), />Colliders: 4 → 6, 3 unchanged</);
-  assert.match(list([{ message: 'Scenery files: {count} differ', params: { count: 1 } }, { message: '{file}', params: { file: 'a.png → b.bmp' } }]), />a\.png → b\.bmp</);
+  assert.match(list([{ message: 'label_left_right_same_unchanged', params: { label: 'Colliders', left: 4, right: 6, same: 3 } }]), />Colliders: 4 → 6, 3 unchanged</);
+  assert.match(list([{ message: 'scenery_files_differ', params: { count: 1 } }, { message: '{file}', params: { file: 'a.png → b.bmp' } }]), />a\.png → b\.bmp</);
   assert.match(list([]), />No differences in the compared map data; the files differ in other bytes\.</);
   assert.match(list([], true), />No differences in the map data\.</);
 });
 
 test('a pair plays differently when a listed difference changes the game, not when the map was only moved', () => {
-  const line = (label: string): MapDifference => ({ message: '{label}: {left} → {right}', params: { label, left: 5, right: 8 } });
+  const line = (label: string): MapDifference => ({ message: 'label_left_right', params: { label, left: 5, right: 8 } });
   for (const label of ['Jet fuel', 'Grenades', 'Medikits', 'Walls players walk through', 'Spawn points', 'Colliders', 'Waypoints']) assert.ok(changesPlay(line(label)), label);
   for (const label of ['Map description', 'Texture', 'Top background colour', 'Weather', 'Steps', 'Map size', 'Polygons', 'Gaps inside walls', 'Sceneries placed'])
     assert.ok(!changesPlay(line(label)), label);
-  for (const message of ['Whole map moved by {dx}, {dy} px', 'Part of the map moved by {dx}, {dy} px'])
+  for (const message of ['whole_map_moved_by_dx_dy_px', 'part_of_the_map_moved_by_dx_dy_px'] satisfies TextKey[])
     assert.ok(!changesPlay({ message, params: { dx: 3, dy: 0 } }), message);
   assert.ok(!changesPlay({ message: '{file}', params: { file: 'a.png → b.bmp' } }));
   const moved = { gameplay: 'one' }, original = { gameplay: 'two' };
   // A copy saved with the whole map moved has another digest and the same game: the comparison knows
-  assert.equal(playsDifferently(original, moved, { differences: [{ message: 'Whole map moved by {dx}, {dy} px', params: { dx: 3, dy: 0 } }, line('Texture')] }), false);
+  assert.equal(playsDifferently(original, moved, { differences: [{ message: 'whole_map_moved_by_dx_dy_px', params: { dx: 3, dy: 0 } }, line('Texture')] }), false);
   assert.equal(playsDifferently(original, original, { differences: [line('Texture'), line('Spawn points')] }), true);
-  assert.equal(playsDifferently(original, original, { differences: [{ message: '{label}: {count} of {total} changed', params: { label: 'Waypoints', count: 2, total: 40 } }] }), true);
+  assert.equal(playsDifferently(original, original, { differences: [{ message: 'label_of_total_changed', params: { label: 'Waypoints', count: 2, total: 40 } }] }), true);
   // No comparison (the request failed): the digests of the search decide, and an unknown digest is no proof of sameness
   assert.equal(playsDifferently(original, moved), true);
   assert.equal(playsDifferently(original, { gameplay: 'two' }), false);
@@ -283,17 +284,17 @@ test('the warning names the reason, and the list marks the lines that change the
   assert.match(renderToStaticMarkup(createElement(PlayCaution, { labels: ['Spawn points', 'Waypoints'] })),
     />Plays differently: Spawn points, Waypoints<\/span>/);
   assert.deepEqual(playLabels({ differences: [
-    { message: '{label}: {left} → {right}', params: { label: 'Texture', left: 'a', right: 'b' } },
-    { message: '{label}: {left} → {right}', params: { label: 'Spawn points', left: 5, right: 8 } },
-    { message: '{label}: {count} of {total} changed', params: { label: 'Waypoints', count: 2, total: 40 } },
+    { message: 'label_left_right', params: { label: 'Texture', left: 'a', right: 'b' } },
+    { message: 'label_left_right', params: { label: 'Spawn points', left: 5, right: 8 } },
+    { message: 'label_of_total_changed', params: { label: 'Waypoints', count: 2, total: 40 } },
     { message: '{file}', params: { file: 'a.png → b.bmp' } },
   ] }), ['Spawn points', 'Waypoints']);
   assert.deepEqual(playLabels(), []);
   const html = renderToStaticMarkup(createElement(PairDifferences, { comparison: { score: 1, terrain: 1, scenery: 1, mirrored: false, identicalBytes: false, shared: 1, alike: true,
     differences: [
-      { message: '{label}: {left} → {right}', params: { label: 'Grenades', left: 0, right: 8 } },
-      { message: '{label}: {count} of {total} changed', params: { label: 'Polygons', count: 1, total: 571 } },
-      { message: '{label}: {left} → {right}', params: { label: 'Spawn points', left: 5, right: 8 } },
+      { message: 'label_left_right', params: { label: 'Grenades', left: 0, right: 8 } },
+      { message: 'label_of_total_changed', params: { label: 'Polygons', count: 1, total: 571 } },
+      { message: 'label_left_right', params: { label: 'Spawn points', left: 5, right: 8 } },
       { message: '{file}', params: { file: 'a.png → b.bmp' } },
     ] } }));
   assert.deepEqual([...html.matchAll(/<li class="([^"]*)">([^<]*)</g)].map((m) => [m[2], m[1].includes('text-amber-200'), m[1].includes('font-mono')]),
@@ -638,7 +639,7 @@ test('two maps with little in common are said to be so, without the warning that
   const [left, right] = ['a', 'b'].map(selectedMap);
   const show = (alike: boolean) => renderToStaticMarkup(createElement(CompareWindow, { label: '', left, right, members: [left, right], onPick() {}, place: null, hint: '',
     onKey: () => false, onClose() {}, result: { settled: true, comparison: { score: 0.1, terrain: 0, scenery: 0, mirrored: false, identicalBytes: false, shared: 1, alike,
-      differences: [{ message: '{label}: {left} → {right}', params: { label: 'Spawn points', left: 5, right: 8 } }] } } }));
+      differences: [{ message: 'label_left_right', params: { label: 'Spawn points', left: 5, right: 8 } }] } } }));
   const texts = (html: string) => [/>Little in common</, />Plays differently: Spawn points</].map((text) => text.test(html));
   assert.deepEqual([texts(show(false)), texts(show(true))], [[true, false], [false, true]]);
 });

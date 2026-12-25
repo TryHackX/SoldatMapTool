@@ -32,7 +32,7 @@ test('a report from the worker replays the chosen time after apply, undo, redo a
   assert.ok(preview.ok);
   assert.equal(preview.changedPolygons,selected.changedPolygons);
   assert.equal(doc.isDirty(),false,'checking independent candidates and previewing the winner leaves history untouched');
-  doc.commit({label:'Apply section variant',nextMap:{...preview.map,editorTunnels:[preview.project]},nextSelection:emptySelection()});
+  doc.commit({label:'apply_section_variant',nextMap:{...preview.map,editorTunnels:[preview.project]},nextSelection:emptySelection()});
 
   function checkTime(current: typeof map, expected: number) {
     const request = prepareProjectTrial(current,current.editorTunnels![0],knotIndex).request;

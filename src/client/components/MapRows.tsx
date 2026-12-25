@@ -41,7 +41,7 @@ function TickBox({ map, index, ticked, onTick, className, children }: Pick<MapRo
         onTick(index, map, e.shiftKey);
       }}
       aria-pressed={ticked}
-      title={ticked ? t('Deselect (Shift+click = range)') : t('Select (Shift+click = range)')}
+      title={ticked ? t('deselect_shift_click_range') : t('select_shift_click_range')}
       className={className}
     >
       {children}
@@ -53,7 +53,7 @@ function TickBox({ map, index, ticked, onTick, className, children }: Pick<MapRo
 function FoundIn({ map }: { map: MapCompactEntry }) {
   if (!map.foundIn) return null;
   const { kind, name } = map.foundIn;
-  const text = kind === 'scenery' ? t('scenery: {name}', { name }) : t('texture: {name}', { name });
+  const text = kind === 'scenery' ? t('scenery_name_2', { name }) : t('texture_name', { name });
   return <span className="min-w-0 truncate text-zinc-400" title={text}>{text}</span>;
 }
 
@@ -62,10 +62,10 @@ function Ratings({ map, estimate, onRate, className }: Pick<MapRowProps, 'map' |
   return (
     <span className={className} onClick={(e) => e.stopPropagation()}>
       <span className="min-h-3.5 leading-3.5">
-        {map.excluded ? <span className="text-[10px] text-rose-300" title={t('Excluded from training')}>{t('excluded')}</span>
+        {map.excluded ? <span className="text-[10px] text-rose-300" title={t('excluded_from_training')}>{t('excluded')}</span>
           : <QualityBadge hint={estimate} rated={!!map.rating} narrow />}
       </span>
-      <StarPicker value={map.rating ?? 0} size={12} tight label={t('Rating of {name}', { name: map.baseName })} onPick={(rating) => onRate(map, rating)} />
+      <StarPicker value={map.rating ?? 0} size={12} tight label={t('rating_of_name', { name: map.baseName })} onPick={(rating) => onRate(map, rating)} />
     </span>
   );
 }
@@ -98,14 +98,13 @@ export const MapListRow = memo(function MapListRow(props: MapRowProps) {
           <div className="flex items-center gap-1.5">
             <span className="font-mono text-xs font-medium truncate" title={map.baseName}>{map.baseName}</span>
             {map.missingAssetsCount > 0 && (
-              <span title={t('Missing files: {n}', { n: map.missingAssetsCount })} className="shrink-0">
+              <span title={t('missing_files_3', { n: map.missingAssetsCount })} className="shrink-0">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
               </span>
             )}
             {map.duplicateCount > 1 && (
               <span
-                title={tp(map.duplicateCount, 'The library has {n} exact copy of this map',
-                  'The library has {n} exact copies of this map')}
+                title={tp(map.duplicateCount, 'the_library_has_exact_copies_of_this_map')}
                 className="text-orange-400 shrink-0"
               >
                 <Copy className="w-3 h-3" />
@@ -115,8 +114,8 @@ export const MapListRow = memo(function MapListRow(props: MapRowProps) {
               <span
                 title={
                   map.limitViolationCount > 0
-                    ? t("The map is over the limits of the game (e.g. more than 500 sceneries), so Soldat won't load it")
-                    : t('The PMS file is partially damaged')
+                    ? t('the_map_is_over_the_limits_of_the_game_e')
+                    : t('the_pms_file_is_partially_damaged')
                 }
                 className="text-red-400 shrink-0"
               >
@@ -127,13 +126,13 @@ export const MapListRow = memo(function MapListRow(props: MapRowProps) {
           <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap text-[10px] text-zinc-500 font-mono">
             {map.foundIn ? <FoundIn map={map} /> : <>
               {map.isVanillaMap ? (
-                <span className="text-sky-300">{t('From the game')}</span>
+                <span className="text-sky-300">{t('from_the_game')}</span>
               ) : map.customAssetsCount > 0 ? (
-                <span title={t('Custom files to pack: {n}', { n: map.customAssetsCount })} className="text-emerald-300">+{map.customAssetsCount}</span>
+                <span title={t('custom_files_to_pack', { n: map.customAssetsCount })} className="text-emerald-300">+{map.customAssetsCount}</span>
               ) : null}
               <span>{size(map)}</span>
               <span>•</span>
-              <span title={tp(map.polygonCount, '{n} polygon', '{n} polygons')}>{map.polygonCount}p</span>
+              <span title={tp(map.polygonCount, 'polygons_6')}>{map.polygonCount}p</span>
               <span>•</span>
               <span>{formatBytes(map.fileSize)}</span>
             </>}
@@ -170,7 +169,7 @@ export const MapGridCard = memo(function MapGridCard(props: MapRowProps) {
           <img src={thumbUrl} alt={map.baseName} className="w-full h-full object-cover" decoding="async" />
         ) : (
           <span className="text-[10px] font-mono text-white/60 bg-black/40 px-2 py-0.5 rounded">
-            {thumbFailed ? t('No preview') : t('Drawing...')}
+            {thumbFailed ? t('no_preview') : t('drawing_2')}
           </span>
         )}
 
@@ -185,7 +184,7 @@ export const MapGridCard = memo(function MapGridCard(props: MapRowProps) {
 
         {map.missingAssetsCount > 0 && (
           <span
-            title={t('Missing pictures: {n}', { n: map.missingAssetsCount })}
+            title={t('missing_pictures', { n: map.missingAssetsCount })}
             className="absolute top-1.5 left-1.5 bg-amber-500/90 text-zinc-950 px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5"
           >
             <AlertTriangle className="w-3 h-3" />
@@ -208,11 +207,11 @@ export const MapGridCard = memo(function MapGridCard(props: MapRowProps) {
         <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-400">
           {map.foundIn ? <FoundIn map={map} /> : <>
             {map.isVanillaMap ? (
-              <span className="text-sky-400">{t('From the game')}</span>
+              <span className="text-sky-400">{t('from_the_game')}</span>
             ) : (
-              <span className="truncate text-emerald-400">{t('Custom ({n})', { n: map.customAssetsCount })}</span>
+              <span className="truncate text-emerald-400">{t('custom_3', { n: map.customAssetsCount })}</span>
             )}
-            <span title={tp(map.polygonCount, '{n} polygon', '{n} polygons')} className="font-mono shrink-0">{map.polygonCount}p</span>
+            <span title={tp(map.polygonCount, 'polygons_6')} className="font-mono shrink-0">{map.polygonCount}p</span>
           </>}
         </div>
       </div>

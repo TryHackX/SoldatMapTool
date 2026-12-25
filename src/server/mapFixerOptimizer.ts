@@ -48,7 +48,7 @@ import { derivedNamesOf, stripDerivedSuffix } from '../shared/mapFamily';
 import { decodeBmpToRgba, isBufferBmpMagic } from './bmpDecoder';
 import { patchPropFields, propsWithScenery, pruneUnusedScenery } from '../shared/sceneryDependencies';
 import { errorText } from './apiErrors';
-import { t } from './i18n';
+import { t, tText } from './i18n';
 import { BackupSession } from './backupFolder';
 import {
   GeneratedOutputRecord,
@@ -273,7 +273,7 @@ export class SoldatMapWorkshop {
     const entry = this.scanner.getMapEntry(mapId);
     const fullPath = this.scanner.getMapFilePath(mapId);
     if (!entry || !fullPath || !fs.existsSync(fullPath)) {
-      throw new WorkshopError(t('Map file not found: {id}', { id: mapId }), 404);
+      throw new WorkshopError(t('map_file_not_found_id', { id: mapId }), 404);
     }
 
     const rawBytes = fs.readFileSync(fullPath);
@@ -384,7 +384,7 @@ export class SoldatMapWorkshop {
 
       if (p.width <= 0 || p.height <= 0) {
         detectedReason = 'invalid_zero_dims';
-        reasonLabel = t('Zero / negative size in the PMS (the scenery is invisible or mirrored in game)');
+        reasonLabel = t('zero_negative_size_in_the_pms');
         recommended = true;
       } else if (p.width !== true1x.w || p.height !== true1x.h) {
         // Check if this is an HD-upscaled vanilla/pack texture stored at HD dimensions in PMS
@@ -401,7 +401,7 @@ export class SoldatMapWorkshop {
           if (maxAbsScale >= 0.55) {
             detectedReason = 'hd_upscale_enlarged';
             const factor = (diskDims!.w / true1x.w).toFixed(1).replace(/\.0$/, '');
-            reasonLabel = t('HD scenery enlarged {factor}× after saving in the old PolyWorks', { factor });
+            reasonLabel = t('hd_scenery_enlarged_factor_after_saving', { factor });
             recommended = true;
           }
           // Otherwise maxAbsScale < 0.55 -> mapper intentionally scaled down HD asset in 1.7.1 PolyWorks; leave intact!
@@ -428,10 +428,10 @@ export class SoldatMapWorkshop {
             const otherPicture = (true1x.w <= 1 && true1x.h <= 1) ||
               (true1x.w >= p.width * 1.9 && true1x.h >= p.height * 1.9);
             if (isPotBug && aspectDiffRatio > 0.03) {
-              reasonLabel = t('Picture stretched to a power of two ({from} → {to})', sizeChange);
+              reasonLabel = t('picture_stretched_to_a_power_of_two', sizeChange);
               recommended = !otherPicture;
             } else if (isPotBug) {
-              reasonLabel = t('Wrong size from MapMaker, a power of two ({from} → {to})', sizeChange);
+              reasonLabel = t('wrong_size_from_mapmaker_a_power_of_two', sizeChange);
               // The same proportions, but larger and scaled down: laid out with a larger picture and already right on the screen
               const laidOutLarger = p.width >= true1x.w * 1.9 && p.height >= true1x.h * 1.9 &&
                 Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)) < 0.55;
@@ -443,9 +443,9 @@ export class SoldatMapWorkshop {
               // breaks the layout — e.g. water strips laid edge to edge shrink into islands. Offered, not ticked.
               reasonLabel = `${
                 aspectDiffRatio > 0.03
-                  ? t('Distorted scenery proportions ({from} → {to})', sizeChange)
-                  : t('Size differs from the file ({from} → {to})', sizeChange)
-              } — ${t('probably not the file the map was made with; the game uses the size saved in the map')}`;
+                  ? t('distorted_scenery_proportions_from_to', sizeChange)
+                  : t('size_differs_from_the_file_from_to', sizeChange)
+              } — ${t('probably_not_the_file_the_map_was_made')}`;
               recommended = false;
             }
           }
@@ -578,7 +578,7 @@ export class SoldatMapWorkshop {
   ): void {
     if (path.resolve(sourcePath).toLowerCase() === path.resolve(outputPath).toLowerCase()) {
       throw new WorkshopError(
-        t('The new map would have the same name and folder as the original. It was not saved, so that the original is not replaced.'),
+        t('the_new_map_would_have_the_same_name'),
         400
       );
     }
@@ -586,14 +586,14 @@ export class SoldatMapWorkshop {
     if (overwrite === 'own') {
       if (this.getResultRecord(outputPath)?.sourceMapId === sourceMapId) return;
       throw new WorkshopError(
-        t('File {file} is already there. This program did not make it, or it was changed since, so it was left out.', {
+        t('file_file_is_already_there_this_program', {
           file: path.basename(outputPath),
         }),
         409
       );
     }
     throw new WorkshopError(
-      t('File {file} is already in that folder. Confirm that it may be replaced.', {
+      t('file_file_is_already_in_that_folder', {
         file: path.basename(outputPath),
       }),
       409
@@ -607,7 +607,7 @@ export class SoldatMapWorkshop {
     customOutputFolder?: string
   ): DerivedTargetCheck {
     const entry = this.scanner.getMapEntry(mapId);
-    if (!entry) throw new WorkshopError(t('Map not found: {id}', { id: mapId }), 404);
+    if (!entry) throw new WorkshopError(t('map_not_found_id', { id: mapId }), 404);
     const derivedBaseName = makeDerivedMapName(entry.baseName, '_f', maxBaseLength || 24);
     const targetDir = this.resolveTargetMapsDir(destination, customOutputFolder, 'fixed_maps');
     return this.describeTarget(path.join(targetDir, `${derivedBaseName}.pms`), derivedBaseName, null);
@@ -624,7 +624,7 @@ export class SoldatMapWorkshop {
     const entry = this.scanner.getMapEntry(req.mapId);
     const srcPath = this.scanner.getMapFilePath(req.mapId);
     if (!entry || !srcPath || !fs.existsSync(srcPath)) {
-      throw new WorkshopError(t('Source map not found: {id}', { id: req.mapId }), 404);
+      throw new WorkshopError(t('source_map_not_found_id', { id: req.mapId }), 404);
     }
 
     const origBytes = fs.readFileSync(srcPath);
@@ -729,7 +729,7 @@ export class SoldatMapWorkshop {
         result.madeSolid += Number(out.madeSolid);
         result.outputDir = path.dirname(out.outputPath);
         if (out.records?.error) {
-          result.failed.push({ mapId, error: t('The map is saved, but its rating and category could not follow: {reason}', { reason: out.records.error }) });
+          result.failed.push({ mapId, error: t('the_map_is_saved_but_its_rating', { reason: out.records.error }) });
         }
       } catch (e) {
         if (e instanceof WorkshopError && e.status === 409) {
@@ -818,7 +818,7 @@ export class SoldatMapWorkshop {
     const entry = this.scanner.getMapEntry(mapId);
     const fullPath = this.scanner.getMapFilePath(mapId);
     if (!entry || !fullPath || !fs.existsSync(fullPath)) {
-      throw new WorkshopError(t('Map file not found: {id}', { id: mapId }), 404);
+      throw new WorkshopError(t('map_file_not_found_id', { id: mapId }), 404);
     }
 
     const pms = parsePmsFull(fs.readFileSync(fullPath));
@@ -1112,7 +1112,7 @@ export class SoldatMapWorkshop {
 
   public async checkOptimizeTarget(mapId: string, options: OptimizeMapOptions): Promise<DerivedTargetCheck> {
     const entry = this.scanner.getMapEntry(mapId);
-    if (!entry) throw new WorkshopError(t('Map not found: {id}', { id: mapId }), 404);
+    if (!entry) throw new WorkshopError(t('map_not_found_id', { id: mapId }), 404);
     let fixesApplied = false;
     if (options.fixFirst) {
       const srcPath = this.scanner.getMapFilePath(mapId);
@@ -1149,7 +1149,7 @@ export class SoldatMapWorkshop {
   public startOptimizeSession(mapId: string, options: OptimizeMapOptions): string {
     this.pruneStaleSessions();
     if (!this.scanner.getMapEntry(mapId)) {
-      throw new WorkshopError(t('Source map not found: {id}', { id: mapId }), 404);
+      throw new WorkshopError(t('source_map_not_found_id', { id: mapId }), 404);
     }
     const id = crypto.randomUUID();
     const tempDir = path.join(this.sessionsRoot, id);
@@ -1162,16 +1162,16 @@ export class SoldatMapWorkshop {
   public async addOptimizeTile(sessionId: string, rawMeta: unknown, png: Buffer): Promise<void> {
     const session = this.optimizeSessions.get(sessionId);
     if (!session || session.committing) {
-      throw new WorkshopError(t('This merging has expired. Start it again.'), 404);
+      throw new WorkshopError(t('this_merging_has_expired_start_it_again'), 404);
     }
     session.lastActivity = Date.now();
-    if (!Buffer.isBuffer(png) || png.length < 8) throw new WorkshopError(t('The picture of a tile is empty.'), 400);
+    if (!Buffer.isBuffer(png) || png.length < 8) throw new WorkshopError(t('the_picture_of_a_tile_is_empty'), 400);
 
     const meta = rawMeta as Partial<BakedSceneryTileUpload>;
     const level = Number(meta.level);
     const nums = [meta.worldX, meta.worldY, meta.scaleX, meta.scaleY, meta.insertOrderKey].map(Number);
     if (![0, 1, 2].includes(level) || nums.some((n) => !Number.isFinite(n)) || Number(meta.scaleX) <= 0 || Number(meta.scaleY) <= 0) {
-      throw new WorkshopError(t('The data of a layer tile are not valid.'), 400);
+      throw new WorkshopError(t('the_data_of_a_layer_tile_are_not_valid'), 400);
     }
 
     // Width/height must match the real PNG, otherwise Soldat would stretch the tile
@@ -1180,15 +1180,15 @@ export class SoldatMapWorkshop {
     try {
       pngMeta = await sharp(png).metadata();
     } catch {
-      throw new WorkshopError(t('The tile is not a valid PNG file.'), 400);
+      throw new WorkshopError(t('the_tile_is_not_a_valid_png_file'), 400);
     } finally {
       session.pendingUploads--;
     }
     if (!this.optimizeSessions.has(sessionId)) {
-      throw new WorkshopError(t('This merging has expired. Start it again.'), 404);
+      throw new WorkshopError(t('this_merging_has_expired_start_it_again'), 404);
     }
     if (pngMeta.format !== 'png' || !pngMeta.width || !pngMeta.height) {
-      throw new WorkshopError(t('The tile is not a valid PNG file.'), 400);
+      throw new WorkshopError(t('the_tile_is_not_a_valid_png_file'), 400);
     }
 
     let fileName = sanitizeSceneryPngName(String(meta.tileFileName || 'layer.png'));
@@ -1236,9 +1236,9 @@ export class SoldatMapWorkshop {
   ): Promise<OptimizeSaveResponse> {
     const session = this.optimizeSessions.get(sessionId);
     if (!session || session.committing) {
-      throw new WorkshopError(t('This merging has expired. Start it again.'), 404);
+      throw new WorkshopError(t('this_merging_has_expired_start_it_again'), 404);
     }
-    if (session.pendingUploads) throw new WorkshopError(t('Wait until the other tiles are saved.'), 409);
+    if (session.pendingUploads) throw new WorkshopError(t('wait_until_the_other_tiles_are_saved'), 409);
     session.committing = true;
 
     try {
@@ -1246,7 +1246,7 @@ export class SoldatMapWorkshop {
       const entry = this.scanner.getMapEntry(mapId);
       const srcPath = this.scanner.getMapFilePath(mapId);
       if (!entry || !srcPath || !fs.existsSync(srcPath)) {
-        throw new WorkshopError(t('Source map not found: {id}', { id: mapId }), 404);
+        throw new WorkshopError(t('source_map_not_found_id', { id: mapId }), 404);
       }
 
       const origBytes = fs.readFileSync(srcPath);
@@ -1271,16 +1271,16 @@ export class SoldatMapWorkshop {
             JSON.stringify(fixes.map((f) => [f.propIndex, f.width, f.height])))
       ) {
         throw new WorkshopError(
-          t('The map or its sceneries changed since the plan was prepared — prepare the preview or plan again.'),
+          t('the_map_or_its_sceneries_changed_since'),
           409
         );
       }
       if (expected?.tileCount !== undefined && expected.tileCount !== session.tiles.length) {
-        throw new WorkshopError(t('There are not as many tiles as in the preview.'),409);
+        throw new WorkshopError(t('there_are_not_as_many_tiles'),409);
       }
       const groupKeys = new Set(plan.groups.map(g => g.level + '/' + g.insertOrderKey));
       if (session.tiles.some(tile => !groupKeys.has(tile.level + '/' + tile.insertOrderKey))) {
-        throw new WorkshopError(t('The data of a layer tile are not valid.'),400);
+        throw new WorkshopError(t('the_data_of_a_layer_tile_are_not_valid'),400);
       }
 
       const { mapsDir, sceneryDir, texturesDir } = this.resolveTargetOptimizeDirs(
@@ -1296,7 +1296,7 @@ export class SoldatMapWorkshop {
       for (const tile of session.tiles) {
         if (sourceSceneryLower.has(tile.tileFileName.toLowerCase())) {
           throw new WorkshopError(
-            t('A scenery of the map already has the name of the tile {name}.', { name: tile.tileFileName }),
+            t('a_scenery_of_the_map_already', { name: tile.tileFileName }),
             400
           );
         }
@@ -1427,7 +1427,7 @@ export class SoldatMapWorkshop {
         for (const copy of archive.sceneryCopies) {
           if (sourceSceneryLower.has(copy.fileName.toLowerCase())) {
             throw new WorkshopError(
-              t('A scenery of the map already has the name of the tile {name}.', { name: copy.fileName }),
+              t('a_scenery_of_the_map_already', { name: copy.fileName }),
               400
             );
           }
@@ -1444,7 +1444,7 @@ export class SoldatMapWorkshop {
       ].find((file) => !fitsPascalShortString(file.name, file.size));
       if (unstorable) {
         throw new WorkshopError(
-          t('The file name {name} has characters a Soldat map cannot store. Rename the map using Latin letters, digits and underscores, then try again.',
+          t('the_file_name_name_has_characters',
             { name: unstorable.name }),
           400
         );
@@ -1462,8 +1462,8 @@ export class SoldatMapWorkshop {
       if (introduced.length > 0) {
         throw new WorkshopError(
           t(
-            'The result would be over the limits of the game ({limits}), and the game would not load it. Switch on the removal of unused sceneries, or make fewer tiles (larger tiles or a lower quality).',
-            { limits: introduced.map((v) => `${t(v.label)}: ${v.value} > ${v.limit}`).join(', ') }
+            'the_result_would_be_over_the_limits',
+            { limits: introduced.map((v) => `${tText(v.label)}: ${v.value} > ${v.limit}`).join(', ') }
           ),
           400
         );
@@ -1483,7 +1483,7 @@ export class SoldatMapWorkshop {
 
       // Encoding tiles yields to other jobs. Recheck ownership immediately before the synchronous publication.
       if (!graphicsUnchanged() || soldatCrc32(fs.readFileSync(srcPath)) !== sourcePms.crc32) {
-        throw new WorkshopError(t('The map or its sceneries changed since the plan was prepared — prepare the preview or plan again.'),409);
+        throw new WorkshopError(t('the_map_or_its_sceneries_changed_since'),409);
       }
       this.assertWritableTarget(srcPath, outputMapPath, overwrite, mapId);
       const prior = this.getResultRecord(outputMapPath);
@@ -1502,7 +1502,7 @@ export class SoldatMapWorkshop {
         const target = path.join(file.dir,file.fileName);
         const key = diskPathKey(target);
         if (destinations.has(key)) {
-          throw new WorkshopError(t('Two new pictures have the same name: {file}', {file: file.fileName}), 409);
+          throw new WorkshopError(t('two_new_pictures_have_the_same_name_file', {file: file.fileName}), 409);
         }
         destinations.add(key);
         const wanted = hash(file.bytes);
@@ -1513,7 +1513,7 @@ export class SoldatMapWorkshop {
             continue;
           }
           if (current !== ownedHashes?.[key] && !agreed(file)) {
-            throw new WorkshopError(t('Picture {file} belongs to another map or was changed. Choose another output folder.',{file:target}),409);
+            throw new WorkshopError(t('picture_file_belongs_to_another_map',{file:target}),409);
           }
         }
         artworkSha256[key] = wanted;
@@ -1549,7 +1549,7 @@ export class SoldatMapWorkshop {
             else fs.unlinkSync(writes[i].path);
           } catch (error) { restoreErrors.push(error); }
         }
-        if (restoreErrors.length) throw new AggregateError([cause,...restoreErrors],t('Could not restore all files. Backups: {path}',{path:backup.directory ?? mapsDir}));
+        if (restoreErrors.length) throw new AggregateError([cause,...restoreErrors],t('could_not_restore_all_files_backups_path',{path:backup.directory ?? mapsDir}));
         throw cause;
       } finally {
         for (const staged of stagedPaths) {
@@ -1600,7 +1600,7 @@ export class SoldatMapWorkshop {
         newMapId,
         removedOrphanPngs,
         floatPrecision: session.tiles.length > 0 && session.tiles.every((t) => t.floatPrecision),
-        limitWarnings: checkSoldatMapLimits(resultCounts).map((v) => `${t(v.label)}: ${v.value} > ${v.limit}`),
+        limitWarnings: checkSoldatMapLimits(resultCounts).map((v) => `${tText(v.label)}: ${v.value} > ${v.limit}`),
         backupDir: backup.directory,
         records,
         archive: archive
@@ -1721,7 +1721,7 @@ export class SoldatMapWorkshop {
     }
     if (destination === 'custom') {
       if (!customFolder?.trim()) {
-        throw new WorkshopError(t('Choose a custom target folder or change the save location.'), 400);
+        throw new WorkshopError(t('choose_a_custom_target_folder_or_change'), 400);
       }
       return path.resolve(customFolder.trim());
     }
@@ -1742,7 +1742,7 @@ export class SoldatMapWorkshop {
       };
     }
     if (destination === 'custom' && !customFolder?.trim()) {
-      throw new WorkshopError(t('Choose a custom target folder or change the save location.'), 400);
+      throw new WorkshopError(t('choose_a_custom_target_folder_or_change'), 400);
     }
     const base =
       destination === 'custom'

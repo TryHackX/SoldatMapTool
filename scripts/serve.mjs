@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import './english.mjs';
 
 let openBrowser = process.argv.includes('--open');
 const url = 'http://127.0.0.1:' + Number(process.env.PORT || 4321) + '/';

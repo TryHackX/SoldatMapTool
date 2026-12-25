@@ -70,7 +70,8 @@ export function exclusionNote(learned:ReturnType<typeof learnedFromExcluded>,run
 
 /** Take maps the owner excluded since out of the export of a training that goes on. Their rows stay, because the
  * latents and the checkpoints belong to exactly these rows, but with weight 0 no trainer learns from them any
- * more. Held-out maps are only tested on and stay. Returns how many rows it took out. */
+ * more. Held-out maps are only tested on and stay. Returns how many rows it took out. Both rows of a corrected drawing
+ * (export-pairs.ts) name the finished map in `map`. */
 export async function leaveOut(dataset:string,excluded:ReadonlySet<string>):Promise<number> {
   const file=path.join(dataset,'maps.jsonl'),temp=file+'.tmp';
   const out=fs.openSync(temp,'w');
@@ -78,8 +79,8 @@ export async function leaveOut(dataset:string,excluded:ReadonlySet<string>):Prom
   try {
     for await(const line of readline.createInterface({input:fs.createReadStream(file),crlfDelay:Infinity})){
       if(!line)continue;
-      const row=JSON.parse(line) as {key:string;holdout:boolean;weight:number};
-      const leave=!row.holdout&&row.weight>0&&excluded.has(row.key);
+      const row=JSON.parse(line) as {key:string;map?:string;holdout:boolean;weight:number};
+      const leave=!row.holdout&&row.weight>0&&excluded.has(row.map??row.key);
       if(leave)taken++;
       fs.writeSync(out,(leave?JSON.stringify({...row,weight:0}):line)+'\n');
     }

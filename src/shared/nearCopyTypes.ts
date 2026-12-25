@@ -2,6 +2,7 @@
 // and the group rules the server and the clean-up window share
 import type { OwnedMap, OwnerRecord, RenamedMap } from './apiTypes';
 import { hasRandomEnding, namesInAdvance } from './mapNames';
+import { inEnglish, type TextKey } from './i18n';
 
 /** A library map the near-copy search may look at */
 export interface NearCopyCandidate {
@@ -70,7 +71,7 @@ export interface NearCopyReport {
 
 export interface MapDifference {
   /** English message with {placeholders}; the client translates it */
-  message: string;
+  message: TextKey | '{file}';
   params?: Record<string, string | number>;
 }
 
@@ -117,14 +118,16 @@ export interface SelectedMaps {
 }
 
 /** Labels of the listed differences that change how a map plays: its kit and jet settings, what its polygons do and its gameplay records */
-const PLAY_LABELS = new Set(['Jet fuel', 'Grenades', 'Medikits', 'Polygon types', 'Bounce', 'Walls players walk through', 'Spawn points', 'Colliders', 'Waypoints']);
+const PLAY_LABELS = new Set((['jet_fuel', 'grenades_2', 'medikits_2', 'polygon_types', 'bounce', 'walls_players_walk_through', 'spawn_points', 'colliders_2', 'waypoints_2'] satisfies TextKey[]).map((key) => inEnglish(key)));
 
 /** A listed difference the players would meet: other kits or fuel, deadly ground, or another spawn point, collider or bot waypoint */
 export const changesPlay = (difference: MapDifference): boolean => PLAY_LABELS.has(String(difference.params?.label ?? ''));
 
+const NAME_LINES: Array<MapDifference['message']> = ['scenery_files_differ', '{file}', 'and_more_2'];
+
 /** A listed difference in names alone: the title of the map, or the names of its texture and scenery files. Whether these files show the same is another question. */
 export const isOnlyName = ({ message, params }: MapDifference): boolean =>
-  params?.label === 'Map description' || params?.label === 'Texture' || ['Scenery files: {count} differ', '{file}', '… and {count} more'].includes(message);
+  params?.label === inEnglish('map_description') || params?.label === inEnglish('texture_2') || NAME_LINES.includes(message);
 
 /** What sets two maps apart, as far as it helps to sort pairs of copies */
 export interface PairKind {
@@ -201,13 +204,13 @@ export function keepOrder(members: NearCopyMember[]) {
 }
 
 /** Why the search proposes to keep the suggested map of a group and not the next best one, as a message for t() */
-export function suggestionReason(members: NearCopyMember[]): string | undefined {
+export function suggestionReason(members: NearCopyMember[]): TextKey | undefined {
   const kept = members.find((m) => m.suggested), [next] = members.filter((m) => m !== kept).sort(keepOrder(members));
   if (!kept || !next) return undefined;
   const rule = preference(members).findIndex((better) => better(kept, next) !== 0);
-  if (rule >= 0 && preference(members)[rule](kept, next) > 0) return 'you kept it just now';
-  return rule === 0 ? (kept.keep === 3 ? 'you rated it or gave it a category' : kept.keep === 2 ? 'you excluded it from training' : 'it is a favourite or has your tags')
-    : ['', 'its name has no random ending', 'its name is not cut short', 'its file is newer', 'its name is shorter'][rule];
+  if (rule >= 0 && preference(members)[rule](kept, next) > 0) return 'you_kept_it_just_now';
+  return rule === 0 ? (kept.keep === 3 ? 'you_rated_it_or_gave_it_a_category' : kept.keep === 2 ? 'you_excluded_it_from_training' : 'it_is_a_favourite_or_has_your_tags')
+    : ([undefined, 'its_name_has_no_random_ending', 'its_name_is_not_cut_short', 'its_file_is_newer', 'its_name_is_shorter'] satisfies Array<TextKey | undefined>)[rule];
 }
 
 /**

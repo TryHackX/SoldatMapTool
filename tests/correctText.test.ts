@@ -17,17 +17,17 @@ async function polishPage(t0: TestContext) {
   speak(store.get('pl')!);
   t0.after(() => { server.restore(); speak(ENGLISH); });
   const clicked: string[] = [];
-  const kept = t('Refresh');
+  const kept = t('refresh');
   const Kept = memo(() => createElement('i', { title: kept }, kept));
-  const Panel = memoIgnoringCallbacks(({ n }: { n: number }) => createElement('p', null, tp(n, '{n} map', '{n} maps')));
+  const Panel = memoIgnoringCallbacks(({ n }: { n: number }) => createElement('p', null, tp(n, 'maps_4')));
   const Page = () => {
     useWords();
     return createElement('div', null,
-      createElement('button', { onClick: () => clicked.push('delete'), title: t('Move the map file to the backup folder (Del)') }, t('Delete')),
-      createElement('button', { disabled: true, onClick: () => clicked.push('off') }, t('Cancel')),
+      createElement('button', { onClick: () => clicked.push('delete'), title: t('move_the_map_file_to_the_backup_folder') }, t('delete')),
+      createElement('button', { disabled: true, onClick: () => clicked.push('off') }, t('cancel')),
       createElement('b', null, 'ctf_Ash'), createElement(Kept), createElement(Panel, { n: 3 }),
-      createElement('em', null, tr('Click to filter • {ctrl}+click for several', { ctrl: createElement('kbd', null, 'Ctrl') }) as ReactNode),
-      createElement('small', null, t('Folder does not exist: {path}', { path: 'D:\\x' })), createElement('canvas'), createElement(CorrectText));
+      createElement('em', null, tr('click_to_filter_ctrl_click_for_several', { ctrl: createElement('kbd', null, 'Ctrl') }) as ReactNode),
+      createElement('small', null, t('folder_does_not_exist_path', { path: 'D:\\x' })), createElement('canvas'), createElement(CorrectText));
   };
   await render(createElement(Page));
   const point = (element: Element) => click(element, { altKey: true, shiftKey: true });
@@ -49,7 +49,7 @@ test('Alt, Shift and a click change a text where it stands, and the button behin
   await send();
   assert.equal(all('dialog').length, 0);
   assert.equal(button.textContent, 'Do kosza');
-  assert.equal(page.store.own('pl').Delete, 'Do kosza');
+  assert.equal(page.store.own('pl').delete, 'Do kosza');
   // The words of the program come back with one press
   await page.point(button);
   await settle();
@@ -99,7 +99,7 @@ test('a text that was kept, one of a switched off button, a counted one and one 
   assert.equal(page.find('small').textContent, 'Brak folderu D:\\x');
 });
 
-test('a name says that it is one, the picture of a map keeps its click, and in English there is only a hint', async (t0) => {
+test('a name says that it is one, the picture of a map keeps its click, and an English text can be corrected too', async (t0) => {
   const page = await polishPage(t0);
   await page.point(page.find('b'));
   await settle();
@@ -112,6 +112,5 @@ test('a name says that it is one, the picture of a map keeps its click, and in E
   assert.deepEqual([reached, all('dialog').length], [1, 0]);
   await act(() => speak(ENGLISH));
   await page.point(page.find('button'));
-  assert.match(dialog().textContent!, /The English texts are part of the program/);
-  assert.equal(dialog().querySelector('textarea'), null);
+  assert.equal(area().value, 'Delete');
 });

@@ -4,20 +4,21 @@ import { SPAWN_TYPES } from '@shared/soldatConstants';
 import type { RenderLayerVisibility } from '../renderer/types';
 import type { SelectableFilter } from './EditorDocument';
 import type { EditorLayerLocks, EditorSelection } from './types';
+import type { TextKey } from '../i18n';
 
 export type EditorLayer = keyof EditorLayerLocks;
 
 /** The names as they stand in the left panel */
-export const LAYER_NAMES: Record<EditorLayer, string> = {
-  polygons: 'Polygons',
-  sceneryBack: 'Back scenery (0)',
-  sceneryMid: 'Middle scenery (1)',
-  sceneryFront: 'Front scenery (2)',
-  spawns: 'Spawn points',
-  flags: 'Flags',
-  bonuses: 'Bonuses',
-  colliders: 'Colliders',
-  waypoints: 'Bot waypoints',
+export const LAYER_NAMES: Record<EditorLayer, TextKey> = {
+  polygons: 'polygons_2',
+  sceneryBack: 'back_scenery_0',
+  sceneryMid: 'middle_scenery_1',
+  sceneryFront: 'front_scenery_2',
+  spawns: 'spawn_points',
+  flags: 'flags',
+  bonuses: 'bonuses',
+  colliders: 'colliders_2',
+  waypoints: 'bot_waypoints',
 };
 
 const SWITCHES = {

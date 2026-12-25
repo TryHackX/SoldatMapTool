@@ -27,7 +27,7 @@ export function readSceneryDescriptions(dir:string):SceneryDescription[]{
             category:String(category),subcategory:String(subcategory),tags:Array.isArray(tags)?tags.map(String):[],caption:String(caption)});
       }
     }catch(error){
-      throw Object.assign(Error(t('The file with the descriptions of the pictures is damaged: {file}. Run “npx tsx scripts/ai/scenery-sheets.ts check” in the folder of this program, which makes it again, or put the file back from a copy.',{file}),{cause:error}),{status:503});
+      throw Object.assign(Error(t('the_file_with_the_descriptions',{file}),{cause:error}),{status:503});
     }
     cache={file,stamp,rows};
   }

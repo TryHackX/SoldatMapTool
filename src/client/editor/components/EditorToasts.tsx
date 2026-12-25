@@ -40,7 +40,7 @@ export const EditorToasts: React.FC<{ toasts: EditorToast[]; onDismiss: (id: num
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
-              aria-label={t('Close')}
+              aria-label={t('close')}
               className="opacity-60 hover:opacity-100 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />

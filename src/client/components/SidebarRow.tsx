@@ -20,7 +20,7 @@ export function SidebarRow({ active, name, title, count, alone, small = false, o
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number }>();
-  const select = t('Select all maps of {name} ({n})', { name, n: count.toLocaleString(locale) });
+  const select = t('select_all_maps_of_name', { name, n: count.toLocaleString(locale) });
   // The row holds buttons of its own, so it cannot be a <button> itself
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -45,11 +45,11 @@ export function SidebarRow({ active, name, title, count, alone, small = false, o
     {menu && (
       <PointerMenu key={menu.x + '/' + menu.y} {...menu} name={name} onClose={() => setMenu(undefined)}>
         <MenuGroup title={name}>
-          <MenuItem icon={<Filter className="h-3.5 w-3.5" />} disabled={active && alone} onSelect={() => onToggle(false)}>{t('Show only these maps')}</MenuItem>
+          <MenuItem icon={<Filter className="h-3.5 w-3.5" />} disabled={active && alone} onSelect={() => onToggle(false)}>{t('show_only_these_maps')}</MenuItem>
           <MenuItem icon={active ? <FilterX className="h-3.5 w-3.5" /> : <ListPlus className="h-3.5 w-3.5" />} onSelect={() => onToggle(true)}>
-            {active ? t('Leave these maps out again') : t('Show these maps too')}
+            {active ? t('leave_these_maps_out_again') : t('show_these_maps_too')}
           </MenuItem>
-          <MenuItem icon={<ListChecks className="h-3.5 w-3.5 text-violet-300" />} title={select} onSelect={onSelectAll}>{t('Select all these maps')}</MenuItem>
+          <MenuItem icon={<ListChecks className="h-3.5 w-3.5 text-violet-300" />} title={select} onSelect={onSelectAll}>{t('select_all_these_maps')}</MenuItem>
           {more}
         </MenuGroup>
       </PointerMenu>

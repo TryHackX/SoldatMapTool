@@ -1,4 +1,5 @@
 import type { EditorDraftPayload, EditorSaveResponse, EditorVersion } from '@shared/apiTypes';
+import { readMapOverlay, type MapOverlay } from '@shared/mapOverlay';
 import { parsePmsFull, type PmsMapData } from '@shared/pmsParser';
 import { restoreAssetOrigin, shareAssetSource } from '../renderer/mapAssetSource';
 import { base64ToUint8 } from '../utils/binary';
@@ -31,6 +32,11 @@ export async function readDiscarded(draftId: string, sourceMapId: string | null)
   const map = await readMap(address(draftId, 'map?draft=1'));
   await restoreAssetOrigin(map, sourceMapId);
   return map;
+}
+
+/** What lay over a library map when it was saved here as it is now */
+export async function keptOverlay(mapId: string): Promise<MapOverlay | undefined> {
+  try { return readMapOverlay(await jobRequest(`/api/editor/overlay?mapId=${encodeURIComponent(mapId)}`)); } catch { return undefined; }
 }
 
 export const putBackVersion = ({ id }: EditorVersion, documentId: string) => postJob<EditorSaveResponse>(address(id, 'put-back'), { documentId });

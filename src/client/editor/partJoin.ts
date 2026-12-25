@@ -113,7 +113,7 @@ export interface JoinedPart extends Pick<PmsMapData, 'props' | 'scenery' | 'coll
 }
 
 /** What the worker needs of the map: not the tables and the plans of tunnels, which stay as they are. */
-export const mapForJoin = ({ editorTunnels: _tunnels, editorSketch: _sketch, ...map }: PmsMapData): PmsMapData => ({ ...map, sectorsPolys: [], waypoints: [] });
+export const mapForJoin = ({ editorTunnels: _tunnels, editorSketch: _sketch, editorOverlay: _overlay, ...map }: PmsMapData): PmsMapData => ({ ...map, sectorsPolys: [], waypoints: [] });
 
 export function joinPart({ map, outline, drawn, detail, locks, room, mirror }: JoinJob): JoinedPart {
   const { frame, window, planes, sizes, barred, props, colliders, spawns } = drawn, fineness = mapAiFineness(detail);

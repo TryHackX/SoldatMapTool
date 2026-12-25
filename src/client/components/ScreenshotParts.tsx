@@ -40,7 +40,7 @@ export const FolderButton = ({ path }: { path: string }) => (
     onClick={() => openPathInExplorer(path)}
     className="px-2.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 flex items-center gap-1 cursor-pointer"
   >
-    <FolderOpen className="w-3.5 h-3.5" /> {t('Show folder')}
+    <FolderOpen className="w-3.5 h-3.5" /> {t('show_folder')}
   </button>
 );
 
@@ -92,7 +92,7 @@ export function SavedFile({ result, draw, note }: {
         {draw && (
           <button type="button" disabled={copy.busy} onClick={onCopy}
             className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold flex items-center gap-1 cursor-pointer">
-            <Copy className="w-3.5 h-3.5" /> {t('Copy the picture')}
+            <Copy className="w-3.5 h-3.5" /> {t('copy_the_picture')}
           </button>
         )}
         <FolderButton path={result.outputPath} />
@@ -102,7 +102,7 @@ export function SavedFile({ result, draw, note }: {
             download={result.fileName}
             className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1"
           >
-            <Download className="w-3.5 h-3.5" /> {t('Download')}
+            <Download className="w-3.5 h-3.5" /> {t('download')}
           </a>
         )}
       </div>

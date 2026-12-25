@@ -229,7 +229,7 @@ test('where a polygon of the map stands in the tunnel, the panel offers to show 
   await rest();
   assert.ok(get('button', 'Test targeted repairs from start'));
   const own = editor.map.polygons.length, seen: number[] = [];
-  await editor.act(() => editor.now.commitMutation('Add', { ...editor.map, polygons: [...editor.map.polygons,
+  await editor.act(() => editor.now.commitMutation('add', { ...editor.map, polygons: [...editor.map.polygons,
     triangle([stop.x - 60, stop.y - 200], [stop.x + 60, stop.y - 200], [stop.x, stop.y + 200])] }));
   await draw();
   await rest();
@@ -265,7 +265,7 @@ test('a tunnel in a locked group is not rebuilt, and its section edit waits', as
   await route();
   await press('Insert tunnel');
   const { map } = editor;
-  await editor.act(() => { editor.now.commitMutation('Group', { ...map, polygons: map.polygons.map(poly => ({ ...poly, group: 1 })), editorGroups: [{ id: 1, name: 'Cave', locked: true }] }); });
+  await editor.act(() => { editor.now.commitMutation('group', { ...map, polygons: map.polygons.map(poly => ({ ...poly, group: 1 })), editorGroups: [{ id: 1, name: 'Cave', locked: true }] }); });
   await editor.act(() => editor.now.tunnelWorkspace.setSection(1, { widthOffset: 6 }));
   await draw();
   const before = editor.map;

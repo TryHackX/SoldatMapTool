@@ -126,20 +126,20 @@ export async function runOptimizeBatch(
       if (item.status !== 'failed') consecutiveFailures = 0;
     };
 
-    report(0, t('Preparing the merging plan...'));
+    report(0, t('preparing_the_merging_plan'));
     try {
       const probeSupersample = supersampleChoice === 'auto' ? 2 : supersampleChoice;
       const plan = await fetchOptimizePlan(c.id, { ...baseOptions, supersample: probeSupersample }, signal);
       // Baking already baked layers again only blurs them (archives included)
       if (plan.mergedFrom) {
         summary.skippedDerived++;
-        record({ status: 'skipped_derived', detail: t('Already is a result of merging') });
+        record({ status: 'skipped_derived', detail: t('already_is_a_result_of_merging') });
         continue;
       }
       // An archive still copies the files of a map without anything to merge
       if (plan.groups.length === 0 && !baseOptions.archive) {
         summary.skippedNothingToMerge++;
-        record({ status: 'skipped_nothing', detail: t('No scenery groups to merge') });
+        record({ status: 'skipped_nothing', detail: t('no_scenery_groups_to_merge') });
         continue;
       }
 
@@ -147,7 +147,7 @@ export async function runOptimizeBatch(
       const owner = claimedNames.get(derivedKey);
       if (owner) {
         summary.failed++;
-        record({ status: 'failed', detail: t('Left out: it would get the same name as {name}', { name: owner }) });
+        record({ status: 'failed', detail: t('left_out_it_would_get_the_same_name', { name: owner }) });
         continue;
       }
       claimedNames.set(derivedKey, c.baseName);
@@ -162,7 +162,7 @@ export async function runOptimizeBatch(
           policy = 'own';
         } else {
           summary.skippedExisting++;
-          record({ status: 'skipped_exists', derivedBaseName: plan.derivedBaseName, detail: t('The file is already there') });
+          record({ status: 'skipped_exists', derivedBaseName: plan.derivedBaseName, detail: t('the_file_is_already_there') });
           continue;
         }
       }

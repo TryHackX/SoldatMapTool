@@ -57,7 +57,7 @@ export function RepairCompare({ pairs, canDelete, undone, onMetaUpdated, onMapsR
     const controller = new AbortController();
     postJob<SelectedMaps>('/api/library/near-copies/selected', { ids: [pair.id, pair.copy] }, controller.signal).then(({ members }) => {
       const maps = [pair.id, pair.copy].map((id) => members.find((member) => member.id === id));
-      setLoaded(maps[0] && maps[1] ? { pair, maps: [maps[0], maps[1]] } : { pair, problem: t('This map is no longer in the library. Search again.') });
+      setLoaded(maps[0] && maps[1] ? { pair, maps: [maps[0], maps[1]] } : { pair, problem: t('this_map_is_no_longer_in_the_library') });
     }).catch((err) => { if (!controller.signal.aborted) setLoaded({ pair, problem: reasonOf(err) }); });
     return () => controller.abort();
   }, [pair]);
@@ -75,7 +75,7 @@ export function RepairCompare({ pairs, canDelete, undone, onMetaUpdated, onMapsR
       onMetaUpdated(done.meta);
       if (done.failed.length) throw new Error(done.failed[0].error);
       onMapsRemoved?.([leaves.id], false, done);
-      setNotice([t('Moved {name} to {folder}', { name: leaves.name, folder: done.backupDir ?? '' }), takenText(done, stays.name), renamedText(done)].filter(Boolean).join(' · '));
+      setNotice([t('moved_name_to_folder', { name: leaves.name, folder: done.backupDir ?? '' }), takenText(done, stays.name), renamedText(done)].filter(Boolean).join(' · '));
       setGone((before) => [...before, pair!]);
       setAt(Math.min(at, open.length - 2));
     } catch (err) {
@@ -100,34 +100,34 @@ export function RepairCompare({ pairs, canDelete, undone, onMetaUpdated, onMapsR
     return !!action || !!compareKeyAction(key, false, true);
   };
 
-  const label = t('Compare a map with its repaired copy');
-  const undo = <button type="button" className={button} disabled={busy || !onUndo} aria-keyshortcuts="Backspace" onClick={() => act('undo')} title={t('Takes the last step back.')}>
-    {busy ? <Loader2 size={15} className="animate-spin"/> : <Undo2 size={15}/>}{t('Undo')}</button>;
-  if (!pair) return <CompareNotice label={label} onClose={onClose} onKey={onKey} problem={[t('That was the last repaired copy.'), notice].filter(Boolean).join(' ')}>{undo}</CompareNotice>;
+  const label = t('compare_a_map_with_its_repaired_copy');
+  const undo = <button type="button" className={button} disabled={busy || !onUndo} aria-keyshortcuts="Backspace" onClick={() => act('undo')} title={t('takes_the_last_step_back')}>
+    {busy ? <Loader2 size={15} className="animate-spin"/> : <Undo2 size={15}/>}{t('undo')}</button>;
+  if (!pair) return <CompareNotice label={label} onClose={onClose} onKey={onKey} problem={[t('that_was_the_last_repaired_copy'), notice].filter(Boolean).join(' ')}>{undo}</CompareNotice>;
   const top = open.length > 1 && <>
-    <button type="button" className={button} disabled={busy || at <= 0} aria-label={t('Previous map')} title={t('Previous map')} onClick={() => go(at - 1)}><ChevronLeft size={16}/></button>
-    <span className="tabular-nums">{t('Map {i} of {n}', { i: (at + 1).toLocaleString(locale), n: open.length.toLocaleString(locale) })}</span>
-    <button type="button" className={button} disabled={busy || at + 1 >= open.length} aria-label={t('Next map')} title={t('Next map')} onClick={() => go(at + 1)}><ChevronRight size={16}/></button>
+    <button type="button" className={button} disabled={busy || at <= 0} aria-label={t('previous_map')} title={t('previous_map')} onClick={() => go(at - 1)}><ChevronLeft size={16}/></button>
+    <span className="tabular-nums">{t('map_i_of', { i: (at + 1).toLocaleString(locale), n: open.length.toLocaleString(locale) })}</span>
+    <button type="button" className={button} disabled={busy || at + 1 >= open.length} aria-label={t('next_map')} title={t('next_map')} onClick={() => go(at + 1)}><ChevronRight size={16}/></button>
   </>;
   if (!map || !copy) return <CompareNotice label={label} onClose={onClose} onKey={onKey} problem={loading ? undefined : loaded?.problem}>{top}{undo}</CompareNotice>;
   return <CompareWindow label={label} left={map} right={copy} members={[map, copy]} marked onPick={() => {}} result={result} place={top} onKey={onKey} onClose={onClose}
     onSeen={(a, b) => setSeen(contentOf(a) + '|' + contentOf(b))}
     actions={<div className="flex flex-wrap content-start items-center justify-end gap-2 lg:max-w-3xl">
-      {pair.walls && <span className="basis-full text-right text-amber-200">{t('The marked walls stop players now. If one of them hid a secret way, that way is closed in the copy.')}</span>}
-      <span className="basis-full text-right text-zinc-400">{t('If you play this map on other servers, keep the original as well: a server may only let in players with exactly its file.')}</span>
-      {!canDelete && <span className="basis-full text-right text-amber-300">{t('Turn on Map management in Settings to replace the original here.')}</span>}
+      {pair.walls && <span className="basis-full text-right text-amber-200">{t('the_marked_walls_stop_players_now_if_one')}</span>}
+      <span className="basis-full text-right text-zinc-400">{t('if_you_play_this_map_on_other_servers')}</span>
+      {!canDelete && <span className="basis-full text-right text-amber-300">{t('turn_on_map_management_in_settings_4')}</span>}
       {problem && <span role="alert" className="basis-full whitespace-pre-line text-right text-rose-300">{problem}</span>}
       <button type="button" className={button} disabled={!canDelete || !ready} aria-keyshortcuts="ArrowLeft" onClick={() => act('left')}
-        title={t('The repaired copy goes to the bin, and your map stays as it is.')}><ArrowLeft size={15}/>{t('Throw the copy away')}</button>
+        title={t('the_repaired_copy_goes_to_the_bin')}><ArrowLeft size={15}/>{t('throw_the_copy_away')}</button>
       <button type="button" className={button + ' border-emerald-500/40 text-emerald-200'} disabled={!canDelete || !ready} aria-keyshortcuts="ArrowRight" onClick={() => act('right')}
-        title={t('Your map goes to the bin. The copy gets its name, stars, category and tags.')}>{t('Replace the original')}<ArrowRight size={15}/></button>
-      <button type="button" className={button} disabled={!ready} aria-keyshortcuts="B" onClick={() => act('both')} title={t('Both maps stay in the library.')}><Equal size={15}/>{t('Keep both')} (B)</button>
+        title={t('your_map_goes_to_the_bin_the_copy_gets')}>{t('replace_the_original')}<ArrowRight size={15}/></button>
+      <button type="button" className={button} disabled={!ready} aria-keyshortcuts="B" onClick={() => act('both')} title={t('both_maps_stay_in_the_library')}><Equal size={15}/>{t('keep_both')} (B)</button>
       {open.length > 1 && <>
-        <button type="button" className={button} disabled={busy || at <= 0} aria-label={t('Previous map')} title={t('Previous map')} aria-keyshortcuts="ArrowUp" onClick={() => act('previous')}><ArrowUp size={15}/></button>
-        <button type="button" className={button} disabled={busy || at + 1 >= open.length} aria-keyshortcuts="ArrowDown" onClick={() => act('next')}><ArrowDown size={15}/>{t('Next')}</button>
+        <button type="button" className={button} disabled={busy || at <= 0} aria-label={t('previous_map')} title={t('previous_map')} aria-keyshortcuts="ArrowUp" onClick={() => act('previous')}><ArrowUp size={15}/></button>
+        <button type="button" className={button} disabled={busy || at + 1 >= open.length} aria-keyshortcuts="ArrowDown" onClick={() => act('next')}><ArrowDown size={15}/>{t('next')}</button>
       </>}
       {undo}
     </div>}
     hint={<>{notice && <span role="status" className="text-emerald-300">{notice} · </span>}
-      {t('On the left your map, on the right the repaired copy. The picture is the same, so the repaired ground is marked. → puts the copy in the place of your map, ← throws the copy away, B keeps both. Backspace takes the last step back.')}</>}/>;
+      {t('on_the_left_your_map_on_the_right')}</>}/>;
 }

@@ -12,6 +12,7 @@ import { getAssetCacheEpoch, loadSoldatAssetImage } from './assetLoader';
 import type { GifAnimation } from './gifAnimation';
 import { mapAssetSource, renderNameKey } from './mapAssetSource';
 import { RenderLayerVisibility } from './types';
+import { BACKDROP_FRAGMENT, BACKDROP_VERTEX, type Backdrop } from './backdrop';
 import { WEATHER_FRAGMENT, WEATHER_VERTEX, type WeatherFrame } from './weatherFrame';
 import { WEATHER_SIZE } from './weatherTexture';
 
@@ -226,6 +227,14 @@ export class SoldatWebGLRenderer {
     texture?: WebGLTexture;
   };
   private weatherUnavailable = false;
+  private backdropPass?: {
+    program: WebGLProgram;
+    bounds: WebGLUniformLocation | null;
+    corners: WebGLUniformLocation | null;
+    opacity: WebGLUniformLocation | null;
+    image?: TexImageSource;
+    texture?: WebGLTexture;
+  };
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -242,7 +251,7 @@ export class SoldatWebGLRenderer {
       preserveDrawingBuffer: true,
     });
     if (!gl) {
-      throw new Error(t("Your browser has no WebGL2, and without it the program cannot show maps."));
+      throw new Error(t('your_browser_has_no_webgl2_and_without'));
     }
     this.gl = gl;
 
@@ -767,7 +776,7 @@ export class SoldatWebGLRenderer {
 
     if (options?.requireSceneryImages) {
       const missing = sceneryImgs.find(item => !item.asset);
-      if (missing) throw new Error(t('Could not read a picture to merge: {file}',{file:map.scenery[missing.scIdx].filename}));
+      if (missing) throw new Error(t('could_not_read_a_picture_to_merge_file',{file:map.scenery[missing.scIdx].filename}));
     }
     const activeTexturesSet = new Set<CachedGpuTextureEntry>();
 
@@ -1030,14 +1039,44 @@ export class SoldatWebGLRenderer {
   public render(
     bounds: { left: number; right: number; top: number; bottom: number },
     layers: RenderLayerVisibility,
-    options?: { weather?: WeatherFrame | null; time?: number }
+    options?: { weather?: WeatherFrame | null; time?: number; backdrop?: Backdrop | null }
   ): void {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     if (this.canvas.width <= 0 || this.canvas.height <= 0) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.showPictures(options?.time);
-    this.drawScene(bounds, layers, this.canvas.width, this.canvas.height, this.transparent, options?.weather);
+    this.drawScene(bounds, layers, this.canvas.width, this.canvas.height, this.transparent, options?.weather, options?.backdrop);
+  }
+
+  /** A picture between the sky and everything else, for the overlay of the editor that lies behind the map */
+  private drawBackdrop({ image, corners, opacity }: Backdrop, bounds: { left: number; right: number; top: number; bottom: number }): void {
+    const gl = this.gl;
+    if (!this.backdropPass) {
+      const program = this.createShaderProgram(BACKDROP_VERTEX, BACKDROP_FRAGMENT), at = (name: string) => gl.getUniformLocation(program, name);
+      this.backdropPass = { program, bounds: at('bounds'), corners: at('corners[0]'), opacity: at('opacity') };
+    }
+    const pass = this.backdropPass;
+    gl.useProgram(pass.program);
+    if (pass.image !== image) {
+      if (pass.texture) gl.deleteTexture(pass.texture);
+      pass.texture = gl.createTexture()!;
+      pass.image = image;
+      gl.bindTexture(gl.TEXTURE_2D, pass.texture);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, pass.texture!);
+    gl.uniform4f(pass.bounds, bounds.left, bounds.right, bounds.top, bounds.bottom);
+    gl.uniform2fv(pass.corners, corners);
+    gl.uniform1f(pass.opacity, opacity);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.useProgram(this.program);
   }
 
   // Only the interactive viewport and the short films supply a weather frame. The minimap, baked
@@ -1083,7 +1122,8 @@ export class SoldatWebGLRenderer {
     viewportW: number,
     viewportH: number,
     transparentClear: boolean,
-    weather?: WeatherFrame | null
+    weather?: WeatherFrame | null,
+    backdrop?: Backdrop | null
   ): void {
     const gl = this.gl;
     gl.viewport(0, 0, viewportW, viewportH);
@@ -1117,6 +1157,12 @@ export class SoldatWebGLRenderer {
     if (layers.showBackground && p.bgBackRange.count > 0) {
       gl.bindTexture(gl.TEXTURE_2D, p.whiteTex);
       gl.drawArrays(gl.TRIANGLES, p.bgBackRange.first, p.bgBackRange.count);
+    }
+
+    if (backdrop) {
+      gl.bindVertexArray(null);
+      this.drawBackdrop(backdrop, bounds);
+      gl.bindVertexArray(p.vao);
     }
 
     // 2. Smooth Edges [0] (Background Polygons)
@@ -1200,7 +1246,7 @@ export class SoldatWebGLRenderer {
   ): OffscreenReadback {
     const gl = this.gl;
     if (gl.isContextLost()) {
-      throw new Error(t('The graphics card stopped while a layer was drawn. Try again.'));
+      throw new Error(t('the_graphics_card_stopped_while_a_layer'));
     }
 
     let useFloat = this.supportsFloatTarget();
@@ -1236,7 +1282,7 @@ export class SoldatWebGLRenderer {
 
     if (!allocate(useFloat)) {
       if (!useFloat || !allocate(false)) {
-        throw new Error(t('The graphics card has no room for a picture of {w}×{h} px.', { w: width, h: height }));
+        throw new Error(t('the_graphics_card_has_no_room', { w: width, h: height }));
       }
       useFloat = false;
       this.floatTargetSupported = false;
@@ -1318,7 +1364,7 @@ export class SoldatWebGLRenderer {
       }
 
       // Nothing read back means an empty picture only while the card is there
-      if (gl.isContextLost()) throw new Error(t('The graphics card stopped while a layer was drawn. Try again.'));
+      if (gl.isContextLost()) throw new Error(t('the_graphics_card_stopped_while_a_layer'));
 
       return {
         width,
@@ -1365,6 +1411,10 @@ export class SoldatWebGLRenderer {
           if (this.weatherPass.texture) this.gl.deleteTexture(this.weatherPass.texture);
           this.gl.deleteProgram(this.weatherPass.program);
         }
+        if (this.backdropPass) {
+          if (this.backdropPass.texture) this.gl.deleteTexture(this.backdropPass.texture);
+          this.gl.deleteProgram(this.backdropPass.program);
+        }
         this.gl.deleteTexture(this.whiteTexture);
         this.gl.deleteTexture(this.fallbackCheckerTexture);
         this.gl.deleteProgram(this.program);
@@ -1374,6 +1424,7 @@ export class SoldatWebGLRenderer {
       }
     }
     this.weatherPass = undefined;
+    this.backdropPass = undefined;
   }
 
   private uploadTexture(

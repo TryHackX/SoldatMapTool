@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Crosshair, Spline } from 'lucide-react';
 import { TUNNEL_PALETTES, type TunnelPoint } from '@shared/climbTunnel';
 import { TUNNEL_WIDTH_OFFSET_RANGE, type TunnelProject, type TunnelSectionChange, type TunnelSectionResult } from '@shared/tunnelProject';
-import { locale, t } from '../../i18n';
+import { locale, t, type TextKey } from '../../i18n';
 
 export type SectionPreview =
   | { ok: true; changedPolygons: number }
@@ -33,24 +33,24 @@ const inputStyle = 'w-full rounded-md border border-zinc-700 bg-zinc-950 px-2 py
 const iconButton = 'rounded-md border border-zinc-700 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35';
 const numberFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
 const widthPresets = [
-  { offset: -16, label: 'Pinch' },
-  { offset: 0, label: 'Original width' },
-  { offset: 24, label: 'Chamber' },
-] as const;
+  { offset: -16, label: 'pinch' },
+  { offset: 0, label: 'original_width' },
+  { offset: 24, label: 'chamber' },
+] as const satisfies ReadonlyArray<{ offset: number; label: TextKey }>;
 
 function widthLabel(offset: number) {
-  return t('{n} map units', { n: (offset > 0 ? '+' : '') + numberFormat.format(offset) });
+  return t('map_units', { n: (offset > 0 ? '+' : '') + numberFormat.format(offset) });
 }
 
 function SectionWidth({ offset, onChange }: { offset: number; onChange: (value: number) => void }) {
   return <div className="space-y-1.5">
     <label className="block space-y-1.5">
       <span className="flex items-center justify-between gap-2">
-        <span className="font-medium">{t('Local width adjustment')}</span>
+        <span className="font-medium">{t('local_width_adjustment')}</span>
         <output className="font-mono text-cyan-200">{widthLabel(offset)}</output>
       </span>
       <input type="range" min={TUNNEL_WIDTH_OFFSET_RANGE.min} max={TUNNEL_WIDTH_OFFSET_RANGE.max} step={1}
-        value={offset} aria-label={t('Local width adjustment')} aria-valuetext={widthLabel(offset)}
+        value={offset} aria-label={t('local_width_adjustment')} aria-valuetext={widthLabel(offset)}
         onChange={event => onChange(event.currentTarget.valueAsNumber)} className="block w-full accent-cyan-400"/>
     </label>
     <div className="grid grid-cols-3 gap-1">
@@ -62,7 +62,7 @@ function SectionWidth({ offset, onChange }: { offset: number; onChange: (value: 
         <span aria-hidden="true" className="block font-mono text-[10px] opacity-80">{widthLabel(preset.offset)}</span>
       </button>)}
     </div>
-    <p className="text-[11px] leading-relaxed text-zinc-400">{t('The adjustment tapers to zero at both neighbouring points.')}</p>
+    <p className="text-[11px] leading-relaxed text-zinc-400">{t('the_adjustment_tapers_to_zero_at_both')}</p>
   </div>;
 }
 
@@ -121,7 +121,7 @@ function SectionOverview({ knots, knotIndex, point, pending, onSelect }: {
 
   // The adjacent native select offers the same navigation from a keyboard.
   return <canvas ref={canvas} width={560} height={190} role="img"
-    aria-label={t('Tunnel overview with the selected section highlighted')}
+    aria-label={t('tunnel_overview_with_the_selected')}
     className={'block w-full rounded-md border border-zinc-700 bg-[#101c22] ' + (pending ? '' : 'cursor-pointer')}
     onClick={event => {
       if (pending) return;
@@ -144,7 +144,7 @@ function Coordinate({ axis, value, onChange }: { axis: 'X' | 'Y'; value: number;
   }, [value]);
   return <label className="flex items-center gap-1.5">
     <span aria-hidden="true" className="font-mono text-zinc-400">{axis}</span>
-    <input type="number" step="any" value={text} aria-label={t('{axis} of the bend', {axis})}
+    <input type="number" step="any" value={text} aria-label={t('axis_of_the_bend', {axis})}
       className={inputStyle + ' min-w-0 font-mono'}
       onChange={e => {
         setText(e.target.value);
@@ -156,45 +156,45 @@ function Coordinate({ axis, value, onChange }: { axis: 'X' | 'Y'; value: number;
 
 function GeneratorSettings({ project }: { project: TunnelProject }) {
   const s = project.settings;
-  const difficulty = { relaxed: 'Relaxed', race: 'Time trial', expert: 'Expert' } as const;
-  const length = { short: 'Short', medium: 'Medium', long: 'Long' } as const;
-  const direction = { winding: 'Winding', up: 'Uphill', down: 'Downhill', across: 'Across' } as const;
+  const difficulty = { relaxed: 'relaxed', race: 'time_trial', expert: 'expert' } as const satisfies Record<string, TextKey>;
+  const length = { short: 'short', medium: 'medium', long: 'long' } as const satisfies Record<string, TextKey>;
+  const direction = { winding: 'winding', up: 'uphill', down: 'downhill', across: 'across' } as const satisfies Record<string, TextKey>;
   const features = [
-    [s.ramps, 'Takeoff ramps'], [s.spikes, 'Floor spikes'], [s.lowCeilings, 'Low ceilings'],
-    [s.drops, 'Drop-offs'], [s.ice, 'Ice sections'], [s.deadlyWalls, 'Deadly walls'],
-    [s.floatingHazards, 'Suspended hazards'],
-  ] as const;
+    [s.ramps, 'takeoff_ramps'], [s.spikes, 'floor_spikes'], [s.lowCeilings, 'low_ceilings'],
+    [s.drops, 'drop_offs'], [s.ice, 'ice_sections'], [s.deadlyWalls, 'deadly_walls'],
+    [s.floatingHazards, 'suspended_hazards'],
+  ] as const satisfies ReadonlyArray<readonly [boolean, TextKey]>;
   const enabledFeatures = features.filter(([enabled]) => enabled).map(([, label]) => t(label));
   const rows = [
-    [t('Seed'), s.seed],
-    [t('Tunnel path'), project.method === 'auto' ? t('Automatic route') : t('Drawn route')],
+    [t('seed'), s.seed],
+    [t('tunnel_path'), project.method === 'auto' ? t('automatic_route') : t('drawn_route')],
     ...(project.method === 'auto' ? [
-      [t('Route length'), t(length[s.length])],
-      [t('Route direction'), t(direction[s.direction])],
+      [t('route_length'), t(length[s.length])],
+      [t('route_direction'), t(direction[s.direction])],
     ] : []),
-    [t('Climb difficulty'), t(difficulty[s.difficulty])],
-    [t('Tunnel width'), t('{n} map units', {n: s.clearance})],
-    [t('Rock formation'), s.rockStyle === 'karst' ? t('Natural cave') : t('Classic walls')],
-    [t('Rock palette'), t(TUNNEL_PALETTES[s.palette].label)],
-    [t('Rock roughness'), s.roughness + '%'],
-    [t('Deadly terrain'), s.deadly + '%'],
-    [t('Terrain that hurts'), s.hurt + '%'],
-    [t('Bounce surfaces'), s.bounce + '%'],
+    [t('climb_difficulty'), t(difficulty[s.difficulty])],
+    [t('tunnel_width'), t('map_units', {n: s.clearance})],
+    [t('rock_formation'), s.rockStyle === 'karst' ? t('natural_cave') : t('classic_walls')],
+    [t('rock_palette'), t(TUNNEL_PALETTES[s.palette].label)],
+    [t('rock_roughness'), s.roughness + '%'],
+    [t('deadly_terrain'), s.deadly + '%'],
+    [t('terrain_that_hurts'), s.hurt + '%'],
+    [t('bounce_surfaces'), s.bounce + '%'],
   ];
   return <details className="rounded-md border border-zinc-800 px-2.5 py-2">
-    <summary className="cursor-pointer font-medium text-zinc-300">{t('Saved generator settings')}</summary>
+    <summary className="cursor-pointer font-medium text-zinc-300">{t('saved_generator_settings')}</summary>
     <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 text-xs">
       {rows.map(([label, value]) => <div className="contents" key={label}>
         <dt className="text-zinc-400">{label}</dt><dd className="text-right text-zinc-200">{value}</dd>
       </div>)}
     </dl>
     <p className="mt-2 text-[11px] text-zinc-400">
-      <span className="block text-zinc-300">{t('Terrain features')}</span>
-      {enabledFeatures.length ? enabledFeatures.join(', ') : t('No additional terrain features')}
+      <span className="block text-zinc-300">{t('terrain_features')}</span>
+      {enabledFeatures.length ? enabledFeatures.join(', ') : t('no_additional_terrain_features')}
     </p>
     <p className="mt-2 text-[11px] text-zinc-400">{s.profile
-      ? t('Jumps measured on {n} of your maps.', { n: s.profile.measuredMaps })
-      : t('Jumps that come with the program.')}</p>
+      ? t('jumps_measured_on_of_your_maps', { n: s.profile.measuredMaps })
+      : t('jumps_that_come_with_the_program')}</p>
   </details>;
 }
 
@@ -204,42 +204,42 @@ export function TunnelProjectPanel(props: TunnelProjectPanelProps) {
   const count = knots.length - 2;
   const original = knots[knotIndex], section = project.sections[knotIndex - 1];
   if (!original || !section || knotIndex < 1 || knotIndex > count) {
-    return <p role="status" className="text-xs text-zinc-400">{t('Choose an interior bend on the map.')}</p>;
+    return <p role="status" className="text-xs text-zinc-400">{t('choose_an_interior_bend_on_the_map')}</p>;
   }
   const widthChanged = widthOffset !== (section.widthOffset ?? 0);
   const pending = !props.comparing && (widthChanged || point.x !== original.x || point.y !== original.y ||
     section.landingHeight !== landingHeight || props.landingReach!==(section.landingReach ?? 0) || section.bounce !== bounce);
   const canApply = !locked && pending && preview?.ok === true;
   const errors = {
-    manual: 'A polygon of this section was changed or deleted by hand. Undo that or choose another section.',
-    clearance: widthChanged ? 'The walls would fold or obstruct the passage. Try a smaller width change.' : 'The change leaves too little clearance. Move the bend closer or lower the landing.',
-    neighbour: 'This would cut into a neighbouring stretch of tunnel. Reduce the chamber width.',
-    invalid: 'The section cannot be rebuilt at this position. Try a smaller change.',
-    unchanged: 'This change leaves the section geometry unchanged.',
-  } as const;
+    manual: 'a_polygon_of_this_section_was_changed',
+    clearance: widthChanged ? 'the_walls_would_fold_or_obstruct' : 'the_change_leaves_too_little_clearance',
+    neighbour: 'this_would_cut_into_a_neighbouring',
+    invalid: 'the_section_cannot_be_rebuilt',
+    unchanged: 'this_change_leaves_the_section_geometry',
+  } as const satisfies Record<string, TextKey>;
   const material = bounce === null ? 'original' : bounce === 0 ? 'normal' : 'bounce';
 
-  return <section aria-label={t('Edit tunnel section')} className="space-y-3 text-xs text-zinc-200">
+  return <section aria-label={t('edit_tunnel_section')} className="space-y-3 text-xs text-zinc-200">
     <h2 className="flex items-center gap-2 text-sm font-semibold text-cyan-200">
-      <Spline size={16} aria-hidden="true"/>{t('Edit tunnel section')}
+      <Spline size={16} aria-hidden="true"/>{t('edit_tunnel_section')}
     </h2>
     <SectionOverview knots={knots} knotIndex={knotIndex} point={point} pending={pending} onSelect={onSelectKnot}/>
     <div className="flex items-center gap-1.5">
-      <button type="button" className={iconButton} aria-label={t('Previous tunnel section')}
+      <button type="button" className={iconButton} aria-label={t('previous_tunnel_section')}
         disabled={pending || knotIndex === 1} onClick={() => onSelectKnot(knotIndex - 1)}><ChevronLeft size={14}/></button>
-      <select aria-label={t('Tunnel section')} className={inputStyle + ' min-w-0 flex-1'} value={knotIndex}
+      <select aria-label={t('tunnel_section')} className={inputStyle + ' min-w-0 flex-1'} value={knotIndex}
         disabled={pending} onChange={e => onSelectKnot(Number(e.target.value))}>
-        {knots.slice(1, -1).map((_, i) => <option key={i} value={i+1}>{t('Section {n} of {total}', {n:i+1, total:count})}</option>)}
+        {knots.slice(1, -1).map((_, i) => <option key={i} value={i+1}>{t('section_of_total', {n:i+1, total:count})}</option>)}
       </select>
-      <button type="button" className={iconButton} aria-label={t('Next tunnel section')}
+      <button type="button" className={iconButton} aria-label={t('next_tunnel_section')}
         disabled={pending || knotIndex === count} onClick={() => onSelectKnot(knotIndex + 1)}><ChevronRight size={14}/></button>
-      {props.onFrame && <button type="button" className={iconButton} title={t('Frame selected section')}
-        aria-label={t('Frame selected section')} onClick={props.onFrame}><Crosshair size={14}/></button>}
+      {props.onFrame && <button type="button" className={iconButton} title={t('frame_selected_section')}
+        aria-label={t('frame_selected_section')} onClick={props.onFrame}><Crosshair size={14}/></button>}
     </div>
-    <div role="group" aria-label={t('Section tools')} className="grid grid-cols-2 gap-1 rounded-md bg-zinc-950 p-1">
-      {[{label:'Edit section', compare:false}, {label:'Compare variants', compare:true}].map(({label, compare}) =>
+    <div role="group" aria-label={t('section_tools')} className="grid grid-cols-2 gap-1 rounded-md bg-zinc-950 p-1">
+      {([{label:'edit_section', compare:false}, {label:'compare_variants', compare:true}] satisfies { label: TextKey; compare: boolean }[]).map(({label, compare}) =>
         <button key={label} type="button" aria-pressed={props.comparing === compare} disabled={compare && pending}
-          title={compare && pending ? t('Apply or cancel the current edit to compare variants.') : undefined}
+          title={compare && pending ? t('apply_or_cancel_the_current_edit') : undefined}
           onClick={() => { if (props.comparing !== compare) props.onCompare(compare); }}
           className={'rounded px-2 py-2 font-medium disabled:opacity-40 ' +
             (props.comparing === compare ? 'bg-cyan-950 text-cyan-200' : 'text-zinc-400 hover:bg-zinc-800 hover:text-white')}>
@@ -247,7 +247,7 @@ export function TunnelProjectPanel(props: TunnelProjectPanelProps) {
         </button>)}
     </div>
     {props.comparing ? props.variants : <>
-    <p className="leading-relaxed text-zinc-400">{t('Drag the middle point on the map. Its two neighbours anchor the rebuild.')}</p>
+    <p className="leading-relaxed text-zinc-400">{t('drag_the_middle_point_on_the_map_its_two')}</p>
     <fieldset disabled={locked || props.repairing} className="space-y-3">
       <SectionWidth offset={widthOffset} onChange={value => onChange({ widthOffset: value })}/>
       <div className="grid grid-cols-2 gap-2">
@@ -255,49 +255,49 @@ export function TunnelProjectPanel(props: TunnelProjectPanelProps) {
         <Coordinate axis="Y" value={point.y} onChange={y => onChange({ point: {x:point.x, y} })}/>
       </div>
       <label className="block space-y-1">
-        <span className="flex justify-between gap-2"><span>{t('Landing height offset')}</span>
+        <span className="flex justify-between gap-2"><span>{t('landing_height_offset')}</span>
           <output className="font-mono text-cyan-200">{landingHeight > 0 ? '+' : ''}{numberFormat.format(landingHeight)}</output></span>
-        <input type="range" min={-30} max={30} step={1} value={landingHeight} aria-label={t('Landing height offset')}
+        <input type="range" min={-30} max={30} step={1} value={landingHeight} aria-label={t('landing_height_offset')}
           onChange={e => onChange({landingHeight:e.target.valueAsNumber})} className="block w-full accent-cyan-400"/>
-        <span className="block text-[11px] text-zinc-400">{t('A number above zero raises the landing, in map units.')}</span>
+        <span className="block text-[11px] text-zinc-400">{t('a_number_above_zero_raises_the_landing')}</span>
       </label>
       <label className="block space-y-1.5">
-        <span className="flex justify-between gap-2">{t('Landing edge extension')}<output className="font-mono text-cyan-200">{props.landingReach ?? 0} u</output></span>
-        <input type="range" min={0} max={24} step={1} value={props.landingReach ?? 0} aria-label={t('Landing edge extension')}
+        <span className="flex justify-between gap-2">{t('landing_edge_extension')}<output className="font-mono text-cyan-200">{props.landingReach ?? 0} u</output></span>
+        <input type="range" min={0} max={24} step={1} value={props.landingReach ?? 0} aria-label={t('landing_edge_extension')}
           onChange={e=>onChange({landingReach:e.target.valueAsNumber})} className="block w-full accent-cyan-400"/>
       </label>
       <label className="block space-y-1.5">
-        <span>{t('Landing material')}</span>
+        <span>{t('landing_material')}</span>
         <select className={inputStyle} value={material}
           onChange={e => onChange({bounce:e.target.value === 'original' ? null : e.target.value === 'normal' ? 0 : 1})}>
-          <option value="original">{t('Generated material')}</option>
-          <option value="normal">{t('Normal ground')}</option>
-          <option value="bounce">{t('Bouncy ground')}</option>
+          <option value="original">{t('generated_material')}</option>
+          <option value="normal">{t('normal_ground')}</option>
+          <option value="bounce">{t('bouncy_ground')}</option>
         </select>
       </label>
       {bounce !== null && bounce > 0 && <label className="block space-y-1">
-        <span className="flex justify-between gap-2"><span>{t('Bounce strength')}</span>
+        <span className="flex justify-between gap-2"><span>{t('bounce_strength')}</span>
           <output className="font-mono text-cyan-200">{numberFormat.format(bounce)}×</output></span>
-        <input type="range" min={0.1} max={4} step={0.1} aria-label={t('Bounce strength')} value={bounce}
+        <input type="range" min={0.1} max={4} step={0.1} aria-label={t('bounce_strength')} value={bounce}
           onChange={e => onChange({bounce:e.target.valueAsNumber})} className="block w-full accent-cyan-400"/>
       </label>}
     </fieldset>
     <GeneratorSettings project={project}/>
     <div aria-live="polite" className="space-y-1 text-xs">
-      {locked && <p className="text-amber-200">{t('Unlock polygons to rebuild this section.')}</p>}
+      {locked && <p className="text-amber-200">{t('unlock_polygons_to_rebuild_this_section')}</p>}
       {widthChanged && preview?.ok && <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-300">
-        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-cyan-300"/>{t('New open space')}</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-amber-400"/>{t('New solid terrain')}</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-cyan-300"/>{t('new_open_space')}</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-amber-400"/>{t('new_solid_terrain')}</span>
       </div>}
-      {pending && (preview?.ok ? <p className="text-cyan-200">{t('Preview changes {n} polygons.', {n:preview.changedPolygons})}</p> :
-        <p className="text-amber-200">{preview ? t(errors[preview.reason]) : t('Preparing section preview…')}</p>)}
+      {pending && (preview?.ok ? <p className="text-cyan-200">{t('preview_changes_polygons', {n:preview.changedPolygons})}</p> :
+        <p className="text-amber-200">{preview ? t(errors[preview.reason]) : t('preparing_section_preview')}</p>)}
     </div>
     <div className="sticky bottom-0 flex gap-2 bg-zinc-900 py-1">
       <button type="button" disabled={!pending} onClick={props.onCancel}
-        className="rounded-md border border-zinc-700 px-2.5 py-2 hover:bg-zinc-800 disabled:opacity-40">{t('Cancel')}</button>
+        className="rounded-md border border-zinc-700 px-2.5 py-2 hover:bg-zinc-800 disabled:opacity-40">{t('cancel')}</button>
       <button type="button" disabled={!canApply} onClick={props.onApply}
         className="flex-1 rounded-md bg-cyan-400 px-2 py-2 font-semibold text-zinc-950 hover:bg-cyan-300 disabled:bg-zinc-800 disabled:text-zinc-500">
-        {t(props.repairing ? 'Apply repair' : 'Rebuild this section')}
+        {t(props.repairing ? 'apply_repair' : 'rebuild_this_section')}
       </button>
     </div>
     </>}

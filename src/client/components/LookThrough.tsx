@@ -10,12 +10,12 @@ import { button } from './TrainingMapReview';
 type Look = 'ctfOrClimb' | 'excludedCopies' | 'mistakes';
 /** The lists the ratings window shows itself: the filters behind each, its name and what there is to do in it */
 const LOOKS: Record<Look, { filters: Partial<RatingFilters>; name: () => string; says: () => string }> = {
-  ctfOrClimb: { filters: { disagreement: true, suggested: 'ctf', aiMode: 'climb' }, name: () => t('CTF or Climb?'),
-    says: () => t('By their names these are CTF maps, but the AI takes them for climbs. Give each one its category. The surest guesses come first.') },
-  excludedCopies: { filters: { excludedCopies: true }, name: () => t('Copies of excluded maps'),
-    says: () => t('Each of these is a copy of a map you excluded, and trainings still learn from it. Exclude it too, or keep it.') },
-  mistakes: { filters: { mistakes: true }, name: () => t('Where the AI was wrong'),
-    says: () => t('You gave these maps another category than the AI sees in them. If the AI is right, correct the category. The surest guesses come first.') },
+  ctfOrClimb: { filters: { disagreement: true, suggested: 'ctf', aiMode: 'climb' }, name: () => t('ctf_or_climb'),
+    says: () => t('by_their_names_these_are_ctf_maps') },
+  excludedCopies: { filters: { excludedCopies: true }, name: () => t('copies_of_excluded_maps'),
+    says: () => t('each_of_these_is_a_copy_of_a_map') },
+  mistakes: { filters: { mistakes: true }, name: () => t('where_the_ai_was_wrong'),
+    says: () => t('you_gave_these_maps_another_category') },
 };
 /** The list the filters stand for, whatever else narrows it down */
 export const lookOf = (filters: RatingFilters) => (Object.keys(LOOKS) as Look[]).find((look) =>
@@ -38,9 +38,9 @@ function Entries({ look, change, onSameGround }: { look?: Look; change: (change:
   const groups = lengths?.sameGround;
   return <>
     {entry('ctfOrClimb', lengths?.ctfOrClimb)}
-    {onSameGround && <MenuItem checked={false} radio disabled={groups === 0} onSelect={onSameGround} title={t('Maps with exactly the same polygons, in the window for near copies. The rated map is suggested to stay.')}>
-      <span className="flex items-center gap-4"><span className="flex-1">{t('Same ground')}</span>
-        <span className="tabular-nums text-zinc-400">{groups === undefined ? (problem ? '?' : '…') : tp(groups, '{n} group', '{n} groups', { n: groups.toLocaleString(locale) })}</span></span></MenuItem>}
+    {onSameGround && <MenuItem checked={false} radio disabled={groups === 0} onSelect={onSameGround} title={t('maps_with_exactly_the_same_polygons')}>
+      <span className="flex items-center gap-4"><span className="flex-1">{t('same_ground')}</span>
+        <span className="tabular-nums text-zinc-400">{groups === undefined ? (problem ? '?' : '…') : tp(groups, 'groups', { n: groups.toLocaleString(locale) })}</span></span></MenuItem>}
     {entry('excludedCopies', copies)}
     {entry('mistakes', lengths?.mistakes)}
     {problem && <p role="alert" className="px-3 py-1 text-rose-300">{problem}</p>}
@@ -55,8 +55,8 @@ export function LookThrough({ filters, change, onSameGround }: {
   onSameGround?: () => void;
 }) {
   const look = lookOf(filters);
-  return <MenuButton name={t('To look through')} title={t('Lists of maps that wait for a decision of yours')} className={button + (look ? ' border-cyan-400/50 text-cyan-200' : ' text-cyan-200')}
-    button={<><ListChecks size={13}/>{look ? LOOKS[look].name() : t('To look through')}</>}>
+  return <MenuButton name={t('to_look_through')} title={t('lists_of_maps_that_wait_for_a_decision')} className={button + (look ? ' border-cyan-400/50 text-cyan-200' : ' text-cyan-200')}
+    button={<><ListChecks size={13}/>{look ? LOOKS[look].name() : t('to_look_through')}</>}>
     <Entries look={look} change={change} onSameGround={onSameGround}/>
   </MenuButton>;
 }

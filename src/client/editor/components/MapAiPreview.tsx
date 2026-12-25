@@ -152,7 +152,7 @@ export function MapAiPreview({map,label,spawnpoints=map.spawnpoints,places,onPic
       </g>)}
       {places?.map(({x,y},i)=><circle key={i} data-place="" cx={x} cy={y} r={16*unit} fill="none" stroke="#fbbf24" strokeWidth={3*unit}/>)}
     </svg>}
-    {state==='busy'&&<span className="absolute right-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-zinc-300">{t('Loading textures…')}</span>}
-    {state==='error'&&<span className="absolute right-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-amber-300">{t('Only the shapes · the textures could not be loaded')}</span>}
+    {state==='busy'&&<span className="absolute right-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-zinc-300">{t('loading_textures')}</span>}
+    {state==='error'&&<span className="absolute right-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-amber-300">{t('only_the_shapes_the_textures_could_not')}</span>}
   </div>;
 }

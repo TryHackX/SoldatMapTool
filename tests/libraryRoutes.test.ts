@@ -22,6 +22,7 @@ import { GeneratedOutputRegistry } from '../src/server/safeFileWriter';
 import { savedRatingListsRouter } from '../src/server/savedRatingLists';
 import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { changedTrainingKeys, saveTrainingCheckpoint } from '../src/server/trainingCheckpoint';
+import type { Given } from '../src/shared/ownWord';
 import { savedViewsRouter } from '../src/server/savedViewsRouter';
 import type { TrainingFilter, TrainingPage, TrainingSuggestion } from '../src/shared/trainingLabels';
 import { aiCategorySummary, libraryLens, trainingLabelsRouter } from '../src/server/trainingLabels';
@@ -287,7 +288,7 @@ test('copies that play differently are no certain copies: polygon types, fuel an
   assert.deepEqual(bulkRemovals(groups.slice(0, 1)).map(m => m.id), ['ctf_a_same']);
   const { body } = await env.ask('near-copies/compare?a=ctf_a&b=ctf_a_deadly');
   assert.deepEqual(body.differences.filter((d: { params?: { label: string } }) => d.params?.label === 'Polygon types'),
-    [{ message: '{label}: {from} → {to} ({count})', params: { label: 'Polygon types', from: 'Normal', to: 'Deadly', count: 1 } }]);
+    [{ message: 'label_from_to_2', params: { label: 'Polygon types', from: 'Normal', to: 'Deadly', count: 1 } }]);
 });
 
 test('the copy that stays takes over the stars, the category and the marks it has none of its own for, in one step that can be undone', async t => {
@@ -1715,19 +1716,25 @@ test('the list filters by what the owner said himself, and later pages follow th
   const env = await library(t), training = trainingLabelsRouter(env.generatorDir, env.scanner, () => { throw Error('the AI is not asked'); });
   const list = (query: MapQueryRequest) => env.scanner.queryMaps({ limit: 1, ...query }, training.listLens(query));
   const ids = (query: MapQueryRequest) => env.scanner.queryMatchingIds(query, training.listLens(query));
-  assert.deepEqual([ids({ ownWord: 'rated' }), ids({ ownWord: 'excluded' }), ids({ ownWord: 'unrated' })], [['ctf_good'], ['ctf_bad'], ['ctf_plain', 'ctf_plain_copy']]);
+  assert.deepEqual([ids({ ownWord: { stars: 'with' } }), ids({ ownWord: 'excluded' }), ids({ ownWord: { stars: 'without' } })], [['ctf_good'], ['ctf_bad'], ['ctf_plain', 'ctf_plain_copy']]);
   assert.equal(training.listLens({}), undefined);
   assert.deepEqual(training.withRatings(env.scanner.queryMaps({}).items).map(({ id, rating, excluded }) => [id, rating, excluded]),
     [['ctf_bad', undefined, true], ['ctf_good', 4.5, undefined], ['ctf_plain', undefined, undefined], ['ctf_plain_copy', undefined, undefined]]);
 
-  const first = list({ ownWord: 'unrated' });
-  assert.equal(list({ ownWord: 'unrated' }).snapshot, first.snapshot, 'the same list as long as nothing was rated');
+  env.judge('ctf_plain_copy', 1, null);
+  const both = (stars?: Given, category?: Given) => ids({ ownWord: { stars, category } });
+  assert.deepEqual([both(undefined, 'with'), both(undefined, 'without'), both('with', 'with'), both('with', 'without'), both('without', 'with'), both('without', 'without')],
+    [['ctf_good', 'ctf_plain_copy'], ['ctf_plain'], ['ctf_good'], [], ['ctf_plain_copy'], ['ctf_plain']], 'the excluded map is in none of them');
+  assert.deepEqual([both(), ids({ ownWord: 'unrated' as never })], [ids({}), ['ctf_plain', 'ctf_plain_copy']], 'no question asked, and the word of an older window');
+
+  const first = list({ ownWord: { stars: 'without' } });
+  assert.equal(list({ ownWord: { stars: 'without' } }).snapshot, first.snapshot, 'the same list as long as nothing was rated');
   env.judge('ctf_plain', null, 3);
-  const second = list({ ownWord: 'unrated', offset: 1, snapshot: first.snapshot });
+  const second = list({ ownWord: { stars: 'without' }, offset: 1, snapshot: first.snapshot });
   assert.deepEqual([first.items[0].id, second.items[0].id, second.totalFiltered], ['ctf_plain', 'ctf_plain_copy', 2], 'no map is passed over');
-  const again = list({ ownWord: 'unrated' });
+  const again = list({ ownWord: { stars: 'without' } });
   assert.deepEqual([again.items[0].id, again.totalFiltered, again.snapshot === first.snapshot], ['ctf_plain_copy', 1, false]);
-  assert.notEqual(list({ ownWord: 'unrated', offset: 1, snapshot: 1 }).snapshot, 1, 'a list the server no longer knows says so');
+  assert.notEqual(list({ ownWord: { stars: 'without' }, offset: 1, snapshot: 1 }).snapshot, 1, 'a list the server no longer knows says so');
 });
 
 test('stars given in the library are taken back without map management, unless the map was judged again since', async t => {
@@ -1749,9 +1756,10 @@ test('stars given in the library are taken back without map management, unless t
 
 test('saved views are kept with checked values beside the favourites, one for each name', async t => {
   const env = await library(t), file = path.join(env.base, 'user-data.json'), names = (body: { views: { name: string }[] }) => body.views.map(({ name }) => name);
-  const filters = { statusFilter: 'nonsense', aiMinStars: 4, ownWord: 'unrated', selectedModeGroupIds: ['climb', 7], extraFilters: { weather: 'x', requireColliders: true } };
+  const filters = { statusFilter: 'nonsense', aiMinStars: 4, ownWord: { stars: 'without' }, selectedModeGroupIds: ['climb', 7], extraFilters: { weather: 'x', requireColliders: true } };
   const { body } = await env.ask('views', { name: '  Climb   4 stars ', filters, sortField: 'rating', evil: 1 });
   const [{ id, ...view }] = body.views;
+  assert.deepEqual(view.filters.ownWord, { stars: 'without' }, 'a view of an older version shows the same maps');
   assert.deepEqual([view.name, view.sortField, view.sortDir, view.evil, view.filters.statusFilter, view.filters.aiMinStars, view.filters.selectedModeGroupIds, view.filters.extraFilters.weather, view.filters.extraFilters.requireColliders],
     ['Climb 4 stars', 'rating', 'desc', undefined, 'all', 4, ['climb'], 'any', true]);
   assert.deepEqual(names((await env.ask('views', { name: 'climb 4 STARS', sortField: 'name' })).body), ['climb 4 STARS'], 'the same name replaces it');

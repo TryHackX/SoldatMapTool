@@ -2,7 +2,7 @@
  *
  *   npx tsx scripts/ai/train-mapgen.ts [auto|cpu|cuda] [--fresh] [--clean] [--keep] [--continue] [--stop-after STAGE]
  *       [--autoencoder-minutes 60] [--flow-minutes 360] [--objects-minutes 180] [--beside] [--force]
- *   npx tsx scripts/ai/train-mapgen.ts --focus MODE [auto|cpu|cuda] [--focus-minutes 20] [--fresh] [--keep]
+ *   npx tsx scripts/ai/train-mapgen.ts --focus MODE|corrections [auto|cpu|cuda] [--focus-minutes 20] [--fresh] [--keep]
  *   npx tsx scripts/ai/train-mapgen.ts --resume [auto|cpu|cuda] [--stop-after STAGE] [--keep] [--force]
  *   npx tsx scripts/ai/train-mapgen.ts --accept | --install | --decline | --swap
  *
@@ -45,7 +45,8 @@
  *
  * `--focus` gives the installed map network extra lessons in one mode (`flow-MODE.pt`, train_flow.py). They
  * are kept only when the held-out maps of that mode come out at least 2 % better than with the shared network, and
- * end with the next shared one.
+ * end with the next shared one. `--focus corrections` gives it one from the drawings the owner corrected a little
+ * (`flow-corrections.pt`, preference.py), from 40 of them on.
  *
  * Publishing copies what is installed to a backup folder first and puts it back when it cannot
  * finish. The work files (several GB) are removed after a successful publish unless `--keep` is
@@ -60,18 +61,20 @@ import { trainingLibrary } from '../../src/server/trainingStore';
 import { DECISION, discardRun, installsByItself, lastingOptions, libraryFile, readOther, readRefused, readUnfinished, readWaiting, refusedFile, runBytes } from '../../src/server/mapAiRun';
 import { cancellation, cannotStart, installTrainingLog, lockForTraining, persistent, readOptions, runPython, scriptDigest, sha256, StagedRun, TrainingCancelled } from './pipeline';
 import { DATASET_VERSION, exportDataset, libraryJobs, measurePictures, type DatasetMeta } from './mapgen/export-dataset';
-import { comparisonLines, ENOUGH_MAPS, judgeAutoencoder, judgeNetworks, keepsLesson, testedModes, type EncoderReport, type Judgement, type LessonReport, type NetworkReport } from './mapgen/compare';
+import { clearlyMost, comparisonLines, ENOUGH_MAPS, judgeAutoencoder, judgeNetworks, keepsLesson, testedModes, type EncoderReport, type Judgement, type LessonReport, type NetworkReport } from './mapgen/compare';
 import { autoencoderRecipe, exportedKeys, readLineage, sameAutoencoder, testOnFewer, type Lineage } from './mapgen/lineage';
 import { changeLesson, declineWaiting, finishInstall, installFrom, keepWaiting, lessonFile, LINEAGE_FILE, manifestOf, MODEL_FILES, noteTried, otherModel, publishModel, recoverInstall,
   restoreInterrupted, waitingDir } from './mapgen/publish';
+import { exportPairs, type PairsMeta } from './mapgen/export-pairs';
 import { drawSideBySide } from './mapgen/side-by-side';
 import { excludedKeys, exclusionNote, installedEncoderPlan, learnedFromExcluded, leaveOut, nextLineage } from './mapgen/forget';
 import { diskShort, exportInputs, tooFewMaps } from './mapgen/preflight';
+import { pictureOpacity } from '../../src/server/mapAiExample';
 import { barredArtwork } from '../../src/server/sceneryLabels';
-import { fill } from '../../src/shared/i18n';
+import { fill, inEnglish } from '../../src/shared/i18n';
 import { LEARNING_ADVICE, learningTrend } from '../../src/shared/mapgen/learning';
 import { TRAINING_REASONS } from '../../src/shared/trainingReasons';
-import { MAP_AI_LESSON_MAPS, MAP_AI_MODES, type LearningCurve, type MapAiCompared, type MapAiModelInfo, type MapAiPair, type MapAiRefused } from '../../src/shared/mapgen/api';
+import { MAP_AI_LESSON_MAPS, MAP_AI_LESSONS, MAP_AI_MODES, MAP_AI_PAIRS, type LearningCurve, type MapAiCompared, type MapAiModelInfo, type MapAiPair, type MapAiRefused } from '../../src/shared/mapgen/api';
 
 const STAGES=['export','autoencoder','encode','flow','objects','publish'] as const;
 type Stage=typeof STAGES[number];
@@ -105,8 +108,8 @@ const flag=(name:string)=>{
 const continued=args.includes('--continue');
 const clean=args.includes('--clean');
 if(clean&&continued)cannotStart('--clean starts every network from scratch and cannot be combined with --continue');
-const focus=MAP_AI_MODES.find(mode=>mode===flag('--focus'));
-if(!focus&&args.includes('--focus'))cannotStart('--focus takes one of the modes '+MAP_AI_MODES.join(', '));
+const focus=MAP_AI_LESSONS.find(of=>of===flag('--focus'));
+if(!focus&&args.includes('--focus'))cannotStart('--focus takes one of the modes '+MAP_AI_MODES.join(', ')+', or corrections');
 if(focus){
   const other=['--clean','--continue','--beside',...valued.slice(0,4)].find(arg=>args.includes(arg));
   if(other)cannotStart(other+' cannot be combined with --focus.');
@@ -162,7 +165,7 @@ await new OwnWork(path.resolve('data')).beforeTraining();
 const signal=cancellation();
 if(!accept&&!resume)discardRun(install);
 const run=new StagedRun(path.join(install,'run'),true,signal);
-const dataset=run.file('dataset'),latents=run.file('latents');
+const dataset=run.file('dataset'),latents=run.file('latents'),pairs=run.file('pairs');
 /** Checkpoints of the two networks that read the latents. They are only valid for the latents
  * they were started on, so they go whenever the autoencoder or the latents are made anew. */
 const dropLatentCheckpoints=()=>{
@@ -287,6 +290,11 @@ try {
       if(signal.aborted)throw new TrainingCancelled();
       if(process.connected&&total)process.send?.({stage:'measure',done,total,step:{name:'pictures',done,total}});
     });
+    if(focus==='corrections'){
+      const {pairs:n,held}=await exportPairs({out:pairs,pairs:found.corrected,opacity:pictureOpacity(home),signal}),needed=process.env.SMS_REHEARSAL?4:MAP_AI_PAIRS;
+      if(n<needed)throw Error(fill(TRAINING_REASONS.lessonFewPairs,{n,needed}));
+      console.log('A lesson from '+n+' corrected drawings, of which '+held+' only test it.');
+    }
     const {jobs,skipped,labelKeys,scanned}=found;
     today=labelKeys;
     begun={version:1,at:new Date().toISOString(),args:lastingOptions(args),recipe:autoencoderRecipe(),jobs,skipped,labelKeys,scanned,
@@ -298,7 +306,7 @@ try {
   if(room)throw Error(room);
   /** The digest of a stage. A training that goes on keeps the one the stage was begun with: a new version of
    * this program or a new picture must not cost the hours that are in it. */
-  const stageDigest=(stage:Stage|'lesson',digest:string,goOn=resume)=>goOn?run.begun(stage)??digest:digest;
+  const stageDigest=(stage:Stage|'pairs'|'lesson',digest:string,goOn=resume)=>goOn?run.begun(stage)??digest:digest;
   // What the pictures depend on.
   const rasterCode=scriptDigest(['../../src/shared/mapgen/raster.ts','../../src/shared/mapgen/sceneryPlanes.ts',
     '../../src/shared/mapgen/texturePlanes.ts','../../src/shared/mapgen/datasetPlanes.ts','../../src/shared/pmsParser.ts','mapgen/export-map.ts','mapgen/export-dataset.ts','scenery-observe.ts']);
@@ -329,7 +337,7 @@ try {
   const split=testOnFewer(keepEncoder?sticky!.jobs:scanned.jobs);
   const library={...scanned,jobs:split.jobs};
   if(split.released)console.log(split.released+' maps of held-out families are learned from now: the Map AI is tested on one map in twenty.');
-  if(focus){
+  if(focus&&focus!=='corrections'){
     // The few maps of a rehearsal leave a handful of each mode for the test.
     const n=split.jobs.filter(job=>job.holdout&&job.mode===focus).length,needed=process.env.SMS_REHEARSAL?3:MAP_AI_LESSON_MAPS;
     if(n<needed)throw Error(fill(TRAINING_REASONS.lessonFewMaps,{n,needed}));
@@ -383,6 +391,8 @@ try {
   if(resume){
     const taken=await leaveOut(dataset,excluded);
     if(taken)console.log(taken+' maps you excluded since this training began are left out of what it still learns from.');
+    const less=focus==='corrections'?await leaveOut(pairs,excluded)/2:0;
+    if(less)console.log(less+' corrected drawings whose maps you excluded since are left out as well.');
   }
   progress('train',meta.maps,library.scanned);
 
@@ -459,11 +469,17 @@ try {
   };
   /** What a stage that trains on depends on besides its usual inputs: the very weights it starts from. */
   const startDigest=(file:string|undefined)=>file?['continue',sha256(fs.readFileSync(file))]:[];
+  if(focus==='corrections'&&wanted('flow')){
+    const {identity}=readJson<PairsMeta>(path.join(pairs,'meta.json'));
+    await run.stage('pairs',stageDigest('pairs',sha256(encodeDigest,identity),resume&&goOn),['pairs/latents/latents.bin','pairs/latents/latents.json'],async()=>{
+      await persistent('encoder',()=>runPython('mapgen/latents.py',[pairs,run.file('autoencoder.pt'),path.join(pairs,'latents'),device,'--stats',path.join(install,LINEAGE_FILE)],{signal}),{signal});
+    },true);
+  }
   if(focus&&wanted('flow')){
     const start=path.join(install,'flow.pt'),before=current!.lessons?.[focus]&&path.join(install,lessonFile(focus));
-    const lessonDigest=stageDigest('lesson',sha256(encodeDigest,focus,String(focusMinutes),common,mapgen(['flow.py','train_flow.py']),...startDigest(start),...startDigest(before)),resume&&goOn);
+    const lessonDigest=stageDigest('lesson',sha256(encodeDigest,focus,String(focusMinutes),common,mapgen(['flow.py','train_flow.py',...(focus==='corrections'?['preference.py']:[])]),run.record('pairs')?.digest??'',...startDigest(start),...startDigest(before)),resume&&goOn);
     await run.stage('lesson',lessonDigest,['lesson.pt','lesson.json'],async()=>{
-      await persistent('extra lessons',()=>runPython('mapgen/train_flow.py',[dataset,latents,run.file('lesson.pt'),device,'--focus',focus,
+      await persistent('extra lessons',()=>runPython('mapgen/train_flow.py',[dataset,latents,run.file('lesson.pt'),device,...(focus==='corrections'?['--pairs',pairs,path.join(pairs,'latents')]:['--focus',focus]),
         '--minutes',String(focusMinutes),'--checkpoint',run.file('lesson.ckpt'),'--fingerprint',lessonDigest,'--init',start,...(before?['--lesson',before]:[])],
         {signal,progress:report('lesson'),timeoutMs:(focusMinutes+45)*60_000}),{signal,checkpoint:run.file('lesson.ckpt')});
       fs.rmSync(run.file('lesson.ckpt'),{force:true});
@@ -471,11 +487,12 @@ try {
     const judged=readJson<{lesson:LessonReport}>(run.file('lesson.json')).lesson,{maps,shared,now}=judged,about={at:new Date().toISOString(),maps,shared,now};
     if(signal.aborted)throw new TrainingCancelled();
     if(keepsLesson(judged)){
-      const known=new Set(lineage!.networks);
-      changeLesson(install,focus,{weights:run.file('lesson.pt'),about,learned:(await exportedKeys(dataset)).training.filter(key=>!known.has(key))});
+      const known=new Set(lineage!.networks),finished=focus==='corrections'?readJson<PairsMeta>(path.join(pairs,'meta.json')).finished:[];
+      changeLesson(install,focus,{weights:run.file('lesson.pt'),about,learned:[...(await exportedKeys(dataset)).training,...finished].filter(key=>!known.has(key))});
     }else noteTried(install,focus,about);
-    console.log('Extra lessons in '+focus+': '+shared.toFixed(4)+' → '+now.toFixed(4)+' on '+maps+' held-out maps. '+
-      (keepsLesson(judged)?'The Map AI draws this mode with them from now on.':'They brought too little and are not used.'));
+    console.log('Extra lessons in '+focus+': '+shared.toFixed(4)+' → '+now.toFixed(4)+' on '+maps+' held-out maps'+
+      (judged.others?', '+judged.better+' of them better, '+clearlyMost(maps)+' needed; on ordinary maps '+judged.others.shared.toFixed(4)+' → '+judged.others.now.toFixed(4):'')+'. '+
+      (keepsLesson(judged)?'The Map AI draws '+(focus==='corrections'?'every mode without lessons of its own':'this mode')+' with them from now on.':'They brought too little and are not used.'));
     tidyUp();
   }
   if(focus)end();
@@ -525,7 +542,7 @@ try {
     const curves={terrain:flow.curve,scenery:objects.curve};
     for(const [part,curve] of Object.entries(curves)){
       const trend=learningTrend(curve),percent=(share:number)=>(100*share).toFixed(1)+' %';
-      if(trend)console.log('The '+part+' network: '+fill(LEARNING_ADVICE[trend.verdict],{unknown:percent(trend.unknown),known:percent(trend.known)}));
+      if(trend)console.log('The '+part+' network: '+inEnglish(LEARNING_ADVICE[trend.verdict],{unknown:percent(trend.unknown),known:percent(trend.known)}));
     }
 
     // What the networks learned from: the held-out families are not among it.

@@ -16,6 +16,7 @@ import { POLY_TYPES, STEPS_NAMES, WEATHER_NAMES } from '../shared/soldatConstant
 import type {
   MapDifference, NearCopyCandidate, NearCopyGroup, NearCopyMember, NearCopyPair, NearCopyReport, OtherPicture, PairComparison, SelectedMaps,
 } from '../shared/nearCopyTypes';
+import { inEnglish, type TextKey } from '../shared/i18n';
 
 const WORDS = (RASTER_SIDE * RASTER_SIDE) / 32;
 // 5: the digest of the gameplay records covers polygon types, jet fuel and kits
@@ -273,7 +274,7 @@ const WHOLE_MAP = 0.75;
  * one map has more of. Left type, right type (`—` for none) and how many, the most frequent first.
  */
 function typeChanges(left: PmsMapData['polygons'], right: PmsMapData['polygons'], { changed, onlyLeft, onlyRight }: RecordChanges): Array<[string, string, number]> {
-  const name = (type: number) => POLY_TYPES[type]?.nameEn ?? String(type), found = new Map<string, [string, string, number]>();
+  const name = (type: number) => (POLY_TYPES[type] ? inEnglish(POLY_TYPES[type].nameKey) : String(type)), found = new Map<string, [string, string, number]>();
   const add = (from: string, to: string, count: number) => {
     const line = found.get(from + '|' + to) ?? [from, to, 0];
     line[2] += count;
@@ -300,62 +301,64 @@ export function compareMaps(bytesA: Uint8Array, bytesB: Uint8Array): PairCompari
   const identicalBytes = bytesA.length === bytesB.length && bytesA.every((v, i) => v === bytesB[i]);
   const differences: MapDifference[] = [];
   for (const [label, x, y] of [
-    ['Map description', a.mapName, b.mapName], ['Texture', a.texture, b.texture],
-    ['Top background colour', colourText(a.bgColorTop), colourText(b.bgColorTop)],
-    ['Bottom background colour', colourText(a.bgColorBtm), colourText(b.bgColorBtm)],
-    ['Jet fuel', a.startJet, b.startJet], ['Grenades', a.grenadePacks, b.grenadePacks], ['Medikits', a.medikits, b.medikits],
-  ] as const) {
-    if (x !== y) differences.push({ message: '{label}: {left} → {right}', params: { label, left: String(x), right: String(y) } });
+    ['map_description', a.mapName, b.mapName], ['texture_2', a.texture, b.texture],
+    ['top_background_colour', colourText(a.bgColorTop), colourText(b.bgColorTop)],
+    ['bottom_background_colour', colourText(a.bgColorBtm), colourText(b.bgColorBtm)],
+    ['jet_fuel', a.startJet, b.startJet], ['grenades_2', a.grenadePacks, b.grenadePacks], ['medikits_2', a.medikits, b.medikits],
+  ] satisfies [TextKey, unknown, unknown][]) {
+    if (x !== y) differences.push({ message: 'label_left_right', params: { label: inEnglish(label), left: String(x), right: String(y) } });
   }
-  for (const [label, names, x, y] of [['Weather', WEATHER_NAMES, a.weather, b.weather], ['Steps', STEPS_NAMES, a.steps, b.steps]] as const) {
-    if (x !== y) differences.push({ message: '{label}: {from} → {to}', params: { label, from: names[x] ?? String(x), to: names[y] ?? String(y) } });
+  for (const [label, names, x, y] of [['weather_2', WEATHER_NAMES, a.weather, b.weather], ['steps', STEPS_NAMES, a.steps, b.steps]] satisfies [TextKey, Record<number, TextKey>, number, number][]) {
+    const name = (n: number) => (names[n] ? inEnglish(names[n]) : String(n));
+    if (x !== y) differences.push({ message: 'label_from_to', params: { label: inEnglish(label), from: name(x), to: name(y) } });
   }
   // The comparison window draws a copy saved in another size as large as the other map, so the list must say it
   const sizeA = a.polyBounds, sizeB = b.polyBounds, sizeText = (s: typeof sizeA) => `${Math.round(s.width)} × ${Math.round(s.height)}`;
   if (Math.abs(sizeA.width - sizeB.width) > 1 || Math.abs(sizeA.height - sizeB.height) > 1) {
-    differences.push({ message: '{label}: {left} → {right}', params: { label: 'Map size', left: sizeText(sizeA), right: sizeText(sizeB) } });
+    differences.push({ message: 'label_left_right', params: { label: inEnglish('map_size'), left: sizeText(sizeA), right: sizeText(sizeB) } });
   }
   const { move, mirrored } = laidOver(a.polygons, b.polygons, similarity.mirrored);
   // The records of a mirrored copy all lie on the other side, which is no move of the map
   if (move && !mirrored && (move.dx || move.dy)) {
-    differences.push({ message: move.share >= WHOLE_MAP ? 'Whole map moved by {dx}, {dy} px' : 'Part of the map moved by {dx}, {dy} px', params: { dx: move.dx, dy: move.dy } });
+    differences.push({ message: move.share >= WHOLE_MAP ? 'whole_map_moved_by_dx_dy_px' : 'part_of_the_map_moved_by_dx_dy_px', params: { dx: move.dx, dy: move.dy } });
   }
   // The records themselves, not only their number: a moved flag changes how the map plays. They are paired by their
   // place, so one that was added or removed does not make all that follow it look changed.
   const found = mapChanges(a, b, move ?? { dx: 0, dy: 0 }, mirrored);
-  const tell = (label: string, x: readonly object[], y: readonly object[], { same, changed, onlyLeft, onlyRight }: RecordChanges, orderCounts = false) => {
+  const tell = (name: TextKey, x: readonly object[], y: readonly object[], { same, changed, onlyLeft, onlyRight }: RecordChanges, orderCounts = false) => {
+    const label = inEnglish(name);
     // The game ignores a record that is switched off, so only the number of those counts
     const alike = Math.min(x.length - changed.length - onlyLeft.length, y.length - changed.length - onlyRight.length);
     if (x.length !== y.length) {
-      differences.push(x.length && y.length ? { message: '{label}: {left} → {right}, {same} unchanged', params: { label, left: x.length, right: y.length, same: alike } }
-        : { message: '{label}: {left} → {right}', params: { label, left: x.length, right: y.length } });
-    } else if (alike < x.length) differences.push({ message: '{label}: {count} of {total} changed', params: { label, count: x.length - alike, total: x.length } });
+      differences.push(x.length && y.length ? { message: 'label_left_right_same_unchanged', params: { label, left: x.length, right: y.length, same: alike } }
+        : { message: 'label_left_right', params: { label, left: x.length, right: y.length } });
+    } else if (alike < x.length) differences.push({ message: 'label_of_total_changed', params: { label, count: x.length - alike, total: x.length } });
     // What is drawn later covers what was drawn before
-    else if (orderCounts && same.some(([, j], n) => n > 0 && j < same[n - 1][1])) differences.push({ message: '{label}: in another order', params: { label } });
+    else if (orderCounts && same.some(([, j], n) => n > 0 && j < same[n - 1][1])) differences.push({ message: 'label_in_another_order', params: { label } });
   };
-  tell('Polygons', a.polygons, b.polygons, found.polygons, true);
+  tell('polygons_2', a.polygons, b.polygons, found.polygons, true);
   for (const [from, to, count] of typeChanges(a.polygons, b.polygons, found.polygons)) {
-    differences.push({ message: '{label}: {from} → {to} ({count})', params: { label: 'Polygon types', from, to, count } });
+    differences.push({ message: 'label_from_to_2', params: { label: inEnglish('polygon_types'), from, to, count } });
   }
   const bounce = [...found.polygons.same, ...found.polygons.changed].filter(([i, j]) => a.polygons[i].polyType === 18 &&
     b.polygons[j].polyType === 18 && Math.abs(a.polygons[i].bounciness - b.polygons[j].bounciness) > 0.01).length;
   const { walls: passedA = 0, gaps: gapsA = 0 } = mapFaults(a) ?? {}, { walls: passedB = 0, gaps: gapsB = 0 } = mapFaults(b) ?? {};
-  if (passedA !== passedB) differences.push({ message: '{label}: {left} → {right}', params: { label: 'Walls players walk through', left: passedA, right: passedB } });
-  if (gapsA !== gapsB) differences.push({ message: '{label}: {left} → {right}', params: { label: 'Gaps inside walls', left: gapsA, right: gapsB } });
-  if (bounce) differences.push({ message: '{label}: {count} of {total} changed', params: { label: 'Bounce', count: bounce, total: a.polygons.filter((p) => p.polyType === 18).length } });
-  tell('Sceneries placed', a.props, b.props, found.scenery, true);
-  tell('Spawn points', a.spawnpoints, b.spawnpoints, found.spawns);
-  tell('Colliders', a.colliders, b.colliders, found.colliders);
-  tell('Waypoints', a.waypoints, b.waypoints, found.waypoints);
+  if (passedA !== passedB) differences.push({ message: 'label_left_right', params: { label: inEnglish('walls_players_walk_through'), left: passedA, right: passedB } });
+  if (gapsA !== gapsB) differences.push({ message: 'label_left_right', params: { label: inEnglish('gaps_inside_walls'), left: gapsA, right: gapsB } });
+  if (bounce) differences.push({ message: 'label_of_total_changed', params: { label: inEnglish('bounce'), count: bounce, total: a.polygons.filter((p) => p.polyType === 18).length } });
+  tell('sceneries_placed', a.props, b.props, found.scenery, true);
+  tell('spawn_points', a.spawnpoints, b.spawnpoints, found.spawns);
+  tell('colliders_2', a.colliders, b.colliders, found.colliders);
+  tell('waypoints_2', a.waypoints, b.waypoints, found.waypoints);
   const renamed = a.scenery.flatMap(({ filename }, i) => {
     const other = b.scenery[found.files[i]]?.filename ?? '—';
     return filename.toLowerCase() === other.toLowerCase() ? [] : [`${filename} → ${other}`];
   });
   b.scenery.forEach(({ filename }, i) => { if (!found.files.includes(i)) renamed.push(`— → ${filename}`); });
   if (renamed.length) {
-    differences.push({ message: 'Scenery files: {count} differ', params: { count: renamed.length } });
+    differences.push({ message: 'scenery_files_differ', params: { count: renamed.length } });
     for (const line of renamed.slice(0, 8)) differences.push({ message: '{file}', params: { file: line } });
-    if (renamed.length > 8) differences.push({ message: '… and {count} more', params: { count: renamed.length - 8 } });
+    if (renamed.length > 8) differences.push({ message: 'and_more_2', params: { count: renamed.length - 8 } });
   }
   const { same, changed } = found.polygons, shared = (same.length + changed.length) / Math.max(a.polygons.length, b.polygons.length, 1);
   return { ...similarity, mirrored, identicalBytes, shared, alike: looksAlike(similarity, () => move), differences };

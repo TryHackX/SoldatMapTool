@@ -9,7 +9,7 @@ import { counted } from './MissingRatings';
 const button = 'px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-medium cursor-pointer disabled:opacity-40';
 export const copyTime = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 const placeOf = (copy: OwnWorkCopy) =>
-  copy.from ? t('from another installation') : copy.here && copy.second ? t('on both disks') : copy.here ? t('on the disk of the program') : t('only in the second folder');
+  copy.from ? t('from_another_installation') : copy.here && copy.second ? t('on_both_disks') : copy.here ? t('on_the_disk_of_the_program') : t('only_in_the_second_folder');
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Settings: the daily copies of the ratings and everything else only the owner can make, the second folder for them, and putting one back. */
@@ -37,45 +37,45 @@ export function OwnWorkPanel({ onRestored }: { onRestored: (meta: IndexMetaRespo
 
   const last = status?.copies.find((copy) => !copy.from), copy = status?.copies.find(({ id }) => id === chosen);
   return (
-    <section aria-label={t('Copies of your work')} className="pt-3 border-t border-zinc-800 space-y-2">
+    <section aria-label={t('copies_of_your_work')} className="pt-3 border-t border-zinc-800 space-y-2">
       <h3 className="flex items-center gap-1.5 font-semibold text-zinc-200">
         <Archive className="w-4 h-4 text-emerald-400" />
-        {t('Copies of your work')}
+        {t('copies_of_your_work')}
       </h3>
       <p className="text-[11px] text-zinc-400">
-        {t('Your ratings, categories, exclusions, corrections, tags and settings are copied before the first change of a day, every two hours while you work, when the program ends and before every training.')}
+        {t('your_ratings_categories_exclusions')}
       </p>
       {status && <>
         <p className="text-zinc-300 tabular-nums">
-          {last ? <>{t('Last copy: {time}', { time: copyTime(last.at) })} · {counted(last.count)}</> : t('There is no copy yet. The first one is made before your next change.')}
+          {last ? <>{t('last_copy_time', { time: copyTime(last.at) })} · {counted(last.count)}</> : t('there_is_no_copy_yet_the_first_one')}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-zinc-300">{t('Second copy:')}</span>
+          <span className="text-zinc-300">{t('second_copy')}</span>
           {status.folder && <code className="min-w-0 truncate text-zinc-200" title={status.folder}>{status.folder}</code>}
           <button type="button" className={button} disabled={busy} onClick={async () => {
-            const folder = await pickSystemFolder(t('Choose a folder on another disk for the second copy'));
+            const folder = await pickSystemFolder(t('choose_a_folder_on_another_disk_2'));
             if (folder) await useFolder(folder);
-          }}>{status.folder ? t('Change the folder') : t('Choose a folder on another disk')}</button>
-          {status.folder && <button type="button" className={button} disabled={busy} onClick={() => void useFolder('')}>{t('Without a second copy')}</button>}
+          }}>{status.folder ? t('change_the_folder') : t('choose_a_folder_on_another_disk')}</button>
+          {status.folder && <button type="button" className={button} disabled={busy} onClick={() => void useFolder('')}>{t('without_a_second_copy')}</button>}
         </div>
-        {!status.folder && <p className="text-amber-200">{t('There is only the copy on the disk of the program. If that disk breaks, your ratings are gone with it.')}</p>}
-        {status.sameDisk && <p className="text-amber-200">{t('This folder is on the same disk as the program. If that disk breaks, both copies are gone.')}</p>}
-        {status.problem && <p role="alert" className="text-amber-200 break-words">{t('The last copy did not work: {reason}', { reason: status.problem })}</p>}
-        {status.fewer && <p className="text-amber-200">{t('There are far fewer ratings than in an older copy. That is why no old copy is removed now.')}</p>}
-        {restored !== undefined && <p role="status" className="text-emerald-300">{t('The copy of {time} is back in place.', { time: copyTime(restored) })}</p>}
-        {status.copies.length > 0 && !copy && <button type="button" className={button} disabled={busy} onClick={() => setChosen(status.copies[0].id)}>{t('Put a copy back…')}</button>}
+        {!status.folder && <p className="text-amber-200">{t('there_is_only_the_copy_on_the_disk')}</p>}
+        {status.sameDisk && <p className="text-amber-200">{t('this_folder_is_on_the_same_disk')}</p>}
+        {status.problem && <p role="alert" className="text-amber-200 break-words">{t('the_last_copy_did_not_work_reason', { reason: status.problem })}</p>}
+        {status.fewer && <p className="text-amber-200">{t('there_are_far_fewer_ratings_than')}</p>}
+        {restored !== undefined && <p role="status" className="text-emerald-300">{t('the_copy_of_time_is_back_in_place', { time: copyTime(restored) })}</p>}
+        {status.copies.length > 0 && !copy && <button type="button" className={button} disabled={busy} onClick={() => setChosen(status.copies[0].id)}>{t('put_a_copy_back')}</button>}
         {copy && <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
-          <select aria-label={t('Copy to put back')} value={copy.id} disabled={busy} onChange={(e) => setChosen(e.target.value)}
+          <select aria-label={t('copy_to_put_back')} value={copy.id} disabled={busy} onChange={(e) => setChosen(e.target.value)}
             className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-200">
             {status.copies.map((one) => <option key={one.id} value={one.id}>{copyTime(one.at)} · {counted(one.count)} · {placeOf(one)}</option>)}
           </select>
-          <p className="tabular-nums text-zinc-300">{t('Now')} · {status.now ? counted(status.now) : t('the file with your ratings cannot be read')}</p>
-          <p className="tabular-nums text-zinc-300">{t('After')} · {counted(copy.count)}</p>
-          <p className="text-zinc-400">{t('Tags and settings go back to that day as well. Everything is copied first as it is now, so you can take this back.')}</p>
+          <p className="tabular-nums text-zinc-300">{t('now_2')} · {status.now ? counted(status.now) : t('the_file_with_your_ratings_cannot')}</p>
+          <p className="tabular-nums text-zinc-300">{t('after_2')} · {counted(copy.count)}</p>
+          <p className="text-zinc-400">{t('tags_and_settings_go_back_to_that_day')}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={() => void putBack(copy)}
-              className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer disabled:opacity-40">{t('Put this copy back')}</button>
-            <button type="button" className={button} disabled={busy} onClick={() => setChosen(undefined)}>{t('Cancel')}</button>
+              className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer disabled:opacity-40">{t('put_this_copy_back')}</button>
+            <button type="button" className={button} disabled={busy} onClick={() => setChosen(undefined)}>{t('cancel')}</button>
           </div>
         </div>}
       </>}

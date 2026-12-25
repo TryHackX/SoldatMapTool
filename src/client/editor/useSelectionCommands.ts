@@ -7,6 +7,7 @@ import {
   isSelectionEmpty, reorderSelectedPolygons, reorderSelectedProps, selectSimilarObjects, type PropDrawOrderDirection,
 } from './EditorDocument';
 import { layersOf, selectableFilter } from './layerLocks';
+import { ORDER_STEPS } from './choiceHistory';
 import type { EditorSpatialIndex } from './spatialIndex';
 import type { EditorSelection, EditorToolId, SelectionFilterMode } from './types';
 import type { EditorCore } from './useEditorCore';
@@ -38,7 +39,7 @@ export function useSelectionCommands({
     const st = doc.getSnapshot();
     const chosen = changeable(st.selection);
     if (!chosen) return;
-    commitMutation('Delete selection', deleteSelection(st.map, chosen), emptySelection());
+    commitMutation('delete_selection', deleteSelection(st.map, chosen), emptySelection());
   }, [changeable, commitMutation]);
 
   const handleDuplicateSelection = useCallback(() => {
@@ -47,7 +48,7 @@ export function useSelectionCommands({
     const st = doc.getSnapshot();
     const chosen = changeable(st.selection);
     const res = chosen && duplicateSelection(st.map, chosen, gridSize || 16, gridSize || 16);
-    if (res) commitMutation('Duplicate selection', res.nextMap, res.nextSelection);
+    if (res) commitMutation('duplicate_selection', res.nextMap, res.nextSelection);
   }, [gridSize, changeable, commitMutation]);
 
   const handleCopySelection = useCallback(() => {
@@ -60,10 +61,10 @@ export function useSelectionCommands({
     try {
       window.localStorage.setItem(CLIPBOARD_STORAGE_KEY, json);
     } catch {
-      notify('error', t('Nothing was copied: the browser has no room for this many objects. Copy fewer at once.'));
+      notify('error', t('nothing_was_copied_the_browser_has_no'));
       return false;
     }
-    notify('info', tp(countSelectedObjects(st.selection), 'Copied {count} object', 'Copied {count} objects'));
+    notify('info', tp(countSelectedObjects(st.selection), 'copied_objects'));
     return true;
   }, [notify]);
 
@@ -95,8 +96,8 @@ export function useSelectionCommands({
         targetX,
         targetY
       );
-      if (commitMutation('Paste elements', nextMap, nextSelection)) {
-        notify('info', tp(countSelectedObjects(nextSelection), 'Pasted {count} object', 'Pasted {count} objects'));
+      if (commitMutation('paste_elements', nextMap, nextSelection)) {
+        notify('info', tp(countSelectedObjects(nextSelection), 'pasted_objects'));
       }
       return true;
     } catch {
@@ -134,7 +135,7 @@ export function useSelectionCommands({
       const chosen = changeable({ ...emptySelection(), props: st.selection.props });
       if (!chosen) return;
       const { nextMap, nextSelectedProps } = reorderSelectedProps(st.map, chosen.props, direction);
-      commitMutation(`Scenery order: ${direction}`, nextMap, { ...st.selection, props: nextSelectedProps });
+      commitMutation(ORDER_STEPS[direction], nextMap, { ...st.selection, props: nextSelectedProps });
     },
     [changeable, commitMutation]
   );
@@ -146,7 +147,7 @@ export function useSelectionCommands({
     if (isSelectionEmpty(st.selection)) return;
     const next = selectSimilarObjects(st.map, st.selection, selectableFilter(st.map, layers, locks));
     setSnapshot(doc.setSelection(next));
-    notify('info', tp(countSelectedObjects(next), 'Selected {count} similar object', 'Selected {count} similar objects'));
+    notify('info', tp(countSelectedObjects(next), 'selected_similar_objects'));
   }, [notify, layers, locks]);
 
   const invertCurrentSelection = useCallback(() => {
@@ -163,7 +164,7 @@ export function useSelectionCommands({
     const chosen = changeable({ ...emptySelection(), polygons: st.selection.polygons });
     if (!chosen) return;
     const { nextMap, nextSelected } = reorderSelectedPolygons(st.map, chosen.polygons, direction);
-    commitMutation('Polygon draw order', nextMap, { ...st.selection, polygons: nextSelected, vertices: [] });
+    commitMutation('polygon_draw_order', nextMap, { ...st.selection, polygons: nextSelected, vertices: [] });
   }, [changeable, commitMutation]);
 
   return {

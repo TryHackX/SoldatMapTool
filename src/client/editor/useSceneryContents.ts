@@ -14,7 +14,7 @@ export function useSceneryContents(seen: boolean, list: unknown): { contents: Sc
     let current = true;
     jobRequest<SceneryContent[]>('/api/editor/scenery-contents').then(
       contents => { if (current) setState({ list, contents: Array.isArray(contents) ? contents : NONE }); },
-      error => { if (current) setState({ list, contents: NONE, problem: sentenceOf(error) ?? t('What the pictures show could not be read. The search finds them by file name only.') }); });
+      error => { if (current) setState({ list, contents: NONE, problem: sentenceOf(error) ?? t('what_the_pictures_show_could_not_be_read') }); });
     return () => { current = false; };
   }, [due, list]);
   return { contents: state?.contents ?? NONE, ready: Boolean(state), problem: state?.problem };

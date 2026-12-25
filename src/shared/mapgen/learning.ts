@@ -1,5 +1,6 @@
 /** Whether a longer training of a network would have helped. */
 import type { LearningCurve } from './api';
+import type { TextKey } from '../i18n';
 
 /** A network that got better by less than this share in the last third of its training stands still. In the long
  * trainings of December 2026 that third still brought 0.9 to 2.5 % on maps the networks had never learned from. */
@@ -18,7 +19,7 @@ export function learningTrend(curve:LearningCurve|undefined):{verdict:'longer'|'
   return {verdict:unknown>=STILL_LEARNING?'longer':known>=STILL_LEARNING?'maps':'network',unknown,known};
 }
 export const LEARNING_ADVICE={
-  longer:'Maps it never learned from still got {unknown} better in the last third: a longer training would help.',
-  maps:'Only the maps it knows still got better in the last third ({known}), the others did not ({unknown}): a longer training would not help, more maps would.',
-  network:'Nothing got better any more in the last third: a longer training would not help, a larger network might.',
-} as const;
+  longer:'maps_it_never_learned_from_still_got',
+  maps:'only_the_maps_it_knows_still_got_better',
+  network:'nothing_got_better_any_more_in_the_last',
+} as const satisfies Record<string,TextKey>;

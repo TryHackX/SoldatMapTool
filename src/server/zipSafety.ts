@@ -25,10 +25,10 @@ export function isZipSymlink(entry: AdmZip.IZipEntry): boolean {
 /** Reasons an entry cannot be decompressed safely (null = fine) */
 export function zipEntryProblem(entry: AdmZip.IZipEntry): string | null {
   if (entry.header.encrypted) {
-    return t('File {file} is encrypted — such archives are not supported.', { file: entry.entryName });
+    return t('file_file_is_encrypted_such_archives', { file: entry.entryName });
   }
   if (entry.header.method !== STORED && entry.header.method !== DEFLATED) {
-    return t('File {file} is packed in a way this program cannot read ({method}) — unpack the archive with another program.', {
+    return t('file_file_is_packed_in_a_way', {
       file: entry.entryName,
       method: entry.header.method,
     });
@@ -36,31 +36,27 @@ export function zipEntryProblem(entry: AdmZip.IZipEntry): string | null {
   return null;
 }
 
-/** The streaming reader marks links and special files; they are skipped, never written */
-const LINK_MEMBER = 'Link or special ZIP member';
-
 /** A problem the streaming reader reported for a member, as the message users already know (null = fine) */
 function memberProblem(member: ZipMember, limits: ZipLimits): string | null {
   const file = member.name;
-  if (member.problem?.startsWith('Encrypted')) {
-    return t('File {file} is encrypted — such archives are not supported.', { file });
+  if (member.fault === 'encrypted') {
+    return t('file_file_is_encrypted_such_archives', { file });
   }
-  const method = /^Unsupported ZIP compression (\d+)/.exec(member.problem ?? '');
-  if (method) {
-    return t('File {file} is packed in a way this program cannot read ({method}) — unpack the archive with another program.', {
+  if (member.fault === 'method') {
+    return t('file_file_is_packed_in_a_way', {
       file,
-      method: method[1],
+      method: member.method!,
     });
   }
-  if (member.problem === 'ZIP member exceeds size limit' || member.size > limits.maxEntryBytes) {
-    return t('File {file} in the archive is too large ({size} B).', { file, size: member.size });
+  if (member.fault === 'large' || member.size > limits.maxEntryBytes) {
+    return t('file_file_in_the_archive_is_too_large', { file, size: member.size });
   }
-  return member.problem ? t('The archive is damaged or unsafe: {reason}', { reason: member.problem }) : null;
+  return member.problem ? t('the_archive_is_damaged_or_unsafe_reason', { reason: member.problem }) : null;
 }
 
 /** Errors of the reader's own checks (central directory, overlapping records, ZIP64, expanded size) as a 400 */
 function readerError(error: unknown): ZipSafetyError {
-  return new ZipSafetyError(t('The archive is damaged or unsafe: {reason}', {
+  return new ZipSafetyError(t('the_archive_is_damaged_or_unsafe_reason', {
     reason: error instanceof Error ? error.message : String(error),
   }));
 }
@@ -80,7 +76,7 @@ export async function withSafeZipMembers(
       listed = true;
       if (members.length > limits.maxEntries) {
         throw new ZipSafetyError(
-          t('The archive has {count} entries (limit {limit}).', { count: members.length, limit: limits.maxEntries })
+          t('the_archive_has_entries_limit_limit', { count: members.length, limit: limits.maxEntries })
         );
       }
       await visit(members);
@@ -105,7 +101,7 @@ function assertNoLinkOnPath(root: string, target: string): void {
       throw error;
     }
     if (stat.isSymbolicLink()) {
-      throw new ZipSafetyError(t('Path {path} goes through a symbolic link — extraction stopped.', { path: rel }));
+      throw new ZipSafetyError(t('path_path_goes_through_a_symbolic_link', { path: rel }));
     }
   }
 }
@@ -162,14 +158,15 @@ export async function extractZipSafely(
     const skippedNames: string[] = [];
     for (const member of members) {
       if (member.directory) continue;
-      if (member.problem === LINK_MEMBER) {
+      // Links and special files are skipped, never written
+      if (member.fault === 'link') {
         skippedLinks++;
         continue;
       }
       const target = path.resolve(root, member.name.replaceAll('\\', '/'));
       const relative = path.relative(root, target);
       if (!relative || !isInside(root, target)) {
-        throw new ZipSafetyError(t('Unsafe path in the archive: {path}', { path: member.name }));
+        throw new ZipSafetyError(t('unsafe_path_in_the_archive_path', { path: member.name }));
       }
       if (relative.split(path.sep).some(unusableSegment)) {
         skippedNames.push(member.name);
@@ -179,13 +176,13 @@ export async function extractZipSafely(
       if (problem) throw new ZipSafetyError(problem);
       totalBytes += member.size;
       if (totalBytes > limits.maxTotalBytes) {
-        throw new ZipSafetyError(t('Unpacked, the archive would be over the size limit.'));
+        throw new ZipSafetyError(t('unpacked_the_archive_would_be_over'));
       }
       plan.push({ member, rel: relative });
     }
     if (totalBytes > Math.max(limits.ratioFloorBytes, archiveSize * limits.maxCompressionRatio)) {
       throw new ZipSafetyError(
-        t('The archive ({archiveSize} B) would extract to {totalBytes} B — this looks like a "zip bomb", extraction stopped.', {
+        t('the_archive_archivesize_b_would_extract', {
           archiveSize,
           totalBytes,
         })
@@ -214,7 +211,7 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
       try {
         data = await member.read(); // the reader checks the size and the CRC
       } catch {
-        throw new ZipSafetyError(t('Corrupted file in the archive: {file}', { file: member.name }));
+        throw new ZipSafetyError(t('corrupted_file_in_the_archive_file', { file: member.name }));
       }
       // Test the destination volume's own case/normalization rules in staging.
       // A pack can legitimately include the same artwork under two case spellings.
@@ -223,7 +220,7 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         if ((await fs.promises.stat(staged)).isFile() && data.equals(await fs.promises.readFile(staged))) continue;
-        throw new ZipSafetyError(t('Two different files would get the same name. Use Clean archive to keep both versions: {path}', { path: rel }));
+        throw new ZipSafetyError(t('two_different_files_would_get_the_same', { path: rel }));
       }
       distinct.push(rel);
       distinctBytes += data.length;
@@ -236,7 +233,7 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
       assertNoLinkOnPath(root, target);
       let backup: string | undefined;
       if (fs.existsSync(target)) {
-        if (!(await fs.promises.stat(target)).isFile()) throw new ZipSafetyError(t('Unsafe path in the archive: {path}', { path: rel }));
+        if (!(await fs.promises.stat(target)).isFile()) throw new ZipSafetyError(t('unsafe_path_in_the_archive_path', { path: rel }));
         backup = path.join(backupDir, String(written.length));
         await fs.promises.copyFile(target, backup, fs.constants.COPYFILE_EXCL);
         if (!(await fs.promises.readFile(target)).equals(await fs.promises.readFile(path.join(payload, rel)))) {
@@ -259,7 +256,7 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
     }
     if (failed.length) {
       keepBackups = true;
-      throw new AggregateError([error, ...failed], t('Could not finish restoring the extraction. Previous files are in {path}', { path: backupDir }));
+      throw new AggregateError([error, ...failed], t('could_not_finish_restoring', { path: backupDir }));
     }
     if (changed?.directory) await fs.promises.rm(changed.directory, { recursive: true, force: true });
     throw error;

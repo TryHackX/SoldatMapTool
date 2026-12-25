@@ -42,14 +42,14 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
     <footer className="h-7 shrink-0 bg-zinc-950 border-t border-zinc-800/90 px-3 flex items-center justify-between gap-4 text-[11px] text-zinc-400 select-none">
       {/* Tool Hint */}
       <div className="flex items-center gap-2 min-w-0 truncate">
-        {group && <span className="font-semibold text-amber-300 shrink-0">{t('Inside the group {name}. Esc leaves it.', { name: group.name })}</span>}
+        {group && <span className="font-semibold text-amber-300 shrink-0">{t('inside_the_group_name_esc_leaves_it', { name: group.name })}</span>}
         {toolMeta && (
           <>
             <span className="font-semibold text-cyan-300 shrink-0">
-              {t(toolMeta.labelEn)} [{keys[toolMeta.id]}]
+              {t(toolMeta.label)} [{keys[toolMeta.id]}]
             </span>
             <span className="text-zinc-600">•</span>
-            <span className="truncate text-zinc-400">{t(toolMeta.hintEn)}</span>
+            <span className="truncate text-zinc-400">{t(toolMeta.hint)}</span>
           </>
         )}
       </div>
@@ -59,40 +59,40 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
         {selectionSummary.totalObjects > 0 || selectionSummary.vertexCount > 0 ? (
           <span className="text-cyan-300">
             {selectionSummary.vertexCount > 0 && selectionSummary.totalObjects === 0
-              ? t('Selected: {count} corners', { count: selectionSummary.vertexCount })
-              : t('Selected: {count}', { count: selectionSummary.totalObjects })}
+              ? t('selected_corners', { count: selectionSummary.vertexCount })
+              : t('selected_2', { count: selectionSummary.totalObjects })}
             {selectionSummary.bounds &&
               ` (${Math.round(selectionSummary.bounds.width)}×${Math.round(selectionSummary.bounds.height)})`}
           </span>
         ) : (
-          <span className="text-zinc-500">{t('No selection')}</span>
+          <span className="text-zinc-500">{t('no_selection')}</span>
         )}
 
         <span className="text-zinc-700">|</span>
 
-        <span title={t('Polygons / Soldat limit')}>
-          {t('Polygons:')}{' '}
+        <span title={t('polygons_soldat_limit')}>
+          {t('polygons_4')}{' '}
           <span className={counterCls(map.polygons.length, SOLDAT_MAP_LIMITS.maxPolys)}>
             {map.polygons.length}/{SOLDAT_MAP_LIMITS.maxPolys}
           </span>
         </span>
 
-        <span className="hidden xl:inline" title={t('Sceneries / Soldat limit')}>
-          {t('Scen.:')}{' '}
+        <span className="hidden xl:inline" title={t('sceneries_soldat_limit')}>
+          {t('scen')}{' '}
           <span className={counterCls(map.props.length, SOLDAT_MAP_LIMITS.maxProps)}>
             {map.props.length}/{SOLDAT_MAP_LIMITS.maxProps}
           </span>
         </span>
 
-        <span className="hidden 2xl:inline" title={t('Spawn points / Soldat limit')}>
-          {t('Spawns:')}{' '}
+        <span className="hidden 2xl:inline" title={t('spawn_points_soldat_limit')}>
+          {t('spawns_3')}{' '}
           <span className={counterCls(map.spawnpoints.length, SOLDAT_MAP_LIMITS.maxSpawnpoints)}>
             {map.spawnpoints.length}/{SOLDAT_MAP_LIMITS.maxSpawnpoints}
           </span>
         </span>
 
-        <span className="hidden 2xl:inline" title={t('Bot waypoints / Soldat limit')}>
-          {t('Bots:')}{' '}
+        <span className="hidden 2xl:inline" title={t('bot_waypoints_soldat_limit')}>
+          {t('bots_2')}{' '}
           <span className={counterCls(map.waypoints.length, SOLDAT_MAP_LIMITS.maxWaypoints)}>
             {map.waypoints.length}/{SOLDAT_MAP_LIMITS.maxWaypoints}
           </span>

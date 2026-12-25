@@ -10,7 +10,7 @@ for (const count of [500,2500,5000]) {
     const selection={...emptySelection(),polygons:[(i*47)%count]};
     const at=performance.now();
     const nextMap=translateSelection(doc.getSnapshot().map,selection,1,-1);
-    doc.commit({label:'Move polygon',nextMap,nextSelection:selection});
+    doc.commit({label:'move_selection',nextMap,nextSelection:selection});
     times.push(performance.now()-at);
   }
   global.gc?.();

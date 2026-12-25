@@ -11,16 +11,20 @@ import { createElement } from 'react';
 import express from 'express';
 import sharp from 'sharp';
 import { staysHeldOut } from '../scripts/ai/mapgen/lineage';
+import { clearlyMost, keepsLesson } from '../scripts/ai/mapgen/compare';
 import { completeSet, installFrom, keepWaiting, lessonFile, waitingDir } from '../scripts/ai/mapgen/publish';
 import { pairsToDraw } from '../scripts/ai/mapgen/side-by-side';
 import { GeneratorSettings } from '../src/client/components/GeneratorSettings';
 import { createAdminRouter } from '../src/server/adminRouter';
+import { CorrectedDrawings } from '../src/server/correctedDrawings';
 import { GeneratorService } from '../src/server/generatorService';
+import { KeptDrawings } from '../src/server/keptDrawings';
 import { TSX_ARGS } from '../src/server/platform';
 import { readOther, readUnfinished, readWaiting, repairInstall } from '../src/server/mapAiRun';
 import type { GeneratorStatus } from '../src/shared/courseModel';
 import type { MapAiMode, MapAiModelInfo, MapAiWaiting } from '../src/shared/mapgen/api';
 import { makeQuadPolys } from '../src/shared/emptyMap';
+import { parsePmsSummary } from '../src/shared/pmsParser';
 import { mulberry32 } from '../src/shared/random';
 import { mapAiLibrary, needsPython, runNode } from './mapAiDriver';
 import { tempDir } from './scratch';
@@ -93,7 +97,6 @@ test('the drawings go on where they were cut short', needsPython,async()=>{
   await library.cutShort(['--resume'],()=>pictures().length>=3);
   assert.equal(readWaiting(models),undefined);
   assert.equal(readUnfinished(models)!.step,undefined,'everything is trained');
-  library.mark('slow',false);
   const before=drawn().length;
   assert.equal(library.train('--resume').status,0);
   assert.equal(readWaiting(models)!.pairs.length,6);
@@ -122,7 +125,7 @@ test('a Map AI that could not draw waits all the same, takes the place of an ear
   assert.deepEqual([readWaiting(models),readOther(models)],[undefined,{created:installed,hours:readOther(models)!.hours,newer:false}]);
 });
 
-test('extra lessons are given only where they can be judged, and stay only when they help', needsPython,()=>{
+test('extra lessons are given only where they can be judged, and stay only when they help', needsPython,async()=>{
   const library=mapAiLibrary(32),{models,judge,keyOf}=library,lineage=path.join(models,'lineage.json');
   // Ledges of their own height and depth: maps that look alike would all be on one side of the split.
   const random=mulberry32(1);
@@ -164,6 +167,53 @@ test('extra lessons are given only where they can be judged, and stay only when 
   // Lessons in the same mode again have to beat these.
   const again=library.train('cpu','--focus','ctf').runs.at(-1)!;
   assert.equal(again[again.indexOf('--lesson')+1],path.join(models,lessonFile('ctf')));
+
+  // From what he corrected in drawings of the Map AI. Such a map is in no other training.
+  library.mark('good-lesson',false);
+  const none=library.train('cpu','--focus','corrections');
+  assert.equal(none.status,1);
+  assert.match(none.stderr,/A lesson from your corrections takes 4 drawings of the Map AI .* There are 0\./);
+  const kept=new KeptDrawings(path.join(library.root,'last')),corrected=new CorrectedDrawings(library.generator);
+  for(let i=32;i<36;i++){
+    const ground=makeQuadPolys(0,1000+i,2000,1200);
+    library.addMap(i,[...ground,...makeQuadPolys(10*i,500,10*i+200,600)]);
+    corrected.grounds.note(fs.readFileSync(library.file(i)));
+    const file={fullPath:library.file(i),ground:parsePmsSummary(fs.readFileSync(library.file(i))).ground},keep=corrected.saving({file});
+    library.addMap(i,[...ground,...makeQuadPolys(10*i,500,10*i+240,600)]);
+    keep('arena'+i,fs.readFileSync(library.file(i)),kept);
+  }
+  // Cut short, and one of the maps is excluded before it goes on.
+  library.mark('hang');
+  await library.cutShort(['cpu','--focus','corrections'],()=>fs.existsSync(path.join(library.run,'lesson.ckpt')));
+  library.mark('hang',false);
+  assert.equal(readUnfinished(models)!.lesson,'corrections');
+  const table=path.join(library.run,'pairs','maps.jsonl'),pairRows=()=>fs.readFileSync(table,'utf8').trim().split('\n').map(line=>JSON.parse(line) as {map:string;holdout:boolean;weight:number});
+  const before=pairRows(),out=before.find(row=>!row.holdout)!.map,at=[32,33,34,35].find(i=>library.keyOf(i)===out)!;
+  library.judge(at,null,6);
+  const further=library.train('--resume','--keep');
+  assert.equal(further.status,0,further.stderr);
+  assert.match(further.stdout,/1 corrected drawings whose maps you excluded since are left out/);
+  assert.deepEqual(pairRows(),before.map(row=>row.map===out?{...row,weight:0}:row));
+  library.judge(at,null,1);
+  const chance=library.train('cpu','--focus','corrections','--fresh');
+  assert.equal(chance.status,0,chance.stderr);
+  assert.deepEqual(chance.started,['check.py','check.py','latents.py','latents.py','train_flow.py']);
+  const lesson=chance.runs[4],pairs=path.join(library.run,'pairs');
+  assert.deepEqual(chance.runs[3].slice(1,4),[pairs,path.join(library.run,'autoencoder.pt'),path.join(pairs,'latents')]);
+  assert.deepEqual(lesson.slice(lesson.indexOf('--pairs')+1,lesson.indexOf('--pairs')+3),[pairs,path.join(pairs,'latents')]);
+  assert.match(chance.stdout,/8 of them better, 9 needed; .* They brought too little/);
+  assert.deepEqual([Object.keys(described(models).lessons!),Object.keys(described(models).tried!)],[['ctf'],['corrections']]);
+  library.mark('good-lesson');
+  assert.equal(library.train('cpu','--focus','corrections').status,0);
+  assert.deepEqual([described(models).lessons!.corrections!.now,fs.existsSync(path.join(models,'flow-corrections.pt'))],[.45,true]);
+  assert.ok(JSON.parse(fs.readFileSync(lineage,'utf8')).lessons.corrections.includes(keyOf(33)),'he can see that it remembers the map when he excludes it');
+});
+
+test('a lesson is kept only when it helps on more pairs than chance would',()=>{
+  assert.deepEqual([4,10,12,20,40].map(clearlyMost),[5,9,10,15,26]);
+  const report={mode:'corrections' as const,maps:10,shared:.5,now:.49,better:9,others:{shared:.4,now:.4}};
+  assert.ok(keepsLesson(report));
+  for(const worse of [{better:8},{now:.5},{others:{shared:.4,now:.41}},{earlier:.48}])assert.ok(!keepsLesson({...report,...worse}),JSON.stringify(worse));
 });
 
 const NAMES=['autoencoder.pt','flow.pt','objects.pt'],lineageOf=(tag:string)=>JSON.stringify({version:1,encoder:[tag],networks:[tag],held:[],mean:[0],std:[1],empty:[0]});
@@ -345,6 +395,20 @@ test('the panel offers extra lessons where they can be judged, says what they br
   await settle();
   assert.deepEqual(sent(),['train-map-ai?run=lesson&mode=climb','drop-lesson?mode=ctf','train-map-ai?run=swap']);
   await close();
+
+  // His corrections: a number until there are enough of them, then a lesson of their own.
+  const few=await panel({mapAiCorrections:7});
+  assert.match(few.text(),/Corrections: 7 maps\. From 40 on a lesson of its own can be made of them\./);
+  assert.equal(all('button','Teach your corrections').length,0);
+  await few.close();
+  const enough=await panel({mapAiCorrections:41,mapAi:{...model,tested,lessons:{corrections:{at,maps:11,shared:.5,now:.45}}}});
+  assert.match(enough.text(),/Corrections: 41 maps\. A lesson of its own can be made of them\..*Your correctionstaught on December 27, 2026[^:]*:\d\d.*: 10% better/);
+  await click(get('button','Teach your corrections'));
+  await settle();
+  await click(get('button','Draw without the lessons'));
+  await settle();
+  assert.deepEqual(enough.sent(),['train-map-ai?run=lesson&mode=corrections','drop-lesson?mode=corrections']);
+  await enough.close();
 
   // A model from before its test maps were counted: one map in twenty.
   const early=await panel({});

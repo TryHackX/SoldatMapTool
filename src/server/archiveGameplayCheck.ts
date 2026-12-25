@@ -1,3 +1,4 @@
+import { inEnglish } from '../shared/i18n';
 import { COLLIDER_FLOAT_OFFSETS, POLYGON_COLLISION_OFFSETS, SOLDAT_MAP_LIMITS, type PmsSummaryData } from '../shared/pmsParser';
 
 const transformFields = ['x', 'y', 'rotation', 'scaleX', 'scaleY'] as const;
@@ -21,9 +22,9 @@ export function checkArchiveGameplay(bytes: Uint8Array, map: PmsSummaryData) {
     return rows;
   };
   const polygons = brokenRows(92, 121, map.polygonCount, POLYGON_COLLISION_OFFSETS, () => true);
-  if (polygons.length) issues.push(`Polygons with faulty corners or collisions (${polygons.length}): ${polygons.slice(0, 3).join(', ')}`);
+  if (polygons.length) issues.push(inEnglish('polygons_with_faulty_corners', { n: polygons.length, list: polygons.slice(0, 3).join(', ') }));
   const colliders = brokenRows(offsets.colliders, 16, map.colliderCount, COLLIDER_FLOAT_OFFSETS, record => view.getUint8(record) !== 0);
-  if (colliders.length) issues.push(`Colliders with a faulty place or size (${colliders.length}): ${colliders.slice(0, 3).join(', ')}`);
+  if (colliders.length) issues.push(inEnglish('colliders_with_a_faulty_place_or_size', { n: colliders.length, list: colliders.slice(0, 3).join(', ') }));
 
   // MapFile.IsPropActive and MapGraphics use only active placements on layers 0..2 with a valid style.
   const transformExamples: string[] = [];
@@ -41,7 +42,7 @@ export function checkArchiveGameplay(bytes: Uint8Array, map: PmsSummaryData) {
       break;
     }
   }
-  if (invalidProps) issues.push(`Sceneries with a faulty place, turn or scale (${invalidProps}): ${transformExamples.join(', ')}`);
+  if (invalidProps) issues.push(inEnglish('sceneries_with_a_faulty_place_turn', { n: invalidProps, list: transformExamples.join(', ') }));
 
   if (map.waypointCount > maxWaypoints) {
     issues.push(`Bot waypoints ${map.waypointCount} > ${maxWaypoints}`);
@@ -66,7 +67,7 @@ export function checkArchiveGameplay(bytes: Uint8Array, map: PmsSummaryData) {
         if (target < 0 || target > map.waypointCount) invalidWaypointTargets.push(at);
       }
     }
-    if (invalidCounts) issues.push(`Bot waypoints with a wrong number of links (${invalidCounts}, 0 to 20 are possible): ${countExamples.join(', ')}`);
+    if (invalidCounts) issues.push(inEnglish('bot_waypoints_with_a_wrong_number', { n: invalidCounts, list: countExamples.join(', ') }));
   }
   return { issues, invalidWaypointTargets };
 }

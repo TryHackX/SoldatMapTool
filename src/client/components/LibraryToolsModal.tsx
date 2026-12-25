@@ -271,10 +271,10 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
         <div className="px-5 py-3.5 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-4">
           <div>
             <h2 id="collection-cleanup-title" className="text-base font-bold text-zinc-100 flex items-center gap-2">
-              <Archive className="w-5 h-5 text-emerald-400" /> {t('Clean-up')}
+              <Archive className="w-5 h-5 text-emerald-400" /> {t('clean_up')}
             </h2>
             {tab !== 'archive' && tab !== 'pictures' && tab !== 'names' && tab !== 'faults' && tab !== 'deleted' && <p className="text-[11px] text-zinc-400">
-              {tr('Files are moved to {path} (with a RESTORE.txt list) — nothing is deleted.', {
+              {tr('files_are_moved_to_path_with_a_restore', {
                 path: <code>data/backups/</code>,
               })}
             </p>}
@@ -283,7 +283,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
             type="button"
             onClick={onClose}
             disabled={busy}
-            aria-label={t('Close clean-up')}
+            aria-label={t('close_clean_up')}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -291,10 +291,10 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
         </div>
 
         <div className="px-5 py-2 border-b border-zinc-800 flex flex-wrap items-center gap-1">
-          {tabButton('near', t('Near copies'), <Columns2 className="w-3.5 h-3.5" />)}
-          {tabButton('deleted', t('Bin'), <Trash2 className="w-3.5 h-3.5" />)}
-          {tab === 'duplicates' && tabButton('duplicates', t('Verified duplicates'), <Copy className="w-3.5 h-3.5" />)}
-          {tabButton('unused', t('Unused sceneries'), <ImageOff className="w-3.5 h-3.5" />)}
+          {tabButton('near', t('near_copies'), <Columns2 className="w-3.5 h-3.5" />)}
+          {tabButton('deleted', t('bin'), <Trash2 className="w-3.5 h-3.5" />)}
+          {tab === 'duplicates' && tabButton('duplicates', t('verified_duplicates'), <Copy className="w-3.5 h-3.5" />)}
+          {tabButton('unused', t('unused_sceneries'), <ImageOff className="w-3.5 h-3.5" />)}
           <button
             type="button"
             aria-expanded={moreOpen}
@@ -302,24 +302,24 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
             onClick={() => setMore(!moreOpen)}
             className="px-3 py-1.5 rounded-md font-semibold flex items-center gap-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
-            {t('More')}
+            {t('more')}
             <ChevronDown className={`w-3.5 h-3.5 ${moreOpen ? 'rotate-180' : ''}`} />
           </button>
           {moreOpen && (
             <>
-              {tabButton('faults', t('Faults in maps'), <Wrench className="w-3.5 h-3.5" />)}
-              {tabButton('names', t('Names with a random ending'), <PencilLine className="w-3.5 h-3.5" />)}
-              {tabButton('pictures', t('Similar pictures'), <Images className="w-3.5 h-3.5" />)}
-              {tabButton('case', t('Letter case (Linux)'), <CaseSensitive className="w-3.5 h-3.5" />)}
-              {tabButton('archive', t('Clean archive'), <Archive className="w-3.5 h-3.5" />)}
+              {tabButton('faults', t('faults_in_maps'), <Wrench className="w-3.5 h-3.5" />)}
+              {tabButton('names', t('names_with_a_random_ending'), <PencilLine className="w-3.5 h-3.5" />)}
+              {tabButton('pictures', t('similar_pictures'), <Images className="w-3.5 h-3.5" />)}
+              {tabButton('case', t('letter_case_linux'), <CaseSensitive className="w-3.5 h-3.5" />)}
+              {tabButton('archive', t('clean_archive'), <Archive className="w-3.5 h-3.5" />)}
             </>
           )}
           {!OWN_PANEL.includes(tab) && <button
             type="button"
             disabled={busy}
             onClick={() => loadTab(tab)}
-            title={t('Refresh list')}
-            aria-label={t('Refresh list')}
+            title={t('refresh_list')}
+            aria-label={t('refresh_list')}
             className="ml-auto p-1.5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -327,36 +327,36 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3">
-          {!libraryReady && tab !== 'archive' && <p role="status" className="text-amber-300">{t('The maps are still being read')}</p>}
+          {!libraryReady && tab !== 'archive' && <p role="status" className="text-amber-300">{t('the_maps_are_still_being_read')}</p>}
           {tab === 'near' && exactCopies > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-zinc-300">
-              {tp(exactCopies, '{n} map file is in the library more than once.', '{n} map files are in the library more than once.')}
+              {tp(exactCopies, 'map_files_are_in_the_library_more_than')}
               <button
                 type="button"
                 onClick={() => openTab('duplicates')}
                 className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1.5 cursor-pointer"
               >
-                <Copy className="w-3.5 h-3.5" /> {t('Show exact copies')}
+                <Copy className="w-3.5 h-3.5" /> {t('show_exact_copies')}
               </button>
             </div>
           )}
           {tab === 'archive' ? <ArchiveCleanerPanel onMetaUpdated={onMetaUpdated}/> : tab === 'pictures' ? <SimilarPictures {...similarity}/> : tab === 'near' ? <NearCopiesPanel search={nearCopies} onMetaUpdated={onMetaUpdated} onMapsRemoved={onMapsRemoved} undone={undone} onStep={onStep} onUndo={onUndo}/> : tab === 'deleted' ? <DeletedMapsPanel list={deletedMaps} undone={undone} onRestored={onMapsRestored} onSwapped={onMapsSwapped} onStep={onStep} onUndo={onUndo}/>
             : tab === 'faults' ? <FaultsPanel undone={undone} onMetaUpdated={onMetaUpdated} onMapsRemoved={onMapsRemoved} onUndo={onUndo}/> : tab === 'names' ? <RandomNamesPanel undone={undone} onRenamed={renamed} onMetaUpdated={onMetaUpdated} onMapsRemoved={onMapsRemoved} onStep={onStep} onUndo={onUndo}/> : tab === 'duplicates' ? (
             !dups ? !loadErrors.duplicates && (
-              <div className="text-zinc-500">{t('Loading duplicate groups...')}</div>
+              <div className="text-zinc-500">{t('loading_duplicate_groups')}</div>
             ) : dups.groups.length === 0 ? (
               <div className="text-emerald-300 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4" /> {t('There are no maps with the same content and the same pictures.')}
+                <CheckCircle2 className="w-4 h-4" /> {t('there_are_no_maps_with_the_same_content')}
               </div>
             ) : (
               <>
                 <div className="text-zinc-400 leading-relaxed">
-                  {tp(dups.totalGroups, '{n} group of identical maps', '{n} groups of identical maps')} (
-                  {tp(dups.totalRemovable, '{n} redundant copy', '{n} redundant copies')}).{' '}
-                  {tr('By default only groups where all copies have {sameName} are selected.', {
-                    sameName: <strong>{t('the same name')}</strong>,
+                  {tp(dups.totalGroups, 'groups_of_identical_maps')} (
+                  {tp(dups.totalRemovable, 'redundant_copies')}).{' '}
+                  {tr('by_default_only_groups_where_all_copies', {
+                    sameName: <strong>{t('the_same_name')}</strong>,
                   })}{' '}
-                  {t('Copies with different names may be listed in server map lists — move them deliberately.')}
+                  {t('copies_with_different_names_may')}
                 </div>
                 <div className="flex gap-2">
                   <button
@@ -364,14 +364,14 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                     onClick={() => setSelectedGroups(new Set(dups.groups.map((g) => g.suggestedKeepId)))}
                     className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
-                    {t('Select all groups')}
+                    {t('select_all_groups')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedGroups(new Set())}
                     className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
-                    {t('Deselect all')}
+                    {t('deselect_all')}
                   </button>
                 </div>
                 {dups.groups.slice(0, groupsShown).map((g) => (
@@ -397,7 +397,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                     onClick={() => setGroupsShown((n) => n + GROUPS_PAGE)}
                     className="w-full py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
-                    {t('Show more groups ({count})', { count: dups.groups.length - groupsShown })}
+                    {t('show_more_groups', { count: dups.groups.length - groupsShown })}
                   </button>
                 )}
               </>
@@ -405,20 +405,20 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
           ) : tab === 'case' ? !(loadErrors.case && !caseReport) && (
             <CaseMismatchPanel report={caseReport} selected={selectedCase} onSelect={setSelectedCase} />
           ) : !unused ? !loadErrors.unused && (
-            <div className="text-zinc-500">{t('Counting scenery files used by maps...')}</div>
+            <div className="text-zinc-500">{t('counting_scenery_files_used_by_maps')}</div>
           ) : (
             <>
               <div className="text-zinc-400 leading-relaxed">
-                {tr('Folder {path}:', { path: <code className="text-zinc-300">{unused.folder}</code> })}{' '}
-                {tp(unused.totalFiles, '{n} image file', '{n} image files')},{' '}
-                {tp(unused.usedFiles, '{n} used by maps of the library', '{n} used by maps of the library')},{' '}
-                {tp(unused.vanillaSkipped, '{n} default game file (skipped)', '{n} default game files (skipped)')}.{' '}
+                {tr('folder_path', { path: <code className="text-zinc-300">{unused.folder}</code> })}{' '}
+                {tp(unused.totalFiles, 'image_files')},{' '}
+                {tp(unused.usedFiles, 'used_by_maps_of_the_library')},{' '}
+                {tp(unused.vanillaSkipped, 'default_game_files_skipped')}.{' '}
                 <strong className="text-amber-200">{unused.unusedCount}</strong>{' '}
-                {tp(unused.unusedCount, 'unused ({size}).', 'unused ({size}).', { size: formatBytes(unused.unusedBytes) })}
+                {tp(unused.unusedCount, 'unused_size', { size: formatBytes(unused.unusedBytes) })}
               </div>
               {unused.unavailableSources.length > 0 && (
                 <div role="alert" className="bg-amber-950/40 border border-amber-600/40 rounded-lg px-3 py-2 text-amber-100">
-                  {t('These map folders cannot be read now: {folders}. Their maps may use the scenery listed here, so nothing can be moved. Connect the drive or correct the folder in Settings, then refresh the list.',
+                  {t('these_map_folders_cannot_be_read_now_2',
                     { folders: unused.unavailableSources.map((s) => s.path).join(', ') })}
                 </div>
               )}
@@ -426,7 +426,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
                   {t(
-                    'Only maps of the library count. If you keep maps elsewhere (e.g. on a server), add them in “Map sources” before cleaning up — otherwise their sceneries will end up on this list too.'
+                    'only_maps_of_the_library_count'
                   )}
                 </span>
               </div>
@@ -437,14 +437,14 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                     onClick={() => setSelectedNames(new Set(unused.items.map((i) => i.name)))}
                     className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
-                    {t('Select all ({count})', { count: unused.items.length })}
+                    {t('select_all_2', { count: unused.items.length })}
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedNames(new Set())}
                     className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
-                    {t('Deselect')}
+                    {t('deselect')}
                   </button>
                 </div>
               )}
@@ -482,11 +482,11 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                   onClick={() => setUnusedShown((n) => n + UNUSED_PAGE)}
                   className="w-full py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                 >
-                  {t('Show more ({count})', { count: unused.items.length - unusedShown })}
+                  {t('show_more', { count: unused.items.length - unusedShown })}
                 </button>
               )}
               {unused.truncated && (
-                <div className="text-[11px] text-zinc-500">{t('The list shows the 5000 largest files.')}</div>
+                <div className="text-[11px] text-zinc-500">{t('the_list_shows_the_5000_largest_files')}</div>
               )}
             </>
           )}
@@ -499,10 +499,10 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
           {result && (
             <ResultBox done={result.moved} failed={result.failed.length} title={<>
                 {isRename
-                  ? tp(result.moved, 'Renamed {n} file', 'Renamed {n} files')
-                  : tp(result.moved, 'Moved {n} file', 'Moved {n} files')}
+                  ? tp(result.moved, 'renamed_files')
+                  : tp(result.moved, 'moved_files')}
                 {result.failed.length > 0 &&
-                  `, ${t('failed: {count} ({name}: {error})', {
+                  `, ${t('failed_name_error', {
                     count: result.failed.length,
                     name: result.failed[0].name,
                     error: result.failed[0].error,
@@ -515,7 +515,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                   onClick={() => openPathInExplorer(result.backupDir!)}
                   className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 flex items-center gap-1 shrink-0 cursor-pointer"
                 >
-                  <FolderOpen className="w-3.5 h-3.5" /> {isRename ? t('Change list') : t('Backup')}
+                  <FolderOpen className="w-3.5 h-3.5" /> {isRename ? t('change_list') : t('backup')}
                 </button>
               )}
             </ResultBox>
@@ -523,19 +523,19 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
           <div className="flex items-center justify-between gap-3">
             <span className="text-zinc-400">
               {tab === 'duplicates'
-                ? tp(moveCount, 'To move: {n} map file', 'To move: {n} map files')
+                ? tp(moveCount, 'to_move_map_files')
                 : tab === 'unused'
-                ? tp(moveCount, 'Selected: {n} file ({size})', 'Selected: {n} files ({size})', {
+                ? tp(moveCount, 'selected_files_size', {
                     size: formatBytes(unusedSelectedBytes),
                   })
-                : tp(moveCount, 'To rename: {n} file', 'To rename: {n} files')}
+                : tp(moveCount, 'to_rename_files')}
             </span>
             {confirming ? (
               <div className="flex items-center gap-2">
                 <span className="text-amber-200">
                   {isRename
-                    ? tp(moveCount, 'Rename {n} file (letter case only)?', 'Rename {n} files (letter case only)?')
-                    : tp(moveCount, 'Move {n} file to backup?', 'Move {n} files to backup?')}
+                    ? tp(moveCount, 'rename_files_letter_case_only')
+                    : tp(moveCount, 'move_files_to_backup')}
                 </span>
                 <button
                   type="button"
@@ -543,7 +543,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                   onClick={() => setConfirming(false)}
                   className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                 >
-                  {t('Cancel')}
+                  {t('cancel')}
                 </button>
                 <button
                   type="button"
@@ -551,7 +551,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                   onClick={runMove}
                   className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  {busy ? (isRename ? t('Renaming...') : t('Moving...')) : isRename ? t('Yes, rename') : t('Yes, move')}
+                  {busy ? (isRename ? t('renaming') : t('moving')) : isRename ? t('yes_rename') : t('yes_move')}
                 </button>
               </div>
             ) : (
@@ -561,7 +561,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                 onClick={() => setConfirming(true)}
                 className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-40 cursor-pointer"
               >
-                {isRename ? t('Rename files') : t('Move to backup')}
+                {isRename ? t('rename_files') : t('move_to_backup')}
               </button>
             )}
           </div>
@@ -574,18 +574,18 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
 const caseKey = (f: { category: string; diskName: string }) => `${f.category}/${f.diskName}`;
 
 /** "1 map", "3 maps" */
-const mapsLabel = (n: number) => tp(n, '{n} map', '{n} maps');
+const mapsLabel = (n: number) => tp(n, 'maps_4');
 
 const CaseMismatchPanel: React.FC<{
   report: CaseMismatchReport | null;
   selected: Set<string>;
   onSelect: (next: Set<string>) => void;
 }> = ({ report, selected, onSelect }) => {
-  if (!report) return <div className="text-zinc-500">{t('Checking scenery and texture file names...')}</div>;
+  if (!report) return <div className="text-zinc-500">{t('checking_scenery_and_texture_file_names')}</div>;
   if (report.files.length === 0) {
     return (
       <div className="text-emerald-300 flex items-center gap-2">
-        <CheckCircle2 className="w-4 h-4" /> {t('All file names match the maps, letter case included.')}
+        <CheckCircle2 className="w-4 h-4" /> {t('all_file_names_match_the_maps_letter')}
       </div>
     );
   }
@@ -596,18 +596,18 @@ const CaseMismatchPanel: React.FC<{
   return (
     <>
       <div className="text-zinc-400 leading-relaxed">
-        {t('Files whose letter case in maps differs from the disk: {count} (affects: {maps}).', {
+        {t('files_whose_letter_case_in_maps_differs', {
           count: report.files.length,
           maps: mapsLabel(report.affectedMaps),
         })}{' '}
         {t(
-          'Windows and the OpenSoldat client ignore the difference, but a Linux server, from which players download maps, looks for the exact name. Maps are not changed — only the file name is.'
+          'windows_and_the_opensoldat_client_ignore'
         )}
       </div>
       {renamable.length > 0 && (
         <div className="space-y-1.5">
           <div className="font-semibold text-zinc-200">
-            {t('A rename is enough ({count}) — all maps spell the file the same way', { count: renamable.length })}
+            {t('a_rename_is_enough_all_maps_spell', { count: renamable.length })}
           </div>
           <div className="divide-y divide-zinc-800/70 border border-zinc-800 rounded-lg">
             {renamable.map((f) => (
@@ -641,11 +641,11 @@ const CaseMismatchPanel: React.FC<{
       )}
       {others.length > 0 && (
         <div className="space-y-1.5">
-          <div className="font-semibold text-zinc-200">{t('Spelled several ways in maps ({count})', { count: others.length })}</div>
+          <div className="font-semibold text-zinc-200">{t('spelled_several_ways_in_maps', { count: others.length })}</div>
           <div className="text-zinc-400 leading-relaxed">
             {t(
-              'On Windows a file can have only one of these names. The map pack builder with the option “{option}” includes it under every spelling, so a server with the unpacked pack finds it for every map.',
-              { option: t('Fix letter case for Linux servers') }
+              'on_windows_a_file_can_have_only_one',
+              { option: t('fix_letter_case_for_linux_servers') }
             )}
           </div>
           <div className="divide-y divide-zinc-800/70 border border-zinc-800 rounded-lg">
@@ -656,7 +656,7 @@ const CaseMismatchPanel: React.FC<{
                   <span className="block text-[11px] text-zinc-500 font-mono">
                     {f.spellings.length > 1
                       ? f.spellings.map((s) => `${s.name} (${s.mapCount})`).join(' • ')
-                      : t('file outside the game folder: {folder}', { folder: f.folder })}
+                      : t('file_outside_the_game_folder_folder', { folder: f.folder })}
                   </span>
                 </span>
                 <span className="text-zinc-500 shrink-0">
@@ -692,11 +692,11 @@ const DuplicateGroupCard: React.FC<{
       </span>
       {group.sameName ? (
         <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-300 border border-sky-500/25 shrink-0">
-          {tp(group.files.length, '{n} identical copy', '{n} identical copies')}
+          {tp(group.files.length, 'identical_copies')}
         </span>
       ) : (
         <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-500/35 shrink-0">
-          {t('different names — check the server map lists')}
+          {t('different_names_check_the_server_map')}
         </span>
       )}
     </label>
@@ -712,7 +712,7 @@ const DuplicateGroupCard: React.FC<{
               className="border-zinc-700 bg-zinc-900 text-emerald-500"
             />
             <span className={`text-[10px] w-14 shrink-0 ${keepId === f.id ? 'text-emerald-300' : 'text-zinc-500'}`}>
-              {keepId === f.id ? t('keep') : selected ? t('to backup') : '—'}
+              {keepId === f.id ? t('keep') : selected ? t('to_backup') : '—'}
             </span>
             <span className="font-mono text-zinc-300 truncate" title={f.fullPath}>
               {f.fullPath}

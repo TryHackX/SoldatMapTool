@@ -4,6 +4,7 @@ import { createPolygonGestures, isPolygonDrag, type PolygonDrag } from '../src/c
 import { laserStroke } from '../src/client/editor/polygonDrawing';
 import { DEFAULT_PLACEMENT_SETTINGS, type EditorPlacementDefaults } from '../src/client/editor/types';
 import type { PmsPolygon } from '../src/shared/pmsParser';
+import type { StepName } from '../src/client/editor/EditorDocument';
 
 type Point = { x: number; y: number };
 const texture = { w: 128, h: 128 };
@@ -14,7 +15,7 @@ function fixture(settings: Partial<EditorPlacementDefaults> = {}) {
   const state = {
     draft: [] as Point[], drag: null as PolygonDrag | null,
     laser: null as Point[] | null, preview: null as Point[] | null,
-    inserts: [] as { polygons: PmsPolygon[]; label: string }[], messages: [] as string[],
+    inserts: [] as { polygons: PmsPolygon[]; label: StepName }[], messages: [] as string[],
     accept: true, snapCalls: [] as { anchor: Point | null; showGuides: boolean }[],
     lastPreview: { current: -Infinity },
   };
@@ -57,7 +58,7 @@ test('drawing leaves other tools alone and only advances triangle anchors after 
   state.accept = true;
   click(0, 20);
   assert.deepEqual(state.draft, [{ x: 20, y: 0 }, { x: 0, y: 20 }]);
-  assert.equal(state.inserts[0].label, 'Create polygon');
+  assert.equal(state.inserts[0].label, 'create_polygon');
   assert.equal(isPolygonDrag({ kind: 'tunnel_stroke' }), false);
   assert.equal(isPolygonDrag(null), false);
 });
@@ -118,7 +119,7 @@ test('laser samples raw screen-spaced points, throttles the preview, and commits
     assert.equal(state.preview, null);
     if (action === 'release' || action === 'course') {
       assert.ok(expected.length);
-      assert.deepEqual(state.inserts, [{ polygons: expected, label: action === 'course' ? 'Draw platform route' : 'Draw laser polygons' }]);
+      assert.deepEqual(state.inserts, [{ polygons: expected, label: action === 'course' ? 'draw_platform_route' : 'draw_laser_polygons' }]);
     } else {
       assert.equal(state.inserts.length, 0);
     }

@@ -21,6 +21,7 @@ import { createPolygonFromPoints } from '../src/shared/pmsCompiler';
 import { serializePms, type PmsMapData } from '../src/shared/pmsParser';
 import { POLY_TYPES } from '../src/shared/soldatConstants';
 import { POLISH } from './helpers';
+import { inEnglish } from '../src/shared/i18n';
 
 /** A map of 2000 × 1500 units with one triangle in its middle; the view shows it whole on 800 × 600 px. */
 function triangleMap(): PmsMapData {
@@ -499,7 +500,9 @@ test('in the editor every layer has one switch, and the bar over the map holds t
   assert.equal(document.querySelector('main [aria-label="Where a soldier can get to"]'), null);
 
   // One way to the tracer, and the settings of the map while nothing is selected
-  assert.equal(all('button', /image into|Image/).length, 1);
+  await click(get('button', 'Lay an overlay…'));
+  get('menuitem', 'Turn a picture into polygons…');
+  await press('Escape');
   get('button', 'Atmosphere');
   assert.equal(all('button').filter(one => /^(Map|Poly Fixer)$/.test(nameOf(one))).length, 0);
   const controls = document.querySelectorAll('button,input,select,summary').length;
@@ -519,7 +522,7 @@ test('a large selection is painted in few strokes, and only where it can be seen
     renderEditorOverlay(ctx, 1200, 900, map, bounds, {
       activeTool: tool, selection, selectionSummary: computeSelectionSummary(map, selection), gridSize: 16, showEditorGrid: false, cursorWorld: null,
       snapIndicator: null, smartGuides: [], marqueeBox: null, lassoPoints: null, laserPoints: null, laserPreview: [], draftPoints: [], brushRadius: null,
-      axis: null, bothHalves: false, validationFocus: null, ghostBounds: null, blueprint: null, playtest: null,
+      axis: null, bothHalves: false, validationFocus: null, ghostBounds: null, playtest: null,
     });
     return calls;
   };
@@ -638,8 +641,8 @@ test('the inspector names the type of a polygon in the chosen language', async t
   await openLibrary();
   await mouse('mousedown', 400, 280, { buttons: 1 });
   await mouse('mouseup', 400, 280);
-  const { type, name } = { type: POLISH.Type, name: polyTypeName(POLY_TYPES[0]) };
-  assert.notEqual(name, POLY_TYPES[0].nameEn);
+  const { type, name } = { type: POLISH.type, name: polyTypeName(POLY_TYPES[0]) };
+  assert.notEqual(name, inEnglish(POLY_TYPES[0].nameKey));
   assert.ok(pane().parentElement!.textContent!.includes(`${type}0 (${name})`), pane().parentElement!.textContent!.slice(0, 400));
 });
 

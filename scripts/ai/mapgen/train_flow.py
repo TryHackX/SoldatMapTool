@@ -2,7 +2,7 @@
 
   python -B -u scripts/ai/mapgen/train_flow.py DATASET LATENTS_DIR OUT.pt [auto|cpu|cuda]
       [--minutes 120] [--width 128] [--cells 320000] [--checkpoint FILE] [--fingerprint TEXT]
-      [--init TRAINED.pt | --compare TRAINED.pt] [--focus MODE [--lesson EARLIER.pt]]
+      [--init TRAINED.pt | --compare TRAINED.pt] [--focus MODE | --pairs DATASET LATENTS] [--lesson EARLIER.pt]
 
 With --init the network trains on from a trained one (for example the installed flow.pt) at half the
 learning rate. What it starts from stays the result unless the run finds something better. A network
@@ -19,6 +19,10 @@ whether a longer training would help.
 OUT.pt then holds only the weights, in half precision. The held-out maps are those of the mode. They
 choose the weights at every check, so the result is judged on them with other noise and other times,
 beside the network of --init and, with --lesson, beside the one of earlier extra lessons.
+
+--pairs gives the network of --init a lesson from drawings somebody corrected (preference.py). Every second step is one on ordinary
+maps, so that it forgets nothing, and the lesson ends when the held-out maps say that it does (`FORGETS`). OUT.pt is as after
+--focus, from the last look before that. A quarter of the pairs is held out and looked at only once, at the end.
 """
 import argparse
 import json
@@ -38,6 +42,8 @@ from data import MARKER_OF_TEAM, MARKERS, MODES, NO_MODE, Library  # noqa: E402
 from flow import LatentBank, MapNet, flow_loss, frame_planes, style_of, update_average  # noqa: E402
 from latents import SIGNATURE  # noqa: E402
 from palette import palette_of  # noqa: E402
+from preference import Pairs, compared, judge, lesson as from_pairs  # noqa: E402
+from texts import in_english  # noqa: E402
 from steps import (Best, Checkpoint, Steps, ahead, curve_of, in_pieces, looks_every, number, on_device, parameters, per_mode,  # noqa: E402
                    pinned, rate, shown, trained_enough, twins)
 
@@ -45,6 +51,8 @@ CHECK_EVERY = looks_every(500)  # steps between two looks at the held-out maps
 WIDTH, DEPTH = 128, 2
 # What a map of another mode counts in extra lessons: enough that the network keeps what all modes share.
 ELSEWHERE = .1
+# From this rise of the held-out loss on a lesson from corrected drawings has cost the network something.
+FORGETS = 1.005
 
 
 def marker_shares(library, indices):
@@ -117,7 +125,7 @@ def start_from(net, file):
             raise ValueError('it has another size')
         net.load_state_dict(earlier['model'])
     except Exception as error:
-        raise SystemExit('The installed map network cannot be trained on (%s). Start a training from scratch.' % error)
+        raise SystemExit(in_english('the_installed_map_network_cannot', reason=error))
 
 
 def main():
@@ -137,10 +145,12 @@ def main():
     parser.add_argument('--init', help='a trained map network to train on from')
     parser.add_argument('--compare', help='a trained map network to be scored on the same held-out maps')
     parser.add_argument('--focus', choices=MODES, help='the game mode the network of --init gets extra lessons in')
-    parser.add_argument('--lesson', help='the weights of earlier extra lessons in that mode')
+    parser.add_argument('--pairs', nargs=2, help='corrected drawings and their latents, for a lesson from them')
+    parser.add_argument('--lesson', help='the weights of earlier extra lessons of that kind')
     args = parser.parse_args()
-    if args.focus and not args.init:
-        parser.error('--focus needs --init')
+    extra = 'corrections' if args.pairs else args.focus
+    if extra and not args.init or args.pairs and args.focus:
+        parser.error('--focus or --pairs needs --init')
 
     device = resolve_device(args.device)
     budget = configure(device)
@@ -161,6 +171,9 @@ def main():
     maps = sum(len(ids) for ids, _, _ in train.values())
     if maps < 256 or not held:
         raise SystemExit('Not enough independent map families for the map network')
+    pairs_of = Pairs(*args.pairs, args.cells // 2) if args.pairs else None
+    if pairs_of and not (pairs_of.count(True) and pairs_of.count(False)):
+        raise SystemExit('Not enough corrected drawings for a lesson')
     seed = 20261220
     torch.manual_seed(seed)
     generator = torch.Generator(device=device).manual_seed(seed)
@@ -179,11 +192,17 @@ def main():
         start_from(net, args.init)
         average.load_state_dict(net.state_dict())
         print('Map network trains on from', args.init, flush=True)
+    shared = None
+    if pairs_of:
+        shared = MapNet(args.width, args.depth).to(device).eval()
+        shared.load_state_dict(net.state_dict())
+        shared.requires_grad_(False)
+        print('Corrected drawings:', pairs_of.count(False), 'to learn from,', pairs_of.count(True), 'held out', flush=True)
 
     # A map with weight 0 was excluded since the export and gives neither its size nor its style nor its
     # colours to a drawing. Read now: a missing file must not show after hours of training.
     known = [i for i in range(len(library)) if not bank.holdout[i] and bank.canvas[i] is not None and bank.weight[i] > 0]
-    beside = {} if args.focus else beside_the_network(bank, library, known, args.latents)
+    beside = {} if extra else beside_the_network(bank, library, known, args.latents)
 
     # Every map is drawn in proportion to its weight: a canvas is picked by the weight it holds per
     # batch. A batch is one step whatever its size, and a batch of large maps is small, so a large
@@ -267,7 +286,7 @@ def main():
         print('Map network starts at held out', round(best.score, 5), flush=True)
     clock.restart()  # these looks are not training time
     identity = '|'.join(map(str, (args.fingerprint, args.width, args.depth, args.cells, args.lr, maps, probe_maps)
-                            + (('on',) if continued else ()) + ((args.focus,) if args.focus else ())))
+                            + (('on',) if continued else ()) + ((extra,) if extra else ())))
     checkpoint = Checkpoint(args.checkpoint)
     saved = checkpoint.read(identity)
     if saved:
@@ -283,11 +302,16 @@ def main():
         print('Map network resumed at step', step, 'after', round(saved['elapsed']), 's', flush=True)
 
     def batches(rng):
+        """(canvas, batch, whether it is one of corrected drawings)"""
+        corrected = pairs_of and pairs_of.draws(rng)
         while True:
+            if corrected:
+                canvas, batch = next(corrected)
+                yield canvas, pinned(batch, device), True
             canvas = canvases[rng.choice(len(canvases), p=share)]
             ids, _, batch = train[canvas]
             chosen = ids[rng.choice(len(ids), size=batch, p=draws[canvas])]
-            yield canvas, pinned(bank.batch(canvas, chosen, rng.random(batch) < .5), device)
+            yield canvas, pinned(bank.batch(canvas, chosen, rng.random(batch) < .5), device), False
 
     def learn(canvas, batch, part):
         x, mode, taste, symmetry, sizes, style = on_device(batch, part, device)
@@ -302,33 +326,43 @@ def main():
         return flow_loss(net, x, mode, taste, symmetry, sizes, frame_planes(canvas, sizes, device), generator, amp=amp,
                          style=style).sum() / len(batch[0])
 
-    running = 0.
+    def learn_better(canvas, batch, part):
+        return from_pairs(net, shared, canvas, on_device(batch, part, device), generator, amp).sum() / len(batch[0])
+
+    running = []
     take_step = Steps('Map network', net, optimizer, 1.)
-    for canvas, batch in ahead(batches(np.random.default_rng(seed + step))):
+    for canvas, batch, corrected in ahead(batches(np.random.default_rng(seed + step))):
         elapsed = clock.read()
         if elapsed > budget_seconds:
             break
         net.train()
         for group in optimizer.param_groups:
             group['lr'] = rate(args.lr, step, elapsed, budget_seconds, gentle=continued)
-        loss = take_step(len(batch[0]), lambda part: learn(canvas, batch, part))
+        loss = take_step(len(batch[0]), lambda part: (learn_better if corrected else learn)(canvas, batch, part))
         if loss is None:
             continue
         step += 1
         update_average(average, net, min(.9998, (1 + step) / (10 + step)))
-        running += loss
+        if not corrected:
+            running.append(loss)
         if step % CHECK_EVERY == 0:
             error, modes, loss_of = held_out(average)
             both = () if not pairs else (sum(loss_of[i] for i in pairs) / len(pairs),
                                          sum(loss for _, loss in losses_of(average, seen, seed + 2)) / len(pairs))
-            history.append((step, round(running / CHECK_EVERY, 5), round(error, 5), round(elapsed), *(round(loss, 5) for loss in both)))
+            history.append((step, round(sum(running) / max(1, len(running)), 5), round(error, 5), round(elapsed), *(round(loss, 5) for loss in both)))
             print('Map network step', step, 'train', history[-1][1], 'held out', history[-1][2], round(elapsed), 's', flush=True)
             print(shown(modes), flush=True)
             if both:
                 print('  %d pairs of like maps: held out %.4f, learned from %.4f' % (len(pairs), *both), flush=True)
-            running = 0.
+            running = []
             progress(min(elapsed, budget_seconds), budget_seconds, 'map network')
-            stop = best.look(average, step, error, modes)
+            if pairs_of:
+                # The held-out pairs must not choose the weights they judge. The last ones are taken that cost nothing.
+                stop = error > FORGETS * installed[0]
+                if not stop:
+                    best.take(average, step, error, modes)
+            else:
+                stop = best.look(average, step, error, modes)
             checkpoint.write(dict(identity=identity, net=net.state_dict(), average=average.state_dict(),
                                   optimizer=optimizer.state_dict(), step=step, best=best.state(), history=history,
                                   elapsed=elapsed), now=stop)
@@ -345,16 +379,20 @@ def main():
                       now=dict(loss=best.score, perMode=best.modes)),
                   seconds=round(clock.seconds), hardware=budget.get('name', 'cpu'), peakMiB=peak_mib(device),
                   train=maps, heldOut=probe_maps, history=history[-40:], curve=curve_of(history), continued=continued)
-    if args.focus:
+    if extra:
         # Judged is what the worker will draw with: the weights as they are written.
         best.weights = {k: v.half() for k, v in best.weights.items()}
         average.load_state_dict(best.weights)
-        lesson = dict(mode=args.focus, maps=probe_maps, now=judged(average))
+        now, on_pairs = judged(average), pairs_of and judge(average, pairs_of, device, seed + 9, amp)
         start_from(average, args.init)
-        lesson['shared'] = judged(average)
+        before = judged(average)
+        lesson = dict(mode=extra, maps=probe_maps, now=now, shared=before)
+        if pairs_of:
+            pairs_before = judge(average, pairs_of, device, seed + 9, amp)
+            lesson = dict(mode=extra, **compared(on_pairs, pairs_before), others=dict(now=now, shared=before))
         if args.lesson:
             average.load_state_dict(torch.load(args.lesson, map_location='cpu', weights_only=True)['model'])
-            lesson['earlier'] = judged(average)
+            lesson['earlier'] = compared(judge(average, pairs_of, device, seed + 9, amp), pairs_before)['now'] if pairs_of else judged(average)
         report['lesson'] = lesson
         print('Extra lessons', json.dumps(lesson), flush=True)
     else:

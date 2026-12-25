@@ -1,7 +1,7 @@
 /** What a Map AI training left behind (data/generator/mapgen/run, the finished model in waiting) as the server sees it. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAP_AI_MODES, type MapAiOther, type MapAiRefused, type MapAiUnfinished, type MapAiWaiting } from '../shared/mapgen/api';
+import { MAP_AI_LESSONS, type MapAiOther, type MapAiRefused, type MapAiUnfinished, type MapAiWaiting } from '../shared/mapgen/api';
 import { completeSet, halfInstalled, installFrom, interrupted, manifestOf, otherModel, questionDir, restoreInterrupted, waitingDir } from '../../scripts/ai/mapgen/publish';
 import { acquireTrainingLock, trainingLocked, type TrainingKeys } from './trainingCheckpoint';
 
@@ -61,7 +61,7 @@ export function readUnfinished(models:string):Omit<MapAiUnfinished,'changed'|'by
     const {version,at,args,labelKeys}=JSON.parse(fs.readFileSync(libraryFile(models),'utf8'));
     const {stages,open}=JSON.parse(fs.readFileSync(path.join(run,'run.json'),'utf8'));
     if(version!==1||!Number.isFinite(Date.parse(at))||!Array.isArray(args)||!labelKeys||!taken&&!stages.export)return;
-    const lesson=MAP_AI_MODES.find(mode=>mode===args[args.indexOf('--focus')+1]&&args.includes('--focus'));
+    const lesson=MAP_AI_LESSONS.find(of=>of===args[args.indexOf('--focus')+1]&&args.includes('--focus'));
     const name=(lesson?['autoencoder','encode','lesson'] as const:['autoencoder','encode','flow','objects'] as const).find(stage=>!stages[stage]);
     // Only what is in the checkpoint counts.
     const saved=name&&open?.name===name&&open.total>0&&fs.existsSync(path.join(run,name+'.ckpt'));

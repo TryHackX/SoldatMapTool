@@ -350,7 +350,7 @@ test('a star and an arrow right after it open the next map, which takes the next
 
 test('among unrated maps an early arrow does not jump over the one that comes by itself', async (t) => {
   const { enlarge, keys, shown, stars, done } = await rateIn(t);
-  await click(get('button', 'Unrated'));
+  await click(get('button', /^No stars/));
   await done();
   await enlarge('ctf_01');
   await keys('4', 'ArrowRight');
@@ -648,7 +648,7 @@ test('a training that ends while he rates neither stops the preview nor closes i
 
 test('ratings changed in another window are asked about, and a map that left the list meanwhile stays in the preview', async (t) => {
   const { enlarge, keys, shown, stars, done, maps, elsewhere } = await rateIn(t, { pageMs: 60 });
-  await click(get('button', 'Unrated'));
+  await click(get('button', /^No stars/));
   await done();
   await enlarge('ctf_02');
   await elsewhere({ kind: 'assign', rating: 5, target: [maps[2]] });
@@ -666,7 +666,7 @@ test('ratings changed in another window are asked about, and a map that left the
 
 test('the name opens the preview, and the window comes back with its filters and its page', async (t) => {
   const { enlarge, done, rows, again, closed, shown, drawn } = await rateIn(t, { count: 2 * TRAINING_PAGE_SIZE, pageMs: 60 });
-  await click(get('button', 'Unrated'));
+  await click(get('button', /^No stars/));
   await done();
   await click(get('button', 'Next page'));
   await done();
@@ -680,9 +680,9 @@ test('the name opens the preview, and the window comes back with its filters and
   await click(get('button', `Open ${second[0]} in the library`));
   assert.deepEqual(closed, [second[0]]);
   await again();
-  assert.equal(get('button', 'Unrated').getAttribute('aria-pressed'), 'true');
+  assert.equal(get('button', /^No stars/).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(rows(), second);
-  await click(get('button', 'All maps'));
+  await click(all('button', 'Every map')[0]);
   await done();
   assert.equal(rows()[0], 'ctf_00', 'another filter starts at the first page');
   await enlarge('ctf_00');
@@ -691,7 +691,7 @@ test('the name opens the preview, and the window comes back with its filters and
 test('a star for one map leaves the ticks of the others, also when that map leaves the list', async (t) => {
   const { star, done } = await rateIn(t, { pageMs: 60 });
   const ticked = () => all('checkbox', /^Select /).filter(box => (box as HTMLInputElement).checked).map(box => box.getAttribute('aria-label'));
-  await click(get('button', 'Unrated'));
+  await click(get('button', /^No stars/));
   await done();
   for (const id of ['ctf_01', 'ctf_03']) await click(get('checkbox', 'Select ' + id));
   await star('ctf_00', 4);
@@ -817,13 +817,35 @@ test('after a star one line says what the AI had expected and which maps it now 
   assert.equal(get('button', 'Rate 5 out of 5', get('any', 'Rating of far')).getAttribute('aria-pressed'), 'true');
 });
 
+test('his stars and his category are asked with one click each, and the excluded maps by themselves', async () => {
+  const asked: TrainingPageRequest[] = [], ownWord = () => asked.at(-1)!.filter.ownWord;
+  await open({ items: [map('a')], ownWords: { excluded: 5, both: 1200, stars: 3, category: 20, neither: 400 } }, undefined, request => asked.push(request as TrainingPageRequest));
+  const group = (name: string) => document.querySelector<HTMLElement>(`[role=group][aria-label="${name}"]`)!, on = () => all('button').filter(one => one.getAttribute('aria-pressed') === 'true').map(one => one.textContent);
+  const choose = async (button: HTMLElement) => { await click(button); await settle(300); };
+  assert.deepEqual(all('button', undefined, group('My stars')).map(one => one.textContent), ['Every map', 'Given 1,203', 'No stars 420']);
+  await choose(get('button', /^No stars/));
+  await choose(get('button', /^No category/));
+  assert.deepEqual([ownWord(), on()], [{ stars: 'without', category: 'without' }, ['No stars 400', 'No category 400']], 'each number is what a click there shows');
+  await choose(get('button', /^Given/));
+  assert.deepEqual(ownWord(), { stars: 'with', category: 'without' });
+  await choose(get('button', /^Excluded maps/));
+  assert.deepEqual([ownWord(), on()], ['excluded', ['Excluded maps 5']]);
+  await choose(get('button', 'Every map', group('My stars')));
+  assert.deepEqual([ownWord(), on()], [undefined, ['Every map', 'Every map']], 'every map is also the way back from the excluded ones');
+  await choose(get('button', /^Excluded maps/));
+  await choose(get('button', /^Chosen/));
+  assert.deepEqual([ownWord(), on()], [{ category: 'with' }, ['Every map', 'Chosen 1,220']]);
+  await choose(get('button', 'Every map', group('My category')));
+  assert.equal(ownWord(), undefined);
+});
+
 test('the maps where he and the AI part most are an order of their own', async () => {
   const asked: TrainingPageRequest[] = [];
   await open({ items: [map('a', 1, { rating: 1, quality: hint(4) })], quality: { ratings: 30, families: 30, detailed: true, suggested: 9 } }, undefined, request => asked.push(request as TrainingPageRequest));
-  await click(get('button', 'Unrated'));
+  await click(get('button', /^No stars/));
   await type(get('field', 'Order of the maps'), 'differs');
   await settle(300);
-  assert.deepEqual([asked.at(-1)!.filter.qualityOrder, asked.at(-1)!.filter.rating], ['differs', undefined], 'only rated maps can differ');
+  assert.deepEqual([asked.at(-1)!.filter.qualityOrder, asked.at(-1)!.filter.ownWord], ['differs', undefined], 'only rated maps can differ');
 });
 
 test('a saved list goes on where he stopped: only S leaves a map out for good, the arrow does not', async (t) => {
@@ -917,7 +939,7 @@ test('a map that came with the game goes to the bin only after a question', asyn
   const { enlarge, keys, shown, stars, bin, maps, done, preview } = await rateIn(t, { count: 3 });
   Object.assign(maps[0], { isVanillaMap: true });
   await press('Escape');
-  await click(get('button', 'Unrated'));
+  await click(get('button', /^No stars/));
   await done();
   await enlarge('ctf_00');
   await press('Delete', { on: preview() });
@@ -1022,7 +1044,7 @@ test('a sheet has about 24 pictures on a full screen and none narrower than 240 
 
 test('on the sheet keys rate one picture after another, nothing moves among the maps without stars, and the next sheet passes none over', async (t) => {
   const { stars, bin, done, asked } = await rateIn(t, { count: 45 });
-  await click(get('button', 'Unrated'));
+  await click(get('button', /^No stars/));
   await done();
   await click(get('button', 'Sheet of pictures'));
   await done();

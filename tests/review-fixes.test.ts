@@ -15,6 +15,7 @@ import { UserDataStore } from '../src/server/userDataStore';
 import { extractZipSafely, ZIP_LIMITS, ZipSafetyError } from '../src/server/zipSafety';
 import { buildSyntheticPms } from './helpers';
 import { openScanner, soldatFolder, tempDir } from './scratch';
+import { LanguageStore } from '../src/server/languages';
 
 async function scannerWith(maps: Record<string, Uint8Array | Buffer>, extra?: { dir: string; label: string }) {
   const { base, root, cache, thumbs } = soldatFolder('sms-review-', maps);
@@ -76,7 +77,7 @@ test('_f_o names keep the _f marker for long names and never reproduce the sourc
 test('search parser: numeric "scen:" and "size:", Polish flag with diacritics', () => {
   assert.deepEqual(parseSearchQuery('scen:300').terms[0], { kind: 'num', field: 'props', op: '=', value: 300, negate: false });
   assert.deepEqual(parseSearchQuery('scen:tree').terms[0], { kind: 'field', field: 'scenery', value: 'tree', negate: false });
-  assert.deepEqual(parseSearchQuery('is:domyślne').terms[0], { kind: 'flag', flag: 'vanilla', negate: false });
+  assert.deepEqual(parseSearchQuery('is:domyślne', new LanguageStore().get('pl')!.filters).terms[0], { kind: 'flag', flag: 'vanilla', negate: false });
 });
 
 // ---------------- archives ----------------

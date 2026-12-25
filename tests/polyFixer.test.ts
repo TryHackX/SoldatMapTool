@@ -73,7 +73,7 @@ test('batch repair rechecks contacts sharing a polygon and commits exactly one u
   const doc=new EditorDocument({map});
   const result=sealAllPolyJunctions(map);
   assert.equal(result.count,3);
-  const snapshot=doc.commit({label:'Seal all polygon contacts',nextMap:result.map});
+  const snapshot=doc.commit({label:'seal_all_polygon_contacts',nextMap:result.map});
   assert.equal(snapshot.undoStack.length,1);
   const disk=parsePmsFull(serializePms(prepareMapForSave(snapshot.map,{geometryDirty:true})));
   assert.ok(disk.polygons.every(hasInwardNormals));
@@ -97,7 +97,7 @@ test('Poly Fixer repairs exposed contacts, preserves an enclosed fan and support
   assert.ok(sealed.polygons.every((p,i) => polygonSignedArea2(...p.vertices) > polygonSignedArea2(...polygons[i].vertices)));
   assert.equal(sealPolyJunction(sealed,0,0),sealed);
   const doc=new EditorDocument({map});
-  doc.commit({label:'Seal polygon junction',nextMap:sealed});
+  doc.commit({label:'seal_polygon_junction',nextMap:sealed});
   assert.equal(doc.undo().map,map);
   assert.equal(doc.redo().map,sealed);
   const saved=parsePmsFull(serializePms(prepareMapForSave(sealed,{geometryDirty:true})));

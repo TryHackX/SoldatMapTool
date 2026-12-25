@@ -18,10 +18,10 @@ const ask = <T,>(what: 'map' | 'edit', body: unknown) => postJob<T>('/api/librar
 
 function errorText(error: unknown): string {
   switch ((error as Error)?.message) {
-    case 'conflict': return t('Your word on this map was changed in another window. This is what is saved now.');
-    case 'changed': return t('The file of this map changed. Press Refresh at the top and try again.');
-    case 'missing': return t('Your ratings and categories are missing. Open “Rate and sort” above the list to bring them back.');
-    default: return t('This could not be saved. You see what is saved now.');
+    case 'conflict': return t('your_word_on_this_map_was_changed');
+    case 'changed': return t('the_file_of_this_map_changed_press');
+    case 'missing': return t('your_ratings_and_categories_are_missing_2');
+    default: return t('this_could_not_be_saved_you_see_what');
   }
 }
 
@@ -141,10 +141,10 @@ export function useOwnWords({ patch, note, onSaved }: {
 /** What was done, for the bar with "Undo" */
 function textOf(map: string, edit: TrainingEdit | 'exclude', categories: TrainingCategory[]): string {
   if (edit !== 'exclude' && edit.kind === 'assign') {
-    if (edit.lift) return t('Exclusion lifted · {map}', { map });
+    if (edit.lift) return t('exclusion_lifted_map', { map });
     const category = categories.find((c) => c.id === edit.categoryId);
-    if (category?.mode !== 'exclude') return [map, category && categoryName(category), edit.categoryId === 0 && t('No category of yours'),
-      edit.rating ? formatStars(edit.rating) : edit.rating === 0 && t('Rating removed')].filter(Boolean).join(' · ');
+    if (category?.mode !== 'exclude') return [map, category && categoryName(category), edit.categoryId === 0 && t('no_category_of_yours'),
+      edit.rating ? formatStars(edit.rating) : edit.rating === 0 && t('rating_removed')].filter(Boolean).join(' · ');
   }
-  return t('Excluded from training') + ' · ' + map;
+  return t('excluded_from_training') + ' · ' + map;
 }

@@ -1,15 +1,17 @@
 import type { MapQueryRequest } from '@shared/apiTypes';
+import { cleanOwnWord, type Given } from '@shared/ownWord';
 import { extraMode, type ExtraMode, type QualityOrder, type SuggestedMode, type TrainingFilter, type TrainingMode } from '@shared/trainingLabels';
 
 /** The filters of the ratings window, as its controls show them. */
 export interface RatingFilters {
   scope: 'results' | 'current' | 'library' | 'pack';
   search: string;
-  show: '' | 'unrated' | 'rated' | 'uncategorised' | 'excluded';
+  ownStars: '' | Given;
+  ownCategory: '' | Given;
+  excluded: boolean;
   /** Id of one of his categories */
   category: string;
   order: '' | QualityOrder;
-  labels: '' | 'labelled' | 'unrated' | 'corrected';
   stars: string;
   mode: '' | TrainingMode;
   aiMode: '' | SuggestedMode;
@@ -20,29 +22,31 @@ export interface RatingFilters {
   uncertain: boolean;
   disagreement: boolean;
   stale: boolean;
+  corrected: boolean;
   excludedCopies: boolean;
   mistakes: boolean;
 }
 export const NO_FILTERS: RatingFilters = {
-  scope: 'results', search: '', show: '', category: '', order: '', labels: '', stars: '', mode: '', aiMode: '', suggested: '', candidates: '',
-  noPrefix: false, needsReview: false, uncertain: false, disagreement: false, stale: false, excludedCopies: false, mistakes: false,
+  scope: 'results', search: '', ownStars: '', ownCategory: '', excluded: false, category: '', order: '', stars: '', mode: '', aiMode: '', suggested: '', candidates: '',
+  noPrefix: false, needsReview: false, uncertain: false, disagreement: false, stale: false, corrected: false, excludedCopies: false, mistakes: false,
 };
 const keys = Object.keys(NO_FILTERS) as (keyof RatingFilters)[];
 /** The filters behind "More filters" */
-const MORE = keys.filter(key => !['scope', 'search', 'show', 'category', 'order'].includes(key));
+const MORE = keys.filter(key => !['scope', 'search', 'ownStars', 'ownCategory', 'excluded', 'category', 'order'].includes(key));
 export const moreFilters = (filters: RatingFilters) => MORE.filter(key => filters[key] !== NO_FILTERS[key]).length;
 
 /** What a filter demands of every map it shows: a category of the owner, his stars, his exclusion, a guess from the file name,
- * a file that did not change since he judged it, and which of the server's label states. Two filters that demand opposites together show nothing. */
-type Facts = { category?: boolean; stars?: boolean; excluded?: boolean; guess?: boolean; fresh?: boolean; state?: string };
+ * and a file that did not change since he judged it. Two filters that demand opposites together show nothing. */
+type Facts = { category?: boolean; stars?: boolean; excluded?: boolean; guess?: boolean; fresh?: boolean };
 function facts(filters: RatingFilters, key: keyof RatingFilters, excludes: (category: string) => boolean): Facts {
   if (filters[key] === NO_FILTERS[key]) return {};
   switch (key) {
-    case 'show': return { unrated: { stars: false }, rated: { stars: true, state: 'rated' }, uncategorised: { category: false, excluded: false },
-      excluded: { category: true, excluded: true, state: 'excluded' }, '': {} }[filters.show];
+    case 'ownStars': return { stars: filters.ownStars === 'with', excluded: false };
+    case 'ownCategory': return { category: filters.ownCategory === 'with', excluded: false };
+    case 'excluded': return { category: true, excluded: true };
     case 'category': return { category: true, excluded: excludes(filters.category) };
     case 'mode': return { category: true, excluded: filters.mode === 'exclude' };
-    case 'labels': return { category: true, state: filters.labels, ...(filters.labels !== 'labelled' && { excluded: false }), ...(filters.labels === 'unrated' && { stars: false }) };
+    case 'corrected': return { category: true, excluded: false };
     case 'order': return { stars: filters.order === 'differs', excluded: false, fresh: true };
     case 'stars': return { stars: true };
     case 'suggested': return { guess: filters.suggested !== 'other' };
@@ -69,16 +73,16 @@ export function changeFilter(filters: RatingFilters, change: Partial<RatingFilte
   return next;
 }
 
+export const ownWordOfFilters = ({ ownStars: stars, ownCategory: category, excluded }: RatingFilters) => cleanOwnWord(excluded ? 'excluded' : { stars, category });
+
 /** What the server is asked for. */
 export function filterRequest(filters: RatingFilters, library: { query: MapQueryRequest; ids: string[]; activeId: string | null }): TrainingFilter {
-  const { scope, search, show, category, order, labels, stars, mode, aiMode, suggested, candidates, ...switches } = filters;
+  const { scope, search, ownStars: _stars, ownCategory: _category, excluded: _excluded, category, order, stars, mode, aiMode, suggested, candidates, ...switches } = filters;
   return {
     query: scope === 'results' ? library.query : scope === 'pack' ? { statusFilter: 'in_pack', packMapIds: library.ids } : undefined,
     onlyId: scope === 'current' ? library.activeId ?? undefined : undefined,
     search, mode: mode || undefined, aiMode: aiMode || undefined, suggested: suggested || undefined, qualityOrder: order || undefined,
-    labelState: labels || (show === 'rated' || show === 'excluded' ? show : undefined),
-    categoryId: category ? Number(category) : show === 'uncategorised' ? 0 : undefined,
-    rating: stars ? Number(stars) : show === 'unrated' ? 0 : undefined,
+    ownWord: ownWordOfFilters(filters), categoryId: category ? Number(category) : undefined, rating: stars ? Number(stars) : undefined,
     rscsCandidates: candidates === 'rscs', candidatesFor: extraMode(candidates) ? candidates : undefined, ...switches,
   };
 }
@@ -88,11 +92,18 @@ const storage = 'sms.training.filters';
 export function rememberFilters(filters: RatingFilters, request: TrainingFilter, offset: number) {
   try { sessionStorage.setItem(storage, JSON.stringify({ filters, offset, of: JSON.stringify(request) })); } catch { /* Storage is optional. */ }
 }
+/** Remembered by version 2.27, which had one choice of five and a list of label states instead */
+const fromOlder = ({ show, labels }: Record<string, unknown>): Partial<RatingFilters> => ({
+  ...((show === 'unrated' || labels === 'unrated') && { ownStars: 'without' }), ...(show === 'rated' && { ownStars: 'with' }),
+  ...(show === 'uncategorised' && { ownCategory: 'without' }), ...((labels === 'labelled' || labels === 'unrated') && { ownCategory: 'with' }),
+  ...(show === 'excluded' && { excluded: true }), ...(labels === 'corrected' && { corrected: true }),
+});
 export function rememberedFilters(library: Parameters<typeof filterRequest>[1]): { filters: RatingFilters; offset: number } {
   const filters = { ...NO_FILTERS };
   try {
     const saved = JSON.parse(sessionStorage.getItem(storage) ?? '{}');
-    for (const key of keys) if (typeof saved.filters?.[key] === typeof NO_FILTERS[key]) Object.assign(filters, { [key]: saved.filters[key] });
+    const last = { ...fromOlder(saved.filters ?? {}), ...saved.filters };
+    for (const key of keys) if (typeof last[key] === typeof NO_FILTERS[key]) Object.assign(filters, { [key]: last[key] });
     if (filters.scope === 'pack' && !library.ids.length || filters.scope === 'current' && !library.activeId) filters.scope = 'results';
     if (Number.isSafeInteger(saved.offset) && saved.of === JSON.stringify(filterRequest(filters, library))) return { filters, offset: saved.offset };
   } catch { /* Then the window starts with all maps. */ }

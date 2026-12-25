@@ -15,7 +15,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { parsePmsFull, serializePms, type PmsMapData } from '../shared/pmsParser';
 import { assembleMap, type DrawnGlobals, type DrawnMap } from '../shared/mapgen/assemble';
 import {
-  defaultMapAiFileName, MAP_AI_LAYOUT_CELLS, MAP_AI_MODES, mapAiFineness, mapAiSizeFits, validDecorateRequest, validMapAiDetail, validMapAiRequest, validRedrawRequest,
+  defaultMapAiFileName, MAP_AI_LAYOUT_CELLS, MAP_AI_MODES, mapAiFineness, mapAiSizeFits, validDecorateRequest, validMapAiDetail, validMapAiRequest, validPartTaken, validRedrawRequest,
   type Decorated, type DecorateRequest, type Redrawn, type RedrawRequest,
   type MapAiAssembled, type MapAiChecked, type MapAiDetail, type MapAiDrawings, type MapAiMap, type MapAiModelInfo, type MapAiProgress, type MapAiRequest,
   type MapAiResult, type MapAiSource, type MapAiSourceFacts, type MapAiStatus,
@@ -31,7 +31,7 @@ import { t } from './i18n';
 import { GaveWay, type DrawingGallery } from './drawingGallery';
 import { DrawingChecks, type lookOver } from './drawingCheck';
 import { drawPicture } from './drawingPicture';
-import { DrawnGrounds } from './drawnGrounds';
+import { CorrectedDrawings } from './correctedDrawings';
 import type { GroundLight } from './groundLight';
 import type { KeptDrawings } from './keptDrawings';
 import type { SoldatMapScanner } from './soldatScanner';
@@ -126,9 +126,10 @@ export interface MapAiParts {
   training?:()=>boolean;
   /** Looks a drawing over (drawingCheck.ts). */
   look?:typeof lookOver;
+  corrected?:CorrectedDrawings;
 }
 
-export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,kept:KeptDrawings,{python,gallery,light,training,look}:MapAiParts={}) {
+export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,kept:KeptDrawings,{python,gallery,light,training,look,corrected=new CorrectedDrawings(dir)}:MapAiParts={}) {
   const router=Router(),models=path.join(dir,'mapgen');
   let child:ChildProcessWithoutNullStreams|undefined;
   let ready:Promise<ChildProcessWithoutNullStreams>|undefined;
@@ -219,7 +220,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
         if(!entry||entry.worker!==worker)return;
         entry.alive?.();
         if(Array.isArray(message.progress)){
-          entry.progress={stage:String(message.stage??''),done:Number(message.progress[0])||0,total:Number(message.progress[1])||1};
+          entry.progress={stage:String(message.stage??'') as MapAiProgress['stage'],done:Number(message.progress[0])||0,total:Number(message.progress[1])||1};
         }else if(Array.isArray(message.maps)||message.decoration){waiting.delete(message.id as string);entry.resolve(message as WorkerAnswer);}
         else if(message.error){waiting.delete(message.id as string);entry.reject(Error(String(message.error)));}
       });
@@ -269,19 +270,19 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
   /** The map of a drawing, with the pictures that are on this computer and not barred now. */
   const assembled=async (request:MapAiRequest,drawn:DrawnMap,detail:MapAiDetail|undefined,barred:ReadonlySet<string>)=>assembleMap(drawn,
     {...mapAiFineness(detail),pictureSize,hasTexture,barred:file=>barred.has(artworkStem(file)),light:await lightFor(request,drawn)});
-  const grounds=new DrawnGrounds(dir);
+  const {grounds}=corrected;
   /** The file of a map that was made of a drawing. */
   const fileOf=(map:PmsMapData)=>{ const bytes=serializePms(map);grounds.note(bytes);return Buffer.from(bytes).toString('base64'); };
   /** Where a drawing lies: among the last ones or in the gallery. */
-  const placeOf=(id:string)=>gallery?.has(id)?{open:(id:string)=>gallery.drawings.open(id),about:(id:string)=>gallery.drawings.about(id),change:gallery.patch.bind(gallery),shelf:gallery.shelf,
-    picture:(id:string)=>gallery.drawings.picture(id)}:{open:(id:string)=>kept.open(id),about:(id:string)=>kept.about(id),change:kept.change.bind(kept),shelf:kept,picture:(id:string)=>kept.picture(id)};
+  const placeOf=(id:string)=>gallery?.has(id)?{open:(id:string)=>gallery.drawings.open(id),about:(id:string)=>gallery.drawings.about(id),change:gallery.patch.bind(gallery),shelf:gallery.shelf,drawings:gallery.drawings,
+    picture:(id:string)=>gallery.drawings.picture(id)}:{open:(id:string)=>kept.open(id),about:(id:string)=>kept.about(id),change:kept.change.bind(kept),shelf:kept,drawings:kept,picture:(id:string)=>kept.picture(id)};
   const checks=new DrawingChecks(()=>{ try { return !!training?.()||trainingLocked(dir); } catch { return false; } },look);
 
   /** Why no new map can follow this one. */
   function problemWith(entry:MapIndexEntry,{excluded}:Pick<LabelledLibrary,'excluded'>,near:boolean):string|undefined {
-    if(excluded(entry))return t('You excluded this map, so new maps do not follow it either.');
-    if(!loadable(entry))return t('This map is damaged or over the limits of the game.');
-    if(!mapAiSizeFits(entry.polyWidth,entry.polyHeight,near))return t('This map is too large for the Map AI.');
+    if(excluded(entry))return t('you_excluded_this_map_so_new_maps_do_not');
+    if(!loadable(entry))return t('this_map_is_damaged_or_over_the_limits');
+    if(!mapAiSizeFits(entry.polyWidth,entry.polyHeight,near))return t('this_map_is_too_large_for_the_map_ai');
   }
   /** The map a request names, and what to call it. */
   async function sourceMap(source:MapAiSource,near=false) {
@@ -290,7 +291,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
       return {name:defaultMapAiFileName(drawing.request.mode,drawing.seed),map:(await assembled(drawing.request,drawn,'normal',barredArtwork(dir))).map};
     }
     const file=scanner.getMapFilePath(source.mapId),entry=scanner.getMapEntry(source.mapId);
-    if(!file||!entry)throw Object.assign(Error(t('The example map is no longer in the library.')),{status:404});
+    if(!file||!entry)throw Object.assign(Error(t('the_example_map_is_no_longer')),{status:404});
     const problem=problemWith(entry,labelledLibrary(dir,[entry]),near);
     if(problem)throw Object.assign(Error(problem),{status:422});
     return {name:entry.baseName,map:parsePmsFull(fs.readFileSync(file))};
@@ -298,7 +299,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
   /** A map as the planes the worker encodes. */
   function planesOf(map:PmsMapData,folder:string,name:string) {
     const made=writeExample(map,opacity??=pictureOpacity(dir),path.join(folder,name+'.planes'));
-    if(!made)throw Object.assign(Error(t('The example map is too large for the Map AI.')),{status:422});
+    if(!made)throw Object.assign(Error(t('the_example_map_is_too_large_for_the_map')),{status:422});
     return made;
   }
   /** What the objects network would choose anew for a map that is to look like another one. */
@@ -437,7 +438,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
         if(one)maps.push(one);
         else console.warn('[map-ai] seed',item.seed,'drew no ground and is left out');
       }
-      if(!maps.length)throw Object.assign(Error(t('The Map AI drew no ground this time. Try another seed.')),{status:422});
+      if(!maps.length)throw Object.assign(Error(t('the_map_ai_drew_no_ground_this_time_try')),{status:422});
       return {maps,seconds};
     });
   const planesIn=(item:Pick<DrawnItem,'planes'|'width'|'height'>)=>{
@@ -447,13 +448,13 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
   };
 
   /** Answers the request `id` of a window with what `work` makes under the training lock. */
-  async function serve(res:Response,id:string,work:(entry:Waiting)=>Promise<object>,failed=t('The Map AI could not draw this map. Details are in the server log.')) {
+  async function serve(res:Response,id:string,work:(entry:Waiting)=>Promise<object>,failed=t('the_map_ai_could_not_draw_this_map_2')) {
     const now=status();
-    if(now.state==='no-model'){res.status(503).json({error:t('The Map AI is not trained yet. Train it under Settings → AI training.')});return;}
-    if(now.state==='training'){res.status(409).json({error:t('A training run is using the graphics card. Try again when it has finished.')});return;}
-    if([...waiting.keys()].some(id=>id!==turn?.id)||drawing&&!turn){res.status(429).json({error:t('The Map AI is still drawing the previous map.')});return;}
+    if(now.state==='no-model'){res.status(503).json({error:t('the_map_ai_is_not_trained_yet_train')});return;}
+    if(now.state==='training'){res.status(409).json({error:t('a_training_run_is_using_the_graphics_2')});return;}
+    if([...waiting.keys()].some(id=>id!==turn?.id)||drawing&&!turn){res.status(429).json({error:t('the_map_ai_is_still_drawing_the_previous')});return;}
     let answered=false;
-    const entry:Waiting={resolve:()=>undefined,reject:()=>undefined,progress:{stage:turn?'waiting for a drawing of the gallery':'starting',done:0,total:3}};
+    const entry:Waiting={resolve:()=>undefined,reject:()=>undefined,progress:{stage:turn?'waiting_for_a_drawing_of_the_gallery':'starting',done:0,total:3}};
     // The worker cannot be interrupted in the middle of a drawing. When the dialog gives up, it is
     // stopped, and the next request starts a fresh one in a few seconds.
     res.on('close',()=>{
@@ -469,7 +470,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
     try { if(waiting.get(id)!==entry||training?.())throw Error('A training starts');drawing=acquireTrainingLock(dir); }
     catch {
       waiting.delete(id);
-      res.status(409).json({error:t('A training run is using the graphics card. Try again when it has finished.')});
+      res.status(409).json({error:t('a_training_run_is_using_the_graphics_2')});
       return;
     }
     try {
@@ -486,7 +487,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
   }
   router.post('/generate',json({limit:'8kb'}),async (req,res)=>{
     const request:unknown=req.body;
-    if(!validMapAiRequest(request)){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+    if(!validMapAiRequest(request)){res.status(400).json({error:t('the_map_ai_cannot_do_this_the_settings')});return;}
     await serve(res,request.requestId,async entry=>{
       // Read for every request: the owner may have reviewed a picture a minute ago.
       const barred=barredArtwork(dir),at=new Date().toISOString();
@@ -494,7 +495,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
         const bytes=planesIn(item),{map,report}=await assembled(request,{...item,planes:new Uint8Array(bytes)},request.detail,barred);
         if(!report.polygons)return;
         const id=request.requestId+'-'+item.index,{planes:_file,...lists}=item;
-        const stays=await kept.keep({id,at,request,detail:request.detail??'normal',seconds,device,...about},lists,bytes).then(()=>true,(error:Error)=>{
+        const stays=await kept.keep({id,at,request,detail:request.detail??'normal',seconds,device,...about,model:readMapAiModel(models)?.created},lists,bytes).then(()=>true,(error:Error)=>{
           console.warn('[map-ai] The drawing could not be kept:',error.message);
           return false;
         });
@@ -507,35 +508,35 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
     const request:unknown=req.body;
     let map:PmsMapData|undefined;
     try { if(validDecorateRequest(request))map=parsePmsFull(Buffer.from(request.pmsBase64,'base64')); } catch { /* No map: said below. */ }
-    if(!map){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+    if(!map){res.status(400).json({error:t('the_map_ai_cannot_do_this_the_settings')});return;}
     const {requestId,mode,seed,amount,mirror}=request as DecorateRequest;
     await serve(res,requestId,entry=>withWorker(requestId,entry,async (folder,ask)=>{
       const started=Date.now(),item=writeMapToDecorate(map,opacity??=pictureOpacity(dir),path.join(folder,'map.planes'));
-      if(!item)throw Object.assign(Error(t('This map is too large for the Map AI.')),{status:422});
+      if(!item)throw Object.assign(Error(t('this_map_is_too_large_for_the_map_ai')),{status:422});
       const {decoration}=await ask({cmd:'decorate',mode,seed,amount,room:sceneryRoom(map),map:item}).catch((error:Error)=>{
         // A model without the third network, or with one from before it knew where a piece stands (worker.py).
         if(error.message==='This Map AI cannot decorate a map')
-          throw Object.assign(Error(t('The installed Map AI has not learned to place scenery. Train it again under Settings → AI training.')),{status:503});
+          throw Object.assign(Error(t('the_installed_map_ai_has_not_learned')),{status:503});
         throw error;
       }),barred=barredArtwork(dir);
       const {bundle,owners}=placeDecoration(map,item,decoration!,{pictureSize,barred:file=>barred.has(artworkStem(file)),mirror});
       return {bundle,owners,seconds:Math.round((Date.now()-started)/100)/10,device} satisfies Decorated;
-    }),t('The Map AI could not decorate this map. Details are in the server log.'));
+    }),t('the_map_ai_could_not_decorate_this_map'));
   });
   router.post('/redraw',json({limit:'20mb'}),async (req,res)=>{
     const request:unknown=req.body;
     let map:PmsMapData|undefined;
     try { if(validRedrawRequest(request))map=parsePmsFull(Buffer.from(request.pmsBase64,'base64')); } catch { /* No map: said below. */ }
-    if(!map){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+    if(!map){res.status(400).json({error:t('the_map_ai_cannot_do_this_the_settings')});return;}
     const {requestId,mode,seed,keep,part:points,stay,pmsBase64}=request as RedrawRequest;
     // A file knows no groups. What stays goes into one that is locked.
     for(const thing of [...stay.props.map(i=>map.props[i]),...stay.spawns.map(i=>map.spawnpoints[i])])if(thing)thing.group=1;
     await serve(res,requestId,entry=>withWorker(requestId,entry,async (folder,ask)=>{
       const started=Date.now(),written=writePartToRedraw(map,points.map(([x,y])=>({x,y})),opacity??=pictureOpacity(dir),path.join(folder,'map.planes'),{groups:[1],levels:[],teams:[],colliders:false});
-      if(!written)throw Object.assign(Error(t('This map is too large for the Map AI.')),{status:422});
+      if(!written)throw Object.assign(Error(t('this_map_is_too_large_for_the_map_ai')),{status:422});
       const {maps:[drawn]=[]}=await ask({cmd:'redraw',out:folder,mode,seed,keep,...written.request}).catch((error:Error)=>{
         if(error.message==='This Map AI cannot draw a part of a map')
-          throw Object.assign(Error(t('The installed Map AI has not learned to place scenery. Train it again under Settings → AI training.')),{status:503});
+          throw Object.assign(Error(t('the_installed_map_ai_has_not_learned')),{status:503});
         throw error;
       });
       const {props,colliders,spawns,...item}=drawn as DrawnItem,{frame,part}=written,barred=barredArtwork(dir),files=[...new Set(props.map(p=>p.file))];
@@ -543,11 +544,18 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
       return {seed:item.seed,frame,window,planes:Buffer.from(planes.buffer).toString('base64'),props,colliders,spawns,
         sizes:Object.fromEntries(files.flatMap(file=>{const size=pictureSize(file);return size?[[file,size]]:[];})),barred:files.filter(file=>barred.has(artworkStem(file))),
         seconds:Math.round((Date.now()-started)/100)/10,device,...(grounds.has(Buffer.from(pmsBase64,'base64'))?{drawing:true as const}:{})} satisfies Redrawn;
-    }),t('The Map AI could not draw this part. Details are in the server log.'));
+    }),t('the_map_ai_could_not_draw_this_part'));
   });
   router.post('/redraw/taken',json({limit:'20mb'}),(req,res)=>{
-    try { grounds.note(Buffer.from(String(req.body?.pmsBase64??''),'base64'));res.sendStatus(204); }
-    catch(error) { sendError(res,error); }
+    try {
+      const taken:unknown=req.body;
+      if(!validPartTaken(taken)){res.status(400).json({error:t('the_map_ai_cannot_do_this_the_settings')});return;}
+      const pms=Buffer.from(taken.pmsBase64,'base64');
+      // First, because the map it came from may be gone.
+      if(taken.drawn)grounds.note(pms);
+      corrected.redrawn({drawing:taken.drawing,file:taken.sourceMapId?scanner.getMapEntry(taken.sourceMapId):undefined},taken.outlines,pms);
+      res.sendStatus(204);
+    } catch(error) { sendError(res,error); }
   });
 
   /** Draws one map for the gallery. A training of this server that wants to start gets the graphics card at once. */
@@ -609,7 +617,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
   router.post('/drawings/:id/map',json({limit:'1kb'}),async (req,res)=>{
     try {
       const wanted:unknown=req.body?.detail;
-      if(wanted!==undefined&&!validMapAiDetail(wanted)){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+      if(wanted!==undefined&&!validMapAiDetail(wanted)){res.status(400).json({error:t('the_map_ai_cannot_do_this_the_settings')});return;}
       const place=placeOf(req.params.id),{drawing,drawn}=place.open(req.params.id),detail=wanted??drawing.detail;
       const {map,report}=await assembled(drawing.request,drawn,detail,barredArtwork(dir));
       if(detail!==drawing.detail)place.change(drawing.id,{detail});
@@ -623,8 +631,13 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
       res.set('Cache-Control','no-store').json((checked??null) satisfies MapAiChecked);
     } catch(error) { sendError(res,error); }
   });
-  router.post('/drawings/:id/opened',(req,res)=>{
-    try { placeOf(req.params.id).change(req.params.id,{opened:true});res.sendStatus(204); }
+  router.post('/drawings/:id/opened',json({limit:'20mb'}),(req,res)=>{
+    try {
+      const {id}=req.params,place=placeOf(id);
+      place.change(id,{opened:true});
+      if(req.body?.pmsBase64)corrected.opened(id,Buffer.from(String(req.body.pmsBase64),'base64'),place.drawings);
+      res.sendStatus(204);
+    }
     catch(error) { sendError(res,error); }
   });
   router.get('/drawings/:id/picture',(req,res)=>{
@@ -642,7 +655,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
   });
   router.post('/sources',json({limit:'32kb'}),(req,res)=>{
     const ids:unknown=req.body?.ids;
-    if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string')){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+    if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string')){res.status(400).json({error:t('the_map_ai_cannot_do_this_the_settings')});return;}
     try {
       const entries=ids.flatMap(id=>scanner.getMapEntry(id)??[]),library=labelledLibrary(dir,entries),modeOf=modeReader(dir);
       const sources:MapAiSourceFacts[]=entries.map(entry=>{

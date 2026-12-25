@@ -32,7 +32,8 @@ const box=(x0:number,y0:number,x1:number,y1:number)=>[{x:x0,y:y0},{x:x1,y:y0},{x
 const options={pictureSize:(file:string)=>file==='missing.png'?undefined:{width:40,height:80}};
 const nothing={props:[],colliders:[],spawns:[]};
 const areaOf=(polygons:readonly PmsPolygon[])=>polygons.reduce((sum,{vertices:[a,b,c]})=>sum+Math.abs((b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y))/2,0);
-const at=(polygons:readonly PmsPolygon[],x:number,y:number)=>polygons.find(({vertices:[a,b,c]})=>pointInTriInclusive(x,y,a,b,c));
+/** The polygon that shows at a place: the last one drawn there. */
+const at=(polygons:readonly PmsPolygon[],x:number,y:number)=>polygons.filter(({vertices:[a,b,c]})=>pointInTriInclusive(x,y,a,b,c)).at(-1);
 function valueAt({vertices:[a,b,c]}:PmsPolygon,x:number,y:number) {
   const all=(b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y),m=((x-a.x)*(c.y-a.y)-(c.x-a.x)*(y-a.y))/all,k=((b.x-a.x)*(y-a.y)-(x-a.x)*(b.y-a.y))/all;
   const mix=(of:(v:typeof a)=>number)=>of(a)*(1-m-k)+of(b)*m+of(c)*k;
@@ -179,11 +180,39 @@ test('with both halves edited the other half gets the mirror image, joined to it
   assert.deepEqual(next.spawnpoints.map(s=>[s.index,s.team,s.x]),[[0,1,-350],[1,5,-250],[2,2,350],[3,6,250]]);
   // What lies outside is the very same polygon, and nothing is covered twice or left open.
   assert.equal(next.polygons.filter(p=>map.polygons.includes(p)).length,2);
+  const ground=next.polygons.filter(p=>p.polyType!==3);
   for(let x=-590;x<600;x+=9)for(let y=-330;y<230;y+=9){
-    const here=next.polygons.filter(({vertices:[a,b,c]})=>pointInTriInclusive(x+.13,y+.17,a,b,c)).length,there=next.polygons.filter(({vertices:[a,b,c]})=>pointInTriInclusive(-x-.13,y+.17,a,b,c)).length;
+    const here=ground.filter(({vertices:[a,b,c]})=>pointInTriInclusive(x+.13,y+.17,a,b,c)).length,there=ground.filter(({vertices:[a,b,c]})=>pointInTriInclusive(-x-.13,y+.17,a,b,c)).length;
     assert.ok(here<2&&here===there,JSON.stringify([x,y,here,there]));
   }
   assert.ok(at(next.polygons,250,-90)&&at(next.polygons,-250,-90)&&!at(next.polygons,230,-270),'the hill stands on both halves instead of the ledges');
+});
+
+test('a new polygon that reaches from one side of the part to another has the colours of the old ground at both',()=>{
+  // Brightest in the middle, so that the ground at one side says nothing about the other.
+  const map=mapOf([...slab(-600,0,0,160),...slab(0,0,600,160)]),frame=rasterFrame(map.polyBounds)!,part=partOutline(box(-200,-200,200,260),frame),red=(x:number)=>240-.3*Math.abs(x);
+  for(const p of map.polygons)for(const v of p.vertices)v.color={r:red(v.x),g:90,b:60,a:255};
+  const {map:next,report}=redrawPart(map,frame,part,{...nothing,planes:drawingOf(map,frame)},options),made=next.polygons.slice(-report.polygons);
+  const border=made.flatMap(p=>p.vertices).filter(v=>Math.abs(Math.abs(v.x)-200)<.1);
+  assert.ok(border.some(v=>v.x<0)&&border.some(v=>v.x>0));
+  for(const v of border)assert.ok(Math.abs(v.color.r-red(v.x))<3,`${v.x},${v.y}: ${v.color.r}`);
+});
+
+test('shading over the old ground goes with it: no fringe in the air, no corner that its colour does not need, and the networks do not see it',()=>{
+  const shaded=mapOf(slab(-600,0,600,160)),frame=rasterFrame(shaded.polyBounds)!,part=partOutline(box(-200,-200,200,260),frame);
+  // Forty strips over the same ground, in its own colours.
+  const strips=mapOf(Array.from({length:40},(_,i)=>slab(-600,4*i,600,4*i+4)).flat()).polygons.map(p=>({...p,polyType:3}));
+  shaded.polygons.push(...strips);
+  // The drawing goes on with ground that lies lower.
+  const {map:next,report}=redrawPart(shaded,frame,part,{...nothing,planes:drawingOf(mapOf(slab(-600,30,600,160)),frame)},options),made=next.polygons.slice(-report.polygons);
+  const ground=made.filter(p=>p.polyType!==3),middle=({vertices:[a,b,c]}:PmsPolygon)=>[(a.x+b.x+c.x)/3,(a.y+b.y+c.y)/3] as const;
+  for(const p of made)if(p.polyType===3)assert.ok(at(ground,...middle(p)),JSON.stringify(middle(p)));
+  assert.ok(new Set(ground.flatMap(p=>p.vertices).filter(v=>Math.abs(v.x+200)<.1).map(v=>v.y)).size<=6);
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'sms-part-'));
+  try {
+    const planes=(map:PmsMapData)=>{const file=path.join(folder,'part.planes');writePartToRedraw(map,box(-200,-200,200,260),{},file);return fs.readFileSync(file).subarray(0,2*frame.width*frame.height);};
+    assert.deepEqual(planes(shaded),planes(mapOf(slab(-600,0,600,160))));
+  } finally { fs.rmSync(folder,{recursive:true,force:true}); }
 });
 
 test('what the page gets of a drawing makes the same map as the whole drawing',()=>{

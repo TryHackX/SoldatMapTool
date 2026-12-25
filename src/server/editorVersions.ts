@@ -86,7 +86,7 @@ export class EditorVersions {
     try {
       return { ...version!, file: JSON.parse(fs.readFileSync(path.join(dir, MAP), 'utf-8')).file, bytes: fs.readFileSync(version!.path) };
     } catch {
-      throw new WorkshopError(t('This earlier save is not kept any more.'), 404);
+      throw new WorkshopError(t('this_earlier_save_is_not_kept_any_more'), 404);
     }
   }
 

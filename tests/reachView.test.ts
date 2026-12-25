@@ -36,6 +36,8 @@ function searches(t: TestContext) {
     onmessage: ((event: { data: unknown }) => void) | null = null;
     over = false;
     postMessage(request: ReachRequest) {
+      // The open checks also look for floors that hold a soldier, which is another worker
+      if (!request.map) return;
       asked.push(request);
       setTimeout(() => { if (!this.over) this.onmessage?.({ data: drawReach(request) }); }, all.wait);
     }
@@ -95,7 +97,7 @@ test('the view searches once the map has rested, follows edits of the terrain an
   // Dragging the wall up: no search before it rests, and the old colours stay until the new ones are there
   const wall = { ...emptySelection(), polygons: [8, 9] }, start = editor.map;
   for (let i = 1; i <= 7; i++) {
-    await editor.act(() => { editor.now.commitMutation('Move', translateSelection(start, wall, 0, -10 * i), wall, 'drag'); });
+    await editor.act(() => { editor.now.commitMutation('move_selection', translateSelection(start, wall, 0, -10 * i), wall, 'drag'); });
     await settle(60);
   }
   assert.equal(work.asked.length, 1);
@@ -109,7 +111,7 @@ test('the view searches once the map has rested, follows edits of the terrain an
   await rest();
   assert.equal(work.asked.length, 2);
   work.wait = 2000;
-  await editor.act(() => { editor.now.commitMutation('Move', translateSelection(editor.map, wall, 0, 70), wall); });
+  await editor.act(() => { editor.now.commitMutation('move_selection', translateSelection(editor.map, wall, 0, 70), wall); });
   await settle(REACH_DELAY + 100);
   assert.equal(work.asked.length, 3);
   const ended = work.ended;

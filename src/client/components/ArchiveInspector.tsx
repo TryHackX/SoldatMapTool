@@ -85,8 +85,8 @@ export const ArchiveInspector: React.FC<{
           value={archiveInputPath}
           disabled={extracting}
           onChange={(e) => changeArchivePath(e.target.value)}
-          placeholder={t('Path to a .zip or .smap file on disk...')}
-          aria-label={t('Path to a .zip or .smap file on disk...')}
+          placeholder={t('path_to_a_zip_or_smap_file_on_disk')}
+          aria-label={t('path_to_a_zip_or_smap_file_on_disk')}
           className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-md px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-violet-500"
         />
         <button
@@ -101,7 +101,7 @@ export const ArchiveInspector: React.FC<{
           }}
           className="px-3 py-2 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-xs text-zinc-100 font-medium cursor-pointer"
         >
-          {t('Choose a .zip / .smap file...')}
+          {t('choose_a_zip_smap_file')}
         </button>
         <button
           type="button"
@@ -109,7 +109,7 @@ export const ArchiveInspector: React.FC<{
           disabled={!archiveInputPath.trim() || analysing || extracting}
           className="px-4 py-2 rounded-md bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-xs font-semibold text-white cursor-pointer"
         >
-          {analysing ? t('Analysing...') : t('Analyse')}
+          {analysing ? t('analysing') : t('analyse')}
         </button>
       </div>
 
@@ -123,20 +123,18 @@ export const ArchiveInspector: React.FC<{
         <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-lg p-3 flex items-center justify-between gap-3 text-xs text-emerald-200">
           <div className="min-w-0 space-y-1 break-words">
             <p>
-              {tr('Extracted and added to the library: {path}', {
+              {tr('extracted_and_added_to_the_library_path', {
                 path: <code className="font-mono">{extracted.outputPath}</code>,
               })}
             </p>
             {extracted.backupDir && (
               <p>
-                {tp(extracted.replaced, '{n} file had other content here. Your version is in {path}',
-                  '{n} files had other content here. Your versions are in {path}', { path: extracted.backupDir })}
+                {tp(extracted.replaced, 'files_had_other_content_here', { path: extracted.backupDir })}
               </p>
             )}
             {extracted.skippedNames.length > 0 && (
               <p className="text-amber-200">
-                {tp(extracted.skippedNames.length, '{n} file left out, this system cannot use its name: {names}',
-                  '{n} files left out, this system cannot use their names: {names}', {
+                {tp(extracted.skippedNames.length, 'files_left_out_this_system_cannot_use', {
                     names: extracted.skippedNames.slice(0, 20).join(', ') + (extracted.skippedNames.length > 20 ? '…' : ''),
                   })}
               </p>
@@ -147,7 +145,7 @@ export const ArchiveInspector: React.FC<{
             onClick={() => openPathInExplorer(extracted.outputPath)}
             className="shrink-0 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
           >
-            {t('Open folder')}
+            {t('open_folder')}
           </button>
         </div>
       )}
@@ -156,12 +154,12 @@ export const ArchiveInspector: React.FC<{
         <>
           <div className="flex items-center justify-between bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-2.5">
             <div className="text-xs text-zinc-300">
-              {tr('Archive: {name}', {
+              {tr('archive_name', {
                 name: <strong className="font-mono text-zinc-100">{inspectedArchive.fileName}</strong>,
               })}{' '}
-              • <strong>{inspectedArchive.mapFiles}</strong> {tp(inspectedArchive.mapFiles, 'map', 'maps')} •{' '}
+              • <strong>{inspectedArchive.mapFiles}</strong> {tp(inspectedArchive.mapFiles, 'maps_3')} •{' '}
               <strong>{inspectedArchive.totalFiles}</strong>{' '}
-              {tp(inspectedArchive.totalFiles, 'file in total', 'files in total')}
+              {tp(inspectedArchive.totalFiles, 'files_in_total')}
             </div>
             <button
               type="button"
@@ -170,17 +168,17 @@ export const ArchiveInspector: React.FC<{
               className="px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-semibold text-white flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <FolderInput className="w-4 h-4" />
-              {extracting ? t('Extracting...') : t('Extract and add to the library')}
+              {extracting ? t('extracting') : t('extract_and_add_to_the_library')}
             </button>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div className="bg-zinc-950 border border-zinc-800 rounded-lg flex flex-col overflow-hidden max-h-64">
               <div className="px-3 py-2 bg-zinc-900/60 border-b border-zinc-800 text-xs font-semibold text-zinc-200">
-                {t('Maps in the archive ({count})', { count: inspectedArchive.mapFiles })}
+                {t('maps_in_the_archive', { count: inspectedArchive.mapFiles })}
                 {inspectedArchive.mapFiles > inspectedArchive.maps.length && (
                   <span className="ml-2 font-normal text-zinc-400">
-                    {t('{shown} of them previewed below', { shown: inspectedArchive.maps.length })}
+                    {t('shown_of_them_previewed_below', { shown: inspectedArchive.maps.length })}
                   </span>
                 )}
               </div>
@@ -189,8 +187,8 @@ export const ArchiveInspector: React.FC<{
                   <div key={m.name} className="py-2 px-2 text-xs">
                     <div className="font-mono font-bold text-emerald-300">{m.name}</div>
                     <div className="text-[11px] text-zinc-400">
-                      {m.title} • {tp(m.polygons, '{n} polygon', '{n} polygons')} • {tp(m.props, '{n} scenery', '{n} sceneries')} •{' '}
-                      {t('texture: {name}', { name: m.texture })}
+                      {m.title} • {tp(m.polygons, 'polygons_6')} • {tp(m.props, 'sceneries_5')} •{' '}
+                      {t('texture_name', { name: m.texture })}
                     </div>
                   </div>
                 ))}
@@ -199,10 +197,10 @@ export const ArchiveInspector: React.FC<{
 
             <div className="bg-zinc-950 border border-zinc-800 rounded-lg flex flex-col overflow-hidden max-h-64">
               <div className="px-3 py-2 bg-zinc-900/60 border-b border-zinc-800 text-xs font-semibold text-zinc-200">
-                {t('All files ({count})', { count: inspectedArchive.totalFiles })}
+                {t('all_files', { count: inspectedArchive.totalFiles })}
                 {inspectedArchive.totalFiles > inspectedArchive.files.length && (
                   <span className="ml-2 font-normal text-zinc-400">
-                    {t('the first {shown} listed below', { shown: inspectedArchive.files.length })}
+                    {t('the_first_shown_listed_below', { shown: inspectedArchive.files.length })}
                   </span>
                 )}
               </div>

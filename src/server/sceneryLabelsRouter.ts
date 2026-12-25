@@ -44,13 +44,13 @@ export function sceneryLabelsRouter(dir:string,getResolver:()=>SoldatAssetResolv
       barredArtwork(dir);
       if(undo){
         const state=restoreReviews(dir,undo as ReviewBefore[]);
-        if(!state)throw Object.assign(Error(t('This picture was changed again since. Choose anew whether generated maps may use it.')),{status:409});
+        if(!state)throw Object.assign(Error(t('this_picture_was_changed_again_since')),{status:409});
         answer(state);
         return;
       }
       const found=getResolver().findBestRenderFile('scenery-gfx',file),stat=found&&fs.statSync(found.fullPath,{throwIfNoEntry:false});
       if(!found||!stat?.size||!visualFilename(found.diskName,50))
-        throw Object.assign(Error(t('This picture is not on this computer, so generated maps cannot use it.')),{status:404});
+        throw Object.assign(Error(t('this_picture_is_not_on_this_computer_so')),{status:404});
       const picture={name:found.diskName,size:stat.size,mtime:stat.mtimeMs},model=readVisual(dir);
       const known=model?.items.concat(model.extra??[]).find(a=>a.roles&&a.name===picture.name);
       const {state,undo:back}=usePicture(dir,known?{...reviewOverlay(model!,readSceneryLabels(dir))(known),...picture}:picture,barred);

@@ -39,8 +39,8 @@ export function WallResultCanvas({map,view}:{map:PmsMapData;view:View}) {
     return ()=>{active=false;observer.disconnect();redraw.current=()=>{};renderer.destroy(true);};
   },[map]);
   useEffect(()=>{currentView.current=view;redraw.current();},[view]);
-  return <><canvas ref={canvas} data-render={status} aria-label={t('Map with textures and scenery')} className="absolute inset-0 h-full w-full"/>
+  return <><canvas ref={canvas} data-render={status} aria-label={t('map_with_textures_and_scenery')} className="absolute inset-0 h-full w-full"/>
     {status!=='ready' && <span role="status" className="pointer-events-none absolute left-3 top-3 z-10 rounded bg-zinc-900 px-2 py-1">
-      {t(status==='loading'?'Loading map textures…':'Could not show the textures. Go back to the mask.')}
+      {t(status==='loading'?'loading_map_textures':'could_not_show_the_textures_go_back')}
     </span>}</>;
 }

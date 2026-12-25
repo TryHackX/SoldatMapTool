@@ -51,15 +51,15 @@ export const fetchGallery = (signal?: AbortSignal) => jobRequest<GalleryDrawings
 
 /** What the gallery is doing, in one sentence */
 export function galleryText(state: GalleryState): string {
-  if (state.paused) return state.problem ? tText(state.problem) : t('Paused');
+  if (state.paused) return state.problem ? tText(state.problem) : t('paused');
   switch (state.hold) {
-    case 'training': return t('Waits for a training to finish and goes on by itself afterwards.');
-    case 'room': return t('Stopped: the drawings have used up their space. Allow more, or empty the bin.');
-    case 'model': return t('The Map AI has not been trained yet. Train it under Settings → AI training.');
-    case 'python': return t('Python with PyTorch and NumPy is not on this computer, and the Map AI needs them. Settings → Problems says what is there.');
+    case 'training': return t('waits_for_a_training_to_finish_and_goes');
+    case 'room': return t('stopped_the_drawings_have_used_up');
+    case 'model': return t('the_map_ai_has_not_been_trained_yet');
+    case 'python': return t('python_with_pytorch_and_numpy_is_not_2');
   }
-  if (!state.now) return t('Goes on in a moment');
-  return t('Drawing {mode}', { mode: tText(MAP_AI_MODE_NAMES[state.now.mode]) }) + (state.now.progress ? ' · ' + t(state.now.progress.stage || 'starting') : '');
+  if (!state.now) return t('goes_on_in_a_moment');
+  return t('drawing_mode', { mode: t(MAP_AI_MODE_NAMES[state.now.mode]) }) + (state.now.progress ? ' · ' + t(state.now.progress.stage || 'starting') : '');
 }
 
 /** Set, the next New map window opens on the gallery */

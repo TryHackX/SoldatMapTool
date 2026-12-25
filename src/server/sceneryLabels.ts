@@ -53,7 +53,7 @@ export function barredArtwork(dir:string):Set<string>{
   try { return barredBy(dir,readSceneryLabels(dir)); }
   catch(error) {
     const reason=error instanceof Error?error.message:String(error);
-    throw Object.assign(Error(t('Your scenery reviews or the descriptions of the pictures could not be read, so it is not known which pictures stay out of generated maps. Nothing is trained or drawn until they can be read: {reason}',{reason}),{cause:error}),{status:503});
+    throw Object.assign(Error(t('your_scenery_reviews_or_the_descriptions',{reason}),{cause:error}),{status:503});
   }
 }
 

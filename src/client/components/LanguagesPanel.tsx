@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Download, Languages, Pencil, RotateCcw, Trash2, Upload } from 'lucide-react';
-import { pluralGroups, type Forms, type Language, type LanguageInfo, type Texts } from '@shared/i18n';
+import { ENGLISH, englishText, pluralGroups, type Forms, type Language, type LanguageInfo, type Texts } from '@shared/i18n';
 import { locale, t, tp } from '../i18n';
 import { jobRequest } from '../utils/jobRequest';
 
@@ -16,9 +16,14 @@ export const ask = <T,>(url: string, method = 'GET', body?: unknown) => jobReque
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 
-export const reason = (key: string, fault: Fault) => (fault === 'forms' ? t('Every field needs words.')
-  : fault === 'unknown' ? t('The program does not have this text any more.')
-    : t('These parts have to stay in the text: {parts}', { parts: [...new Set(key.match(/\{\w+\}/g))].join(' ') }));
+const byEnglish = (keys: State['keys']) => keys.map((line): [string, State['keys'][number]] => [englishText(line[0]).toLowerCase(), line]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, line]) => line);
+
+/** What a text is found by: its key and its words in every form, in small letters */
+const allWords = (...texts: Array<Words | undefined>) => texts.flatMap(words => (typeof words === 'object' ? Object.values(words) : words ?? [])).join('\n').toLowerCase();
+
+export const reason = (key: string, fault: Fault) => (fault === 'forms' ? t('every_field_needs_words')
+  : fault === 'unknown' ? t('the_program_does_not_have_this_text_any')
+    : t('these_parts_have_to_stay_in_the_text', { parts: [...new Set(englishText(key).match(/\{\w+\}/g))].join(' ') }));
 
 /** Languages of the interface: the list, own translations and corrections, files for somebody who translates. */
 export function LanguagesPanel() {
@@ -48,16 +53,16 @@ export function LanguagesPanel() {
     });
   };
   const loadFile = (id: string, file: File | undefined) => file && run(async () => {
-    let texts: unknown, search: unknown;
-    try { ({ texts, search } = JSON.parse(await file.text())); } catch { /* told below */ }
-    if (!texts || typeof texts !== 'object') throw new Error(t('This file holds no texts of a language.'));
-    const { faults = {} } = await ask<State>(`/${id}`, 'PATCH', { texts, search });
+    let given: { texts?: unknown } | undefined;
+    try { given = JSON.parse(await file.text()); } catch { /* told below */ }
+    if (!given?.texts || typeof given.texts !== 'object') throw new Error(t('this_file_holds_no_texts_of_a_language'));
+    const { faults = {} } = await ask<State>(`/${id}/file`, 'POST', given);
     setChanged(true);
     setRound(value => value + 1);
     const refused = Object.keys(faults).length;
     return refused
-      ? tp(refused, 'Loaded. {n} text did not fit and was left out.', 'Loaded. {n} texts did not fit and were left out.')
-      : t('Loaded.');
+      ? tp(refused, 'loaded_texts_did_not_fit_and_were_left')
+      : t('loaded');
   });
   const forget = (language: LanguageInfo) => run(async () => {
     setAsked(undefined);
@@ -69,42 +74,42 @@ export function LanguagesPanel() {
 
   return (
     <section id="languages" className="rounded-xl border border-zinc-700 bg-zinc-900 p-5 space-y-4 text-sm">
-      <h2 className="flex items-center gap-2 font-semibold"><Languages className="h-4 w-4 text-emerald-400" />{t('Languages')}</h2>
-      <p className="text-zinc-400">{t('Your translations and corrections are kept in a file of their own, so an update of the program does not change them.')}</p>
-      <p className="text-zinc-400">{t('A text can also be corrected where it stands: hold Alt and Shift anywhere in the program and click it.')}</p>
+      <h2 className="flex items-center gap-2 font-semibold"><Languages className="h-4 w-4 text-emerald-400" />{t('languages')}</h2>
+      <p className="text-zinc-400">{t('your_translations_and_corrections')}</p>
+      <p className="text-zinc-400">{t('a_text_can_also_be_corrected_where')}</p>
       <ul className="divide-y divide-zinc-800">
         {languages.map(language => (
           <li key={language.id} className="py-2 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-32 flex-1 font-medium text-zinc-100">{language.name} <span className="text-zinc-500">{language.id}</span></span>
               <span className="text-zinc-400">
-                {t('{done} of {all} texts', { done: language.translated.toLocaleString(locale), all: language.total.toLocaleString(locale) })}
-                {language.own > 0 && ` · ${t('yours: {n}', { n: language.own.toLocaleString(locale) })}`}
+                {t('done_of_all_texts', { done: language.translated.toLocaleString(locale), all: language.total.toLocaleString(locale) })}
+                {language.own > 0 && ` · ${t('yours', { n: language.own.toLocaleString(locale) })}`}
               </span>
               <button type="button" className={button} aria-expanded={open === language.id} onClick={() => setOpen(open === language.id ? undefined : language.id)}>
-                <Pencil className="h-3.5 w-3.5" />{t('Texts')}
+                <Pencil className="h-3.5 w-3.5" />{t('texts')}
               </button>
-              <a className={button} href={`/api/languages/${language.id}/file`} download={`${language.id}.json`} aria-label={t('Save {name} to a file', { name: language.name })} title={t('Save to a file')}>
+              <a className={button} href={`/api/languages/${language.id}/file`} download={`${language.id}.json`} aria-label={t('save_name_to_a_file', { name: language.name })} title={t('save_to_a_file')}>
                 <Download className="h-3.5 w-3.5" />
               </a>
-              <label className={button} title={t('Load from a file')}>
+              <label className={button} title={t('load_from_a_file')}>
                 <Upload className="h-3.5 w-3.5" />
-                <input type="file" accept=".json,application/json" className="sr-only" aria-label={t('Load {name} from a file', { name: language.name })}
+                <input type="file" accept=".json,application/json" className="sr-only" aria-label={t('load_name_from_a_file', { name: language.name })}
                   onChange={event => { loadFile(language.id, event.target.files?.[0]); event.target.value = ''; }} />
               </label>
               {(!language.builtIn || language.own > 0) && (
                 <button type="button" className={button} onClick={() => setAsked(asked === language.id ? undefined : language.id)}
-                  aria-label={language.builtIn ? t('Take back my corrections in {name}', { name: language.name }) : t('Delete {name}', { name: language.name })}
-                  title={language.builtIn ? t('Take back my corrections') : t('Delete')}>
+                  aria-label={language.builtIn ? t('take_back_my_corrections_in_name', { name: language.name }) : t('delete_name', { name: language.name })}
+                  title={language.builtIn ? t('take_back_my_corrections') : t('delete')}>
                   {language.builtIn ? <RotateCcw className="h-3.5 w-3.5" /> : <Trash2 className="h-3.5 w-3.5" />}
                 </button>
               )}
             </div>
             {asked === language.id && (
               <p role="alert" className="flex flex-wrap items-center gap-2 text-amber-200">
-                {tp(language.own, '{n} text you wrote will be lost.', '{n} texts you wrote will be lost.')}
-                <button type="button" className={button} onClick={() => forget(language)}>{language.builtIn ? t('Take back my corrections') : t('Delete')}</button>
-                <button type="button" className={button} onClick={() => setAsked(undefined)}>{t('Cancel')}</button>
+                {tp(language.own, 'texts_you_wrote_will_be_lost')}
+                <button type="button" className={button} onClick={() => forget(language)}>{language.builtIn ? t('take_back_my_corrections') : t('delete')}</button>
+                <button type="button" className={button} onClick={() => setAsked(undefined)}>{t('cancel')}</button>
               </p>
             )}
             {open === language.id && <LanguageTexts key={`${language.id}:${round}`} id={language.id} onSaved={() => { setChanged(true); void load(); }} />}
@@ -112,15 +117,15 @@ export function LanguagesPanel() {
         ))}
       </ul>
       <form onSubmit={add} className="flex flex-wrap items-end gap-2">
-        <label className="flex-1 min-w-40">{t('New language')}<input required maxLength={60} className={field} value={name} placeholder="Deutsch" onChange={event => setName(event.target.value)} /></label>
-        <label className="w-28">{t('Code')}<input required maxLength={20} className={field} value={code} placeholder="de" onChange={event => setCode(event.target.value)} /></label>
-        <button type="submit" className={button}>{t('Add')}</button>
+        <label className="flex-1 min-w-40">{t('new_language')}<input required maxLength={60} className={field} value={name} placeholder="Deutsch" onChange={event => setName(event.target.value)} /></label>
+        <label className="w-28">{t('code')}<input required maxLength={20} className={field} value={code} placeholder="de" onChange={event => setCode(event.target.value)} /></label>
+        <button type="submit" className={button}>{t('add')}</button>
       </form>
       <p role="status" className="text-amber-200">{message}</p>
       {changed && (
         <p className="flex items-center gap-2 text-zinc-300">
-          {t('The program shows changed texts after the page is reloaded.')}
-          <button type="button" className={button} onClick={() => window.location.reload()}>{t('Reload')}</button>
+          {t('the_program_shows_changed_texts_after')}
+          <button type="button" className={button} onClick={() => window.location.reload()}>{t('reload')}</button>
         </p>
       )}
     </section>
@@ -145,16 +150,17 @@ function LanguageTexts({ id, onSaved }: { id: string; onSaved: () => void }) {
   const groups = useMemo(() => pluralGroups(state?.language.locale ?? 'en'), [state?.language.locale]);
   // A text that has just got its words stays in view until the filter changes
   const kept = useRef(new Set<string>());
+  const keys = useMemo(() => byEnglish(state?.keys ?? []), [state?.keys]);
   const found = useMemo(() => {
     if (!state) return [];
     const words = search.trim().toLowerCase();
-    return state.keys.filter(([key]) => {
+    return keys.filter(([key]) => {
       const here = state.language.texts[key];
-      if (show === 'missing' && (here || id === 'en') && !kept.current.has(key)) return false;
+      if (show === 'missing' && here && !kept.current.has(key)) return false;
       if (show === 'own' && !(key in state.own) && !kept.current.has(key)) return false;
-      return !words || key.toLowerCase().includes(words) || JSON.stringify(here ?? '').toLowerCase().includes(words);
+      return !words || allWords(key, ENGLISH.texts[key], here).includes(words);
     });
-  }, [state, search, show, id]);
+  }, [state, keys, search, show]);
   const choose = (next: Show) => { kept.current.clear(); setShow(next); setPage(0); };
 
   const save = async (key: string, words: Words | null) => {
@@ -169,37 +175,43 @@ function LanguageTexts({ id, onSaved }: { id: string; onSaved: () => void }) {
     }
   };
 
-  if (!state) return <p className="text-zinc-400">{error || t('Loading…')}</p>;
+  if (!state) return <p className="text-zinc-400">{error || t('loading')}</p>;
   const pages = Math.max(1, Math.ceil(found.length / PAGE));
   const at = Math.min(page, pages - 1);
-  const filters: Array<[Show, string]> = [['all', t('All')], ['missing', t('Not translated')], ['own', t('Mine')]];
+  const filters: Array<[Show, string]> = [['all', t('all')], ['missing', t('not_translated')], ['own', t('mine')]];
   return (
     <div className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <input type="search" className={`${field} flex-1 min-w-48`} aria-label={t('Search texts')} placeholder={t('Search texts')} value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} />
+        <input type="search" className={`${field} flex-1 min-w-48`} aria-label={t('search_texts')} placeholder={t('search_texts')} value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} />
         {filters.map(([value, label]) => (
           <button key={value} type="button" aria-pressed={show === value} onClick={() => choose(value)} className={`${button} ${show === value ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-200' : ''}`}>{label}</button>
         ))}
+        {id !== ENGLISH.id && (
+          <a className={button} href={`/api/languages/${id}/pattern`} download={`${id}-english.json`} title={t('a_file_with_every_text_its_key')}>
+            <Download className="h-3.5 w-3.5" />{t('save_the_english_texts_as_a_pattern')}
+          </a>
+        )}
       </div>
       {error && <p role="alert" className="text-red-300">{error}</p>}
       <ul className="space-y-2">
         {found.slice(at * PAGE, (at + 1) * PAGE).map(([key, counted]) => (
-          <li key={key} className="grid gap-2 border-t border-zinc-800 pt-2 sm:grid-cols-2">
-            <span className="break-words text-zinc-300" lang="en">{counted ? key.split('|')[1] : key}</span>
+          <li key={key} className="grid gap-2 border-t border-zinc-800 pt-2 sm:grid-cols-[8rem_1fr_1fr]">
+            <code className="break-all pt-0.5 text-[11px] text-zinc-400">{key}</code>
+            <span className="break-words text-zinc-300" lang="en">{englishText(key)}</span>
             <span className="space-y-1">
-              <TextFields id={id} name={key} words={state.language.texts[key]} groups={counted ? groups : undefined} onSave={words => save(key, words)} />
+              <TextFields id={id} name={englishText(key)} words={state.language.texts[key]} groups={counted ? groups : undefined} onSave={words => save(key, words)} />
               {faults[key] && <span role="alert" className="block text-amber-200">{reason(key, faults[key])}</span>}
-              {key in state.own && <button type="button" className="text-xs text-cyan-300 hover:underline" onClick={() => void save(key, null)}>{t('Back to the text of the program')}</button>}
+              {key in state.own && <button type="button" className="text-xs text-cyan-300 hover:underline" onClick={() => void save(key, null)}>{t('back_to_the_text_of_the_program')}</button>}
             </span>
           </li>
         ))}
       </ul>
       <div className="flex items-center justify-between gap-2 text-zinc-400">
-        <span>{tp(found.length, '{n} text', '{n} texts', { n: found.length.toLocaleString(locale) })}</span>
+        <span>{tp(found.length, 'texts_2', { n: found.length.toLocaleString(locale) })}</span>
         <span className="flex items-center gap-2">
-          <button type="button" className={button} disabled={at === 0} onClick={() => setPage(at - 1)}>{t('Previous')}</button>
+          <button type="button" className={button} disabled={at === 0} onClick={() => setPage(at - 1)}>{t('previous')}</button>
           {at + 1} / {pages}
-          <button type="button" className={button} disabled={at + 1 >= pages} onClick={() => setPage(at + 1)}>{t('Next')}</button>
+          <button type="button" className={button} disabled={at + 1 >= pages} onClick={() => setPage(at + 1)}>{t('next')}</button>
         </span>
       </div>
     </div>
@@ -224,7 +236,7 @@ function TextFields({ id, name, words, groups, onSave }: {
   return <>{groups.map(({ group, numbers }) => (
     <label key={group} className="flex items-start gap-2">
       <span className="w-16 shrink-0 pt-1.5 text-xs text-zinc-500">{numbers.join(', ')}</span>
-      {box((now as Forms)[group] ?? '', `${name.split('|')[1]} (${numbers.join(', ')})`, value => setTyped({ ...(now as Forms), [group]: value }))}
+      {box((now as Forms)[group] ?? '', `${name} (${numbers.join(', ')})`, value => setTyped({ ...(now as Forms), [group]: value }))}
     </label>
   ))}</>;
 }

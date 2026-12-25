@@ -12,7 +12,7 @@ import type { PreviewOrder } from './TrainingPreview';
 function Picture({ map, dimmed }: { map: TrainingMap; dimmed?: boolean }) {
   const { url, failed } = useMapThumbnail(map.id, map.crc32, map.hasThumbnail);
   return url ? <img alt="" src={url} draggable={false} className={'h-full w-full object-cover ' + (dimmed ? 'opacity-30' : '')}/>
-    : <span className="text-zinc-500">{failed ? t('No preview') : '…'}</span>;
+    : <span className="text-zinc-500">{failed ? t('no_preview') : '…'}</span>;
 }
 
 /** The maps of the ratings window as pictures. Their order was fixed when the sheet was opened, so nothing moves while he rates. */
@@ -50,20 +50,20 @@ export function TrainingSheet({ maps, following, first, total, chosen, columns, 
   const excludeMap = (map: TrainingMap) => { if (exclude && !isExcluded(map)) save({ kind: 'assign', target: [map], categoryId: exclude.id }); };
 
   return <PictureSheet items={maps} following={following.map((map) => <Picture key={map.id} map={map}/>)} {...{ first, total, chosen, columns, size, choose, open, resized, close, onUndo, question, notice, frozen }}
-    hint={t('Point at a picture or use the arrows · 1–5 stars · X exclude · Del junk · Space large preview')} nothing={t('No matching maps. Change the scope or filters.')}
+    hint={t('point_at_a_picture_or_use_the_arrows_1_5_2')} nothing={t('no_matching_maps_change_the_scope')}
     say={(map, word) => {
       if (word === 'delete') junk(map);
       else if (word === 'exclude') excludeMap(map);
       else rateMap(map, word.rating, save);
     }}
     head={order && <>
-      <button type="button" className={button + (order.seed ? ' border-cyan-400/50 text-cyan-200' : '')} onClick={order.shuffle}><Shuffle size={15}/>{t('Shuffle list')}</button>
-      {order.seed && <button type="button" className="text-zinc-300 underline hover:text-white" onClick={order.plain}>{t('Normal order')}</button>}
-      <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-cyan-400" checked={order.hideRated} onChange={(e) => order.hide(e.target.checked)}/>{t('Hide already rated')}</label>
+      <button type="button" className={button + (order.seed ? ' border-cyan-400/50 text-cyan-200' : '')} onClick={order.shuffle}><Shuffle size={15}/>{t('shuffle_list')}</button>
+      {order.seed && <button type="button" className="text-zinc-300 underline hover:text-white" onClick={order.plain}>{t('normal_order')}</button>}
+      <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-cyan-400" checked={order.hideRated} onChange={(e) => order.hide(e.target.checked)}/>{t('hide_already_rated')}</label>
     </>}
     actions={<>{undo}
-      {discard && <button type="button" className={button + ' py-0.5'} onClick={discard}>{t('Discard unsent changes')}</button>}
-      {reload && <button type="button" className={button + ' py-0.5'} onClick={reload}>{t('Reload')}</button>}</>}
+      {discard && <button type="button" className={button + ' py-0.5'} onClick={discard}>{t('discard_unsent_changes')}</button>}
+      {reload && <button type="button" className={button + ' py-0.5'} onClick={reload}>{t('reload')}</button>}</>}
     tile={(map) => {
       const excluded = isExcluded(map), own = categories.find((c) => c.id === map.categoryId), ai = suggestedCategory(map, categories);
       return { name: map.baseName, picture: <Picture map={map} dimmed={excluded || !!map.rating}/>,
@@ -71,14 +71,14 @@ export function TrainingSheet({ maps, following, first, total, chosen, columns, 
           {(own || ai) && !excluded && <span className={'pointer-events-none absolute bottom-0 left-0 max-w-full truncate rounded-tr bg-black/75 px-1.5 py-0.5 text-[11px] ' + (own ? 'text-emerald-300' : 'text-cyan-200')}>
             {own ? name(own) : `AI · ${name(ai!)} ${Math.floor(map.ai!.confidence * 100)}%`}</span>}
           {(excluded || map.rating > 0) && <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 font-semibold text-rose-200">
-            {map.rating > 0 && <StarsShown value={map.rating} size={28}/>}{excluded && t('Excluded from training')}</span>}
+            {map.rating > 0 && <StarsShown value={map.rating} size={28}/>}{excluded && t('excluded_from_training')}</span>}
         </>,
         foot: <>
-          <StarPicker value={map.rating} size={17} tight label={t('Rating of {name}', { name: map.baseName })} onPick={(n) => rateMap(map, n, save)}/>
+          <StarPicker value={map.rating} size={17} tight label={t('rating_of_name', { name: map.baseName })} onPick={(n) => rateMap(map, n, save)}/>
           <span className="min-w-0 flex-1 truncate text-center"><QualityBadge hint={map.quality} rated={!!map.rating} narrow/></span>
-          <button type="button" disabled={excluded} onClick={() => excludeMap(map)} aria-label={t('Exclude from training')} title={t('Exclude from training') + ' (X)'}
+          <button type="button" disabled={excluded} onClick={() => excludeMap(map)} aria-label={t('exclude_from_training')} title={t('exclude_from_training') + ' (X)'}
             className="rounded p-1 text-zinc-400 hover:bg-rose-400/15 hover:text-rose-200 disabled:opacity-30"><Ban size={15}/></button>
-          <button type="button" onClick={() => junk(map)} aria-label={t('Junk')} title={t('Excludes the map from training and moves it to the bin, both in one step. Undo brings both back.') + ' (Del)'}
+          <button type="button" onClick={() => junk(map)} aria-label={t('junk')} title={t('excludes_the_map_from_training_and_moves') + ' (Del)'}
             className="rounded p-1 text-zinc-400 hover:bg-rose-400/15 hover:text-rose-200"><Trash2 size={15}/></button>
         </> };
     }}/>;

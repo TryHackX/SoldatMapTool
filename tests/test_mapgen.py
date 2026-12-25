@@ -1408,8 +1408,8 @@ class WorkerTest(unittest.TestCase):
             request = dict(mode='ctf', seed=3, count=2, steps=8, scenery='light', out=folder, id='whole')
             maps = worker.generate(models, request, lambda done, total, stage: stages.append(stage))
             self.assertEqual([m['seed'] for m in maps], [3, 4])
-            self.assertEqual(stages[0], 'drawing the layout')
-            self.assertIn('placing scenery', stages)
+            self.assertEqual(stages[0], 'drawing_the_layout')
+            self.assertIn('placing_scenery', stages)
             self.assertEqual(stages[-1], 'done')
             for m in maps:
                 # Nine planes of the map, three of scenery, twelve of the texture field.
@@ -1464,6 +1464,15 @@ class WorkerTest(unittest.TestCase):
                     return f.read()
             for mode in ('climb', 'ctf', 'climb'):
                 self.assertEqual(planes_of(taught, mode) == planes_of(models, mode), mode != 'ctf', mode)
+            # A lesson from corrected drawings is for every mode without lessons of its own.
+            os.link(os.path.join(folder, 'flow-ctf.pt'), os.path.join(folder, 'flow-corrections.pt'))
+            with open(os.path.join(folder, 'model.json'), 'w', encoding='utf-8') as f:
+                json.dump(dict(lessons=dict(ctf=dict(maps=25), corrections=dict(maps=10))), f)
+            corrected = worker.Models(folder, 'cpu')
+            corrected.load()
+            for mode, file in (('climb', 'flow-corrections.pt'), ('ctf', 'flow-ctf.pt'), ('db', 'flow-corrections.pt')):
+                corrected.map_network(mode)
+                self.assertEqual(corrected.weights, file)
             # Without scenery it is the map the seed draws with as much scenery as the network
             # likes, less the scenery: texture, sky and spawn points are the same.
             free = worker.generate(models, dict(request, seed=4, count=1, scenery='auto', id='free'))[0]

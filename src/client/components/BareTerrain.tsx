@@ -55,5 +55,5 @@ export function BareTerrain({map,view,box}:{
     });
     return ()=>cancelAnimationFrame(frame);
   },[map,view,box]);
-  return <canvas ref={ref} role="img" aria-label={t('Terrain preview')} className="absolute inset-0 h-full w-full"/>;
+  return <canvas ref={ref} role="img" aria-label={t('terrain_preview')} className="absolute inset-0 h-full w-full"/>;
 }

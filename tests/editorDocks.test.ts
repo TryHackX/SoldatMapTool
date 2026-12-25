@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { act, createElement, type FC } from 'react';
 import { EditorLeftDock } from '../src/client/editor/components/EditorLeftDock';
 import { EditorRightDock } from '../src/client/editor/components/EditorRightDock';
-import { computePropQuadCenter, computeSelectionSummary, EditorDocument, emptySelection, translateSelection } from '../src/client/editor/EditorDocument';
+import { computePropQuadCenter, computeSelectionSummary, EditorDocument, emptySelection, translateSelection, type StepName } from '../src/client/editor/EditorDocument';
 import { DEFAULT_BRUSH_SETTINGS, DEFAULT_EDITOR_LOCKS, DEFAULT_EDITOR_SNAP, DEFAULT_PLACEMENT_SETTINGS, type EditorPlacementDefaults } from '../src/client/editor/types';
 import { setMapAssetSource } from '../src/client/renderer/mapAssetSource';
 import { DEFAULT_RENDER_LAYERS } from '../src/client/renderer/types';
@@ -25,7 +25,7 @@ function openDocument() {
   const catalog = { textures: [], prefabs: [], sceneries: ['plank.bmp', 'plank.png', 'tree.bmp', 'wall.png'].map(picture) };
   const drag = () => {
     const { map: now, selection } = document.getSnapshot();
-    document.commit({ label: 'Move selection', nextMap: translateSelection(now, selection, 5, 0), transactionId: 'obj_move_1' });
+    document.commit({ label: 'move_selection', nextMap: translateSelection(now, selection, 5, 0), transactionId: 'obj_move_1' });
   };
   return { document, catalog, reads, drag };
 }
@@ -58,7 +58,7 @@ async function openInspector(parts: Partial<PmsMapData>, selection: Partial<Retu
   const open = new EditorDocument({ map: { ...createEmptyMap(), spawnpoints: [], scenery: [{ index: 1, filename: 'plank.bmp', date: 0, usedCount: 2 }], ...parts } });
   open.setSelection({ ...emptySelection(), ...selection });
   let page!: Awaited<ReturnType<typeof render>>;
-  const dock = () => propertiesDock(open, { activeTool: 'select', onCommitMutation: (label: string, nextMap: PmsMapData, nextSelection: ReturnType<typeof emptySelection>, transactionId: string) => {
+  const dock = () => propertiesDock(open, { activeTool: 'select', onCommitMutation: (label: StepName, nextMap: PmsMapData, nextSelection: ReturnType<typeof emptySelection>, transactionId: string) => {
     open.commit({ label, nextMap, nextSelection, transactionId });
   }, ...more });
   page = await render(dock());
@@ -224,7 +224,7 @@ test('dragging a scenery sorts the pictures of the Assets tab again only while i
     const snapshot = open.getSnapshot();
     return createElement(EditorLeftDock as unknown as FC<Record<string, unknown>>, {
       documentState: snapshot, activeTab, map: snapshot.map, selection: snapshot.selection, layers: DEFAULT_RENDER_LAYERS, locks: DEFAULT_EDITOR_LOCKS,
-      snap: DEFAULT_EDITOR_SNAP, blueprint: null, assetCatalog: catalog, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: [], onChangeTab() {}, onPicture: (file: string) => opened.push(file),
+      snap: DEFAULT_EDITOR_SNAP, overlayShown: true, onShowOverlay() {}, onChangeOverlay() {}, onOverlayHome() {}, onRemoveOverlay() {}, onChooseDrawing() {}, onDrawOverlay() {}, assetCatalog: catalog, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: [], onChangeTab() {}, onPicture: (file: string) => opened.push(file),
     });
   };
   const page = await render(dock('layers'));
@@ -270,7 +270,7 @@ test('Re-roll varies what is selected and replaces only its own last roll, also 
     if (mirrored) open.setMirror({ kind: 'upright', x: 0, y: 0, swapTeams: true });
     const dock = () => propertiesDock(open, {
       activeTool: 'select',
-      onCommitMutation: (label: string, nextMap: typeof map, nextSelection: ReturnType<typeof emptySelection>, transactionId: string) =>
+      onCommitMutation: (label: StepName, nextMap: typeof map, nextSelection: ReturnType<typeof emptySelection>, transactionId: string) =>
         open.commit({ label, nextMap, nextSelection, transactionId }),
     });
     const at = (x: number) => open.getSnapshot().map.props.findIndex(p => Math.abs(p.x + (p.width * p.scaleX) / 2 - x - 20) < 12);
@@ -310,7 +310,7 @@ test('the Assets and Prefabs tabs say when they load, fail or find nothing', asy
     const snapshot = open.getSnapshot();
     return createElement(EditorLeftDock as unknown as FC<Record<string, unknown>>, {
       documentState: snapshot, activeTab, map: snapshot.map, selection: snapshot.selection, layers: DEFAULT_RENDER_LAYERS, locks: DEFAULT_EDITOR_LOCKS,
-      snap: DEFAULT_EDITOR_SNAP, blueprint: null, assetCatalog: null, assetsFailed: false, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null,
+      snap: DEFAULT_EDITOR_SNAP, overlayShown: true, onShowOverlay() {}, onChangeOverlay() {}, onOverlayHome() {}, onRemoveOverlay() {}, onChooseDrawing() {}, onDrawOverlay() {}, assetCatalog: null, assetsFailed: false, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null,
       recentSceneries: ['plank.bmp'], onChangeTab() {}, onRefreshAssets: () => { refreshed++; }, ...more,
     });
   };
@@ -343,7 +343,7 @@ test('the pictures stamped last come from the own scenery folder of the map, lik
   setMapAssetSource(snapshot.map, 'pack/map', 'k1');
   await render(createElement(EditorLeftDock as unknown as FC<Record<string, unknown>>, {
     documentState: snapshot, activeTab: 'assets', map: snapshot.map, selection: snapshot.selection, layers: DEFAULT_RENDER_LAYERS, locks: DEFAULT_EDITOR_LOCKS,
-    snap: DEFAULT_EDITOR_SNAP, blueprint: null, assetCatalog: catalog, assetsFailed: false, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: ['plank.bmp'], onChangeTab() {},
+    snap: DEFAULT_EDITOR_SNAP, overlayShown: true, onShowOverlay() {}, onChangeOverlay() {}, onOverlayHome() {}, onRemoveOverlay() {}, onChooseDrawing() {}, onDrawOverlay() {}, assetCatalog: catalog, assetsFailed: false, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: ['plank.bmp'], onChangeTab() {},
   }));
   const [recent, below] = [...document.querySelectorAll<HTMLImageElement>('img[alt="plank.bmp"]')].map(picture => picture.getAttribute('src'));
   assert.match(below!, /mapId=pack%2Fmap/);

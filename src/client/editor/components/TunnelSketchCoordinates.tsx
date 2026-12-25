@@ -26,20 +26,20 @@ export function TunnelSketchCoordinates({points,onChange}:{points:TunnelPoint[];
   function apply(){
     const result=parseSketchCoordinates(input);
     if('error' in result){
-      setFeedback(result.error==='invalid' ? t('Check X and Y on line {n}.',{n:result.line!}) :
-        t(result.error==='short'?'Enter at least two different points.':'The sketch has more than 24,000 points.'));
+      setFeedback(result.error==='invalid' ? t('check_x_and_y_on_line',{n:result.line!}) :
+        t(result.error==='short'?'enter_at_least_two_different_points':'the_sketch_has_more_than_24_000_points'));
       return;
     }
-    onChange(result.points);setFeedback(t('Sketch updated.'));
+    onChange(result.points);setFeedback(t('sketch_updated'));
   }
   return <details className="rounded border border-zinc-800 px-2 py-1.5 text-xs">
-    <summary className="cursor-pointer text-cyan-300">{t('Edit X and Y of the sketch')}</summary>
-    <label className="mt-2 block space-y-1"><span>{t('X and Y in map units, one point per line')}</span>
+    <summary className="cursor-pointer text-cyan-300">{t('edit_x_and_y_of_the_sketch')}</summary>
+    <label className="mt-2 block space-y-1"><span>{t('x_and_y_in_map_units_one_point_per_line')}</span>
       <textarea value={input} rows={5} aria-describedby={id} autoCapitalize="off" spellCheck={false}
         placeholder={'0 0\n180 -30\n360 40'} onChange={e=>{setInput(e.target.value);setFeedback('');}}
         className="block w-full rounded border border-zinc-700 bg-zinc-950 p-2 font-mono"/>
     </label>
-    <button type="button" disabled={input===text} onClick={apply} className="mt-2 text-cyan-300 disabled:opacity-40">{t('Apply coordinates')}</button>
+    <button type="button" disabled={input===text} onClick={apply} className="mt-2 text-cyan-300 disabled:opacity-40">{t('apply_coordinates')}</button>
     <p id={id} role="status" className="mt-1 text-zinc-300">{feedback}</p>
   </details>;
 }

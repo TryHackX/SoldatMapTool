@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {CLIMB_MOVES,type ClimbMove,type DrillAttempt} from '../climbMoveDrills';
 import {startJob} from '../workerJob';
 import {drawTunnelPreview} from './drawTunnelPreview';
-import {locale,t} from '../../i18n';
+import {locale,t,type TextKey} from '../../i18n';
 import {SOLDIER_COLLISION} from '@shared/soldatConstants';
 
 interface DrillView {
@@ -35,26 +35,26 @@ function MovePreview({move}:{move:ClimbMove}) {
     const points=[...result.draft.polygons.flatMap(p=>p.vertices),...(best?.trace ?? [])];
     drawTunnelPreview(canvas.current,{...result.draft,centerline:points},false,trial,undefined,6);
   },[result]);
-  if (!result) return <p role="status">{t(error?'The movement of the soldier could not be tried.':'Trying the moves…')}</p>;
+  if (!result) return <p role="status">{t(error?'the_movement_of_the_soldier_could_not':'trying_the_moves')}</p>;
   const {attempts}=result;
   const landing=CLIMB_MOVES[move].pads.at(-1)!;
-  const speedUnit=t('u/tick');
+  const speedUnit=t('u_tick');
   return <>
-    <canvas ref={canvas} width={600} height={220} className="block w-full rounded" aria-label={t('Training platforms and pilot trajectory')}/>
-    <p role="status">{t('{passed}/{total} pilot runs reached the flag.',{passed:attempts.length,total:result.total})}</p>
+    <canvas ref={canvas} width={600} height={220} className="block w-full rounded" aria-label={t('training_platforms_and_pilot_trajectory')}/>
+    <p role="status">{t('passed_total_pilot_runs_reached_the_flag',{passed:attempts.length,total:result.total})}</p>
     {!!attempts.length && <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 text-xs tabular-nums">
-      {[
-        ['Run-up used',range(attempts.map(a=>a.runup))+' u'],
-        [move==='spring'?'Speed after rebound':'Takeoff speed',range(attempts.map(a=>a.launchSpeed))+' '+speedUnit],
-        ['Usable landing zone X',range([landing.left+SOLDIER_COLLISION.halfWidth,landing.right-SOLDIER_COLLISION.halfWidth])+' u'],
-        ['Landing position X',range(attempts.map(a=>a.landingX))+' u'],
-        ['Horizontal landing speed',range(attempts.map(a=>a.arrivalSpeed))+' '+speedUnit],
-        ['Time to flag',range(attempts.map(a=>a.ticks/60))+' s'],
-      ].map(([label,value])=><div className="contents" key={label}><dt className="text-zinc-400">{t(label)}</dt><dd>{value}</dd></div>)}
+      {([
+        ['run_up_used',range(attempts.map(a=>a.runup))+' u'],
+        [move==='spring'?'speed_after_rebound':'takeoff_speed',range(attempts.map(a=>a.launchSpeed))+' '+speedUnit],
+        ['usable_landing_zone_x',range([landing.left+SOLDIER_COLLISION.halfWidth,landing.right-SOLDIER_COLLISION.halfWidth])+' u'],
+        ['landing_position_x',range(attempts.map(a=>a.landingX))+' u'],
+        ['horizontal_landing_speed',range(attempts.map(a=>a.arrivalSpeed))+' '+speedUnit],
+        ['time_to_flag',range(attempts.map(a=>a.ticks/60))+' s'],
+      ] as [TextKey,string][]).map(([label,value])=><div className="contents" key={label}><dt className="text-zinc-400">{t(label)}</dt><dd>{value}</dd></div>)}
     </dl>}
-    <p className="text-[11px] text-zinc-400">{t('The ranges show with which key presses the move works, at 60 ticks/s.')}</p>
+    <p className="text-[11px] text-zinc-400">{t('the_ranges_show_with_which_key_presses')}</p>
     <a className="inline-block rounded border border-zinc-700 px-2 py-1 hover:border-cyan-700"
-      href={result.url} download={'ctf_kz_drill_'+move+'.pms'}>{t('Download training PMS')}</a>
+      href={result.url} download={'ctf_kz_drill_'+move+'.pms'}>{t('download_training_pms')}</a>
   </>;
 }
 
@@ -62,9 +62,9 @@ export function ClimbMoveLibrary() {
   const [open,setOpen]=useState(false), [move,setMove]=useState<ClimbMove>('jump');
   return <details className="rounded-md border border-zinc-700 bg-zinc-950/60 px-2.5 py-2 text-xs text-zinc-200"
     onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-semibold text-cyan-200">{t('Moves for climbs')}</summary>
+    <summary className="cursor-pointer font-semibold text-cyan-200">{t('moves_for_climbs')}</summary>
     {open && <div className="mt-2 space-y-2">
-      <select aria-label={t('Training move')} value={move} onChange={e=>setMove(e.target.value as ClimbMove)}
+      <select aria-label={t('training_move')} value={move} onChange={e=>setMove(e.target.value as ClimbMove)}
         className="w-full rounded border border-zinc-700 bg-zinc-950 p-1.5">
         {(Object.keys(CLIMB_MOVES) as ClimbMove[]).map(key=><option value={key} key={key}>{t(CLIMB_MOVES[key].label)}</option>)}
       </select>

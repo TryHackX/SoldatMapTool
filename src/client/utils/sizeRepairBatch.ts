@@ -51,7 +51,7 @@ export async function repairSizes(
   const taken = takenNames(items);
   const result: SizeRepair = {
     fixedMapIds: [], totalFixedProps: 0, madeSolid: 0, skippedExistingCount: 0, stoppedEarly: false, cancelled: false, outputDir: null, done: 0, total: items.length,
-    failed: [...taken].map(([mapId, name]) => ({ mapId, error: t('Left out: it would get the same name as {name}', { name }) })),
+    failed: [...taken].map(([mapId, name]) => ({ mapId, error: t('left_out_it_would_get_the_same_name', { name }) })),
   };
   const broken = new AbortController();
   await inPortions(items.filter((i) => !taken.has(i.mapId)).map((i) => i.mapId), 25, async (mapIds) => {

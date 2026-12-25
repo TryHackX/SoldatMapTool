@@ -115,17 +115,17 @@ export function ShowChanges({ choice, onChoice, seen }: {
   seen?: SeenChanges;
 }) {
   const kinds: Record<Kind, [label: string, title: string]> = {
-    polygons: [t('Polygons'), t('Terrain that differs: tinted, with a line around it')],
-    scenery: [t('Scenery'), t('Scenery that differs: in a dashed box, also when only its picture is another one')],
-    objects: [t('Objects'), t('Flags, spawn points, bonuses and colliders that differ: in a ring, also while their layer is off')],
-    bots: [t('Bots'), t('Bot waypoints that differ: in a ring, also while their layer is off')],
+    polygons: [t('polygons_2'), t('terrain_that_differs_tinted_with_a_line')],
+    scenery: [t('scenery_2'), t('scenery_that_differs_in_a_dashed_box')],
+    objects: [t('objects'), t('flags_spawn_points_bonuses_and_colliders')],
+    bots: [t('bots'), t('bot_waypoints_that_differ_in_a_ring_also')],
   };
   const number = (n: number) => n.toLocaleString(locale), chosen = KINDS.filter((kind) => choice[kind]);
-  const legend = [['left', t('Only on the left')], ['right', t('Only on the right')], ['changed', t('Changed')]] as const;
+  const legend = [['left', t('only_on_the_left')], ['right', t('only_on_the_right')], ['changed', t('changed_2')]] as const;
   const pictures = seen?.scenery.pictures?.length ?? 0, square = (color: string) => <span className="size-2.5 rounded-sm" style={{ backgroundColor: color }}/>;
-  return <div className="flex grow basis-60 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]" role="group" aria-label={t('Changes marked on the maps')}>
+  return <div className="flex grow basis-60 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]" role="group" aria-label={t('changes_marked_on_the_maps')}>
     <LayerChip active={choice.on} onClick={() => onChoice({ ...choice, on: !choice.on })} icon={<Diff className="h-3.5 w-3.5 text-cyan-300"/>}
-      label={t('Show changes')} title={t('Marks on both maps what differs and dims the rest.')} accent="cyan"/>
+      label={t('show_changes')} title={t('marks_on_both_maps_what_differs_and_dims')} accent="cyan"/>
     {/* Hidden, the rest keeps its room: the button stays under the mouse when it is clicked on and off */}
     <div className={choice.on ? 'contents' : 'invisible contents'}>
       <span className="inline-flex items-stretch overflow-hidden rounded border border-zinc-800 bg-zinc-900/90 text-xs">
@@ -136,11 +136,11 @@ export function ShowChanges({ choice, onChoice, seen }: {
           {kinds[kind][0]}{seen && <span className="rounded bg-black/35 px-1 font-mono text-[10px] text-zinc-300">{number(total(seen[kind]))}</span>}
         </button>)}
       </span>
-      {seen && KINDS.every((kind) => !total(seen[kind])) ? <span className="text-zinc-400">{t('Nothing to mark on the maps')}</span>
+      {seen && KINDS.every((kind) => !total(seen[kind])) ? <span className="text-zinc-400">{t('nothing_to_mark_on_the_maps')}</span>
         : legend.map(([side, label]) => <span key={side} className="flex items-center gap-1 text-zinc-300">{square(COLORS[side])}{label}
           {seen && <span className="text-zinc-400">{number(chosen.reduce((sum, kind) => sum + seen[kind][side].length, 0))}</span>}</span>)}
-      {pictures > 0 && <span className="flex items-center gap-1 text-zinc-300" title={t('The same scenery with a larger, newer picture in one map and the older one in the other')}>
-        {square(COLORS.newer)}{t('Newer picture')} {square(COLORS.older)}{t('Older picture')}
+      {pictures > 0 && <span className="flex items-center gap-1 text-zinc-300" title={t('the_same_scenery_with_a_larger_newer')}>
+        {square(COLORS.newer)}{t('newer_picture')} {square(COLORS.older)}{t('older_picture')}
         <span className="text-zinc-400">{number(choice.scenery ? pictures : 0)}</span></span>}
     </div>
   </div>;

@@ -15,9 +15,9 @@ export interface CommandPaletteAction extends Omit<PaletteCommand, 'missing'> {
 
 /** What the user has to select before the command can run, or null */
 function missingFor(needs: CommandPaletteAction['needs'], selection: EditorSelection): string | null {
-  if (needs === 'polygons') return selection.polygons.length ? null : t('Select polygons first');
-  if (needs === 'objects' && !countSelectedObjects(selection)) return t('Select an object first');
-  if (needs === 'anything' && isSelectionEmpty(selection)) return t('Select an object first');
+  if (needs === 'polygons') return selection.polygons.length ? null : t('select_polygons_first');
+  if (needs === 'objects' && !countSelectedObjects(selection)) return t('select_an_object_first');
+  if (needs === 'anything' && isSelectionEmpty(selection)) return t('select_an_object_first');
   return null;
 }
 
@@ -80,8 +80,8 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
   const actions: CommandPaletteAction[] = useMemo(() => {
     const toolActions: CommandPaletteAction[] = EDITOR_TOOLS.map((tool) => ({
       id: `tool_${tool.id}`,
-      label: t(tool.labelEn),
-      category: t('Tools'),
+      label: t(tool.label),
+      category: t('tools'),
       shortcut: keys[tool.id],
       run: () => onSelectTool(tool.id),
     }));
@@ -89,158 +89,158 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
     const coreActions: CommandPaletteAction[] = [
       {
         id: 'act_save',
-        label: t('Save map (.pms)'),
-        category: t('File'),
+        label: t('save_map_pms'),
+        category: t('file'),
         shortcut: 'Ctrl+Shift+S',
         run: onOpenSave,
       },
       {
         id: 'act_new_map',
-        label: t('Create an AI map or a blank map'),
-        category: t('File'),
+        label: t('create_an_ai_map_or_a_blank_map'),
+        category: t('file'),
         run: onOpenNewMap,
       },
       {
         id: 'act_image_trace',
-        label: t('Image to polygons'),
-        category: t('Moving, turning and shapes'),
+        label: t('image_to_polygons'),
+        category: t('moving_turning_and_shapes'),
         run: onOpenImageTrace,
       },
       {
         id: 'act_grass_crust',
-        label: t('Add a top layer to the upper edges'),
-        category: t('Moving, turning and shapes'),
+        label: t('add_a_top_layer_to_the_upper_edges'),
+        category: t('moving_turning_and_shapes'),
         run: onApplyGrassCrust,
       },
       {
         id: 'act_relief_shade',
-        label: t('3D shading of polygons'),
-        category: t('Moving, turning and shapes'),
+        label: t('3d_shading_of_polygons'),
+        category: t('moving_turning_and_shapes'),
         run: onApplyReliefShading,
       },
       {
         id: 'act_subdivide',
-        label: t('Divide the selected polygons (1 → 4)'),
-        category: t('Moving, turning and shapes'),
+        label: t('divide_the_selected_polygons_1_4'),
+        category: t('moving_turning_and_shapes'),
         needs: 'polygons',
         run: onSubdividePolygons,
       },
       {
         id: 'act_proc_island',
-        label: t('Make an island or a rock'),
-        category: t('Moving, turning and shapes'),
+        label: t('make_an_island_or_a_rock'),
+        category: t('moving_turning_and_shapes'),
         run: onGenerateIsland,
       },
       {
         id: 'act_symmetry',
-        label: t('Mirror and symmetry'),
-        category: t('Moving, turning and shapes'),
+        label: t('mirror_and_symmetry'),
+        category: t('moving_turning_and_shapes'),
         run: onOpenSymmetry,
       },
       {
         id: 'act_world_uv',
-        label: t('Align the texture to the map'),
-        category: t('Moving, turning and shapes'),
+        label: t('align_the_texture_to_the_map'),
+        category: t('moving_turning_and_shapes'),
         needs: 'polygons',
         run: onWorldAlignUvs,
       },
       {
         id: 'act_flip_winding',
-        label: t('Make polygons clockwise'),
-        category: t('Moving, turning and shapes'),
+        label: t('make_polygons_clockwise'),
+        category: t('moving_turning_and_shapes'),
         run: onFlipWinding,
       },
       {
         id: 'act_undo',
-        label: t('Undo'),
-        category: t('Edit'),
+        label: t('undo'),
+        category: t('edit'),
         shortcut: 'Ctrl+Z',
         run: onUndo,
       },
       {
         id: 'act_redo',
-        label: t('Redo'),
-        category: t('Edit'),
+        label: t('redo'),
+        category: t('edit'),
         shortcut: 'Ctrl+Y',
         run: onRedo,
       },
       {
         id: 'act_dup',
-        label: t('Duplicate selection'),
-        category: t('Edit'),
+        label: t('duplicate_selection'),
+        category: t('edit'),
         shortcut: 'Ctrl+D',
         needs: 'objects',
         run: onDuplicate,
       },
       {
         id: 'act_del',
-        label: t('Delete selection'),
-        category: t('Edit'),
+        label: t('delete_selection'),
+        category: t('edit'),
         shortcut: 'Del',
         needs: 'anything',
         run: onDelete,
       },
       {
         id: 'act_sel_all',
-        label: t('Select all unlocked objects'),
-        category: t('Edit'),
+        label: t('select_all_unlocked_objects'),
+        category: t('edit'),
         shortcut: 'Ctrl+A',
         run: onSelectAll,
       },
       {
         id: 'act_toggle_grid_snap',
-        label: t('Snap to the grid, on or off'),
-        category: t('Snapping'),
+        label: t('snap_to_the_grid_on_or_off'),
+        category: t('snapping'),
         shortcut: 'G',
         run: () => onChangeSnap({ ...snap, snapToGrid: !snap.snapToGrid }),
       },
       ...[4, 8, 16, 32, 64, 128].map((gs) => ({
         id: `snap_grid_${gs}`,
-        label: t('Set grid size to {size} units', { size: gs }),
-        category: t('Snapping'),
+        label: t('set_grid_size_to_size_units', { size: gs }),
+        category: t('snapping'),
         run: () => onChangeSnap({ ...snap, snapToGrid: true, gridSize: gs }),
       })),
       {
         id: 'view_wireframe',
-        label: t('Show or hide the wireframe'),
-        category: t('Layers'),
+        label: t('show_or_hide_the_wireframe'),
+        category: t('layers'),
         run: () => onChangeLayers({ ...layers, showWireframe: !layers.showWireframe }),
       },
       {
         id: 'view_outline',
-        label: t('Show or hide the terrain outline'),
-        category: t('Layers'),
+        label: t('show_or_hide_the_terrain_outline'),
+        category: t('layers'),
         run: () => onChangeLayers({ ...layers, showOutline: !layers.showOutline }),
       },
       {
         id: 'view_polytypes',
-        label: t('Show or hide polygon types'),
-        category: t('Layers'),
+        label: t('show_or_hide_polygon_types'),
+        category: t('layers'),
         run: () => onChangeLayers({ ...layers, showPolyTypes: !layers.showPolyTypes }),
       },
       {
         id: 'view_waypoints',
-        label: t('Show or hide bot paths'),
-        category: t('Layers'),
+        label: t('show_or_hide_bot_paths'),
+        category: t('layers'),
         run: () => onChangeLayers({ ...layers, showWaypoints: !layers.showWaypoints }),
       },
       {
           id: 'poly_fixer',
-          label: t('Poly Fixer'),
+          label: t('poly_fixer'),
 
-          category: t('Panels'),
+          category: t('panels'),
           run: () => onSelectRightTab('poly_fixer'),
         },
         {
           id: 'panel_validation',
-        label: t('Open the check of the map'),
-        category: t('Panels'),
+        label: t('open_the_check_of_the_map'),
+        category: t('panels'),
         run: () => onSelectRightTab('validation'),
       },
       {
         id: 'panel_history',
-        label: t('Open the history of changes'),
-        category: t('Panels'),
+        label: t('open_the_history_of_changes'),
+        category: t('panels'),
         run: () => onSelectRightTab('history'),
       },
     ];
@@ -273,5 +273,5 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
   ]);
 
   const commands = useMemo(() => actions.map(({ needs, ...action }) => ({ ...action, missing: missingFor(needs, selection) })), [actions, selection]);
-  return <CommandPalette open={open} onClose={onClose} commands={commands} placeholder={t('Type a command, a tool or a shortcut...')} />;
+  return <CommandPalette open={open} onClose={onClose} commands={commands} placeholder={t('type_a_command_a_tool_or_a_shortcut')} />;
 };

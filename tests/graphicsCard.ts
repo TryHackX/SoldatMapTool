@@ -30,7 +30,7 @@ export function graphics(t: TestContext) {
     if (kind !== 'webgl2') return flat;
     return context(++card.contexts);
   }) as unknown as typeof getContext;
-  HTMLCanvasElement.prototype.toBlob = (done) => { setTimeout(() => done(new Blob(['picture']))); };
+  HTMLCanvasElement.prototype.toBlob = (done, type) => { setTimeout(() => done(new Blob(['picture'], { type }))); };
   globalThis.createImageBitmap = (async () => ({ width: 32, height: 32, close() {} })) as unknown as typeof createImageBitmap;
   t.after(() => { Object.assign(HTMLCanvasElement.prototype, { getContext, toBlob }); Reflect.deleteProperty(globalThis, 'createImageBitmap'); });
   return card;

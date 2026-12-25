@@ -22,7 +22,7 @@ export function serverMapsRouter(runs: ServerMaps, { downloadLink, meta }: { dow
     const maps = req.body?.maps as ServerMapsRequest['maps'];
     const text = (value: unknown) => value === undefined || typeof value === 'string';
     if (!Array.isArray(maps) || maps.some(map => typeof map?.id !== 'string' || !text(map.merged) || !text(map.notMerged))) {
-      res.status(400).json({ error: t('No maps selected.') });
+      res.status(400).json({ error: t('no_maps_selected') });
       return;
     }
     try { res.json(await runs.prepare(req.params.id, { maps }, () => res.destroyed)); }

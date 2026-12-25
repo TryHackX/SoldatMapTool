@@ -45,7 +45,7 @@ export function SelectedMapsCompare({ ids, onClose }: { ids: string[]; onClose: 
     return () => controller.abort();
   }, [ids]);
   if (maps?.steps.length) return <SelectedPairs maps={maps} onClose={onClose}/>;
-  return <CompareNotice label={t('Compare selected maps')} problem={maps ? t('Could not read: {names}', { names: maps.unreadable.join(', ') }) : problem} onClose={onClose}/>;
+  return <CompareNotice label={t('compare_selected_maps')} problem={maps ? t('could_not_read_names', { names: maps.unreadable.join(', ') }) : problem} onClose={onClose}/>;
 }
 
 /** A map on the left and on the right the preview of a repair or a merging, which is not saved yet. The server does not know
@@ -53,10 +53,10 @@ export function SelectedMapsCompare({ ids, onClose }: { ids: string[]; onClose: 
 export function PreviewCompare({ map, preview, onClose }: { map: MapIndexEntry; preview: PmsMapData; onClose: () => void }) {
   const original: ComparedMap = { id: map.id, name: map.baseName, file: map.fullPath, size: map.fileSize, mtimeMs: map.mtimeMs, polygons: map.polygonCount, props: map.activePropCount,
     waypoints: map.activeWaypointCount, gameplay: map.id, suggested: false };
-  const changed: ComparedMap = { ...original, id: map.id + '|preview', name: t('preview of changes'), polygons: preview.polygons.length, props: preview.props.filter((prop) => prop.active).length, data: preview };
-  return <CompareWindow label={t('Compare a preview with its original')} left={original} right={changed} members={[changed]} fixed="left" onPick={() => {}}
-    result={{ settled: true, problem: t('The list of differences is there once the map is saved.') }} place={null} onKey={() => false} onClose={onClose}
-    hint={t('On the left the map as it is, on the right the preview of changes.')}/>;
+  const changed: ComparedMap = { ...original, id: map.id + '|preview', name: t('preview_of_changes'), polygons: preview.polygons.length, props: preview.props.filter((prop) => prop.active).length, data: preview };
+  return <CompareWindow label={t('compare_a_preview_with_its_original')} left={original} right={changed} members={[changed]} fixed="left" onPick={() => {}}
+    result={{ settled: true, problem: t('the_list_of_differences_is_there_once') }} place={null} onKey={() => false} onClose={onClose}
+    hint={t('on_the_left_the_map')}/>;
 }
 
 /** On the left an earlier save of a map, on the right the map as it is in the editor. */
@@ -72,14 +72,14 @@ export function VersionCompare({ version, time, map, onClose }: { version: Edito
       .then((read) => { if (!signal.aborted) setComparison(read); }).catch(fail);
     return () => controller.abort();
   }, [version, map]);
-  const label = t('Compare an earlier save with the map in the editor');
+  const label = t('compare_an_earlier_save_with_the_map');
   if (!old) return <CompareNotice label={label} problem={problem} onClose={onClose}/>;
   const side = (name: string, data: PmsMapData): ComparedMap => ({ id: name, name, file: '', size: 0, mtimeMs: 0, polygons: data.polygons.length, props: data.props.filter((prop) => prop.active).length,
     waypoints: data.waypoints.filter((point) => point.active).length, gameplay: '', suggested: false, data });
-  const left = side(`${version.name} · ${time}`, old), right = side(t('in the editor'), map);
+  const left = side(`${version.name} · ${time}`, old), right = side(t('in_the_editor'), map);
   return <CompareWindow label={label} left={left} right={right} members={[right]} fixed="left" onPick={() => {}}
     result={{ settled: !!comparison || !!problem, comparison, problem: problem || undefined }} place={null} onKey={() => false} onClose={onClose}
-    hint={t('On the left the earlier save, on the right the map in the editor.')}/>;
+    hint={t('on_the_left_the_earlier_save')}/>;
 }
 
 /** In the place of a comparison window: that it is being prepared, or why there is nothing to compare */
@@ -92,9 +92,9 @@ export function CompareNotice({ label, problem, children, onKey, onClose }: {
   return <div {...backdrop} aria-label={label} onKeyDown={(e) => { if (onKey?.(e.key, e.repeat)) e.preventDefault(); }}
     className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4">
     <div className="flex max-w-xl flex-wrap items-center gap-4 rounded-xl border border-zinc-700 bg-zinc-900 px-5 py-4 text-sm text-zinc-200 shadow-2xl">
-      {problem ? <span role="alert" className="text-amber-200">{problem}</span> : <span role="status">{t('Comparing…')}</span>}
+      {problem ? <span role="alert" className="text-amber-200">{problem}</span> : <span role="status">{t('comparing')}</span>}
       {children}
-      <button type="button" className={button} onClick={onClose}>{t('Close')}</button>
+      <button type="button" className={button} onClick={onClose}>{t('close')}</button>
     </div>
   </div>;
 }
@@ -105,7 +105,7 @@ export function SelectedPairs({ maps: { members, steps, apart, unreadable }, onC
   const result = usePairComparison(left, right);
   const previous = stepFrom(steps, shown, -1), next = stepFrom(steps, shown, 1);
   const go = (to?: ShownPair) => { if (to) setShown(to); };
-  return <CompareWindow label={t('Compare selected maps')} left={left} right={right} members={members} result={result} onClose={onClose}
+  return <CompareWindow label={t('compare_selected_maps')} left={left} right={right} members={members} result={result} onClose={onClose}
     onPick={(side, id) => setShown(pickMap(steps, shown, side, id))}
     onKey={(key) => {
       if (!STEP_KEYS[key]) return false;
@@ -113,13 +113,13 @@ export function SelectedPairs({ maps: { members, steps, apart, unreadable }, onC
       return true;
     }}
     place={<>
-      <button type="button" className={button} disabled={!previous} aria-label={t('Previous pair')} onClick={() => go(previous)}><ChevronLeft size={16}/></button>
-      <span className="tabular-nums">{shown.chosen ? t('Chosen pair') : t('Pair {i} of {n}', { i: shown.step + 1, n: steps.length })}</span>
-      <button type="button" className={button} disabled={!next} aria-label={t('Next pair')} onClick={() => go(next)}><ChevronRight size={16}/></button>
-      {members.length > 2 && <span className="text-zinc-400">{tp(members.length, '{n} selected map', '{n} selected maps', { n: members.length.toLocaleString(locale) })}
-        {apart.length > 0 && <span title={apart.join(', ')}> · {tp(apart.length, '{n} is like no other', '{n} are like no other', { n: apart.length.toLocaleString(locale) })}</span>}</span>}
-      {unreadable.length > 0 && <span className="text-amber-300">{t('Could not read: {names}', { names: unreadable.join(', ') })}</span>}
+      <button type="button" className={button} disabled={!previous} aria-label={t('previous_pair')} onClick={() => go(previous)}><ChevronLeft size={16}/></button>
+      <span className="tabular-nums">{shown.chosen ? t('chosen_pair') : t('pair_i_of', { i: shown.step + 1, n: steps.length })}</span>
+      <button type="button" className={button} disabled={!next} aria-label={t('next_pair')} onClick={() => go(next)}><ChevronRight size={16}/></button>
+      {members.length > 2 && <span className="text-zinc-400">{tp(members.length, 'selected_maps_4', { n: members.length.toLocaleString(locale) })}
+        {apart.length > 0 && <span title={apart.join(', ')}> · {tp(apart.length, 'are_like_no_other', { n: apart.length.toLocaleString(locale) })}</span>}</span>}
+      {unreadable.length > 0 && <span className="text-amber-300">{t('could_not_read_names', { names: unreadable.join(', ') })}</span>}
     </>}
-    hint={members.length > 2 ? t('↑ ↓ go through the pairs, the older map on the left. You can also choose any two of the maps above the pictures. Nothing is deleted here.')
-      : t('The older map is on the left. Nothing is deleted here.')}/>;
+    hint={members.length > 2 ? t('go_through_the_pairs_the_older_map')
+      : t('the_older_map_is_on_the_left_nothing')}/>;
 }

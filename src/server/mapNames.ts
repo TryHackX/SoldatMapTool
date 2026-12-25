@@ -49,7 +49,7 @@ export class MapNames {
    * the saved lists stay as they are. */
   public async rename(mapId: string, rawName: unknown, left: readonly MapIndexEntry[] = [], lists = true): Promise<RenamedMap & { old: string; crc32: number; lists: ListRename[] }> {
     const { scanner, userData, generatorDir, backupsDir } = this.options, entry = scanner.getMapEntry(mapId);
-    if (!entry) throw new LibraryError(t('This map is no longer in the library. Search again.'), 409);
+    if (!entry) throw new LibraryError(t('this_map_is_no_longer_in_the_library'), 409);
     // The note of an earlier one that could not be finished would be written over
     this.finish();
     const { crc32, fileSize, baseName } = entry, ext = path.extname(entry.fullPath);
@@ -77,11 +77,11 @@ export class MapNames {
       } catch (undoErr) {
         console.error(`[Soldat Map Studio] ${paths.to} was renamed, its records were not moved and the old name could not be restored:`, err, undoErr);
         await scanner.scanAsync(false);
-        throw new LibraryError(t('The map is now named {name}, but its category and rating stayed with the old name and the old name could not be restored. Rename it back to {old} yourself.',
+        throw new LibraryError(t('the_map_is_now_named_name',
           { name: path.basename(paths.to), old: path.basename(paths.from) }), 500);
       }
       this.forget();
-      throw new LibraryError(t('The map was not renamed, because its category and rating could not be moved with it: {reason}', { reason: err instanceof Error ? err.message : String(err) }), 409);
+      throw new LibraryError(t('the_map_was_not_renamed_because', { reason: err instanceof Error ? err.message : String(err) }), 409);
     }
     this.forget();
     this.options.onRenamed?.(paths.from, paths.to);

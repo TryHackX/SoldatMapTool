@@ -12,10 +12,10 @@ const limit=2_000_000;
 
 function storageError(error:unknown){
   switch(error instanceof Error?error.message:''){
-    case 'conflict':return t('This list changed elsewhere. Reload it for editing or save a copy with a new name.');
-    case 'duplicate':return t('A list with this name already exists. Choose a different name.');
-    case 'invalid':return t('Check the list name and map names.');
-    default:return t('Could not access saved lists. Your text is still here.');
+    case 'conflict':return t('this_list_changed_elsewhere_reload');
+    case 'duplicate':return t('a_list_with_this_name_already_exists');
+    case 'invalid':return t('check_the_list_name_and_map_names');
+    default:return t('could_not_access_saved_lists_your_text');
   }
 }
 
@@ -24,24 +24,24 @@ function ListSummary({report,category,rating,overwrite,overwriteCategory}:{
 }){
   const {eligible,total,unrated,duplicates,excluded,stale,invalid}=report;
   const groups=[
-    [t(overwriteCategory?'Earlier categories to replace':'Earlier categories protected'),report.conflicts],
-    [t('Missing names'),report.missing],[t('Ambiguous names'),report.ambiguous],[t('Matched maps'),report.matched],
+    [t(overwriteCategory?'earlier_categories_to_replace':'earlier_categories_protected'),report.conflicts],
+    [t('missing_names'),report.missing],[t('ambiguous_names'),report.ambiguous],[t('matched_maps'),report.matched],
   ] as const;
   return <div aria-live="polite" className="grid min-w-0 gap-2 rounded-lg border border-zinc-700 bg-zinc-950/60 p-3">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-      <strong className={eligible?'text-emerald-200':'text-amber-200'}>{t('Matched · {n} of {total}',{n:eligible,total})}</strong>
-      <span>{t('Unrated')} · {unrated}</span>
-      <span>{t('Rated maps')} · {eligible-unrated}</span>
+      <strong className={eligible?'text-emerald-200':'text-amber-200'}>{t('matched_of_total',{n:eligible,total})}</strong>
+      <span>{t('unrated')} · {unrated}</span>
+      <span>{t('rated_maps')} · {eligible-unrated}</span>
     </div>
     {!!(duplicates||excluded||stale||invalid)&&<p className="text-zinc-400">
-      {t('Duplicates · {d}   Excluded · {e}   Changed files · {c}   Invalid · {i}',{d:duplicates,e:excluded,c:stale,i:invalid})}
+      {t('duplicates_d_excluded_e_changed_files_c',{d:duplicates,e:excluded,c:stale,i:invalid})}
     </p>}
     {!!eligible&&(category||rating)&&<div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-zinc-800 pt-2">
-      {category&&<span className="break-all">{t('Category changes · {category} · {n}',{category,n:report.categoryChanges})}</span>}
-      {rating&&<span>{t('Rating changes · {stars} ★ · {n}',{stars:starNumber(rating),n:report.ratingChanges})}</span>}
-      {!!report.same&&<span className="text-zinc-400">{t('Already rated the same · {n}',{n:report.same})}</span>}
+      {category&&<span className="break-all">{t('category_changes_category',{category,n:report.categoryChanges})}</span>}
+      {rating&&<span>{t('rating_changes_stars',{stars:starNumber(rating),n:report.ratingChanges})}</span>}
+      {!!report.same&&<span className="text-zinc-400">{t('already_rated_the_same',{n:report.same})}</span>}
       {!!report.existing&&<span className={overwrite?'text-amber-200':'text-zinc-400'}>
-        {t(overwrite?'Earlier ratings to replace · {n}':'Earlier ratings protected · {n}',{n:report.existing})}
+        {t(overwrite?'earlier_ratings_to_replace':'earlier_ratings_protected',{n:report.existing})}
       </span>}
     </div>}
     {groups.map(([label,names])=>names.length>0&&<details key={label}>
@@ -127,7 +127,7 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
     try {
       const item=await saveNamed(title,list,original);
       setSavedItem(item);
-      setNotice(t('List saved · {name}',{name:item.name}));
+      setNotice(t('list_saved_name',{name:item.name}));
     } catch(e){setError(storageError(e));}
     finally {setBusy(undefined);}
   }
@@ -139,7 +139,7 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
       // The text of the list stays here, and can be saved under a name again
       if(item.id===base.info?.id){setBase({info:undefined,text:list});setListName('');}
       setSelectedId(undefined);
-      setNotice(t('List deleted · {name}',{name:item.name}));
+      setNotice(t('list_deleted_name',{name:item.name}));
     } catch(e){setError(storageError(e));}
     finally {setBusy(undefined);}
   }
@@ -164,13 +164,13 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
       const text=await file.text();
       if(text.length>limit||text.includes('\0'))throw Error();
       setList(text);
-    } catch {setError(t('Use a UTF-8 text file with up to 2 million characters.'));}
+    } catch {setError(t('use_a_utf_8_text_file_with_up_to_2'));}
     finally {setBusy(undefined);}
   }
   async function check(){
     reset();setBusy('check');
     try { setReport(await inspect({...target,...choices})); }
-    catch {setError(t('Could not check the list. Try again when the library has been read.'));}
+    catch {setError(t('could_not_check_the_list_try_again_when'));}
     finally {setBusy(undefined);}
   }
   const changed=report&&report.revision!==revision;
@@ -185,53 +185,53 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
   }
   function actionLabel(plan:RatingListPlan){
     if(!shared)return plan.categoryChanges&&categoryName
-      ?t('Assign {category} and show maps',{category:categoryName}):t('Show maps');
-    if(!plan.changed)return t('No changes to save');
-    if(!plan.categoryChanges||!categoryName)return t('Give {stars} ★ to {n} maps',{stars:starNumber(rating),n:plan.ratingChanges});
-    return plan.ratingChanges?t('Save ratings and categories · {n} maps',{n:plan.changed})
-      :t('Assign {category} · {n} maps',{category:categoryName,n:plan.categoryChanges});
+      ?t('assign_category_and_show_maps',{category:categoryName}):t('show_maps');
+    if(!plan.changed)return t('no_changes_to_save');
+    if(!plan.categoryChanges||!categoryName)return t('give_stars_to_maps',{stars:starNumber(rating),n:plan.ratingChanges});
+    return plan.ratingChanges?t('save_ratings_and_categories_maps',{n:plan.changed})
+      :t('assign_category_maps',{category:categoryName,n:plan.categoryChanges});
   }
   return <section className="min-w-0 shrink-0 p-3 sm:p-4">
     <fieldset ref={form} disabled={disabled||!!busy} aria-busy={!!busy} className="grid min-w-0 gap-3">
       {selected&&<div className="grid min-w-0 gap-2 rounded-lg border border-zinc-700 bg-zinc-950/50 p-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="flex min-w-0 flex-1 basis-60 items-center gap-2">
-            <span className="shrink-0 text-zinc-300">{t('Saved lists')}</span>
-            <select className={field+' flex-1'} aria-label={t('Saved lists')} value={selected.id}
+            <span className="shrink-0 text-zinc-300">{t('saved_lists')}</span>
+            <select className={field+' flex-1'} aria-label={t('saved_lists')} value={selected.id}
               onChange={e=>{clearNotice();setSelectedId(e.target.value);}}>
               {choicesSaved.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
           <span className="text-[11px] text-zinc-400">
-            {t('Lines · {n}',{n:selected.lines})} · {new Date(selected.updatedAt).toLocaleDateString(locale)}
+            {t('lines',{n:selected.lines})} · {new Date(selected.updatedAt).toLocaleDateString(locale)}
           </span>
-          <button type="button" className={button} onClick={()=>void openSaved('edit')}>{t(busy==='edit'?'Loading…':'Load for editing')}</button>
+          <button type="button" className={button} onClick={()=>void openSaved('edit')}>{t(busy==='edit'?'loading':'load_for_editing')}</button>
           <button type="button" className={button+' text-cyan-200'} onClick={()=>void openSaved('resume')}>
-            <Play size={13}/>{t(busy==='resume'?'Loading…':'Resume')}
+            <Play size={13}/>{t(busy==='resume'?'loading':'resume')}
           </button>
-          <button type="button" className={button} title={t('Delete this list')} aria-label={t('Delete this list')}
+          <button type="button" className={button} title={t('delete_this_list')} aria-label={t('delete_this_list')}
             onClick={()=>{clearNotice();setDeleting(selected);}}><Trash2 size={13}/></button>
         </div>
         {deleting&&<div className="flex flex-wrap items-center gap-2 text-amber-200" role="alert">
-          <span className="break-words">{t('Delete the list {name}? The maps and your ratings stay.',{name:deleting.name})}</span>
-          <button type="button" className={button} onClick={()=>void remove(deleting)}>{t('Delete the list')}</button>
-          <button type="button" className={button+' text-zinc-200'} onClick={()=>setDeleting(undefined)}>{t('Cancel')}</button>
+          <span className="break-words">{t('delete_the_list_name_the_maps',{name:deleting.name})}</span>
+          <button type="button" className={button} onClick={()=>void remove(deleting)}>{t('delete_the_list')}</button>
+          <button type="button" className={button+' text-zinc-200'} onClick={()=>setDeleting(undefined)}>{t('cancel')}</button>
         </div>}
         {discard&&discard!=='close'&&<div className="flex flex-wrap items-center gap-2 text-amber-200" role="alert">
-          <span>{t('Discard the unsaved draft?')}</span>
+          <span>{t('discard_the_unsaved_draft')}</span>
           <button type="button" className={button} onClick={()=>void openSaved(discard,true)}>
-            {t(discard==='edit'?'Discard and load':'Discard and resume')}
+            {t(discard==='edit'?'discard_and_load':'discard_and_resume')}
           </button>
-          <button type="button" className={button+' text-zinc-200'} onClick={()=>setDiscard(undefined)}>{t('Keep editing')}</button>
+          <button type="button" className={button+' text-zinc-200'} onClick={()=>setDiscard(undefined)}>{t('keep_editing')}</button>
         </div>}
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="mb-1 font-semibold text-zinc-100">{t('Rate a list of maps')}</h3>
-          <p className="text-zinc-400">{t('Enter one map per line, with or without .pms. We search the whole library.')}</p>
+          <h3 className="mb-1 font-semibold text-zinc-100">{t('rate_a_list_of_maps')}</h3>
+          <p className="text-zinc-400">{t('enter_one_map_per_line_with_or_without')}</p>
         </div>
         <label className={button+' relative cursor-pointer focus-within:ring-1 focus-within:ring-cyan-300'}>
-          <FileUp size={14}/>{t(busy==='file'?'Loading…':'Load text file')}
+          <FileUp size={14}/>{t(busy==='file'?'loading':'load_text_file')}
           <input type="file" className="sr-only" accept=".txt,.lst,.csv,.ini,text/plain" onChange={e=>{
             const file=e.target.files?.[0];e.target.value='';if(file)void load(file);
           }}/>
@@ -239,65 +239,65 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
       </div>
       <div className="grid min-w-0 gap-3 md:grid-cols-2 md:gap-5">
         <textarea className={field+' w-full resize-y font-mono leading-relaxed'} autoFocus spellCheck={false} rows={7}
-          aria-label={t('Map names')} placeholder={'maxu_circle\nkz_minimal.pms\nctf_jumptestlong'}
+          aria-label={t('map_names')} placeholder={'maxu_circle\nkz_minimal.pms\nctf_jumptestlong'}
           value={list} onChange={e=>{reset();setList(e.target.value);}}/>
         <div className="flex min-w-0 flex-col gap-2.5">
-          <div role="group" aria-label={t('Rating method')} className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-950 p-1">
+          <div role="group" aria-label={t('rating_method')} className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-950 p-1">
             {[false,true].map(batch=><button key={String(batch)} type="button" aria-pressed={shared===batch}
               className={'rounded-md px-2 py-2 font-semibold '+(shared===batch?'bg-cyan-300/15 text-cyan-200':'text-zinc-400 hover:text-white')}
               onClick={()=>{if(shared!==batch){reset();setShared(batch);setOverwrite(false);}}}>
-              {t(batch?'One rating for all':'Rate individually')}
+              {t(batch?'one_rating_for_all':'rate_individually')}
             </button>)}
           </div>
           {shared?<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <StarPicker value={rating} size={20} label={t('List rating')} onPick={n=>{if(rating!==n){reset();setRating(n);}}}/>
+            <StarPicker value={rating} size={20} label={t('list_rating')} onPick={n=>{if(rating!==n){reset();setRating(n);}}}/>
             <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-amber-300" checked={overwrite}
-              onChange={e=>{reset();setOverwrite(e.target.checked);}}/>{t('Replace earlier ratings')}</label>
-          </div>:<p className="leading-relaxed text-zinc-300">{t('Click the stars in each row or open a map preview to rate it.')}</p>}
-          <label className="grid min-w-0 gap-1">{t('Category for this list')}
+              onChange={e=>{reset();setOverwrite(e.target.checked);}}/>{t('replace_earlier_ratings')}</label>
+          </div>:<p className="leading-relaxed text-zinc-300">{t('click_the_stars_in_each_row_or_open')}</p>}
+          <label className="grid min-w-0 gap-1">{t('category_for_this_list')}
             <select className={field+' w-full'} value={category?.id??''} onChange={e=>{
               reset();setCategoryId(e.target.value?Number(e.target.value):undefined);setOverwriteCategory(false);
             }}>
-              <option value="">{t('Keep categories')}</option>
+              <option value="">{t('keep_categories')}</option>
               {assignable.map(c=><option key={c.id} value={c.id}>{name(c)}</option>)}
             </select>
           </label>
           {category&&<label className="flex items-center gap-1.5"><input type="checkbox" className="accent-amber-300"
             checked={overwriteCategory} onChange={e=>{reset();setOverwriteCategory(e.target.checked);}}/>
-            {t('Replace earlier categories')}</label>}
+            {t('replace_earlier_categories')}</label>}
         </div>
       </div>
       <div className="grid min-w-0 gap-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="flex min-w-0 flex-1 basis-60 items-center gap-2">
-            <span className="shrink-0">{t('List name')}</span>
-            <input className={field+' flex-1'} value={listName} maxLength={120} placeholder={t('Optional')}
+            <span className="shrink-0">{t('list_name')}</span>
+            <input className={field+' flex-1'} value={listName} maxLength={120} placeholder={t('optional_2')}
               onChange={e=>{clearNotice();setListName(e.target.value);}}/>
           </label>
           <button type="button" className={button+' text-cyan-200'} disabled={!title||invalid||!dirty}
             onClick={()=>void persist(base.info)}>
-            <Save size={14}/>{t(base.info?'Update list':'Save list')}
+            <Save size={14}/>{t(base.info?'update_list':'save_list')}
           </button>
           {base.info&&<button type="button" className={button} disabled={!title||title===base.info.name||invalid}
-            title={t('Enter a different name to save a copy.')} onClick={()=>void persist()}>{t('Save as new')}</button>}
+            title={t('enter_a_different_name_to_save_a_copy')} onClick={()=>void persist()}>{t('save_as_new')}</button>}
           {dirty&&<button type="button" className={button} onClick={()=>{
             clearNotice();setBase({text:'',info:undefined});setListName('');
-          }}>{t('Use without saving')}</button>}
+          }}>{t('use_without_saving')}</button>}
         </div>
         <p className={'break-words '+(dirty?'text-amber-200':'text-zinc-400')} role="status">
-          {busy==='save'?t('Saving…'):notice||t(dirty?'Save the list or use it without saving to continue.':'Saving a list keeps your ratings and categories unchanged.')}
+          {busy==='save'?t('saving_2'):notice||t(dirty?'save_the_list_or_use_it_without_saving':'saving_a_list_keeps_your_ratings')}
         </p>
       </div>
-      {(error||list.length>limit)&&<p role="alert" className="text-amber-200">{error||t('Use a UTF-8 text file with up to 2 million characters.')}</p>}
-      {changed&&<p role="alert" className="text-amber-200">{t('Ratings or categories changed. Check the list again.')}</p>}
+      {(error||list.length>limit)&&<p role="alert" className="text-amber-200">{error||t('use_a_utf_8_text_file_with_up_to_2')}</p>}
+      {changed&&<p role="alert" className="text-amber-200">{t('ratings_or_categories_changed_check')}</p>}
       {report&&!changed&&<ListSummary report={report} category={categoryName} rating={choices.rating}
         overwrite={target.overwrite} overwriteCategory={target.overwriteCategory}/>}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <button type="button" className={button} onClick={()=>requestLeave(close)}>{t('Cancel')}</button>
+        <button type="button" className={button} onClick={()=>requestLeave(close)}>{t('cancel')}</button>
         <button type="button" className={(!report||changed)&&!direct?primary:button} disabled={invalid}
-          onClick={()=>void check()}>{busy==='check'?t('Loading…'):t('Check list')}</button>
+          onClick={()=>void check()}>{busy==='check'?t('loading'):t('check_list')}</button>
         {direct&&<button type="button" className={primary} disabled={invalid||dirty}
-          onClick={()=>apply(list,undefined,base.info)}>{t('Show maps')}</button>}
+          onClick={()=>apply(list,undefined,base.info)}>{t('show_maps')}</button>}
         {report&&!changed&&
           <button type="button" className={primary+' max-w-full break-all'} disabled={dirty||!report.eligible||(shared&&!report.changed)}
             onClick={submit}>
@@ -307,9 +307,9 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
     </fieldset>
     {/* Outside the fieldset: a reload or page error disables the form, but leaving must stay possible. */}
     {discard==='close'&&<div className="mt-3 flex flex-wrap items-center justify-end gap-2 text-amber-200" role="alert">
-      <span>{t('Discard the unsaved draft?')}</span>
-      <button type="button" className={button} onClick={()=>{setDiscard(undefined);leaveTo.current?.();}}>{t('Discard and close')}</button>
-      <button type="button" className={button+' text-zinc-200'} autoFocus onClick={()=>setDiscard(undefined)}>{t('Keep editing')}</button>
+      <span>{t('discard_the_unsaved_draft')}</span>
+      <button type="button" className={button} onClick={()=>{setDiscard(undefined);leaveTo.current?.();}}>{t('discard_and_close')}</button>
+      <button type="button" className={button+' text-zinc-200'} autoFocus onClick={()=>setDiscard(undefined)}>{t('keep_editing')}</button>
     </div>}
   </section>;
 }

@@ -12,6 +12,7 @@ import { takeNames } from '../src/server/trainingStore';
 import { UserDataStore } from '../src/server/userDataStore';
 import { buildSyntheticPms } from './helpers';
 import { tempDir } from './scratch';
+import { inEnglish } from '../src/shared/i18n';
 
 async function library(t: TestContext, names: string[]) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-manage-'));
@@ -34,16 +35,17 @@ test('map file names: extension, ASCII only, forbidden characters, dots and rese
   assert.equal(mapFileStem('  ctf_Ash.PMS '), 'ctf_Ash');
   assert.equal(mapFileStem('ctf_Ash.pms.PMS .pms'), 'ctf_Ash');
   assert.equal(mapFileNameProblem('ctf_Ash (v2)-final'), null);
-  assert.equal(mapFileNameProblem('')?.[0], 'Enter a new file name.');
-  assert.equal(mapFileNameProblem('x'.repeat(65))?.[0], 'The name is too long (at most {max} characters).');
-  assert.equal(mapFileNameProblem('ctf_łódź')?.[0], 'Use only English letters, digits and simple punctuation.');
+  const said = (name: string, exists?: boolean) => { const problem = mapFileNameProblem(name, exists); return problem && inEnglish(...problem); };
+  assert.equal(said(''), 'Enter a new file name.');
+  assert.equal(said('x'.repeat(65)), 'The name is too long (at most 64 characters).');
+  assert.equal(said('ctf_łódź'), 'Use only English letters, digits and simple punctuation.');
   assert.equal(mapFileNameProblem('ctf_łódź', true), null);
-  assert.match(mapFileNameProblem('a\tb', true)![0], /only English letters/);
+  assert.match(said('a\tb', true)!, /only English letters/);
   for (const bad of ['a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a|b']) {
-    assert.match(mapFileNameProblem(bad)![0], /cannot contain/, bad);
+    assert.match(said(bad)!, /cannot contain/, bad);
   }
-  assert.equal(mapFileNameProblem('map.')?.[0], 'The name cannot start or end with a dot.');
-  assert.deepEqual(mapFileNameProblem('COM1'), ['{name} is reserved by Windows — choose another name.', { name: 'COM1' }]);
+  assert.equal(said('map.'), 'The name cannot start or end with a dot.');
+  assert.equal(said('COM1'), 'COM1 is reserved by Windows — choose another name.');
   assert.equal(mapFileNameProblem('console'), null);
 });
 

@@ -33,6 +33,7 @@ from exits import run  # noqa: E402
 from clock import Clock  # noqa: E402
 from data import Library  # noqa: E402
 from flow import LatentBank  # noqa: E402
+from texts import in_english  # noqa: E402
 from objects import VOCABULARY_VERSION, ObjectsNet, Vocabulary, build_vocabulary, known_tokens, tokenise, train_on  # noqa: E402
 from steps import (Best, Checkpoint, Steps, ahead, curve_of, in_pieces, looks_every, number, on_device, parameters, per_mode,  # noqa: E402
                    pinned, rate, shown, trained_enough, twins)
@@ -106,7 +107,7 @@ def start_from(net, vocab, file):
         earlier = torch.load(file, map_location='cpu', weights_only=True)
         return earlier, train_on(net, vocab, earlier)
     except Exception as error:
-        raise SystemExit('The installed objects network cannot be trained on (%s). Start a training from scratch.' % error)
+        raise SystemExit(in_english('the_installed_objects_network_cannot', reason=error))
 
 
 def main():

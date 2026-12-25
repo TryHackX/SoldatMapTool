@@ -83,13 +83,13 @@ export async function recordFilm(
   }
 ): Promise<{ film: Blob; width: number; height: number }> {
   const mimeType = filmType();
-  if (!mimeType) throw new Error(t('This browser cannot record films'));
+  if (!mimeType) throw new Error(t('this_browser_cannot_record_films'));
   const { width, height } = filmSize(camera(0));
   const canvas = document.createElement('canvas'), marks = document.createElement('canvas');
   canvas.width = marks.width = width;
   canvas.height = marks.height = height;
   const ctx = canvas.getContext('2d')!, over = marks.getContext('2d')!;
-  const stop = () => new DOMException(t('Export cancelled.'), 'AbortError');
+  const stop = () => new DOMException(t('export_cancelled'), 'AbortError');
 
   const gl = document.createElement('canvas');
   gl.width = width;
@@ -100,7 +100,7 @@ export async function recordFilm(
     const sprites = anyOverlay(layers) ? await loadSoldatObjectSprites() : null;
     const falling = weather ? new WeatherFrame(weather, await loadWeatherTexture(weather)) : null;
     if (!(await renderer.loadMap(map, { preferClassicBmp: layers.preferClassicBmp }))) {
-      throw new Error(t('Could not load the map onto the graphics card. Try again.'));
+      throw new Error(t('could_not_load_the_map_onto_the_graphics'));
     }
     if (signal.aborted) throw stop();
 
@@ -110,7 +110,7 @@ export async function recordFilm(
       falling?.update({ centerX: (bounds.left + bounds.right) / 2, centerY: (bounds.top + bounds.bottom) / 2, zoom: width / (bounds.right - bounds.left) },
         width, height, time * 1000);
       renderer.render(bounds, layers, { weather: falling, time });
-      if (renderer.isContextLost()) throw new Error(t('The graphics card stopped working for a moment, so there is no film. Try again.'));
+      if (renderer.isContextLost()) throw new Error(t('the_graphics_card_stopped_working'));
       ctx.drawImage(gl, 0, 0);
       if (!anyOverlay(layers)) return;
       const place = Object.values(bounds).join();
@@ -140,11 +140,11 @@ export async function recordFilm(
         else done();
       };
       // A hidden page draws nothing: the film would stand still from there on
-      const hidden = () => { if (document.hidden) end(new Error(t('The film was stopped because the page was hidden. Keep it in sight until the film is finished.'))); };
+      const hidden = () => { if (document.hidden) end(new Error(t('the_film_was_stopped_because_the_page'))); };
       const cancel = () => end(stop());
       document.addEventListener('visibilitychange', hidden);
       signal.addEventListener('abort', cancel);
-      recorder!.onerror = () => end(new Error(t('The browser could not record the film.')));
+      recorder!.onerror = () => end(new Error(t('the_browser_could_not_record_the_film')));
       const next = (now: number) => {
         if (begun < 0) begun = drawn = now;
         const time = (now - begun) / 1000;
@@ -161,7 +161,7 @@ export async function recordFilm(
     });
     recorder.stop();
     await written;
-    if (!parts.length) throw new Error(t('The browser could not record the film.'));
+    if (!parts.length) throw new Error(t('the_browser_could_not_record_the_film'));
     return { film: new Blob(parts, { type: mimeType }), width, height };
   } finally {
     if (recorder && recorder.state !== 'inactive') recorder.stop();

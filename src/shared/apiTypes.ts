@@ -1,6 +1,7 @@
 import type { MapAiMode } from './mapgen/api';
 import type { FaultKind, MapFaults } from './mapFaults';
 import type { CopyDecision } from './nearCopyTypes';
+import type { OwnWordFilter } from './ownWord';
 import type { StudioProjectData } from './studioProjectData';
 import { MapLimitViolation, PmsBounds } from './pmsParser';
 import { BuiltinPrefixOverrides, CustomPrefixRule } from './prefixUtils';
@@ -586,8 +587,6 @@ export type MapSortField =
   /** Your rating, else the AI's estimate (maps without either come last) */
   | 'rating';
 
-export type OwnWordFilter = 'unrated' | 'rated' | 'excluded';
-
 export interface MapQueryRequest {
   statusFilter?: StatusFilterMode;
   modeGroupIds?: string[];
@@ -608,7 +607,7 @@ export interface MapQueryRequest {
   aiCategories?: string[];
   /** Only maps rated at least this many stars: your rating, else the AI's estimate */
   aiMinStars?: number;
-  /** Only maps the owner has rated, has excluded, or has done neither with */
+  /** Only maps the owner gave stars or a category or did not, or only the ones he excluded */
   ownWord?: OwnWordFilter;
   /** `snapshot` of the first page: the later ones follow the ratings as they were then, whatever was rated since */
   snapshot?: number;
@@ -986,6 +985,7 @@ export interface EditorSaveRequest {
   confirmOverwrite?: boolean;
   pmsBase64: string;
   documentId?: string; // the editor session's document (draft id): saving it again over its own file needs no backup
+  overlay?: unknown; // what lies over the map: the .pms cannot hold it, the program keeps it beside
   expectedCrc32?: number; // Ctrl+S: CRC32 of what this document wrote last; a different file on disk is a conflict
 }
 

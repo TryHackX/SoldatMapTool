@@ -66,7 +66,7 @@ export function CommandPalette({ open, onClose, commands, placeholder, findMaps 
   return (
     <div
       {...backdropProps}
-      aria-label={t('Command palette')}
+      aria-label={t('command_palette')}
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-start justify-center pt-20 p-4"
       onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -100,7 +100,7 @@ export function CommandPalette({ open, onClose, commands, placeholder, findMaps 
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('Close')}
+            aria-label={t('close')}
             className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -110,7 +110,7 @@ export function CommandPalette({ open, onClose, commands, placeholder, findMaps 
         <div ref={listRef} className="max-h-80 overflow-y-auto divide-y divide-zinc-800/50">
           {filtered.length === 0 ? (
             <div className="py-8 text-center text-zinc-500">
-              {t('Nothing with these words.')}
+              {t('nothing_with_these_words')}
             </div>
           ) : (
             filtered.map((item, idx) => (

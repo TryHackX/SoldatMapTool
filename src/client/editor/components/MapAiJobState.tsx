@@ -9,10 +9,10 @@ export function MapAiProgressBar({ job, about, step }: { job: MapAiJobView; abou
     <div className="space-y-1.5">
       <p role="status" className="text-cyan-100">{step && step + ' · '}{t(progress?.stage || 'starting')}</p>
       <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={Math.round(share * 100)} aria-label={t('Progress')}>
+        aria-valuenow={Math.round(share * 100)} aria-label={t('progress')}>
         <div className="h-full rounded-full bg-cyan-400 transition-[width] duration-500" style={{ width: Math.max(3, share * 100) + '%' }} />
       </div>
-      <p className="text-[11px] text-zinc-400">{t('{n} s', { n: seconds })} · {about}</p>
+      <p className="text-[11px] text-zinc-400">{t('s', { n: seconds })} · {about}</p>
     </div>
   );
 }
@@ -26,7 +26,7 @@ export function MapAiJobState({ job, about, step }: { job: MapAiJobView; about: 
       <div className="flex items-end gap-2">
         <Loader2 aria-hidden className="mb-0.5 h-4 w-4 shrink-0 animate-spin text-cyan-300" />
         <div className="min-w-0 flex-1"><MapAiProgressBar job={job} about={about} step={step} /></div>
-        <button type="button" onClick={stop} className="flex items-center gap-1 rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800 cursor-pointer"><Square aria-hidden className="h-3 w-3" />{t('Stop')}</button>
+        <button type="button" onClick={stop} className="flex items-center gap-1 rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800 cursor-pointer"><Square aria-hidden className="h-3 w-3" />{t('stop')}</button>
       </div>
     );
   }
@@ -36,8 +36,8 @@ export function MapAiJobState({ job, about, step }: { job: MapAiJobView; about: 
       <div className={'space-y-1.5 leading-snug ' + (checking && !status && !unreachable ? 'text-zinc-400' : 'text-amber-200')}>
         <p role="status">{problem}</p>
         {!checking && <div className="flex items-center gap-3">
-          {status?.state === 'no-model' && <a href="/admin" target="_blank" rel="noopener noreferrer" className="text-cyan-300 underline">{t('Open the AI training')} ↗</a>}
-          <button type="button" onClick={look} className="rounded border border-zinc-600 px-2 py-0.5 text-zinc-100 hover:bg-zinc-800 cursor-pointer">{t('Retry')}</button>
+          {status?.state === 'no-model' && <a href="/admin" target="_blank" rel="noopener noreferrer" className="text-cyan-300 underline">{t('open_the_ai_training')} ↗</a>}
+          <button type="button" onClick={look} className="rounded border border-zinc-600 px-2 py-0.5 text-zinc-100 hover:bg-zinc-800 cursor-pointer">{t('retry')}</button>
         </div>}
       </div>
     )}

@@ -69,13 +69,13 @@ export async function drawMapSheet(
         picture.height = sheet.h;
         const loaded = await renderer.loadMap(map);
         if (loaded) renderer.render(wholeMap(map, sheet.w / sheet.h), DEFAULT_RENDER_LAYERS);
-        if (!loaded || renderer.isContextLost()) throw new Error(t('Could not load the map onto the graphics card. Try again.'));
+        if (!loaded || renderer.isContextLost()) throw new Error(t('could_not_load_the_map_onto_the_graphics'));
         ctx.drawImage(picture, x, y);
       } catch (err) {
         console.warn(`Could not draw map ${baseName} for the sheet:`, err);
         failed.push(baseName);
       }
-      if (signal.aborted) throw new DOMException(t('Export cancelled.'), 'AbortError');
+      if (signal.aborted) throw new DOMException(t('export_cancelled'), 'AbortError');
 
       const line = y + sheet.h + CAPTION / 2, right = note?.(i) ?? '';
       ctx.font = '600 18px "Inter", sans-serif';

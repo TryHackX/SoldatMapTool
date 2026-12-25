@@ -7,6 +7,7 @@ import { trace } from '../src/shared/mapgen/contours';
 import { outlineOf } from '../scripts/ai/mapgen/outline';
 import { assembleMap } from '../src/shared/mapgen/assemble';
 import { vectorisePlanes, type VectoriseOptions } from '../src/shared/mapgen/vectorise';
+import { ContactGround, Walker } from '../src/shared/soldierContact';
 
 function rect(x:number,y:number,right:number,bottom:number,polyType=0){
   const a={x,y},b={x:right,y},c={x:right,y:bottom},d={x,y:bottom};
@@ -56,7 +57,7 @@ test('a thin neck where the outline crosses itself leaves the rest of the island
   const raster=rasteriseMap({polygons:[...disc(130,130),...disc(340,140)]} as PmsMapData,{left:0,top:0,width:120,height:72},128)!;
   const n=raster.width*raster.height;
   for(let x=52,i=33*raster.width+x;x<64;x++,i++)if(!raster.planes[i]){
-    raster.planes[i]=1;raster.planes[PLANE.cover*n+i]=40;raster.planes[PLANE.alpha*n+i]=255;
+    raster.planes[i]=1;raster.planes[PLANE.cover*n+i]=80;raster.planes[PLANE.alpha*n+i]=255;
   }
   const outlines=trace(raster).simplify(1.5),{regions}=outlines;
   assert.equal(regions.length,1);
@@ -151,6 +152,52 @@ test('a map for work by hand has far fewer polygons, the same pieces of ground, 
   assert.equal(hand.report.regions,2);
   assert.ok(hand.report.steiner>0,'the bright spot is still painted');
   for(let x=20;x<1180;x+=20)assert.ok(Math.abs(surface(hand.polygons.filter(p=>p.vertices.some(v=>v.y>50)),x)-surface(fine.polygons.filter(p=>p.vertices.some(v=>v.y>50)),x))<=12,`at ${x}`);
+});
+
+test('a soldier lands on the drawn ground and runs on, however finely it is shaded just under the floor',()=>{
+  const floor=(x:number)=>140+30*Math.sin(x/90),top=Array.from({length:201},(_,i)=>({x:6*i,y:floor(6*i)}));
+  const raster=rasteriseMap({polygons:strip(top,top.map(({x})=>({x,y:380})))} as PmsMapData,{left:-32,top:32,width:320,height:96},128)!;
+  const n=raster.width*raster.height;
+  for(let i=0;i<n;i++)if(raster.planes[i]){
+    // Bright spots along the floor and a dark band under them.
+    const x=-30+4*(i%raster.width),y=34+4*Math.floor(i/raster.width)-floor(x);
+    for(const plane of [PLANE.red,PLANE.green,PLANE.blue])raster.planes[plane*n+i]=y<14?150+Math.round(90*Math.sin(x/25)):y<40?40:120;
+  }
+  /** The share of landings from a jump, all along the floor, that take nearly all his speed. */
+  const stopped=(polygons:PmsPolygon[])=>{
+    const on=new ContactGround(polygons);
+    let stops=0,lands=0;
+    for(let x=60;x<1140;x+=7)for(const move of [1,-1] as const){
+      const soldier=new Walker(on,x,floor(x)-20);
+      soldier.vx=2.9*move;soldier.vy=4;
+      let slowest=9;
+      for(let t=0;t<22;t++){soldier.tick({move});slowest=Math.min(slowest,soldier.vx*move);}
+      lands++;if(slowest<.8)stops++;
+    }
+    return stops/lands;
+  };
+  const {polygons,report}=vectorisePlanes(raster),ground=polygons.slice(0,-report.shades),shades=polygons.slice(-report.shades);
+  assert.ok(report.shades>20&&shades.every(p=>p.polyType===3)&&ground.every(p=>p.polyType===0));
+  assert.ok(stopped(polygons)<.15,`${stopped(polygons)} of the landings`);
+  assert.ok(stopped(shades.map(p=>({...p,polyType:0})))>.3,'the shading alone would hold him');
+  // What one sees is the drawing.
+  const back=rasteriseMap({polygons} as PmsMapData,raster,128)!;
+  let off=0,count=0;
+  for(let i=0;i<n;i++)if(raster.planes[i]&&back.planes[i]){count++;off+=Math.abs(raster.planes[PLANE.red*n+i]-back.planes[PLANE.red*n+i]);}
+  assert.ok(off/count<9,`${off/count} levels off`);
+  assert.equal(vectorisePlanes(raster,{byHand:true}).report.shades,0);
+});
+
+test('ground one can see through is clear under its shades, so that it does not show twice',()=>{
+  const slope=rect(0,0,480,200);
+  for(const p of slope)for(const v of p.vertices)v.color={r:200,g:120,b:60,a:255};
+  const raster=rasteriseMap({polygons:slope} as PmsMapData,{left:-32,top:-32,width:140,height:72},128)!,n=raster.width*raster.height;
+  for(let i=0;i<n;i++)if(raster.planes[i])raster.planes[PLANE.alpha*n+i]=Math.round(128+80*Math.sin((i%raster.width)/4)*Math.sin(Math.floor(i/raster.width)/4));
+  const {polygons,report}=vectorisePlanes(raster),back=rasteriseMap({polygons} as PmsMapData,raster,128)!;
+  assert.ok(report.shades>0);
+  let off=0,count=0;
+  for(let i=0;i<n;i++)if(raster.planes[i]&&back.planes[i]){count++;off+=Math.abs(raster.planes[PLANE.alpha*n+i]-back.planes[PLANE.alpha*n+i]);}
+  assert.ok(off/count<12,`${off/count} levels off`);
 });
 
 test('faint haze gets no polygons for colours nobody can see',()=>{

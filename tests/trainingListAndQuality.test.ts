@@ -233,7 +233,7 @@ test('reviewing a pasted list keeps its order across pages and rates unlabelled 
   assert.deepEqual(rated.items.map(m=>m.id),[ordered[0].id,ordered[3].id]);
   assert.equal(rated.ratings?.available,0);
   assert.deepEqual(rated.listProgress,first.listProgress);
-  const pending=await page({reviewList,rating:0});
+  const pending=await page({reviewList,ownWord:{stars:'without'}});
   assert.equal(pending.total,dry.unrated);
   assert.equal(pending.items[0].id,next.id);
   const search=await page({reviewList,search:'slice00'});
@@ -318,7 +318,7 @@ test('missing, excluded and filtered list positions use the bounded page offset 
     assert.deepEqual(result.items,end.items);
     assert.equal(result.ratings?.next?.id,maps[0].id);
   }
-  const filtered=await page({reviewList,rating:0},{resumeId:rated.id,queueStart:rated.id,offset:3});
+  const filtered=await page({reviewList,ownWord:{stars:'without'}},{resumeId:rated.id,queueStart:rated.id,offset:3});
   assert.equal(filtered.offset,0);
   assert.equal(filtered.ratings?.next?.id,maps[0].id);
   const empty=await page({reviewList:'not-in-library'},{resumeId:rated.id,queueStart:rated.id,offset:9999});
@@ -372,8 +372,8 @@ test('quality queues rank all pages, skip unlabelled maps and refit only when a 
   const best=await ranking('best'),weak=await ranking('weak');
   await ranking('uncertain');
   assert.ok(best.items[0].quality!.stars>weak.items[0].quality!.stars);
-  assert.equal((await page({qualityOrder:'best',categoryId:0})).total,26);
-  assert.equal((await page({qualityOrder:'weak',labelState:'unrated'})).ratings?.next?.id,maps[36].id);
+  assert.equal((await page({qualityOrder:'best',ownWord:{category:'without'}})).total,26);
+  assert.equal((await page({qualityOrder:'weak',ownWord:{stars:'without',category:'with'}})).ratings?.next?.id,maps[36].id);
   const first=best.ratings!.next!;
   assert.equal(first.categoryId,0);
   assert.equal(first.rating,0);

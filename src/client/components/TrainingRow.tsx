@@ -20,24 +20,24 @@ export function TrainingRow({ map, current, named, categories, ticked, tickable,
   keepCopy: (map: TrainingMap) => void;
 }) {
   return <div data-list-row={named ? map.id : undefined} className={'flex flex-wrap items-center gap-2 px-3 py-2 ' + (ticked ? 'bg-cyan-950/40' : 'hover:bg-zinc-800/60')}>
-    <input type="checkbox" aria-label={t('Select {name}', { name: map.baseName })} className="accent-cyan-400" checked={ticked} disabled={!tickable} onChange={e => onTick(e.target.checked)}/>
+    <input type="checkbox" aria-label={t('select_name', { name: map.baseName })} className="accent-cyan-400" checked={ticked} disabled={!tickable} onChange={e => onTick(e.target.checked)}/>
     <Thumbnail map={map} open={open}/>
     <div className="min-w-0 flex-1 basis-32 sm:basis-40">
       <div className="flex min-w-0 items-center gap-1">
-        <button type="button" className="min-w-0 truncate text-left text-sm font-semibold text-zinc-100 hover:text-cyan-200" title={t('Enlarge {name} without leaving the list', { name: map.baseName })}
+        <button type="button" className="min-w-0 truncate text-left text-sm font-semibold text-zinc-100 hover:text-cyan-200" title={t('enlarge_name_without_leaving_the_list', { name: map.baseName })}
           aria-haspopup="dialog" onClick={open}>{map.baseName}</button>
-        <button type="button" className="shrink-0 rounded p-1 text-zinc-500 hover:bg-zinc-700 hover:text-white" title={t('Open {name} in the library', { name: map.baseName })}
-          aria-label={t('Open {name} in the library', { name: map.baseName })} onClick={leave}><ExternalLink size={13}/></button>
+        <button type="button" className="shrink-0 rounded p-1 text-zinc-500 hover:bg-zinc-700 hover:text-white" title={t('open_name_in_the_library', { name: map.baseName })}
+          aria-label={t('open_name_in_the_library', { name: map.baseName })} onClick={leave}><ExternalLink size={13}/></button>
       </div>
       <span className="block truncate text-[11px] text-zinc-400" title={map.id}>
-        {tText(map.sourceLabel)} · {map.noPrefix ? t('No prefix') : t('Original group · {group}', { group: tText(map.modeGroupName) })}
+        {tText(map.sourceLabel)} · {map.noPrefix ? t('no_prefix_2') : t('original_group_group', { group: tText(map.modeGroupName) })}
       </span>
       <span className="block truncate text-[11px] text-zinc-300">
-        {t('Automatic · {mode}', { mode: t(MODE_NAMES[map.suggestion ?? 'other']) })}
-        {!map.suggestion && !map.categoryId && <span className="ml-1 text-amber-300"> · {t('Needs review')}</span>}
-        {current && <span className="ml-1 text-cyan-200"> · {t('Current map')}</span>}
+        {t('automatic_mode', { mode: t(MODE_NAMES[map.suggestion ?? 'other']) })}
+        {!map.suggestion && !map.categoryId && <span className="ml-1 text-amber-300"> · {t('needs_review')}</span>}
+        {current && <span className="ml-1 text-cyan-200"> · {t('current_map')}</span>}
       </span>
-      {map.previous && <span className="block text-amber-200">{t('File changed · check the preview')}</span>}
+      {map.previous && <span className="block text-amber-200">{t('file_changed_check_the_preview')}</span>}
     </div>
     <TrainingChoice key={map.id + '/' + map.categoryId} map={map} categories={categories} assign={categoryId => save({ kind: 'assign', target: [map], categoryId })}/>
     <SourceRating map={map} save={save}/>

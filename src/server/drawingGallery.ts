@@ -99,7 +99,7 @@ export class DrawingGallery {
 
   has(id:unknown):id is string { return validDrawingId(id)&&(this.load(),this.known.has(id)); }
   private drawing(id:unknown) {
-    if(!this.has(id))throw Object.assign(Error(t('This drawing is not in the gallery any more.')),{status:404});
+    if(!this.has(id))throw Object.assign(Error(t('this_drawing_is_not_in_the_gallery_any')),{status:404});
     return this.known.get(id)!;
   }
   /** What was found out about the map of a drawing is shown with it at once. */
@@ -178,7 +178,7 @@ export class DrawingGallery {
           // One map that never comes out must not keep the others from being drawn.
           const at=this.queue.jobs.findIndex(one=>one.requestId===job.requestId);
           if(at>=0)this.queue.jobs.push(...this.queue.jobs.splice(at,1));
-          if(++failures>=FAILURES){this.queue.paused=true;this.queue.problem=plainReason(error)??t('The Map AI could not draw this map. Details are in the server log.');this.save();}
+          if(++failures>=FAILURES){this.queue.paused=true;this.queue.problem=plainReason(error)??t('the_map_ai_could_not_draw_this_map_2');this.save();}
           else await pause(this.lookMs,undefined,{ref:false,signal}).catch(()=>undefined);
           continue;
         }
@@ -195,7 +195,7 @@ export class DrawingGallery {
 
   private add(requests:MapAiRequest[]) {
     const waiting=this.queue.jobs.length;
-    if(waiting+requests.length>GALLERY_MOST)throw Object.assign(Error(t('At most {n} maps can wait to be drawn. {k} are waiting now.',{n:GALLERY_MOST,k:waiting})),{status:409});
+    if(waiting+requests.length>GALLERY_MOST)throw Object.assign(Error(t('at_most_maps_can_wait_to_be_drawn_k',{n:GALLERY_MOST,k:waiting})),{status:409});
     if(!waiting)this.queue={...this.queue,total:0,done:0};
     this.queue={...this.queue,total:this.queue.total+requests.length,jobs:[...this.queue.jobs,...requests],paused:false,problem:undefined};
     this.save();
@@ -272,7 +272,7 @@ export class DrawingGallery {
     const router=Router(),body=json({limit:'1mb'});
     const route=(url:string,valid:(value:Record<string,unknown>)=>boolean,work:(value:Record<string,any>)=>void)=>router.post(url,body,(req,res)=>{
       try {
-        if(!req.body||!valid(req.body)){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+        if(!req.body||!valid(req.body)){res.status(400).json({error:t('the_map_ai_cannot_do_this_the_settings')});return;}
         work(req.body);
         res.json(this.state());
       } catch(error) { sendError(res,error); }

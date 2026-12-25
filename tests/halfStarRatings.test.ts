@@ -12,7 +12,7 @@ test('ratings use half-star steps from 0.5 to 5', () => {
   for (const bad of [0, 4.3, 5.5, -1, Number.NaN, Infinity, '4', undefined]) assert.equal(isStarRating(bad), false, String(bad));
 });
 
-test('whole-star filters include the half above, half values match exactly, 0 means unrated', () => {
+test('whole-star filters include the half above, half values match exactly, and no stars match none', () => {
   assert.equal(ratingMatches(4, 4), true);
   assert.equal(ratingMatches(4.5, 4), true);
   assert.equal(ratingMatches(5, 4), false);
@@ -20,8 +20,7 @@ test('whole-star filters include the half above, half values match exactly, 0 me
   assert.equal(ratingMatches(5, 5), true);
   assert.equal(ratingMatches(0.5, 0.5), true);
   assert.equal(ratingMatches(1, 0.5), false);
-  assert.equal(ratingMatches(0, 0), true);
-  assert.equal(ratingMatches(0.5, 0), false);
+  assert.equal(ratingMatches(0, 0.5), false);
 });
 
 test('training weights keep the whole-star values and interpolate halves', () => {

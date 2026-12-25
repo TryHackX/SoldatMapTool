@@ -1,5 +1,52 @@
 # Changelog
 
+## 2.28.0 — 2026-12-25
+
+Build after a drawing of the Map AI or a sketch of your own, ground a soldier can run on, and a program whose every word stands in a language file.
+
+### Editor
+- **Overlay**: a see-through picture to build after with your own polygons. It lies over the map or behind its ground, F2 hides it, and locked it never gets in
+  the way of a click. Unlocked it can be moved, turned and stretched, and corners you draw jump to the lines on it. It stays with its map: it is there again when
+  you open the saved map (the 50 newest are kept), and it never goes into the .pms.
+- **Use as an overlay** under every drawing of the Map AI: a new empty map with the sky and texture of the drawing, and the drawing half see-through over it.
+  Its starts, flags and kits can stand on the map from the beginning. It can also lie over the map that is open.
+- **Your own drawing as an overlay**: choose a file, paste it with Ctrl+V or drop it on the editor. The paper is taken away, also coloured paper and a photo with a
+  shadow across the sheet; a frame cuts the sheet out of a photo that shows the table as well. The drawing can be turned and given one colour that is seen on every map.
+- **Smooth the floors**: the checks show where a soldier gets stuck in the game when he runs or lands, and one click lays the ground there anew, for the whole
+  map or the selected polygons. Shape, colours and textures stay the same.
+- Image to polygons can take the paper out of a picture first, and large pictures no longer lose their thin lines.
+
+### Map AI
+- A soldier no longer gets stuck all the time on new maps: the ground is made of large polygons that carry him, and the fine shading lies over them as polygons
+  nothing collides with. In our simulation landings from a jump that stop him fell from one in two to one in six; on highly rated maps it is one in nine.
+  Drawings kept from before get the same when you open them again.
+- **It learns from what you correct**: the program keeps every drawing beside the map you made of it. From 40 corrected drawings on the training page offers a
+  lesson from them, about 20 minutes on the card after reading the maps, which stays only when it helps on corrections it has not seen and other maps come out no
+  worse. A drawing whose ground you changed by more than a tenth counts as a map of yours as well, as much as one with four stars.
+- "Smooth the floors" and a part you had drawn again do not count as your corrections. A project file remembers the drawing it was made from.
+- **Draw a part again** leaves no dark splinters at the border of the part any more.
+
+### Library and ratings
+- Filter by **My stars** (given or not) and **My category** (chosen or not), in any combination, for example maps with stars but no category. The number of maps
+  stands beside each choice.
+- Excluded maps are a choice of their own and no longer stand among the maps without stars or without a category.
+- Saved views and remembered filters of earlier versions open with the new filters.
+
+### Languages
+- Every text of the program stands in a language file under a short key: `languages/en.json` in English, `languages/pl.json` in Polish. Under **Settings →
+  Language** the key, the English and your words stand side by side.
+- **Save the English texts as a pattern** gives a file with the English beside an empty place for your words, to be filled in with any text editor and loaded
+  again. What you leave empty is shown in English.
+- Translations and corrections you made with earlier versions are taken over by themselves; the file as it was stays beside the new one.
+- A language can bring its own words for the filters of the map search and names for the folders of screenshots and packs. A search saved in one language works
+  in every other.
+- Alt+Shift and a click correct an English text too.
+
+### Smaller things
+- Where polygon types are coloured, shading that lies over solid ground keeps the picture free: the ground under it shows its type, and the legend counts the
+  shading on a line of its own.
+- On Linux with Node 26 a training or the program itself could stay open for ever after its work was done. Now it ends.
+
 ## 2.27.0 — 2026-12-25
 
 Two helpers of the Map AI in the editor, a gallery that draws over night, and many shorter ways through a large library. The first start looks once through the maps you deleted, in the background.

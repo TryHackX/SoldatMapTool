@@ -54,7 +54,7 @@ interface Corner extends Point { smooth:Point; original:Point; edges:Edge[]; out
 interface Edge { a:Corner; b:Corner; right:number; left:number; used:boolean }
 /** `at` is the place in `raw` of every one of the `points`. Where a loop does not start at its first
  * corner any more, its last place lies beyond the end of `raw` and counts on from the start. */
-interface Arc { raw:Corner[]; anchors:number[]; points:Point[]; at:number[]; tolerance:number; surface:boolean }
+interface Arc { raw:Corner[]; anchors:number[]; points:Point[]; at:number[]; tolerance:number; surface:boolean; floor:number }
 interface Side { arc:Arc; reverse:boolean; id:number; used:boolean }
 /** `size` is the area inside the outline before it was simplified. */
 interface Ring { sides:Side[]; id:number; sign:number; size:number; points:Point[] }
@@ -139,7 +139,7 @@ export function trace(raster:MapRaster,least=3){
         }
         previous=invisible;
       }
-      const arc:Arc={raw,anchors,points:[],at:[],tolerance:0,surface:isSolid(kinds[right])!==isSolid(kinds[l])};
+      const arc:Arc={raw,anchors,points:[],at:[],tolerance:0,surface:isSolid(kinds[right])!==isSolid(kinds[l]),floor:+isSolid(kinds[right])-+isSolid(kinds[l])};
       arcs.push(arc);
       for(const reverse of [false,true]){
         const id=reverse?l:right;
@@ -181,12 +181,16 @@ export function trace(raster:MapRaster,least=3){
       }
     }
   }
-  return {ids,simplify:(tol:number)=>simplify(arcs,rings,kinds,tol,raster)};
+  /** `exact`: floors are held to the tolerance like everything else, because they have to meet ground that is there. */
+  return {ids,simplify:(tol:number,exact=false)=>simplify(arcs,rings,kinds,tol,exact?1:Math.max(1,Math.min(2,FLOOR/tol)),raster)};
 }
 
 /** A corner is kept to follow the outline better when that saves the squared distance of this many
  * corners as far off as the tolerance allows. */
 const CORNER_WORTH=3;
+/** How far a floor may leave the drawn one, in world units, when that is at most twice the tolerance: every corner on it is one
+ * more place to trip over. */
+const FLOOR=6;
 /** Sums over the corners of an outline before each one: x, y, xx, xy, yy, from its first corner. */
 function sumsOf(raw:Corner[]){
   const sums=Array.from({length:5},()=>new Float64Array(raw.length+1)),o=raw[0];
@@ -198,19 +202,21 @@ function sumsOf(raw:Corner[]){
 }
 /** Keep the fewest corners that leave every corner between two kept ones within the tolerance of
  * the line through them, and of all such choices the one that follows the outline best. Taking the
- * farthest corner first, as Douglas and Peucker do, keeps the tips of every tremble. */
-function reduce(arc:Arc,[sx,sy,sxx,sxy,syy]:Float64Array[]){
-  const {raw:r,tolerance:t}=arc,last=r.length-1,o=r[0];
+ * farthest corner first, as Douglas and Peucker do, keeps the tips of every tremble. `wide`: how many times the tolerance a
+ * floor may use. */
+function reduce(arc:Arc,[sx,sy,sxx,sxy,syy]:Float64Array[],wide:number){
+  const {raw:r}=arc,last=r.length-1,o=r[0];
   const cost=new Float64Array(last+1).fill(Infinity),from=new Int32Array(last+1);
   const stops=[...new Set([0,...arc.anchors,last])].sort((a,b)=>a-b);
   cost[0]=0;
-  for(let s=1;s<stops.length;s++)for(let i=stops[s-1];i<stops[s];i++){
-    const a=r[i],ax=a.x-o.x,ay=a.y-o.y;
+  for(let s=1;s<stops.length;s++)for(let i=stops[s-1];i<stops[s];i++)for(const floor of arc.floor&&arc.tolerance&&wide>1?[false,true]:[false]){
+    const a=r[i],ax=a.x-o.x,ay=a.y-o.y,t=floor?wide*arc.tolerance:arc.tolerance;
     // The directions from here that pass every corner so far within the tolerance lie between two.
     let lx=0,ly=0,rx=0,ry=0,narrowed=false,reach=0;
     for(let j=i+1;j<=stops[s];j++){
       const x=r[j].x-a.x,y=r[j].y-a.y,d=Math.hypot(x,y);
-      if((d>0||j===i+1)&&d>=reach-t&&(!narrowed||(lx*y-ly*x<=0&&rx*y-ry*x>=0&&(lx+rx)*x+(ly+ry)*y>0))){
+      if((d>0||j===i+1)&&d>=reach-t&&(!floor||arc.floor*x>Math.abs(y))&&
+        (!narrowed||(lx*y-ly*x<=0&&rx*y-ry*x>=0&&(lx+rx)*x+(ly+ry)*y>0))){
         const nx=-y/d,ny=x/d,c=nx*ax+ny*ay;
         const off=t&&d&&nx*nx*(sxx[j]-sxx[i])+2*nx*ny*(sxy[j]-sxy[i])+ny*ny*(syy[j]-syy[i])-
           2*c*(nx*(sx[j]-sx[i])+ny*(sy[j]-sy[i]))+(j-i)*c*c;
@@ -332,9 +338,9 @@ function straighten(arc:Arc,sums:Float64Array[],raster:MapRaster){
     if(loop){arc.points.push(arc.points[0]);arc.at.push(arc.at[0]+arc.raw.length-1);}
   }
 }
-function draw(arc:Arc,raster:MapRaster){
+function draw(arc:Arc,raster:MapRaster,wide:number){
   const sums=sumsOf(arc.raw);
-  reduce(arc,sums);
+  reduce(arc,sums,wide);
   if(arc.tolerance)straighten(arc,sums,raster);
 }
 // Undo the simplification of single segments and leave the rest of the outline alone: first every
@@ -382,7 +388,7 @@ function stepShare(arcs:Arc[]){
   return all?steps/all:0;
 }
 
-function simplify(arcs:Arc[],rings:Ring[],kinds:number[],tolerance:number,raster:MapRaster){
+function simplify(arcs:Arc[],rings:Ring[],kinds:number[],tolerance:number,wide:number,raster:MapRaster){
   // An earlier, tighter attempt may have left corners on the pixel grid.
   for(const arc of arcs)for(const c of arc.raw)Object.assign(c,c.smooth);
   const around=({sides}:Ring,outline:(arc:Arc)=>Point[])=>sides.flatMap(({arc,reverse})=>{
@@ -390,7 +396,7 @@ function simplify(arcs:Arc[],rings:Ring[],kinds:number[],tolerance:number,raster
     return reverse?p.slice(1).reverse():p.slice(0,-1);
   });
   for(const ring of rings)ring.size=Math.abs(area(around(ring,arc=>arc.raw)));
-  for(const arc of arcs){arc.tolerance=tolerance;draw(arc,raster);}
+  for(const arc of arcs){arc.tolerance=tolerance;draw(arc,raster,wide);}
   // Validate across regions too, since even two simple rings can cross one another.
   for(let pass=0;;pass++){
     const bad=new Set<Arc>(),crossing=new Map<Arc,Set<number>>(),bins=new Map<number,Segment[]>();
@@ -432,7 +438,7 @@ function simplify(arcs:Arc[],rings:Ring[],kinds:number[],tolerance:number,raster
     for(const arc of bad){
       arc.tolerance=pass<5?arc.tolerance/2:0;
       if(pass>=6)for(const p of arc.raw)Object.assign(p,p.original);
-      draw(arc,raster);
+      draw(arc,raster,wide);
     }
   }
   const regions=new Map<number,Region>();

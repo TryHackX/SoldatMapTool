@@ -108,7 +108,7 @@ test('inserting a tunnel with markers preserves existing map objects, updates bo
   for (const [i,s] of base.spawnpoints.entries()) assert.equal(inserted.spawnpoints[i],s);
   assert.deepEqual(inserted.spawnpoints.slice(base.spawnpoints.length).map(s=>s.index),
     draft.spawnpoints.map((_,i)=>base.spawnpoints.length+i));
-  const snapshot=doc.commit({label:'Insert climb tunnel',nextMap:inserted,nextSelection:emptySelection()});
+  const snapshot=doc.commit({label:'insert_climb_tunnel',nextMap:inserted,nextSelection:emptySelection()});
   assert.equal(snapshot.undoStack.length,1);
   const restored=parsePmsFull(serializePms(prepareMapForSave(snapshot.map,{geometryDirty:true})));
   assert.equal(restored.parseWarnings.length,0);

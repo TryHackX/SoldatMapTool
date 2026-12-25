@@ -58,10 +58,10 @@ test('a mirror copy above the polygon limit is refused with a message', async t 
   const map = saved(Array.from({ length: 3000 }, () => triangle([-300, 0], [-200, 0], [-200, 80])));
   const editor = await openEditor(t, map);
   let taken: boolean | undefined;
-  await editor.act(() => { taken = editor.now.applyMirror('copy', { ...map, polygons: [...map.polygons, ...map.polygons] }, emptySelection()); });
+  await editor.act(() => { taken = editor.now.applyMirror('mirrored_copy_across_the_axis', { ...map, polygons: [...map.polygons, ...map.polygons] }, emptySelection()); });
   assert.deepEqual([taken, editor.map.polygons.length, editor.steps], [false, 3000, 0]);
   assert.match(editor.said.at(-1)!, /Polygons: 6000, at most 5000/);
-  await editor.act(() => { taken = editor.now.applyMirror('copy', { ...map, polygons: map.polygons.slice(0, 10) }, emptySelection()); });
+  await editor.act(() => { taken = editor.now.applyMirror('mirrored_copy_across_the_axis', { ...map, polygons: map.polygons.slice(0, 10) }, emptySelection()); });
   assert.deepEqual([taken, editor.map.polygons.length], [true, 10]);
 });
 
@@ -69,17 +69,18 @@ test('a mirror copy above the polygon limit is refused with a message', async t 
 function pictures(t: TestContext, paint: (x: number, y: number) => number[]) {
   const asked: Array<{ onload: () => void; onerror: () => void; naturalWidth: number; naturalHeight: number }> = [];
   const drawn: HTMLCanvasElement[] = [];
-  const old = { Image: globalThis.Image, getContext: HTMLCanvasElement.prototype.getContext, make: URL.createObjectURL, drop: URL.revokeObjectURL };
+  const old = { Image: globalThis.Image, getContext: HTMLCanvasElement.prototype.getContext, toBlob: HTMLCanvasElement.prototype.toBlob, make: URL.createObjectURL, drop: URL.revokeObjectURL };
   globalThis.Image = class { naturalWidth = 64; naturalHeight = 64; onload() {} onerror() {} constructor() { asked.push(this); } } as never;
   URL.createObjectURL = () => 'blob:test';
   URL.revokeObjectURL = () => {};
+  HTMLCanvasElement.prototype.toBlob = (done, type) => done(new Blob(['pixels'], { type }));
   HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
     const getImageData = (_x: number, _y: number, w: number, h: number) =>
       ({ data: new Uint8ClampedArray(Array.from({ length: w * h }, (_, i) => paint(i % w, Math.floor(i / w))).flat()) });
     return new Proxy({ getImageData, drawImage: () => { drawn.push(this); } }, { get: (own, key) => (own as never)[key] ?? (() => {}), set: () => true });
   } as never;
   t.after(() => {
-    globalThis.Image = old.Image; HTMLCanvasElement.prototype.getContext = old.getContext;
+    globalThis.Image = old.Image; HTMLCanvasElement.prototype.getContext = old.getContext; HTMLCanvasElement.prototype.toBlob = old.toBlob;
     URL.createObjectURL = old.make; URL.revokeObjectURL = old.drop;
   });
   return { asked, drawn };
@@ -92,7 +93,7 @@ async function pictureTool(t: TestContext, map = mapOf({})) {
   const node = () => createElement('div', null,
     createElement(PictureBar, { tool: editor.now.tracedPicture, onMore: () => editor.now.setImageTraceModalOpen(true) }),
     createElement(EditorImageTraceModal, { open: editor.now.imageTraceModalOpen, onClose: () => editor.now.setImageTraceModalOpen(false), map: editor.map,
-      assetCatalog: { sceneries: [{ name: 'gone.png' }], textures: [], prefabs: [] } as never, preferClassicBmp: false, tool: editor.now.tracedPicture }));
+      assetCatalog: { sceneries: [{ name: 'gone.png' }], textures: [], prefabs: [] } as never, preferClassicBmp: false, tool: editor.now.tracedPicture, onClean: (picture, name) => editor.now.setDrawing({ picture, name, trace: true }) }));
   const page = await render(node());
   const draw = async () => { await page.rerender(node()); await settle(); await page.rerender(node()); };
   const choose = async (name: string) => {
@@ -213,9 +214,13 @@ test('the bar changes the polygons at once, and a map that is full keeps the pic
   assert.equal(editor.map.polygons.length, full.length);
   assert.match(editor.said.at(-1)!, /at most 5000/);
   assert.ok(tool.place, 'the picture is still there');
-  await tool.press('button', 'Under the map');
+  const { x, y, width, height } = tool.place!;
+  await tool.press('button', 'Keep as an overlay');
   assert.equal(tool.place, null);
-  assert.equal(editor.now.blueprint!.name, 'ring.png');
+  await settle();
+  const kept = editor.map.editorOverlay!;
+  assert.deepEqual([kept.name, kept.locked, kept.x, kept.y, kept.width, kept.height], ['ring.png', true, x, y, width, height], 'it stays where it lay');
+  assert.match(kept.picture, /^data:image\/webp;base64,./);
 });
 
 test('a drawing on white paper is traced as the drawing, and the window has the rare settings of the same picture', async t => {
@@ -287,4 +292,26 @@ test('the image window names itself and its controls, says what is chosen, and T
   assert.deepEqual([chosen(), unnamed()], [['Choose a picture from the disk'], []]);
   await click(get('button', 'Pick a scenery'));
   assert.deepEqual([chosen(), unnamed()], [['Pick a scenery'], []]);
+});
+
+test('the paper of a picture is taken away before it becomes polygons, and it stays where it lies', async t => {
+  const ink = (x: number, y: number) => (x > 20 && x < 40 && y > 20 && y < 40 ? [0, 0, 0, 255] : [250, 250, 250, 255]);
+  const { asked } = pictures(t, ink);
+  const tool = await pictureTool(t), { editor } = tool;
+  await tool.choose('sketch.jpg');
+  await act(async () => asked[0].onload());
+  await tool.draw();
+  await editor.click(300, 200);
+  await tool.draw();
+  await tool.press('button', 'More settings');
+  await tool.press('button', 'Remove the paper, turn or cut the picture…');
+  assert.deepEqual([editor.now.drawing!.name, editor.now.drawing!.trace, editor.now.drawing!.picture], ['sketch.jpg', true, tool.place!.source.canvas]);
+  const made = document.createElement('canvas');
+  made.width = 24; made.height = 12;
+  await editor.act(() => editor.now.useDrawing(made));
+  await tool.draw();
+  assert.deepEqual([tool.place!.x, tool.place!.y, tool.place!.source.width, tool.place!.source.height], [300, 200, 24, 12]);
+  const { mode, threshold } = editor.now.tracedPicture.settings;
+  assert.deepEqual([mode, threshold], ['alpha', 40], 'what is clear is no shape, and thin lines count');
+  assert.equal(editor.map.editorOverlay, undefined);
 });

@@ -38,10 +38,14 @@ import {
   GizmoHandleKind,
   SelectionSummary,
 } from './types';
+import type { TextKey, Vars } from '@shared/i18n';
+
+/** What the history calls a step: a text, or one with what stands in its places */
+export type StepName = TextKey | readonly [key: TextKey, vars: Vars];
 
 export interface EditorHistoryEntry {
   id: number;
-  label: string;
+  label: StepName;
   timestamp: number;
   transactionId?: string;
   beforeMap: PmsMapData;
@@ -1585,7 +1589,7 @@ export class EditorDocument {
     const map=this.state.map;
     const {props,scenery,removedCount}=pruneUnusedScenery({...propsWithScenery(map),scenery:map.scenery});
     const snapshot=removedCount
-      ? this.commit({label:'Remove unused scenery entries',nextMap:{...map,props,scenery},alone:true})
+      ? this.commit({label:'remove_unused_scenery_entries',nextMap:{...map,props,scenery},alone:true})
       : this.state;
     return {snapshot,removedCount};
   }
@@ -1623,7 +1627,7 @@ export class EditorDocument {
    * edit must leave alone.
    */
   public commit(params: {
-    label: string;
+    label: StepName;
     nextMap: PmsMapData;
     nextSelection?: EditorSelection;
     transactionId?: string;

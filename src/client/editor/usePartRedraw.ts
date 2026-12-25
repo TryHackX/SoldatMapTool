@@ -9,7 +9,7 @@ import { t, tp } from '../i18n';
 import { postJob } from '../utils/jobRequest';
 import { REDRAWN } from './choiceHistory';
 import { emptySelection, onlySaved } from './EditorDocument';
-import { MAP_AI_MAX_SEED, noteDrawnGround, pmsBase64 } from './mapAiClient';
+import { MAP_AI_MAX_SEED, pmsBase64, tellPartTaken } from './mapAiClient';
 import { boxFrame, lassoFrame, lookAtPart, mapForJoin, outlineOf, withJoined, type JoinedPart, type JoinJob, type PartFacts, type PartFrame } from './partJoin';
 import { dragPlace, grabPlace, type PlaceDrag } from './placedPicture';
 import type { EditorCore } from './useEditorCore';
@@ -54,7 +54,7 @@ function join({ map, mirror, facts }: Basis, drawn: Redrawn, detail: PartDetail,
     const worker = startJob<JoinedPart>(new Worker(new URL('./partJoin.worker.ts', import.meta.url), { type: 'module' }), job, (joined, done) => {
       done.terminate();
       resolve({ map: withJoined(map, joined), report: joined.report });
-    }, () => reject(Error(t('This drawing could not be put into the map.'))));
+    }, () => reject(Error(t('this_drawing_could_not_be_put'))));
     signal.addEventListener('abort', () => { worker.terminate(); reject(signal.reason); }, { once: true });
   });
 }
@@ -153,20 +153,22 @@ export function usePartRedraw(core: EditorCore, focus: (b: { left: number; right
     if (!shown || !proposal) return;
     const { commitMutation, notify, openLayers, updateSelection, setSnapshot } = latest.current, before = proposal.basis.map;
     // What is new belongs to no group, also when one is open.
-    const doc = docRef.current;
+    const doc = docRef.current, { drawing, sourceMapId } = doc?.getSnapshot() ?? {};
     if (doc && doc.getSnapshot().openGroup !== null) setSnapshot(doc.setOpenGroup(null, emptySelection()));
     if (!commitMutation(REDRAWN, shown, emptySelection(), undefined, { alone: true })) return;
-    if (proposal.drawn.drawing) noteDrawnGround(prepareMapForSave(shown, { geometryDirty: true }));
+    const { facts: { outline }, mirror } = proposal.basis, drawn = !!proposal.drawn.drawing;
+    if (drawn || drawing || sourceMapId) tellPartTaken(drawn ? prepareMapForSave(shown, { geometryDirty: true }) : shown,
+      { outlines: [outline, ...(mirror ? [outline.map((p) => imagePoint(mirror, p))] : [])], drawing, sourceMapId, drawn });
     const buried = buriedWaypoints(before, shown);
     if (buried.length) {
-      notify('info', tp(buried.length, 'The part is on the map. {n} bot point stands in the new ground now.', 'The part is on the map. {n} bot points stand in the new ground now.'), { label: t('Show'), run: () => {
+      notify('info', tp(buried.length, 'the_part_is_on_the_map_bot_points_stand'), { label: t('show'), run: () => {
         const now = latest.current.docRef.current?.getSnapshot().map, points = buried.flatMap((i) => (now?.waypoints === shown.waypoints ? now.waypoints[i] ?? [] : []));
         if (!points.length) return;
         if (openLayers(['waypoints'])) updateSelection({ ...emptySelection(), waypoints: buried });
         const xs = points.map((p) => p.x), ys = points.map((p) => p.y), around = 160;
         focus({ left: Math.min(...xs) - around, right: Math.max(...xs) + around, top: Math.min(...ys) - around, bottom: Math.max(...ys) + around });
       } });
-    } else notify('success', t('The part is on the map. Ctrl+Z brings the old one back.'));
+    } else notify('success', t('the_part_is_on_the_map_ctrl_z_brings'));
     drop();
   }, [shown, proposal, focus, drop]);
 

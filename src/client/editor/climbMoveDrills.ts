@@ -6,16 +6,17 @@ import { HIGH_JUMP, SIDE_JUMP } from '@shared/soldierPhysics';
 import type { TunnelPoint } from '@shared/climbTunnel';
 import { createSoldierPlaytestState, stepSoldierPlaytest } from './soldierPlaytest';
 import { EditorSpatialIndex } from './spatialIndex';
+import type { TextKey } from '../i18n';
 
 interface Pad { left:number; right:number; top:number; end:number; bounce?:number }
 const pad = (left:number,right:number,top:number,end = top,bounce?:number): Pad => ({left,right,top,end,bounce});
 export const CLIMB_MOVES = {
-  jump:{ label:'Running jump', pads:[pad(-80,0,0),pad(96,206,-8)] },
-  drop:{ label:'Controlled drop', pads:[pad(-80,0,0),pad(36,112,56)] },
-  ramp:{ label:'Ramp takeoff', pads:[pad(-86,0,15,-15),pad(53,138,-63)] },
-  spring:{ label:'Type 18 rebound', pads:[pad(-80,0,0),pad(27,84,43,43,2.7),pad(105,175,-14)] },
-  shelves:{ label:'Alternating ledges', pads:[pad(-80,0,0),pad(32,104,-56),pad(-60,5,-112),pad(32,105,-168)] },
-} as const;
+  jump:{ label:'running_jump', pads:[pad(-80,0,0),pad(96,206,-8)] },
+  drop:{ label:'controlled_drop', pads:[pad(-80,0,0),pad(36,112,56)] },
+  ramp:{ label:'ramp_takeoff', pads:[pad(-86,0,15,-15),pad(53,138,-63)] },
+  spring:{ label:'type_18_rebound', pads:[pad(-80,0,0),pad(27,84,43,43,2.7),pad(105,175,-14)] },
+  shelves:{ label:'alternating_ledges', pads:[pad(-80,0,0),pad(32,104,-56),pad(-60,5,-112),pad(32,105,-168)] },
+} as const satisfies Record<string,{label:TextKey;pads:readonly Pad[]}>;
 export type ClimbMove = keyof typeof CLIMB_MOVES;
 const mid = (p:Pad) => (p.left+p.right)/2;
 const surface = (p:Pad,x:number) => p.top+(p.end-p.top)*(x-p.left)/(p.right-p.left);

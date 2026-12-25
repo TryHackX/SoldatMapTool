@@ -47,7 +47,7 @@ export async function fetchAndParseMap(mapId: string): Promise<PmsMapData> {
   const promise = (async () => {
     const res = await fetch(`/api/maps/${encodeURIComponent(mapId)}/raw`);
     if (!res.ok) {
-      throw Object.assign(new Error(t('Could not load the map file {id} ({status})', { id: mapId, status: res.status })), { status: res.status });
+      throw Object.assign(new Error(t('could_not_load_the_map_file_id_status', { id: mapId, status: res.status })), { status: res.status });
     }
     const buf = await res.arrayBuffer();
     const parsed = parsePmsFull(buf);
@@ -82,7 +82,7 @@ export async function fetchMapDetails(mapId: string): Promise<MapIndexEntry> {
   const generation = cacheGeneration;
   const res = await fetch(`/api/maps/${encodeURIComponent(mapId)}/details`);
   if (!res.ok) {
-    throw new Error(t('Could not load the details of map {id} ({status})', { id: mapId, status: res.status }));
+    throw new Error(t('could_not_load_the_details_of_map_id', { id: mapId, status: res.status }));
   }
   const entry: MapIndexEntry = await res.json();
   if (generation !== cacheGeneration) return entry;
@@ -96,7 +96,7 @@ export async function fetchMapDetails(mapId: string): Promise<MapIndexEntry> {
 
 /** The reason of a failure for a sentence of the page. Browsers say only "Failed to fetch" when nothing answers. */
 export function reasonOf(err: unknown): string {
-  if (err instanceof TypeError && /fetch|network|load failed/i.test(err.message)) return t('the program does not answer. Is its window still open?');
+  if (err instanceof TypeError && /fetch|network|load failed/i.test(err.message)) return t('the_program_does_not_answer');
   return tText(err instanceof Error ? err.message : String(err));
 }
 
@@ -154,7 +154,7 @@ export async function openPathInExplorer(targetPath: string): Promise<void> {
   try {
     await postJob('/api/system/open-path', { path: targetPath });
   } catch (err) {
-    window.alert(t('Could not open the folder: {error}', { error: reasonOf(err) }));
+    window.alert(t('could_not_open_the_folder_error', { error: reasonOf(err) }));
   }
 }
 

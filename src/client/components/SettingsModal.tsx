@@ -110,14 +110,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       label:
         newLabelInput.trim() ||
         folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ||
-        t('Archive #{n}', { n: localSources.length + 1 }),
+        t('archive', { n: localSources.length + 1 }),
       recursive: newRecursive,
       enabled: true,
     },
   ];
   const addSourceFolder = (folder: string) => {
     if (isSource(folder)) {
-      setPathNote(t('This folder is already in the list.'));
+      setPathNote(t('this_folder_is_already_in_the_list'));
       return;
     }
     setLocalSources(withSource(folder));
@@ -182,17 +182,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div
       {...backdropProps}
-      aria-label={t('Settings')}
+      aria-label={t('settings')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh]">
         <div className="px-5 py-3.5 border-b border-zinc-800 bg-zinc-950/60 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Settings className="w-5 h-5 text-emerald-400" />
-            <h2 className="text-base font-bold text-zinc-100">{t('Settings')}</h2>
+            <h2 className="text-base font-bold text-zinc-100">{t('settings')}</h2>
           </div>
           <div className="ml-4 mr-auto flex gap-1 text-xs">
-            {([['settings', t('General')], ['problems', t('Problems')]] as const).map(([id, name]) => (
+            {([['settings', t('general')], ['problems', t('problems')]] as const).map(([id, name]) => (
               <button key={id} type="button" aria-pressed={page === id} onClick={() => setPage(id)}
                 className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold cursor-pointer ${page === id ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'}`}>
                 {name}
@@ -202,7 +202,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
           <button
             onClick={requestClose}
-            aria-label={t('Close settings')}
+            aria-label={t('close_settings')}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -214,11 +214,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div>
             <label htmlFor="soldat-folder" className="flex items-center gap-1.5 font-semibold text-zinc-200 mb-1.5">
               <HardDrive className="w-4 h-4 text-emerald-400" />
-              {t('Main Soldat / OpenSoldat installation folder')}
+              {t('main_soldat_opensoldat_installation')}
             </label>
             <p className="text-[11px] text-zinc-400 mb-2">
               {tr(
-                'This folder provides the maps ({maps}, {downloads}), textures ({textures}, {edges}), sceneries ({scenery}) and the list of default game files ({readonly}).',
+                'this_folder_provides_the_maps_maps',
                 {
                   maps: <code>maps/</code>,
                   downloads: <code>downloads/maps/</code>,
@@ -240,19 +240,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  const chosen = await pickSystemFolder(t('Choose the main Soldat game folder'));
+                  const chosen = await pickSystemFolder(t('choose_the_main_soldat_game_folder'));
                   if (chosen) setLocalSoldatPath(chosen);
                 }}
                 className="px-3 py-2 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-medium cursor-pointer"
               >
-                {t('Browse...')}
+                {t('browse')}
               </button>
               <button
                 type="button"
                 onClick={() => openPathInExplorer(soldatPath)}
                 disabled={!soldatPath}
-                title={t('Open the Soldat folder in the file manager')}
-                aria-label={t('Open the Soldat folder in the file manager')}
+                title={t('open_the_soldat_folder_in_the_file')}
+                aria-label={t('open_the_soldat_folder_in_the_file')}
                 className="px-3 py-2 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer disabled:opacity-40"
               >
                 <FolderOpen className="w-4 h-4" />
@@ -263,12 +263,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <details id="settings-sources" open={extraSources.length > 0 || part === 'sources'} className="pt-3 border-t border-zinc-800">
             <summary className="font-semibold text-zinc-200 cursor-pointer">
               <FolderTree className="inline w-4 h-4 mr-1.5 text-sky-400" />
-              {t('Extra map archives and collections (.pms)')}
+              {t('extra_map_archives_and_collections_pms')}
             </summary>
             <div className="mt-2 space-y-2.5">
             <p className="text-[11px] text-zinc-400">
               {tr(
-                'You can attach huge collections (e.g. 50,000+ maps from servers, Gather or old backups). If {textures} and {scenery} folders sit next to the {maps} folder, they are detected automatically!',
+                'you_can_attach_huge_collections_e_g_50',
                 { textures: <code>textures/</code>, scenery: <code>scenery-gfx/</code>, maps: <code>maps</code> }
               )}
             </p>
@@ -282,14 +282,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setNewPathInput(e.target.value);
                     setPathNote('');
                   }}
-                  placeholder={t('Path to a folder with .pms files...')}
+                  placeholder={t('path_to_a_folder_with_pms_files')}
                   className="flex-1 bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 font-mono text-zinc-200 focus:outline-none focus:border-emerald-500"
                 />
                 <input
                   type="text"
                   value={newLabelInput}
                   onChange={(e) => setNewLabelInput(e.target.value)}
-                  placeholder={t('Name (optional)')}
+                  placeholder={t('name_optional')}
                   className="w-36 bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
                 />
               </div>
@@ -302,19 +302,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => setNewRecursive(e.target.checked)}
                     className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
                   />
-                  {t('Also look into subfolders')}
+                  {t('also_look_into_subfolders')}
                 </label>
 
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={async () => {
-                      const chosen = await pickSystemFolder(t('Choose an extra folder with .pms maps'));
+                      const chosen = await pickSystemFolder(t('choose_an_extra_folder_with_pms_maps'));
                       if (chosen) addSourceFolder(chosen);
                     }}
                     className="px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1 cursor-pointer"
                   >
-                    <FolderPlus className="w-3.5 h-3.5" /> {t('Pick from disk...')}
+                    <FolderPlus className="w-3.5 h-3.5" /> {t('pick_from_disk')}
                   </button>
                   <button
                     type="button"
@@ -322,7 +322,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     disabled={!typedPath}
                     className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold cursor-pointer"
                   >
-                    {t('Add folder')}
+                    {t('add_folder')}
                   </button>
                 </div>
               </div>
@@ -338,7 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <input
                         type="checkbox"
                         checked={src.enabled}
-                        aria-label={t('Search for maps in {path}', { path: src.path })}
+                        aria-label={t('search_for_maps_in_path', { path: src.path })}
                         onChange={(e) => changeSource(src, { enabled: e.target.checked })}
                         className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
                       />
@@ -347,7 +347,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <input
                             type="text"
                             value={src.label}
-                            aria-label={t('Name of the folder {path}', { path: src.path })}
+                            aria-label={t('name_of_the_folder_path', { path: src.path })}
                             onChange={(e) => changeSource(src, { label: e.target.value })}
                             className="bg-zinc-900 border border-zinc-800 rounded px-2 py-0.5 text-xs font-medium text-zinc-200 w-44"
                           />
@@ -358,7 +358,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onChange={(e) => changeSource(src, { recursive: e.target.checked })}
                               className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
                             />
-                            {t('Also subfolders')}
+                            {t('also_subfolders')}
                           </label>
                         </div>
                         <div className="font-mono text-[11px] text-zinc-500 truncate mt-0.5">
@@ -370,36 +370,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        const chosen = await pickSystemFolder(t('Choose where the folder {name} is now', { name: src.label }));
+                        const chosen = await pickSystemFolder(t('choose_where_the_folder_name_is_now', { name: src.label }));
                         if (chosen && !isSource(chosen)) changeSource(src, { path: chosen });
                       }}
                       className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer shrink-0"
-                      title={t('For a folder that was moved: its maps keep their ratings, categories and tags')}
+                      title={t('for_a_folder_that_was_moved_its_maps')}
                     >
-                      {t('Change the folder')}
+                      {t('change_the_folder')}
                     </button>
                     <button
                       type="button"
                       onClick={() => void askToRemove(src)}
                       className="text-zinc-500 hover:text-red-400 p-1 cursor-pointer shrink-0"
-                      title={t('Remove the folder from the sources')}
+                      title={t('remove_the_folder_from_the_sources')}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                   {src.enabled && unavailableSources.some((s) => s.id === src.id && s.path === src.path) && (
-                    <p className="mt-1 text-amber-200">{t('This folder cannot be read now, so its maps are not in the list. Their ratings are kept. Connect the drive, or choose where the folder is now.')}</p>
+                    <p className="mt-1 text-amber-200">{t('this_folder_cannot_be_read_now_so')}</p>
                   )}
                   {removing?.source === src && (
                     <div role="alert" className="mt-1.5 flex flex-wrap items-center gap-2 text-amber-200">
                       <span>
-                        {tp(removing.count, '{n} map of this folder has your rating, category or tags.', '{n} maps of this folder have your rating, category or tags.')}{' '}
+                        {tp(removing.count, 'maps_of_this_folder_have_your_rating')}{' '}
                         {removing.returns
-                          ? t('They come back when you add the same folder again. If you only moved it, use "Change the folder".')
-                          : t('They will not come back when you add the folder again. If you only moved it, use "Change the folder".')}
+                          ? t('they_come_back_when_you_add_the_same')
+                          : t('they_will_not_come_back_when_you_add')}
                       </span>
-                      <button type="button" onClick={() => removeSource(src)} className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer">{t('Remove it from the list')}</button>
-                      <button type="button" onClick={() => setRemoving(null)} className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">{t('Cancel')}</button>
+                      <button type="button" onClick={() => removeSource(src)} className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer">{t('remove_it_from_the_list')}</button>
+                      <button type="button" onClick={() => setRemoving(null)} className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">{t('cancel')}</button>
                     </div>
                   )}
                   </div>
@@ -408,7 +408,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             <details className="bg-zinc-950/40 border border-zinc-800 rounded-lg">
-              <summary className="px-3 py-2 font-semibold text-zinc-300 cursor-pointer">{t('Look into a map pack and add its maps (.zip / .smap)')}</summary>
+              <summary className="px-3 py-2 font-semibold text-zinc-300 cursor-pointer">{t('look_into_a_map_pack_and_add_its_maps')}</summary>
               <div className="px-3 pb-3">
                 <ArchiveInspector onMetaUpdated={packExtracted} onBusy={setExtracting} />
               </div>
@@ -416,10 +416,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </details>
 
-          <h3 id="settings-language" className="pt-3 border-t border-zinc-800 text-zinc-400">{t('What you change below works at once, without saving.')}</h3>
+          <h3 id="settings-language" className="pt-3 border-t border-zinc-800 text-zinc-400">{t('what_you_change_below_works_at_once')}</h3>
           <LanguagePicker disabled={saving} beforeChange={(change) => (unsaved ? setAsking(() => change) : change())} />
           {typeof asking === 'function' && (
-            <UnsavedQuestion discard={t('Change the language without saving')} onDiscard={asking} onKeep={() => setAsking(null)} />
+            <UnsavedQuestion discard={t('change_the_language_without_saving')} onDiscard={asking} onKeep={() => setAsking(null)} />
           )}
 
           <WatchFolders />
@@ -427,7 +427,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div id="settings-management" className="pt-3 border-t border-zinc-800">
             <div className="flex items-center gap-1.5 font-semibold text-zinc-200 mb-1.5">
               <FolderCog className="w-4 h-4 text-emerald-400" />
-              {t('Map management')}
+              {t('map_management')}
             </div>
             <label className="flex items-start gap-2 text-zinc-300 cursor-pointer">
               <input
@@ -438,9 +438,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
               />
               <span>
-                <span className="font-medium text-zinc-200">{t('Allow renaming and deleting map files')}</span>
+                <span className="font-medium text-zinc-200">{t('allow_renaming_and_deleting_map_files')}</span>
                 <span className="block text-[11px] text-zinc-400">
-                  {t('Adds Rename (F2) and Delete (Del) to the map details panel, and Delete for the maps selected in the list. A deleted map goes to the bin, from where you can bring it back. Works only on this computer.')}
+                  {t('adds_rename_f2_and_delete_del_to_the_map')}
                 </span>
               </span>
             </label>
@@ -453,9 +453,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
               />
               <span>
-                <span className="font-medium text-zinc-200">{t('Delete at once, without a question (you can undo it)')}</span>
+                <span className="font-medium text-zinc-200">{t('delete_at_once_without_a_question')}</span>
                 <span className="block text-[11px] text-zinc-400">
-                  {t('Del moves the map to the bin and shows the next one, Backspace brings it back. Several maps at once and maps that came with the game are still asked about.')}
+                  {t('del_moves_the_map_to_the_bin_and_shows')}
                 </span>
               </span>
             </label>
@@ -471,12 +471,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="pt-3 border-t border-zinc-800">
             <p className="flex items-center gap-1.5 font-semibold text-zinc-200 mb-1.5">
               <Cpu className="w-4 h-4 text-emerald-400" />
-              {t('AI training')}
+              {t('ai_training')}
             </p>
             <p className="text-[11px] text-zinc-400">
-              {t('Here the program learns from your maps and ratings. There are also your own icons and languages. Only the training and the icons ask for a password.')}
+              {t('here_the_program_learns_from_your_maps')}
             </p>
-            <a href="/admin" target="_blank" rel="noopener" className="mt-1.5 inline-block rounded-md bg-zinc-800 px-3 py-1.5 font-medium text-zinc-100 hover:bg-zinc-700">{t('Open the AI training')} ↗</a>
+            <a href="/admin" target="_blank" rel="noopener" className="mt-1.5 inline-block rounded-md bg-zinc-800 px-3 py-1.5 font-medium text-zinc-100 hover:bg-zinc-700">{t('open_the_ai_training')} ↗</a>
           </div>
         </div>
 
@@ -492,7 +492,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={requestClose}
               className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
             >
-              {t('Cancel')}
+              {t('cancel')}
             </button>
             <button
               type="button"
@@ -500,7 +500,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={handleSave}
               className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
             >
-              {saving ? t('Scanning...') : t('Save the folders and read them')}
+              {saving ? t('scanning') : t('save_the_folders_and_read_them')}
             </button>
           </div>
         </div>

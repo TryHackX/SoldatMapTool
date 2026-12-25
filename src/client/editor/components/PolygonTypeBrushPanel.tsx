@@ -5,7 +5,7 @@ import type { EditorBrushSettings } from '../types';
 /** The types as a palette for the brush */
 export function PolygonTypeBrushPanel({ brush, onChangeBrush }: { brush: EditorBrushSettings; onChangeBrush: (next: EditorBrushSettings) => void }) {
   return <>
-    <div role="radiogroup" aria-label={t('Polygon type')} className="grid max-h-72 grid-cols-2 gap-0.5 overflow-y-auto">
+    <div role="radiogroup" aria-label={t('polygon_type_2')} className="grid max-h-72 grid-cols-2 gap-0.5 overflow-y-auto">
       {Object.values(POLY_TYPES).map((meta) => {
         const name = polyTypeName(meta), chosen = brush.polyType === meta.id;
         return (
@@ -18,15 +18,15 @@ export function PolygonTypeBrushPanel({ brush, onChangeBrush }: { brush: EditorB
       })}
     </div>
     <label className="flex items-center justify-between gap-2">
-      <span className="text-zinc-400 text-[11px]">{t('Brush radius: {r} u', { r: brush.typeRadius })}</span>
+      <span className="text-zinc-400 text-[11px]">{t('brush_radius_r_u', { r: brush.typeRadius })}</span>
       <input type="range" min={2} max={256} value={brush.typeRadius} onChange={(e) => onChangeBrush({ ...brush, typeRadius: Number(e.target.value) })} className="w-28 accent-cyan-400" />
     </label>
     <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
       <input type="checkbox" checked={brush.affectSelectedOnly} onChange={(e) => onChangeBrush({ ...brush, affectSelectedOnly: e.target.checked })} className="rounded border-zinc-700 bg-zinc-900 accent-cyan-400" />
-      <span>{t('Paint selected polygons only')}</span>
+      <span>{t('paint_selected_polygons_only')}</span>
     </label>
     <p className="text-[11px] leading-snug text-zinc-400">
-      {t('Drag over the polygons that should get this type. A stroke that begins on the ground leaves the background behind it alone. Alt+click takes the type under the pointer.')}
+      {t('drag_over_the_polygons_that_should_get')}
     </p>
   </>;
 }

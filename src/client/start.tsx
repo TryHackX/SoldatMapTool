@@ -23,7 +23,7 @@ const adminPage = /^\/admin\/?$/.test(window.location.pathname);
 if (!adminPage) void fetch('/api/admin/status').then(response => response.json()).then(status => { if (status.font) void loadToolIcons(); }).catch(() => {});
 function Page() {
   useWords();
-  return <ErrorBoundary fallbackTitle={t('Soldat Map Studio ran into an error')}>
+  return <ErrorBoundary fallbackTitle={t('soldat_map_studio_ran_into_an_error')}>
     {adminPage ? <AdminPage/> : <React.Suspense fallback={loading}><App/></React.Suspense>}
     <CorrectText/>
   </ErrorBoundary>;

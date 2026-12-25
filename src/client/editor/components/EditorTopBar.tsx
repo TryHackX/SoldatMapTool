@@ -80,7 +80,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
   autosaveFailed,
 }) => {
   const editableProject = isEditableProject(snapshot);
-  const projectHint = t('Save the map with its groups, tunnel path and settings in a project file (.smaproj)');
+  const projectHint = t('save_the_map_with_its_groups_tunnel_path');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const discardBackdrop = useModalDismiss(confirmDiscardOpen, () => setConfirmDiscardOpen(false));
 
@@ -100,18 +100,18 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
           <button
             type="button"
             onClick={handleBackClick}
-            title={t('Leave the editor and go back to the map list')}
+            title={t('leave_the_editor_and_go_back_to_the_map')}
             className="px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" />
-            <span>{t('Leave')}</span>
+            <span>{t('leave')}</span>
           </button>
 
           <div className="h-4 w-px bg-zinc-800 shrink-0" />
 
           <div className="flex items-center gap-2 min-w-0">
             <span className="hidden 2xl:inline text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
-              {t('MAP EDITOR')}
+              {t('map_editor')}
             </span>
             <span className="font-mono text-sm font-bold text-zinc-100 truncate" title={snapshot.currentBaseName}>
               {snapshot.currentBaseName}.{snapshot.projectFile ? 'smaproj' : 'pms'}
@@ -119,18 +119,18 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
             {isDirty && (
               <span
                 title={
-                  autosaveFailed ? t('The recovery draft cannot be written. Save the map now.')
+                  autosaveFailed ? t('the_recovery_draft_cannot_be_written')
                   : lastAutosaveAt
-                    ? t('Unsaved changes. A recovery draft was saved at {time}.', {
+                    ? t('unsaved_changes_a_recovery_draft', {
                         time: new Date(lastAutosaveAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
                       })
-                    : t('Map has unsaved changes (draft is autosaved in background)')
+                    : t('map_has_unsaved_changes_draft')
                 }
                 className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold shrink-0 ${autosaveFailed
                   ? 'bg-red-500/25 border-red-500/60 text-red-200'
                   : 'bg-amber-500/20 border-amber-500/40 text-amber-200'}`}
               >
-                {autosaveFailed ? t('Unsaved, no recovery draft') : t('Unsaved')}
+                {autosaveFailed ? t('unsaved_no_recovery_draft') : t('unsaved')}
               </span>
             )}
             {snapshot.map.mapName && (
@@ -144,30 +144,30 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           <MenuButton
             className="px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1 cursor-pointer"
-            button={<>{t('File')}<ChevronDown className="w-3.5 h-3.5 text-zinc-400" /></>}
+            button={<>{t('file')}<ChevronDown className="w-3.5 h-3.5 text-zinc-400" /></>}
           >
-            <MenuItem icon={<FilePlus2 className="w-3.5 h-3.5 text-emerald-400" />} title={t('Create an AI map or a blank map')} onSelect={onOpenNewMap}>{t('New map')}</MenuItem>
-            <MenuItem icon={<FolderOpen className="w-3.5 h-3.5 text-zinc-400" />} onSelect={onOpenProject}>{t('Open project file')}</MenuItem>
+            <MenuItem icon={<FilePlus2 className="w-3.5 h-3.5 text-emerald-400" />} title={t('create_an_ai_map_or_a_blank_map')} onSelect={onOpenNewMap}>{t('new_map')}</MenuItem>
+            <MenuItem icon={<FolderOpen className="w-3.5 h-3.5 text-zinc-400" />} onSelect={onOpenProject}>{t('open_project_file')}</MenuItem>
             {!editableProject && <MenuItem icon={<FolderDown className="w-3.5 h-3.5 text-zinc-400" />} onSelect={() => onSaveProject()}
-              title={hasProjectFile ? t('Save again to {name}.smaproj', { name: snapshot.currentBaseName }) : projectHint}>{t('Save project')}</MenuItem>}
-            {hasProjectFile && <MenuItem icon={<FolderDown className="w-3.5 h-3.5 text-zinc-400" />} onSelect={() => onSaveProject(true)}>{t('Save project as…')}</MenuItem>}
+              title={hasProjectFile ? t('save_again_to_name_smaproj', { name: snapshot.currentBaseName }) : projectHint}>{t('save_project')}</MenuItem>}
+            {hasProjectFile && <MenuItem icon={<FolderDown className="w-3.5 h-3.5 text-zinc-400" />} onSelect={() => onSaveProject(true)}>{t('save_project_as')}</MenuItem>}
             <MenuItem icon={<Save className="w-3.5 h-3.5 text-zinc-400" />} keys="Ctrl+Shift+S" onSelect={onOpenSave}>
-              {editableProject ? t('Export the map for Soldat (.pms)') : t('Save .pms as…')}
+              {editableProject ? t('export_the_map_for_soldat_pms') : t('save_pms_as')}
             </MenuItem>
           </MenuButton>
           {editableProject ? (
             <button type="button" onClick={() => onSaveProject()}
-              title={(hasProjectFile ? t('Save again to {name}.smaproj', { name: snapshot.currentBaseName }) : projectHint) + ' (Ctrl+S)'}
+              title={(hasProjectFile ? t('save_again_to_name_smaproj', { name: snapshot.currentBaseName }) : projectHint) + ' (Ctrl+S)'}
               className="px-3 py-1.5 rounded-md bg-cyan-900 border border-cyan-700 text-cyan-100 hover:bg-cyan-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
               <Save className="w-3.5 h-3.5" />
-              {t('Save project')}
+              {t('save_project')}
             </button>
           ) : (
             <button type="button" onClick={hasSaveTarget ? onQuickSave : onOpenSave}
-              title={hasSaveTarget ? t('Save again to {name}.pms (Ctrl+S)', { name: snapshot.currentBaseName }) : `${t('Save map (.pms)')} (Ctrl+S)`}
+              title={hasSaveTarget ? t('save_again_to_name_pms_ctrl_s', { name: snapshot.currentBaseName }) : `${t('save_map_pms')} (Ctrl+S)`}
               className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-950/50 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
               <Save className="w-3.5 h-3.5" />
-              {t('Save .pms')}
+              {t('save_pms')}
             </button>
           )}
           <div className="flex items-center bg-zinc-950/80 border border-zinc-800 rounded-md p-0.5">
@@ -175,21 +175,21 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
               type="button"
               onClick={onUndo}
               disabled={!canUndo}
-              title={`${t('Undo')} (Ctrl+Z)`}
+              title={`${t('undo')} (Ctrl+Z)`}
               className="px-2 py-1 rounded text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-35 flex items-center gap-1 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
-              <span className="hidden 2xl:inline">{t('Undo')}</span>
+              <span className="hidden 2xl:inline">{t('undo')}</span>
             </button>
             <button
               type="button"
               onClick={onRedo}
               disabled={!canRedo}
-              title={`${t('Redo')} (Ctrl+Y / Ctrl+Shift+Z)`}
+              title={`${t('redo')} (Ctrl+Y / Ctrl+Shift+Z)`}
               className="px-2 py-1 rounded text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-35 flex items-center gap-1 cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
-              <span className="hidden 2xl:inline">{t('Redo')}</span>
+              <span className="hidden 2xl:inline">{t('redo')}</span>
             </button>
           </div>
 
@@ -197,23 +197,23 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
             type="button"
             onClick={onOpenSymmetry}
             title={bothHalvesOn
-              ? t('Both halves are edited: what you do on one half happens on the other too. Click to turn it off or to change the axis.')
-              : t('Mirror and symmetry (the selection or the whole map, also with the teams swapped)')}
+              ? t('both_halves_are_edited_what_you_do')
+              : t('mirror_and_symmetry_the_selection')}
             className={bothHalvesOn
               ? 'px-2.5 py-1.5 rounded-md bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/60 text-xs font-semibold text-fuchsia-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap'
               : 'px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer'}
           >
             <FlipHorizontal2 className={'w-3.5 h-3.5 ' + (bothHalvesOn ? 'text-fuchsia-300' : 'text-cyan-400')} />
             {bothHalvesOn
-              ? <span>{t('Both halves')}</span>
-              : <span className="hidden 2xl:inline">{t('Mirror and symmetry')}</span>}
+              ? <span>{t('both_halves')}</span>
+              : <span className="hidden 2xl:inline">{t('mirror_and_symmetry')}</span>}
           </button>
 
           <button
             type="button"
             onClick={onTogglePanels}
             aria-pressed={panelsHidden}
-            title={panelsHidden ? t('Show the side panels (F4)') : t('Hide the side panels for a bigger map (F4)')}
+            title={panelsHidden ? t('show_the_side_panels_f4') : t('hide_the_side_panels_for_a_bigger_map_f4')}
             className={`p-1.5 rounded-md border text-xs cursor-pointer ${
               panelsHidden
                 ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-200'
@@ -225,11 +225,11 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            title={`${t('Command palette')} (Ctrl+K)`}
+            title={`${t('command_palette')} (Ctrl+K)`}
             className="px-2.5 py-1.5 rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
           >
             <Command className="w-3.5 h-3.5 text-zinc-400" />
-            <span className="hidden 2xl:inline">{t('Commands')}</span>
+            <span className="hidden 2xl:inline">{t('commands')}</span>
             <kbd className="hidden xl:inline font-mono text-[10px] px-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-400">
               Ctrl+K
             </kbd>
@@ -238,7 +238,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
           <button
             type="button"
             onClick={onOpenValidation}
-            title={validationPending ? t('Checking the map…') : t('Open the check of the map')}
+            title={validationPending ? t('checking_the_map') : t('open_the_check_of_the_map')}
             className={`px-2.5 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
               validationErrors > 0
                 ? 'bg-red-500/15 hover:bg-red-500/25 border-red-500/40 text-red-200'
@@ -258,12 +258,12 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
             )}
             <span className="hidden lg:inline">
               {validationErrors > 0
-                ? tp(validationErrors, '{n} error', '{n} errors')
+                ? tp(validationErrors, 'errors')
                 : validationWarnings > 0
-                ? tp(validationWarnings, '{n} warning', '{n} warnings')
+                ? tp(validationWarnings, 'warnings')
                 : validationPending
-                ? t('Checking…')
-                : t('Valid')}
+                ? t('checking')
+                : t('valid')}
             </span>
           </button>
         </div>
@@ -272,7 +272,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
       {/* Unsaved Changes Exit Guard Modal */}
       {confirmDiscardOpen && (
         <div
-          {...discardBackdrop} aria-label={t('Unsaved changes in map')}
+          {...discardBackdrop} aria-label={t('unsaved_changes_in_map')}
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="w-full max-w-md bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-5 space-y-4">
@@ -281,12 +281,12 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
                 <AlertTriangle className="w-5 h-5 text-amber-400" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-zinc-100">{t('Unsaved changes in map')}</h3>
+                <h3 className="text-sm font-bold text-zinc-100">{t('unsaved_changes_in_map')}</h3>
                 <p className="text-xs text-zinc-400 mt-1">
                   {t(
-                    'Do you want to save your map before you go back to the map list, or discard the changes?'
+                    'do_you_want_to_save_your_map_before'
                   )}{' '}
-                  {t('Discarded changes wait a week in the window for a new map, under "Discarded maps".')}
+                  {t('discarded_changes_wait_a_week')}
                 </p>
               </div>
             </div>
@@ -296,7 +296,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
                 onClick={() => setConfirmDiscardOpen(false)}
                 className="px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
               >
-                {t('Keep editing')}
+                {t('keep_editing')}
               </button>
               <button
                 type="button"
@@ -306,7 +306,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
                 }}
                 className="px-3 py-1.5 rounded-md bg-red-600/25 hover:bg-red-600/40 border border-red-500/40 text-xs font-semibold text-red-200 cursor-pointer"
               >
-                {t('Discard changes')}
+                {t('discard_changes')}
               </button>
               <button
                 type="button"
@@ -314,10 +314,10 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
                   setConfirmDiscardOpen(false);
                   onSaveAndLeave();
                 }}
-                title={editableProject ? projectHint : t('Save map (.pms)')}
+                title={editableProject ? projectHint : t('save_map_pms')}
                 className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer"
               >
-                {editableProject && !canWriteProjects() ? t('Save project') : t('Save and leave')}
+                {editableProject && !canWriteProjects() ? t('save_project') : t('save_and_leave')}
               </button>
             </div>
           </div>

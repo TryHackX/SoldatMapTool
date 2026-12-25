@@ -57,7 +57,7 @@ export function prepareProjectTrial(map: PmsMapData, project: TunnelProject, kno
   const usesSketchEnds = endpoints === 'project' && !!route.spawnpoints && !route.spawnpoints
     .filter(s => s.team === 1 || s.team === 6)
     .every(s => map.spawnpoints.some(m => m.active && m.team === s.team && m.x === s.x && m.y === s.y));
-  const {editorTunnels: _recipes, editorSketch: _sketch, ...world} = map;
+  const {editorTunnels: _recipes, editorSketch: _sketch, editorOverlay: _overlay, ...world} = map;
   return {
     usesSketchEnds,
     request: { map: { ...world, spawnpoints }, centerline: route.centerline, footholds: route.footholds, section,

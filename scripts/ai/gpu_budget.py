@@ -11,6 +11,8 @@ import sys
 
 import torch
 
+from texts import in_english
+
 MIB = 1024 ** 2
 
 
@@ -37,7 +39,7 @@ def training_lock(home=os.path.join('data', 'generator')):
         lock.close()
         if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
             raise
-        sys.exit('Another training, or a drawing of the Map AI, is using the graphics card. Start again when it has ended.')
+        sys.exit(in_english('another_training_or_a_drawing_of_the_map'))
     return lock
 
 

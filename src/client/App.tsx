@@ -15,7 +15,7 @@ import { computeMapBounds } from '@shared/pmsCompiler';
 import { BuiltinPrefixOverrides, CustomPrefixRule } from '@shared/prefixUtils';
 import { parseSearchQuery } from '@shared/searchQuery';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { locale, t, tr } from './i18n';
+import { locale, searchFilters, t, tr } from './i18n';
 import type { LibraryToolsTab } from './components/LibraryToolsModal';
 import type { WorkshopTab } from './components/MapWorkshopModal';
 import type { ScreenshotMode } from './components/ScreenshotModal';
@@ -50,6 +50,7 @@ import { useMapSelection } from './utils/useMapSelection';
 import { isAnyModalOpen } from './utils/useModalDismiss';
 import { useTrainingStateWatch } from './utils/trainingWatch';
 import { useFileDrop } from './utils/useFileDrop';
+import { choosePicture } from './utils/pictureFile';
 import { UndoBar } from './components/UndoBar';
 import { CommandPalette } from './components/CommandPalette';
 import { NewVersionNotice, RestartDialog } from './components/RestartDialog';
@@ -63,7 +64,8 @@ import { MapBulkDeleteDialog, MapManageDialog } from './components/MapManageDial
 import { RefreshCw, X } from 'lucide-react';
 import { OwnWorkNotice } from './components/OwnWorkNotice';
 import { EditorDraftRecoveryBanner } from './editor/components/EditorDraftRecoveryBanner';
-import { claimDraft } from './editor/keptMaps';
+import { claimDraft, keptOverlay } from './editor/keptMaps';
+import { emptyMapOf, overlayOfDrawing } from './editor/drawingOverlay';
 import { ProjectFilePicker } from './editor/components/ProjectFilePicker';
 import type { EditorValidationIssueUI } from './editor/components/EditorRightDock';
 import { galleryWanted } from './utils/gallery';
@@ -84,6 +86,7 @@ const EditorCommandPalette = lazy(() =>
 );
 const DecorateMap = lazy(() => import('./editor/components/DecorateMap').then((m) => ({ default: m.DecorateMap })));
 const PartRedrawBar = lazy(() => import('./editor/components/PartRedrawBar').then((m) => ({ default: m.PartRedrawBar })));
+const DrawingWindow = lazy(() => import('./editor/components/DrawingWindow').then((m) => ({ default: m.DrawingWindow })));
 const PictureBar = lazy(() => import('./editor/components/PictureBar').then((m) => ({ default: m.PictureBar })));
 const EditorImageTraceModal = lazy(() =>
   import('./editor/components/EditorImageTraceModal').then((m) => ({ default: m.EditorImageTraceModal }))
@@ -171,6 +174,8 @@ function useMountedAfterFirstOpen(open: boolean): boolean {
 // One list for "nothing yet", so a panel that gets it is not drawn again
 const NONE: never[] = [];
 const UI_STATE_KEY = 'soldat-map-studio.ui.v1';
+/** So many places where a soldier gets stuck are listed under Hints; the button counts them all */
+const MAX_STUCK_REPORTED = 20;
 
 interface PersistedUiState extends SavedFilters {
   sortField?: MapSortField;
@@ -200,9 +205,9 @@ function loadPersistedUiState(): PersistedUiState {
 
 const scanPhaseLabel = (phase: ScanProgressStatus['phase']): string =>
   phase === 'discovering'
-    ? t('finding files')
+    ? t('finding_files')
     : phase === 'indexing'
-    ? t('reading the maps')
+    ? t('reading_the_maps')
     : phase === 'finalizing'
     ? t('finishing')
     : t('idle');
@@ -546,20 +551,20 @@ export const App: React.FC = () => {
     const from = Math.min(last.index, clicked.index), to = Math.max(last.index, clicked.index);
     try {
       const ids = await pages.ids(from, to);
-      if (!ids) files.steps.note({ text: t('The library has changed meanwhile. Nothing was selected: choose the maps again.') });
+      if (!ids) files.steps.note({ text: t('the_library_has_changed_meanwhile') });
       // The map clicked last has moved: there is no range, only this map
       else if (ids[last.index - from] !== last.id) toggleTick(clicked.id);
       else if (add) addTicks(ids);
       else dropTicks(ids);
     } catch (err) {
-      setProblem(t('Could not select the maps: {error}', { error: reasonOf(err) }));
+      setProblem(t('could_not_select_the_maps_error', { error: reasonOf(err) }));
     }
   }, [pages, toggleTick, addTicks, dropTicks]);
 
   const selectMaps = (req: MapQueryRequest) => {
     queryMatchingMapIds(req)
       .then(addTicks)
-      .catch((err) => setProblem(t('Could not select the maps: {error}', { error: reasonOf(err) })));
+      .catch((err) => setProblem(t('could_not_select_the_maps_error', { error: reasonOf(err) })));
   };
   /** The builder with the ticked maps, or with those the list shows */
   const packTicked = () => {
@@ -570,13 +575,13 @@ export const App: React.FC = () => {
     queryMatchingMapIds({ ...baseQueryRequest, snapshot: pages.snapshot }).then((ids) => {
       setShownPack({ ids, name: packNameOf(filters.remembered, (id) => meta?.modeGroups.find((group) => group.id === id)?.name ?? id) });
       setPackModalOpen(true);
-    }).catch((err) => setProblem(t('Could not select the maps: {error}', { error: reasonOf(err) })));
+    }).catch((err) => setProblem(t('could_not_select_the_maps_error', { error: reasonOf(err) })));
   };
   /** Only the maps this search finds */
   const showSearch = (search: string) => {
     filters.clearAll();
     filters.setSearchQuery(search);
-    if (editor.isOpen) editor.notify('info', t('The map list shows them when you leave the editor.'));
+    if (editor.isOpen) editor.notify('info', t('the_map_list_shows_them_when_you_leave'));
   };
   const clearSelection = () => {
     selection.clear();
@@ -670,12 +675,12 @@ export const App: React.FC = () => {
       const q = userDataQueryRef.current;
       const dependsOnUserData =
         q.statusFilter === 'favorites' ||
-        parseSearchQuery(q.search).terms.some(
+        parseSearchQuery(q.search, searchFilters()).terms.some(
           (t) => (t.kind === 'flag' && t.flag === 'fav') || (t.kind === 'field' && t.field === 'tag')
         );
       if (dependsOnUserData) setListRevision((r) => r + 1);
     } catch (err) {
-      setProblem(t('Could not save the favourite or the tags: {error}', { error: reasonOf(err) }));
+      setProblem(t('could_not_save_the_favourite_or_the_tags', { error: reasonOf(err) }));
     }
   }, []);
   const knownTags = useMemo(() => (meta?.userTags ?? []).map((t) => t.tag), [meta?.userTags]);
@@ -733,7 +738,10 @@ export const App: React.FC = () => {
   const [addMaps, setAddMaps] = useState<{ open: boolean; files: File[] }>({ open: false, files: NONE });
   const addMapsMounted = useMountedAfterFirstOpen(addMaps.open);
   const openAddMaps = () => setAddMaps({ open: true, files: NONE });
-  const dropping = useFileDrop(() => !editor.isOpen && (addMaps.open || !isAnyModalOpen()), (dropped) => setAddMaps({ open: true, files: dropped }));
+  const dropping = useFileDrop(() => addMaps.open || !isAnyModalOpen(), (dropped) => {
+    if (!editor.isOpen) setAddMaps({ open: true, files: dropped });
+    else if (!editor.openDrawing(dropped)) editor.notify('info', t('only_a_picture_can_be_dropped_on_the_map'));
+  });
 
   const manageListedMap = (kind: 'rename' | 'delete', id: string) => {
     fetchMapDetails(id).then((map) => files.setAction({ kind, map })).catch((err) => setProblem(reasonOf(err)));
@@ -795,20 +803,19 @@ export const App: React.FC = () => {
       modeGroupName: source?.modeGroupName ?? '' } as MapIndexEntry;
   }, [screenshotModalState.open, editorSnapshot, activeMapDetails]);
 
-  const handleEditCurrentMap = useCallback(() => {
-    const targetData = loadedMap?.data;
-    // The details drawer can already show a newly selected map whose file is still loading
-    if (!targetData || loadedMap.id !== activeMapId) return;
-    const baseName =
-      (loadedDetails && loadedDetails.id === loadedMap.id
-        ? loadedDetails.baseName
-        : compactsByIdRef.current.get(loadedMap.id)?.baseName) ?? null;
-    editor.openMapInEditor({
-      map: targetData,
-      sourceMapId: loadedMap.id,
-      sourceBaseName: baseName,
-    });
-  }, [loadedMap, loadedDetails, editor, activeMapId]);
+  const editable = useRef<{ map: PmsMapData; id: string }>(undefined);
+  // The details drawer can already show a newly selected map whose file is still loading
+  editable.current = loadedMap && loadedMap.id === activeMapId && !editor.isOpen ? { map: loadedMap.data, id: loadedMap.id } : undefined;
+  const handleEditCurrentMap = useCallback(async () => {
+    if (!editable.current) return;
+    const { map, id } = editable.current;
+    const baseName = (loadedDetails?.id === id ? loadedDetails.baseName : compactsByIdRef.current.get(id)?.baseName) ?? null;
+    const editorOverlay = await keptOverlay(id);
+    // Another map was chosen meanwhile, or this one is open by a second click
+    if (editable.current?.map !== map) return;
+    editable.current = undefined;
+    editor.openMapInEditor({ map: editorOverlay ? { ...map, editorOverlay } : map, sourceMapId: id, sourceBaseName: baseName });
+  }, [loadedDetails, editor]);
 
   /** The map open in the editor makes way: what is not saved of it goes to the discarded ones as well. */
   const openDiscarded = async ({ draftId }: EditorDraftSummary) => {
@@ -883,6 +890,9 @@ export const App: React.FC = () => {
   const [editorReachHints, checkedReachHints] = useMemo(() => [false, infiltration].map((alphaOnly) =>
     (reachCertain && editor.snapshot ? reachHints(editor.reach.picture, editor.snapshot.map.spawnpoints, alphaOnly) : [])),
     [reachCertain, infiltration, editor.reach.picture, editor.snapshot?.map.spawnpoints]);
+  const editorIssues = useMemo(() => [...editorValidationIssues, ...checkedReachHints, ...editor.floors.places.slice(0, MAX_STUCK_REPORTED).map(({ x, y }, i): EditorValidationIssueUI =>
+    ({ id: `stuck_${i}`, severity: 'hint', message: t('soldier_gets_stuck_here'), focusPoint: { x, y, radius: 30 }, focusBounds: { left: x - 90, right: x + 90, top: y - 90, bottom: y + 90 } }))],
+    [editorValidationIssues, checkedReachHints, editor.floors.places]);
   const editorErrorCount = editorValidationIssues.filter((i) => i.severity === 'error').length;
   const editorWarningCount = editorValidationIssues.filter((i) => i.severity === 'warning').length;
 
@@ -890,12 +900,12 @@ export const App: React.FC = () => {
     <div className="h-screen w-screen flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden">
       <ProjectFilePicker ref={projectInput} onError={message=>{
         if (editor.isOpen) editor.notify('error',message); else setProblem(message);
-      }} onOpen={({baseName,map})=>{
+      }} onOpen={({baseName,map,drawing})=>{
         if (!editor.closeEditor()) {
-          if (!window.confirm(t('Discard unsaved changes and open {name}?',{name:baseName}))) return;
+          if (!window.confirm(t('discard_unsaved_changes_and_open_name',{name:baseName}))) return;
           editor.closeEditor(true);
         }
-        editor.openMapInEditor({map,initialBaseName:baseName,projectFile:true});
+        editor.openMapInEditor({map,initialBaseName:baseName,projectFile:true,drawing});
       }}/>
       {/* Top Application Header Bar (or Editor Top Bar when editing) */}
       {editor.isOpen && editor.snapshot ? (
@@ -969,12 +979,12 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-2 text-emerald-200 truncate">
             <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0" />
             <span>
-              {t('Reading the map library ({phase}):', { phase: scanPhaseLabel(liveScanStatus.phase) })}{' '}
+              {t('reading_the_map_library_phase', { phase: scanPhaseLabel(liveScanStatus.phase) })}{' '}
               <strong className="font-mono">
                 {liveScanStatus.scannedFiles.toLocaleString(locale)} /{' '}
                 {liveScanStatus.totalFiles.toLocaleString(locale)}
               </strong>{' '}
-              {liveScanStatus.mapsPerSec > 0 && `• ${t('{n} maps/s', { n: liveScanStatus.mapsPerSec })}`}{' '}
+              {liveScanStatus.mapsPerSec > 0 && `• ${t('maps_s', { n: liveScanStatus.mapsPerSec })}`}{' '}
               {liveScanStatus.currentFile && `• ${liveScanStatus.currentFile}`}
             </span>
           </div>
@@ -987,14 +997,14 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {([[scanError && t('Could not read the library: {error}', { error: scanError }), setScanError], [problem, setProblem]] as const).map(([text, set], i) => text && (
+      {([[scanError && t('could_not_read_the_library_error', { error: scanError }), setScanError], [problem, setProblem]] as const).map(([text, set], i) => text && (
         <div key={i} role="alert" className="bg-red-950 border-b border-red-800 px-4 py-2 text-xs text-red-200 flex items-center justify-between gap-3">
           <span>{text}</span>
           <button
             type="button"
             onClick={() => set(null)}
-            title={t('Close')}
-            aria-label={t('Close')}
+            title={t('close')}
+            aria-label={t('close')}
             className="text-red-300 hover:text-red-100 cursor-pointer"
           >
             <X size={14} />
@@ -1007,7 +1017,7 @@ export const App: React.FC = () => {
         <div className="bg-amber-950/90 border-b border-amber-700/60 px-4 py-2 text-xs text-amber-100 flex items-center justify-between gap-3">
           <span>
             {tr(
-              'The Soldat game folder {path} does not exist or has no {maps} folder — textures, sceneries and maps will not be visible.',
+              'the_soldat_game_folder_path_does_not',
               { path: <code className="font-mono">{meta.soldatPath}</code>, maps: <code>maps/</code> }
             )}
           </span>
@@ -1016,14 +1026,14 @@ export const App: React.FC = () => {
             onClick={() => openSettings()}
             className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer shrink-0"
           >
-            {t('Set the Soldat folder')}
+            {t('set_the_soldat_folder')}
           </button>
         </div>
       )}
 
       {/* Main Workspace (WebGL2 MapViewport stays mounted in slot 1 across Browser <-> Editor switches!) */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
-        {!editor.isOpen && drawer && compact && <button type="button" aria-label={t('Close')}
+        {!editor.isOpen && drawer && compact && <button type="button" aria-label={t('close')}
           className={`absolute inset-0 z-30 bg-black/50 ${drawer==='list'?'md:hidden':''}`} onClick={()=>setDrawer(null)}/>}
         {editor.isOpen && editor.snapshot ? (
           <ErrorBoundary className="w-80 shrink-0">
@@ -1052,8 +1062,14 @@ export const App: React.FC = () => {
               onChangeLocks={editor.setLocks}
               snap={editor.snap}
               onChangeSnap={editor.setSnap}
-              blueprint={editor.blueprint}
-              onChangeBlueprint={editor.setBlueprint}
+              overlay={editor.mapOverlay.overlay}
+              overlayShown={editor.mapOverlay.shown}
+              onShowOverlay={editor.mapOverlay.setShown}
+              onChangeOverlay={editor.changeOverlay}
+              onOverlayHome={editor.mapOverlay.home}
+              onRemoveOverlay={editor.mapOverlay.remove}
+              onChooseDrawing={(file) => editor.openDrawing([file])}
+              onDrawOverlay={() => editor.setNewMapModalOpen(true)}
               onOpenImageTrace={() => editor.setImageTraceModalOpen(true)}
               assetCatalog={editor.assetCatalog}
               assetsFailed={editor.assetsFailed}
@@ -1179,7 +1195,7 @@ export const App: React.FC = () => {
           </>
         )}
 
-        <ErrorBoundary fallbackTitle={t('The map could not be shown')}>
+        <ErrorBoundary fallbackTitle={t('the_map_could_not_be_shown')}>
           <MapViewport
             mapEntry={
               editor.isOpen
@@ -1266,7 +1282,7 @@ export const App: React.FC = () => {
             texDims={editor.texDims}
             sceneryPreviewDims={editor.sceneryPreviewDims}
             preferClassicBmp={editorLayers.preferClassicBmp}
-            validationIssues={checkedReachHints.length ? [...editorValidationIssues, ...checkedReachHints] : editorValidationIssues}
+            validationIssues={editorIssues}
             weldSharedVertices={editor.snap.weldSharedVertices}
             validationPending={deferredValidation.pending}
             validationHintsEnabled={validationHints}
@@ -1276,6 +1292,7 @@ export const App: React.FC = () => {
             findSafeRepairs={editor.findSafeRepairs}
             solidTexture={editor.solidTexture}
             onRepairEverythingSafe={editor.repairEverythingSafe}
+            floors={editor.floors}
             playtest={editor.playtest}
             playtestTeam={editor.playtestTeam}
             onChangePlaytestTeam={(tm) => {
@@ -1392,7 +1409,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Modals */}
-      <ErrorBoundary overlay fallbackTitle={t('Could not load the application window (e.g. after an update) — refresh the page')}>
+      <ErrorBoundary overlay fallbackTitle={t('could_not_load_the_application_window_e')}>
       <Suspense fallback={null}>
       {similarityMounted && <MapSimilarityModal open={similarityOpen} onClose={() => setSimilarityOpen(false)}
         {...similarityScope} onOpenMap={id => {
@@ -1425,7 +1442,7 @@ export const App: React.FC = () => {
         currentMapData={activeMapData}
         preferClassicBmp={layers.preferClassicBmp}
         batchCount={selection.ids.size > 0 ? selection.ids.size : totalFiltered}
-        batchSourceLabel={selection.ids.size > 0 ? t('from the selected maps') : t('from the current filter')}
+        batchSourceLabel={selection.ids.size > 0 ? t('from_the_selected_maps') : t('from_the_current_filter')}
         onResolveBatchCandidates={handleResolveBatchCandidates}
         onApplyLivePreviewMap={(previewData, bannerText, layerQuality) => {
           if (activeMapId) {
@@ -1480,7 +1497,7 @@ export const App: React.FC = () => {
         currentLayers={layers}
         shownView={shownView}
         batchCount={selection.ids.size > 0 ? selection.ids.size : totalFiltered}
-        batchSourceLabel={selection.ids.size > 0 ? t('from the selected maps') : t('from the current filter')}
+        batchSourceLabel={selection.ids.size > 0 ? t('from_the_selected_maps') : t('from_the_current_filter')}
         onResolveBatchCandidates={handleResolveBatchCandidates}
       />
       )}
@@ -1589,6 +1606,15 @@ export const App: React.FC = () => {
           if (editor.isOpen) editor.closeEditor(true);
           editor.openMapInEditor({...options,startDirty:true});
         }}
+        mapOpen={editor.isOpen}
+        onUseAsOverlay={async ({ map, ...options }, { marks, here }) => {
+          if (here && editor.mapOverlay.overlay && !window.confirm(t('the_open_map_has_an_overlay_already'))) return false;
+          const editorOverlay = await overlayOfDrawing(map, options.initialBaseName, !marks);
+          if (here) return editor.mapOverlay.lay(editorOverlay, marks ? map.spawnpoints : []);
+          if (editor.isOpen) editor.closeEditor(true);
+          editor.openMapInEditor({ ...options, map: { ...emptyMapOf(map, marks), editorOverlay }, startDirty: true });
+          return true;
+        }}
       />
       )}
 
@@ -1625,7 +1651,13 @@ export const App: React.FC = () => {
           assetCatalog={editor.assetCatalog}
           preferClassicBmp={editorLayers.preferClassicBmp}
           tool={editor.tracedPicture}
+          onClean={(picture, name) => editor.setDrawing({ picture, name, trace: true })}
         />
+      )}
+
+      {editor.isOpen && editor.drawing && (
+        <DrawingWindow picture={editor.drawing.picture} name={editor.drawing.name} onClose={() => editor.setDrawing(null)} onUse={editor.useDrawing}
+          action={editor.drawing.trace ? t('use_the_cleaned_picture') : editor.mapOverlay.overlay ? t('replace_the_overlay') : t('lay_it_over_the_map')} />
       )}
 
       {editor.isOpen && (
@@ -1661,50 +1693,57 @@ export const App: React.FC = () => {
         onOpenNewMap={() => editor.setNewMapModalOpen(true)}
         onSelectRightTab={(tab) => { editor.setPanelsHidden(false); editor.setRightTab(tab); }}
         extraActions={[
-          { id: 'repair_safe', label: t('Repair everything safe'), category: t('Moving, turning and shapes'), run: editor.repairEverythingSafe },
-          { id: 'decorate', label: t('Decorate the map'), category: t('Scenery'), run: editor.decorate },
-          { id: 'draw_part', label: t('Draw a part again'), category: t('Moving, turning and shapes'), words: t('Map AI'), run: editor.drawPartAgain },
-          {id:'remove_unused_scenery',label:t('Remove unused scenery entries'),category:t('Scenery'),run:editor.removeUnusedScenery},
-          { id: 'group', label: t('Make a group'), category: t('Edit'), shortcut: 'Ctrl+G', needs: 'objects', run: editor.groups.join },
-          { id: 'ungroup', label: t('Take the group apart'), category: t('Edit'), shortcut: 'Ctrl+Shift+G', needs: 'objects', run: editor.groups.takeApart },
-          { id: 'sel_similar', label: t('Select similar objects'), category: t('Edit'), shortcut: 'Ctrl+Shift+A', needs: 'anything', run: editor.selectSimilar },
-          { id: 'sel_invert', label: t('Invert selection'), category: t('Edit'), shortcut: 'Ctrl+I', run: editor.invertSelection },
-          { id: 'view_frame_sel', label: t('Zoom to the selection'), category: t('View'), shortcut: 'Shift+F', needs: 'anything', run: editor.frameSelection },
-          { id: 'view_frame_map', label: t('Zoom to the whole map'), category: t('View'), shortcut: 'Home', run: editor.frameMap },
-          { id: 'bot_paths', label: t('Lay paths for bots'), category: t('Tools'), run: () => {
+          { id: 'repair_safe', label: t('repair_everything_safe'), category: t('moving_turning_and_shapes'), run: editor.repairEverythingSafe },
+          { id: 'decorate', label: t('decorate_the_map'), category: t('scenery_2'), run: editor.decorate },
+          { id: 'draw_part', label: t('draw_a_part_again'), category: t('moving_turning_and_shapes'), words: t('map_ai'), run: editor.drawPartAgain },
+          {id:'remove_unused_scenery',label:t('remove_unused_scenery_entries'),category:t('scenery_2'),run:editor.removeUnusedScenery},
+          { id: 'group', label: t('make_a_group'), category: t('edit'), shortcut: 'Ctrl+G', needs: 'objects', run: editor.groups.join },
+          { id: 'ungroup', label: t('take_the_group_apart'), category: t('edit'), shortcut: 'Ctrl+Shift+G', needs: 'objects', run: editor.groups.takeApart },
+          { id: 'sel_similar', label: t('select_similar_objects'), category: t('edit'), shortcut: 'Ctrl+Shift+A', needs: 'anything', run: editor.selectSimilar },
+          { id: 'sel_invert', label: t('invert_selection'), category: t('edit'), shortcut: 'Ctrl+I', run: editor.invertSelection },
+          { id: 'view_frame_sel', label: t('zoom_to_the_selection'), category: t('view'), shortcut: 'Shift+F', needs: 'anything', run: editor.frameSelection },
+          { id: 'view_frame_map', label: t('zoom_to_the_whole_map'), category: t('view'), shortcut: 'Home', run: editor.frameMap },
+          { id: 'bot_paths', label: t('lay_paths_for_bots'), category: t('tools'), run: () => {
             editor.setActiveTool('waypoint');
             editor.setPanelsHidden(false);
             editor.setRightTab('properties');
             editor.botPaths.lay();
           } },
-          { id: 'view_reach', label: t('Where a soldier can get to'), category: t('View'), run: editor.reach.toggle },
-          { id: 'view_panels', label: t('Hide / show the side panels'), category: t('View'), shortcut: 'F4', run: () => editor.setPanelsHidden((v) => !v) },
-          { id: 'panel_map', label: t('Map settings'), category: t('Panels'), run: () => {
+          { id: 'smooth_floors', label: t('smooth_the_floors'), category: t('tools'), run: () => {
+            editor.setPanelsHidden(false);
+            editor.setRightTab('validation');
+            editor.floors.smooth();
+          } },
+          { id: 'view_reach', label: t('where_a_soldier_can_get_to'), category: t('view'), run: editor.reach.toggle },
+          { id: 'view_panels', label: t('hide_show_the_side_panels'), category: t('view'), shortcut: 'F4', run: () => editor.setPanelsHidden((v) => !v) },
+          { id: 'panel_map', label: t('map_settings'), category: t('panels'), run: () => {
             editor.setActiveTool('select');
             editor.updateSelection(emptySelection());
             editor.setPanelsHidden(false);
             editor.setRightTab('properties');
           } },
-          { id: 'help_shortcuts', label: t('Keyboard shortcuts'), category: t('Help'), shortcut: '?', run: () => editor.setShortcutsOpen(true) },
-          { id: 'order_poly_front', label: t('Polygons to the front'), category: t('Edit'), shortcut: 'Shift+PgUp', needs: 'polygons', run: () => editor.handlePolygonDrawOrder('front') },
-          { id: 'order_poly_back', label: t('Polygons to the back'), category: t('Edit'), shortcut: 'Shift+PgDn', needs: 'polygons', run: () => editor.handlePolygonDrawOrder('back') },
-          { id: 'act_save_project', label: t('Save project'), category: t('File'), shortcut: editor.snapshot && isEditableProject(editor.snapshot) ? 'Ctrl+S' : undefined, run: () => void editor.saveProject() },
-          ...(editor.hasProjectFile ? [{ id: 'act_save_project_as', label: t('Save project as…'), category: t('File'), run: () => void editor.saveProject(true) }] : []),
-          { id: 'act_open_project', label: t('Open project file'), category: t('File'), run: () => projectInput.current?.click() },
+          { id: 'overlay_drawing', label: t('lay_my_own_drawing_over_the_map'), category: t('moving_turning_and_shapes'), run: () => choosePicture((file) => editor.openDrawing([file])) },
+          ...(editor.mapOverlay.overlay ? [{ id: 'overlay_shown', label: t('show_hide_the_overlay'), category: t('moving_turning_and_shapes'), shortcut: 'F2', run: () => editor.mapOverlay.setShown((shown) => !shown) }] : []),
+          { id: 'help_shortcuts', label: t('keyboard_shortcuts'), category: t('help'), shortcut: '?', run: () => editor.setShortcutsOpen(true) },
+          { id: 'order_poly_front', label: t('polygons_to_the_front'), category: t('edit'), shortcut: 'Shift+PgUp', needs: 'polygons', run: () => editor.handlePolygonDrawOrder('front') },
+          { id: 'order_poly_back', label: t('polygons_to_the_back'), category: t('edit'), shortcut: 'Shift+PgDn', needs: 'polygons', run: () => editor.handlePolygonDrawOrder('back') },
+          { id: 'act_save_project', label: t('save_project'), category: t('file'), shortcut: editor.snapshot && isEditableProject(editor.snapshot) ? 'Ctrl+S' : undefined, run: () => void editor.saveProject() },
+          ...(editor.hasProjectFile ? [{ id: 'act_save_project_as', label: t('save_project_as'), category: t('file'), run: () => void editor.saveProject(true) }] : []),
+          { id: 'act_open_project', label: t('open_project_file'), category: t('file'), run: () => projectInput.current?.click() },
           ...basicCommands().filter(({ id }) => id !== 'new' && id !== 'project' && id !== 'add-maps' && !(id === 'restart' && !canRestart)),
         ]}
       />
       )}
       </Suspense>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteOpen ? paletteCommands() : NONE}
-        placeholder={t('Type what you want to do, or the name of a map')} findMaps={(name) => mapsNamed(name, selectMapById)} />
+        placeholder={t('type_what_you_want_to_do_or_the_name')} findMaps={(name) => mapsNamed(name, selectMapById)} />
       {restarting && program.state && (
         <RestartDialog state={program.state} pageOnly={program.oldPage} onClose={() => setRestarting(false)}
           unsaved={editor.isOpen && editor.isDirty && editor.snapshot ? { name: editor.snapshot.currentBaseName, saveFirst: editor.saveOpenMap, keep: editor.keepDraft } : undefined} />
       )}
       {!editor.isOpen && <UndoBar steps={{ ...files.steps, undo: undoLast }}/>}
       {dropping && <div className="pointer-events-none fixed inset-0 z-[80] flex items-center justify-center border-4 border-dashed border-emerald-500/70 bg-black/70 text-lg font-semibold text-emerald-100">
-        {t('Drop a pack of maps here to see what is new in it')}
+        {editor.isOpen ? t('drop_a_picture_here_to_build_after_it') : t('drop_a_pack_of_maps_here_to_see_what')}
       </div>}
       </ErrorBoundary>
     </div>

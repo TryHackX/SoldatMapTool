@@ -27,13 +27,13 @@ function NameField({ start, taken, label, onDone, onCancel }: { start: string; t
   };
   return (
     <form onSubmit={(e) => void submit(e)} className="flex items-center gap-1">
-      <input autoFocus value={name} maxLength={60} aria-label={t('Name of the view')} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()}
+      <input autoFocus value={name} maxLength={60} aria-label={t('name_of_the_view')} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } }}
         className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1 text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none" />
       <button type="submit" disabled={!name.trim() || busy} className="shrink-0 rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer">
-        {taken(name.trim()) ? t('Replace') : label}
+        {taken(name.trim()) ? t('replace') : label}
       </button>
-      <button type="button" onClick={onCancel} className="shrink-0 rounded px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white cursor-pointer">{t('Cancel')}</button>
+      <button type="button" onClick={onCancel} className="shrink-0 rounded px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white cursor-pointer">{t('cancel')}</button>
     </form>
   );
 }
@@ -44,28 +44,28 @@ export function SavedViews({ views, openViewId, suggestedViewName, onShowView, o
   const close = () => setEditing(undefined);
   if (!views.length && !suggestedViewName && editing === undefined) return null;
   return (
-    <section aria-label={t('Saved views')} className="space-y-0.5">
-      {views.length > 0 && <h3 className="mb-1 flex items-center gap-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500"><Bookmark className="h-3 w-3" /> {t('Saved views')}</h3>}
+    <section aria-label={t('saved_views')} className="space-y-0.5">
+      {views.length > 0 && <h3 className="mb-1 flex items-center gap-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500"><Bookmark className="h-3 w-3" /> {t('saved_views')}</h3>}
       <div className="max-h-44 space-y-0.5 overflow-y-auto">
         {views.map((view) => editing === view.id ? (
-          <NameField key={view.id} start={view.name} taken={() => false} label={t('Save')} onDone={(name) => onRenameView(view.id, name)} onCancel={close} />
+          <NameField key={view.id} start={view.name} taken={() => false} label={t('save')} onDone={(name) => onRenameView(view.id, name)} onCancel={close} />
         ) : (
           <div key={view.id} className={`group flex items-center rounded-md border text-xs ${openViewId === view.id ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-100' : 'border-transparent text-zinc-200 hover:bg-zinc-800/70'}`}>
             <button type="button" aria-pressed={openViewId === view.id} title={view.name} onClick={() => onShowView(view)} className="min-w-0 flex-1 truncate py-1 pl-2 text-left cursor-pointer">{view.name}</button>
-            <MenuButton name={t('More for the view {name}', { name: view.name })} title={t('Rename or remove')} side="right" button={<MoreHorizontal className="h-3.5 w-3.5" />}
+            <MenuButton name={t('more_for_the_view_name', { name: view.name })} title={t('rename_or_remove')} side="right" button={<MoreHorizontal className="h-3.5 w-3.5" />}
               className="shrink-0 rounded p-1 text-zinc-500 hover:bg-zinc-700 hover:text-white cursor-pointer">
-              <MenuItem icon={<PenLine className="h-3.5 w-3.5" />} onSelect={() => setEditing(view.id)}>{t('Rename')}</MenuItem>
-              <MenuItem icon={<Trash2 className="h-3.5 w-3.5 text-red-400" />} onSelect={() => onRemoveView(view.id)}>{t('Remove')}</MenuItem>
+              <MenuItem icon={<PenLine className="h-3.5 w-3.5" />} onSelect={() => setEditing(view.id)}>{t('rename')}</MenuItem>
+              <MenuItem icon={<Trash2 className="h-3.5 w-3.5 text-red-400" />} onSelect={() => onRemoveView(view.id)}>{t('remove')}</MenuItem>
             </MenuButton>
           </div>
         ))}
       </div>
       {editing === '' ? (
-        <NameField start={suggestedViewName} taken={(name) => views.some((view) => view.name.toLowerCase() === name.toLowerCase())} label={t('Save')} onDone={onSaveView} onCancel={close} />
+        <NameField start={suggestedViewName} taken={(name) => views.some((view) => view.name.toLowerCase() === name.toLowerCase())} label={t('save')} onDone={onSaveView} onCancel={close} />
       ) : suggestedViewName && !openViewId && (
-        <button type="button" onClick={() => setEditing('')} title={t('Keeps the filters, the order and the search under a name')}
+        <button type="button" onClick={() => setEditing('')} title={t('keeps_the_filters_the_order')}
           className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-emerald-300 hover:bg-zinc-800 cursor-pointer">
-          <BookmarkPlus className="h-3.5 w-3.5" />{t('Save this view')}
+          <BookmarkPlus className="h-3.5 w-3.5" />{t('save_this_view')}
         </button>
       )}
     </section>

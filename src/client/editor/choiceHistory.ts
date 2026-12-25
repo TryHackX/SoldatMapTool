@@ -1,7 +1,8 @@
 import type { ChoicePoint, EditorChoice } from '@shared/editorChoices';
 import { terrainKey } from '@shared/terrainKey';
 import { computePropAabb, fitsPascalShortString, type PmsMapData, type PmsProp } from '@shared/pmsParser';
-import { hasTunnelDraft, type EditorDocumentSnapshot, type EditorHistoryEntry } from './EditorDocument';
+import { hasTunnelDraft, type EditorDocumentSnapshot, type EditorHistoryEntry, type PropDrawOrderDirection, type StepName } from './EditorDocument';
+import type { TextKey } from '../i18n';
 
 export const lessonModes=['ctf','symmetric','climb','trenchwars','rscs','other'] as const;
 export type LessonMode=typeof lessonModes[number];
@@ -37,9 +38,11 @@ export function point(map:PmsMapData,p:PmsProp,b:PmsMapData['polyBounds']):Choic
 
 /** The step in the history when a proposal of the Map AI is taken (decoration.ts), and the identity of the scenery it added:
  * the owner chose none of it piece by piece, so no lesson learns it. */
-export const DECORATED='Decorate with the Map AI';
+export const DECORATED:StepName='decorate_with_the_map_ai';
 /** The same for a part of the map that was drawn again (usePartRedraw.ts), which also takes scenery away. */
-export const REDRAWN='Draw a part again';
+export const REDRAWN:StepName='draw_a_part_again';
+/** The steps that draw scenery earlier or later */
+export const ORDER_STEPS={front:'scenery_order_front',forward:'scenery_order_forward',backward:'scenery_order_backward',back:'scenery_order_back'} satisfies Record<PropDrawOrderDirection,TextKey>;
 const NOT_CHOSEN=-2;
 export function lessonStart(doc:EditorDocumentSnapshot) {
   return Math.max(doc.undoStack.at(-1)?.id??0,doc.redoStack[0]?.id??0);
@@ -53,7 +56,7 @@ export function advance(ids:number[],step:Pick<EditorHistoryEntry,'label'|'befor
   const redrawn=step.label===REDRAWN,fresh=step.label===DECORATED||redrawn?NOT_CHOSEN:-1;
   // An edit of both halves puts images between the props: the step itself records where each one came from.
   if(step.propOrigins?.length===after.length)return step.propOrigins.map(origin=>origin<0?fresh:ids[origin]??-1);
-  if(step.label.startsWith('Scenery order:')){
+  if(Object.values<StepName>(ORDER_STEPS).includes(step.label)){
     const old=new Set(step.beforeSelection.props),next=new Set(step.afterSelection.props);
     const chosen=ids.filter((_,i)=>old.has(i)),rest=ids.filter((_,i)=>!old.has(i));
     let i=0,j=0;
@@ -83,7 +86,7 @@ function same(a:ChoicePoint,b:ChoicePoint){
     a.rgba?.join()===b.rgba?.join();
 }
 /** Steps that put another whole map in the place of the open one */
-const WHOLE_MAP=['Rebuild climb tunnel','Open an earlier save','Put back an earlier save'];
+const WHOLE_MAP:StepName[]=['rebuild_climb_tunnel','open_an_earlier_save','put_back_an_earlier_save'];
 export function collectChoices(history:EditorHistoryEntry[],start:number,mode:string){
   const changes=history.filter(e=>e.id>start&&e.beforeMap.props!==e.afterMap.props);
   // Whole-map rebuilds must never teach hundreds of unintended rejections.

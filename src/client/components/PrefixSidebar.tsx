@@ -3,18 +3,18 @@ import { memoIgnoringCallbacks } from '../editor/memoIgnoringCallbacks';
 import type {
   MapQueryRequest,
   ModeGroupCountItem,
-  OwnWordFilter,
   SourceCountItem,
   StatusFilterMode,
   UnavailableSource,
   UserTagCount,
 } from '@shared/apiTypes';
-import { AlertTriangle, Ban, Bot, ChevronDown, ChevronRight, CircleDot, CloudRain, Copy, HardDrive, Search, Star, Tag, Tags, UserCheck } from 'lucide-react';
-import { OWN_WORDS } from '@shared/savedViews';
+import { AlertTriangle, Ban, Bot, ChevronDown, ChevronRight, CircleDot, CloudRain, Copy, HardDrive, Search, Star, Tag, Tags } from 'lucide-react';
+import type { OwnWordFilter } from '@shared/ownWord';
 import { locale, t, tName, tr } from '../i18n';
-import { ownWordName, prefixName, statusName, WEATHERS, type ExtraFilterState, type SidebarView } from '../utils/useLibraryFilters';
+import { prefixName, statusName, WEATHERS, type ExtraFilterState, type SidebarView } from '../utils/useLibraryFilters';
 import { AiCategoryList } from './AiCategoryList';
 import { MenuItem } from './Menu';
+import { OwnWordFields } from './OwnWordChoice';
 import { SavedViews, type SavedViewsProps } from './SavedViews';
 import { SidebarRow } from './SidebarRow';
 
@@ -64,7 +64,7 @@ interface PrefixSidebarProps extends SavedViewsProps {
   onToggleAiCategory: (id: string, multi: boolean) => void;
   aiMinStars: number;
   onChangeAiMinStars: (value: number) => void;
-  /** Maps he has rated, has excluded, or neither */
+  /** Maps with or without his stars or his category, or the ones he excluded */
   ownWord?: OwnWordFilter;
   onChangeOwnWord: (word?: OwnWordFilter) => void;
   aiRefreshKey: unknown;
@@ -144,7 +144,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
     return prefixes.length > 0 ? [{ ...g, prefixes }] : [];
   });
   const categoryCount = selectedModeGroupIds.length + selectedPrefixes.length + aiCategories.length;
-  const managePrefixes = <MenuItem icon={<Tags className="h-3.5 w-3.5" />} onSelect={onOpenPrefixStudio}>{t('Manage prefixes')}</MenuItem>;
+  const managePrefixes = <MenuItem icon={<Tags className="h-3.5 w-3.5" />} onSelect={onOpenPrefixStudio}>{t('manage_prefixes')}</MenuItem>;
 
   // A filter that is on stays visible, whatever its number: otherwise the list would be empty for no reason
   const shown = ({ mode, count }: { mode: StatusFilterMode; count: number }) => count > 0 || statusFilter === mode;
@@ -167,7 +167,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
   return (
     <aside className="w-64 2xl:w-72 shrink-0 bg-zinc-900/90 border-r border-zinc-800/90 flex flex-col h-full select-none">
       <div className="p-2.5 border-b border-zinc-800/80 space-y-2">
-        <div role="group" aria-label={t('Show')} className="flex flex-wrap gap-1">
+        <div role="group" aria-label={t('show')} className="flex flex-wrap gap-1">
           {scopes.map(({ mode, count }) => (
             <button key={mode} type="button" aria-pressed={statusFilter === mode} onClick={() => onChangeStatusFilter(mode)}
               className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors cursor-pointer ${
@@ -181,31 +181,23 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
           ))}
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-zinc-300" title={t("Your rating counts. Where you gave none, the AI's estimate does.")}>
+        <label className="flex items-center gap-2 text-xs text-zinc-300" title={t('your_rating_counts_where_you_gave_none')}>
           <Star className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-          <span className="shrink-0">{t('Stars')}</span>
+          <span className="shrink-0">{t('stars')}</span>
           <select value={aiMinStars} onChange={(e) => onChangeAiMinStars(Number(e.target.value))}
             className={`min-w-0 flex-1 rounded border bg-zinc-950 px-1.5 py-0.5 text-zinc-200 focus:outline-none focus:border-emerald-500/60 ${aiMinStars > 0 ? 'border-emerald-500/40' : 'border-zinc-800'}`}>
             {(RATINGS.includes(aiMinStars) ? RATINGS : [...RATINGS, aiMinStars].sort()).map((n) => (
-              <option key={n} value={n}>{n === 0 ? t('Any') : t('At least {n} ★', { n: n.toLocaleString(locale) })}</option>
+              <option key={n} value={n}>{n === 0 ? t('any') : t('at_least', { n: n.toLocaleString(locale) })}</option>
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-2 text-xs text-zinc-300" title={t('Unrated are the maps without your stars that you have not excluded either.')}>
-          <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-          <span className="shrink-0">{t('Your rating')}</span>
-          <select aria-label={t('Your rating')} value={ownWord ?? ''} onChange={(e) => onChangeOwnWord(OWN_WORDS.find((word) => word === e.target.value))}
-            className={`min-w-0 flex-1 rounded border bg-zinc-950 px-1.5 py-0.5 text-zinc-200 focus:outline-none focus:border-emerald-500/60 ${ownWord ? 'border-emerald-500/40' : 'border-zinc-800'}`}>
-            <option value="">{t('All maps')}</option>
-            {OWN_WORDS.map((word) => <option key={word} value={word}>{ownWordName(word)}</option>)}
-          </select>
-        </label>
+        <OwnWordFields value={ownWord} onChange={onChangeOwnWord} refreshKey={aiRefreshKey} />
 
         {/* A click adds `tag:<name>` to the map search */}
         {userTags.length > 0 && (
           <div>
             <div className={HEADING + ' mb-1 px-1 flex items-center gap-1'}>
-              <Tag className="w-3 h-3" /> {t('Your tags ({n})', { n: userTags.length })}
+              <Tag className="w-3 h-3" /> {t('your_tags', { n: userTags.length })}
             </div>
             <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
               {userTags.map((userTag) => (
@@ -213,7 +205,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
                   key={userTag.tag}
                   type="button"
                   onClick={() => onSearchTag(userTag.tag)}
-                  title={t('Show maps tagged “{tag}” (adds tag:{tag} to the search)', { tag: userTag.tag })}
+                  title={t('show_maps_tagged_tag_adds_tag_tag', { tag: userTag.tag })}
                   className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/60 text-[10px] text-zinc-200 cursor-pointer"
                 >
                   #{userTag.tag} <span className="font-mono text-zinc-500">{userTag.count}</span>
@@ -226,7 +218,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
         {sources.length > 1 && (
           <div>
             <div className={HEADING + ' mb-1 px-1 flex items-center gap-1'}>
-              <HardDrive className="w-3 h-3" /> {t('Map sources ({n})', { n: sources.length })}
+              <HardDrive className="w-3 h-3" /> {t('map_sources', { n: sources.length })}
             </div>
             <div className="flex flex-wrap gap-1">
               {sources.map((src) => {
@@ -253,7 +245,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
         )}
         {unavailableSources.map((source) => (
           <p key={source.id} title={source.path} className="px-1 text-[11px] leading-snug text-amber-200 break-words">
-            {t('Map folder {name} cannot be read, so its maps are not in the list.', { name: tName(source.label) })}
+            {t('map_folder_name_cannot_be_read_so', { name: tName(source.label) })}
           </p>
         ))}
         <SavedViews {...savedViews} />
@@ -262,34 +254,34 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
       <div className="flex-1 min-h-0 flex flex-col p-2.5 border-b border-zinc-800/80">
         <div className="flex items-center justify-between gap-1 mb-2 px-0.5">
           <span className="flex items-center gap-1.5">
-            <span className={HEADING}>{t('Categories')}</span>
+            <span className={HEADING}>{t('categories')}</span>
             {categoryCount > 0 && (
               <button type="button" onClick={onClearCategories} className="text-[10px] text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer">
-                {t('Clear ({n})', { n: categoryCount })}
+                {t('clear', { n: categoryCount })}
               </button>
             )}
           </span>
-          <button type="button" onClick={onOpenPrefixStudio} title={t('Which beginnings of map names belong to which mode')}
+          <button type="button" onClick={onOpenPrefixStudio} title={t('which_beginnings_of_map_names_belong')}
             className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 cursor-pointer">
             <Tags className="w-3 h-3" />
-            {t('Manage prefixes')}
+            {t('manage_prefixes')}
           </button>
         </div>
 
         <div className="grid grid-cols-2 gap-0.5 bg-zinc-950 border border-zinc-800 rounded-md p-0.5 mb-2 text-[11px]">
-          <button type="button" aria-pressed={navTab === 'modes'} onClick={() => onChangeView({ tab: 'modes' })} title={t('Categories by the beginning of the file name')}
+          <button type="button" aria-pressed={navTab === 'modes'} onClick={() => onChangeView({ tab: 'modes' })} title={t('categories_by_the_beginning_of_the_file')}
             className={`py-1 rounded font-medium transition-colors cursor-pointer ${navTab === 'modes' ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'}`}>
-            {t('Modes ({n})', { n: modeGroups.length })}
+            {t('modes', { n: modeGroups.length })}
           </button>
           <button type="button" aria-pressed={navTab === 'ai'} onClick={() => onChangeView({ tab: 'ai' })}
-            title={t('Your own category comes first. Maps without one stand where the AI puts them.')}
+            title={t('your_own_category_comes_first_maps')}
             className={`py-1 rounded font-medium transition-colors cursor-pointer flex items-center justify-center gap-1 ${
               navTab === 'ai'
                 ? 'bg-zinc-800 text-cyan-300'
                 : aiCategories.length > 0 ? 'text-cyan-300 hover:text-cyan-200' : 'text-zinc-400 hover:text-zinc-200'
             }`}>
             <Bot className="w-3 h-3" />
-            {t('AI')}
+            {t('ai')}
           </button>
         </div>
 
@@ -300,14 +292,14 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
               type="text"
               value={prefixQuery}
               onChange={(e) => onChangeView({ search: e.target.value })}
-              placeholder={t('Search (RSCS, tw_, ctf_cs_, kz_...)')}
+              placeholder={t('search_rscs_tw_ctf_cs_kz')}
               className="w-full bg-zinc-950/80 border border-zinc-800 rounded-md pl-8 pr-6 py-1 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/60"
             />
             {prefixQuery && (
               <button
                 type="button"
                 onClick={() => onChangeView({ search: '' })}
-                aria-label={t('Clear prefix search')}
+                aria-label={t('clear_prefix_search')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 text-xs"
               >
                 ✕
@@ -317,7 +309,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
         )}
 
         <div className="text-[10px] text-zinc-500 mb-1.5 px-1">
-          {tr('Click to filter • {ctrl}+click for several', { ctrl: <kbd className="text-zinc-400">Ctrl</kbd> })}
+          {tr('click_to_filter_ctrl_click_for_several', { ctrl: <kbd className="text-zinc-400">Ctrl</kbd> })}
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
@@ -326,7 +318,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
               minStars={aiMinStars} refreshKey={aiRefreshKey} />
           )}
           {navTab === 'modes' && shownGroups.length === 0 && (
-            <p className="p-3 text-center text-[11px] text-zinc-500">{t('No category or prefix has this in its name.')}</p>
+            <p className="p-3 text-center text-[11px] text-zinc-500">{t('no_category_or_prefix')}</p>
           )}
           {navTab === 'modes' &&
             shownGroups.map((grp) => {
@@ -345,7 +337,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
                           e.stopPropagation();
                           onChangeView({ groups: expandedGroups.includes(grp.id) ? expandedGroups.filter((id) => id !== grp.id) : [...expandedGroups, grp.id] });
                         }}
-                        aria-label={isExpanded ? t('Collapse {name}', { name }) : t('Expand {name}', { name })}
+                        aria-label={isExpanded ? t('collapse_name', { name }) : t('expand_name', { name })}
                         aria-expanded={isExpanded}
                         className="p-0.5 rounded hover:bg-zinc-700/70 text-zinc-400 shrink-0"
                       >
@@ -377,7 +369,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
       <div className="p-1.5 bg-zinc-950/40">
         {problems.length > 0 && (
           <div>
-            <FoldHead open={problemsOpen} onToggle={() => onChangeView({ problems: !problemsOpen })}>{t('Problems')}</FoldHead>
+            <FoldHead open={problemsOpen} onToggle={() => onChangeView({ problems: !problemsOpen })}>{t('problems')}</FoldHead>
             {problems.filter(({ mode }) => problemsOpen || statusFilter === mode).map(({ mode, count, icon }) => (
               <button key={mode} type="button" aria-pressed={statusFilter === mode} onClick={() => onChangeStatusFilter(statusFilter === mode ? 'all' : mode)}
                 className={`flex w-full items-center gap-2 rounded-md border py-1 pl-6 pr-1.5 text-xs cursor-pointer ${
@@ -391,9 +383,9 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
           </div>
         )}
         <FoldHead open={filtersOpen} onToggle={() => onChangeView({ moreFilters: !filtersOpen })}>
-          {t('More filters')}
+          {t('more_filters')}
           {moreCount > 0 && (
-            <span title={t('Filters that are on')} className="rounded bg-emerald-500/20 px-1.5 font-mono text-[10px] text-emerald-200">{moreCount}</span>
+            <span title={t('filters_that_are_on')} className="rounded bg-emerald-500/20 px-1.5 font-mono text-[10px] text-emerald-200">{moreCount}</span>
           )}
         </FoldHead>
         {filtersOpen && (
@@ -401,22 +393,22 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex items-center gap-1.5 text-zinc-300">
                 <CloudRain className="w-3.5 h-3.5 text-sky-400" />
-                {t('Weather:')}
+                {t('weather_3')}
               </span>
               <select
                 value={String(extraFilters.weather)}
-                aria-label={t('Weather')}
+                aria-label={t('weather_2')}
                 onChange={(e) => changeExtra({ weather: e.target.value === 'any' ? 'any' : Number(e.target.value) })}
                 className="min-w-0 bg-zinc-900 border border-zinc-800 rounded px-2 py-0.5 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500/60"
               >
-                <option value="any">{t('Any weather')}</option>
+                <option value="any">{t('any_weather')}</option>
                 {WEATHERS.map(([value, name]) => <option key={value} value={value}>{t(name)}</option>)}
               </select>
             </div>
             <FilterCheck checked={extraFilters.requireColliders} onChange={(on) => changeExtra({ requireColliders: on })}
-              icon={<CircleDot className="w-3.5 h-3.5 text-cyan-400" />}>{t('Has colliders')}</FilterCheck>
+              icon={<CircleDot className="w-3.5 h-3.5 text-cyan-400" />}>{t('has_colliders')}</FilterCheck>
             <FilterCheck checked={extraFilters.requireWaypoints} onChange={(on) => changeExtra({ requireWaypoints: on })}
-              icon={<Bot className="w-3.5 h-3.5 text-amber-400" />}>{t('Has bot waypoints')}</FilterCheck>
+              icon={<Bot className="w-3.5 h-3.5 text-amber-400" />}>{t('has_bot_waypoints')}</FilterCheck>
             <FilterCheck checked={favorites} onChange={(on) => onChangeStatusFilter(on ? 'favorites' : 'all')}
               icon={<Star className="w-3.5 h-3.5 text-yellow-400" />}>
               {statusName('favorites')} <span className="font-mono text-[10px] text-zinc-500">{favoriteMapsCount.toLocaleString(locale)}</span>
@@ -424,16 +416,16 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
             {(caseMismatchMapsCount > 0 || extraFilters.requireCaseMismatch) && (
               <div className="flex items-center justify-between gap-2">
                 <FilterCheck checked={extraFilters.requireCaseMismatch} onChange={(on) => changeExtra({ requireCaseMismatch: on })}>
-                  <span className="text-[11px] text-orange-300">{t('Letter case mismatch (Linux)')}</span>{' '}
+                  <span className="text-[11px] text-orange-300">{t('letter_case_mismatch_linux')}</span>{' '}
                   <span className="font-mono text-[10px] text-zinc-500">{caseMismatchMapsCount.toLocaleString(locale)}</span>
                 </FilterCheck>
                 <button
                   type="button"
                   onClick={onOpenCaseTools}
-                  title={t('Show files whose letter case differs from the maps and fix their names')}
+                  title={t('show_files_whose_letter_case_differs')}
                   className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-orange-200 cursor-pointer"
                 >
-                  {t('Fix…')}
+                  {t('fix_2')}
                 </button>
               </div>
             )}

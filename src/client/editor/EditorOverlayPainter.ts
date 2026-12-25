@@ -2,6 +2,8 @@ import { earClipTriangulate } from '@shared/pmsCompiler';
 import { imagePoint, type MirrorAxis } from '@shared/mirrorAxis';
 import { isHiddenByGroup } from '@shared/objectGroups';
 import { computePropCorners, PmsBounds, PmsMapData, PmsPolygon } from '@shared/pmsParser';
+import type { MapOverlay } from '@shared/mapOverlay';
+import { OVERLAY_GRIPS, turnHandle } from './overlayHandles';
 import { PICTURE_CORNERS, type PlacedPicture } from './placedPicture';
 import { SoldierPlaytestState } from './soldierPlaytest';
 import { HANDLE_HALF_PX, ROTATE_RADIUS_PX, transformGizmo } from './transformGizmo';
@@ -13,7 +15,6 @@ import type { PartOverlay } from './usePartRedraw';
 import type { ReachOverlay } from './useReach';
 import type { DecorationOutlines } from './decoration';
 import {
-  EditorBlueprintOverlay,
   EditorSelection,
   EditorToolId,
   SelectionSummary,
@@ -59,7 +60,8 @@ export interface EditorOverlayRenderState {
   validationFocus: { x: number; y: number; radius?: number } | null;
   ghostBounds: PmsBounds | null;
   ghostPropQuad?: [number, number, number, number, number, number, number, number] | null;
-  blueprint: EditorBlueprintOverlay | null;
+  /** The picture to draw after: `picture` is missing while it stands behind the map, `free` shows its handles */
+  overlay?: { place: MapOverlay; picture?: CanvasImageSource; free: boolean } | null;
   /** The picture that becomes polygons, with what it becomes; `place` says where a corner of them lies on the map */
   picture?: { picture: PlacedPicture; polygons: readonly PmsPolygon[]; place: (corner: Corner) => Corner } | null;
   playtest: SoldierPlaytestState | null;
@@ -135,6 +137,52 @@ export function renderEditorOverlay(
 
   ctx.save();
 
+  // The picture to draw after. The grid and everything he draws lies over it
+  if (state.overlay) {
+    const { place, picture, free } = state.overlay, width = place.width * pxPerX, height = place.height * pxPerY;
+    ctx.save();
+    ctx.translate(sx(place.x), sy(place.y));
+    ctx.rotate(place.angle * Math.PI / 180);
+    if (picture) {
+      ctx.globalAlpha = place.opacity;
+      ctx.imageSmoothingQuality = 'medium';
+      ctx.drawImage(picture, -width / 2, -height / 2, width, height);
+      ctx.globalAlpha = 1;
+    }
+    // Where corners jump to: the ground itself often ends elsewhere than its shading
+    if (place.snap && place.outline) {
+      const { outline, home } = place, kx = width / home.width, ky = height / home.height;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < outline.length; i += 4) {
+        ctx.moveTo(outline[i] * kx, outline[i + 1] * ky);
+        ctx.lineTo(outline[i + 2] * kx, outline[i + 3] * ky);
+      }
+      ctx.stroke();
+    }
+    if (free) {
+      const knob = turnHandle(place, zoom);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.fillStyle = '#f8fafc';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-width / 2, -height / 2, width, height);
+      ctx.beginPath();
+      ctx.moveTo(0, -height / 2);
+      ctx.lineTo(0, knob.y * zoom);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, knob.y * zoom, HANDLE_HALF_PX + 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      for (const [kx, ky] of OVERLAY_GRIPS) {
+        ctx.fillRect(kx * width / 2 - HANDLE_HALF_PX, ky * height / 2 - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
+        ctx.strokeRect(kx * width / 2 - HANDLE_HALF_PX, ky * height / 2 - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
+      }
+    }
+    ctx.restore();
+  }
+
   // The places soldiers get to
   if (state.reach) {
     const { picture, left, top, width, height, from } = state.reach;
@@ -180,26 +228,6 @@ export function renderEditorOverlay(
       ctx.lineTo(canvasWidth, py);
     }
     ctx.stroke();
-  }
-
-  // 1b. Reference Blueprint Overlay (semi-transparent image guide for tracing)
-  if (state.blueprint && state.blueprint.visible && state.blueprint.opacity > 0.01) {
-    const bp = state.blueprint;
-    const bw = Math.max(1, bp.width || 64) * bp.scale;
-    const bh = Math.max(1, bp.height || 64) * bp.scale;
-    const bx = sx(bp.x - bw * 0.5);
-    const by = sy(bp.y - bh * 0.5);
-    const bScreenW = bw * pxPerX;
-    const bScreenH = bh * pxPerY;
-    ctx.save();
-    ctx.globalAlpha = Math.max(0.02, Math.min(1, bp.opacity));
-    ctx.drawImage(bp.image, bx, by, bScreenW, bScreenH);
-    ctx.globalAlpha = 0.65;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([6, 4]);
-    ctx.strokeRect(bx, by, bScreenW, bScreenH);
-    ctx.restore();
   }
 
   // 2. The axis of the two halves; a turn by 180° has a point, and the line that divides its halves is only faint
@@ -845,7 +873,7 @@ export function renderEditorOverlay(
       ctx.moveTo(x-nx,y-ny); ctx.lineTo(x+nx,y+ny);
       ctx.strokeStyle = '#18181b'; ctx.lineWidth = 5; ctx.stroke();
       ctx.strokeStyle = colour; ctx.lineWidth = 2.5; ctx.stroke();
-      const label = i === 0 ? t('Section entrance') : t('Section exit');
+      const label = i === 0 ? t('section_entrance') : t('section_exit');
       ctx.font = '600 11px system-ui';
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;

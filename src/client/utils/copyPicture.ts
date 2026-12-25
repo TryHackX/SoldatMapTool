@@ -16,7 +16,7 @@ export interface CopiedPicture {
 export async function copyPicture(drawing: Promise<CopiedPicture>): Promise<string> {
   drawing.catch(() => {});
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    throw new Error(t('This browser cannot copy pictures. Save the picture to a file instead.'));
+    throw new Error(t('this_browser_cannot_copy_pictures_save'));
   }
   const png = drawing.then(({ picture }) => picture);
   // A clipboard that refuses at once never looks at the picture, and nobody else would hear of its failure
@@ -26,10 +26,10 @@ export async function copyPicture(drawing: Promise<CopiedPicture>): Promise<stri
   } catch {
     // When the drawing itself failed, its reason says more than that of the clipboard
     await drawing;
-    throw new Error(t('The browser did not let the picture be copied. Click the page and try again.'));
+    throw new Error(t('the_browser_did_not_let_the_picture'));
   }
   const { width, height, smaller } = await drawing;
   return smaller
-    ? t('Copied, but made smaller to {w} × {h} px so that it fits into other programs.', { w: width, h: height })
-    : t('Copied ({w} × {h} px). Paste it wherever you like.', { w: width, h: height });
+    ? t('copied_but_made_smaller_to_w_h_px_so', { w: width, h: height })
+    : t('copied_w_h_px_paste_it_wherever_you_like', { w: width, h: height });
 }

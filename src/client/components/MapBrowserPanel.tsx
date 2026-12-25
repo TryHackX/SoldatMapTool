@@ -56,15 +56,15 @@ interface MapBrowserPanelProps {
 // The example is both shown and inserted, so words that have a Polish spelling go through t() too
 // (the parser accepts both languages)
 export const searchExamples = (): Array<[string, string]> => [
-  ['props>300', t('more than 300 sceneries (also polys, colliders, spawns, w, h, kb)')],
-  ['tex:ananas', t('texture contains “ananas” (scen:, title:, name:, src:, mode:, crc:)')],
-  ['prefix:ctf_cs_', t('name starts with ctf_cs_')],
-  ['is:fav', t('favourites (is:broken, is:dup, is:vanilla, is:custom, is:bad)')],
-  [t('tag:tournament'), t('maps with your tag')],
-  [t('weather:snow'), t('weather: none, rain, sand, snow')],
-  ['-is:dup', t('minus before a filter = exclude')],
-  ['is:draft',t('draft map name')],
-  ['is:draft-scenery',t('uses scenery with a draft name')],
+  ['props>300', t('more_than_300_sceneries_also_polys')],
+  ['tex:ananas', t('texture_contains_ananas_scen_title_name')],
+  ['prefix:ctf_cs_', t('name_starts_with_ctf_cs')],
+  ['is:fav', t('favourites_is_broken_is_dup_is_vanilla')],
+  [t('tag_tournament'), t('maps_with_your_tag')],
+  [t('weather_snow'), t('weather_none_rain_sand_snow')],
+  ['-is:dup', t('minus_before_a_filter_exclude')],
+  ['is:draft',t('draft_map_name')],
+  ['is:draft-scenery',t('uses_scenery_with_a_draft_name')],
 ];
 
 export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
@@ -128,7 +128,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
 
   const retry = onRetryList && (
     <button type="button" onClick={onRetryList} className="shrink-0 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer">
-      {t('Try again')}
+      {t('try_again')}
     </button>
   );
 
@@ -312,7 +312,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
     );
   }
 
-  const turnOrder = sortDir === 'asc' ? t('Ascending. Click to turn the order around.') : t('Descending. Click to turn the order around.');
+  const turnOrder = sortDir === 'asc' ? t('ascending_click_to_turn_the_order_around') : t('descending_click_to_turn_the_order');
 
   return (
     <section className="w-72 2xl:w-84 shrink-0 bg-zinc-900/60 border-r border-zinc-800/90 flex flex-col h-full select-none">
@@ -323,17 +323,17 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
           <input
             type="text"
             value={searchQuery}
-            aria-label={t('Search maps')}
+            aria-label={t('search_maps')}
             onChange={(e) => onChangeSearchQuery(e.target.value)}
-            placeholder={t('Search (e.g. ctf_cs props>300 tex:ananas)')}
+            placeholder={t('search_e_g_ctf_cs_props_300_tex_ananas')}
             className="w-full bg-zinc-950 border border-zinc-800 rounded-md pl-8.5 pr-12 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/70"
           />
           <button
             type="button"
             onClick={() => setShowSearchHelp((v) => !v)}
-            aria-label={t('How to search')}
+            aria-label={t('how_to_search')}
             aria-expanded={showSearchHelp}
-            title={t('How to search more exactly (e.g. props>300, tex:, is:fav…)')}
+            title={t('how_to_search_more_exactly_e_g_props_300')}
             className={`absolute right-7 top-1/2 -translate-y-1/2 cursor-pointer ${
               showSearchHelp ? 'text-emerald-300' : 'text-zinc-500 hover:text-zinc-300'
             }`}
@@ -343,7 +343,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
           {searchQuery && (
             <button
               onClick={() => onChangeSearchQuery('')}
-              aria-label={t('Clear search')}
+              aria-label={t('clear_search')}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 text-xs cursor-pointer"
             >
               ✕
@@ -353,7 +353,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
 
         {showSearchHelp && (
           <div className="bg-zinc-950 border border-zinc-800 rounded-md p-2 space-y-1 text-[10px] text-zinc-400">
-            <div className="text-zinc-300 font-semibold">{t('Filters (click to add):')}</div>
+            <div className="text-zinc-300 font-semibold">{t('filters_click_to_add')}</div>
             {searchExamples().map(([example, hint]) => (
               <button
                 key={example}
@@ -365,28 +365,28 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
                 <span className="truncate">{hint}</span>
               </button>
             ))}
-            <div>{t('Words without a colon search the name, title, texture and scenery names.')}</div>
+            <div>{t('words_without_a_colon_search_the_name')}</div>
           </div>
         )}
 
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
-            <span className="shrink-0 text-zinc-500 text-[11px]">{t('Sort:')}</span>
+            <span className="shrink-0 text-zinc-500 text-[11px]">{t('sort_2')}</span>
             <select
-              aria-label={t('Sort:')}
+              aria-label={t('sort_2')}
               value={sortField}
               onChange={(e) => onChangeSort(e.target.value as MapSortField, naturalOrder(e.target.value as MapSortField))}
-              title={sortField === 'rating' ? t("Your rating counts. Where you gave none, the AI's estimate does.") : undefined}
+              title={sortField === 'rating' ? t('your_rating_counts_where_you_gave_none') : undefined}
               className="min-w-0 flex-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500/60"
             >
-              <option value="name">{t('Name')}</option>
-              <option value="polys">{t('Polygons')}</option>
-              <option value="props">{t('Sceneries')}</option>
-              <option value="width">{t('Width')}</option>
-              <option value="height">{t('Height')}</option>
-              <option value="size">{t('File size')}</option>
-              <option value="mtime">{t('Date of change')}</option>
-              <option value="rating">{t('Rating')}</option>
+              <option value="name">{t('name_2')}</option>
+              <option value="polys">{t('polygons_2')}</option>
+              <option value="props">{t('sceneries_2')}</option>
+              <option value="width">{t('width_2')}</option>
+              <option value="height">{t('height_2')}</option>
+              <option value="size">{t('file_size')}</option>
+              <option value="mtime">{t('date_of_change')}</option>
+              <option value="rating">{t('rating')}</option>
             </select>
             <button
               type="button"
@@ -402,8 +402,8 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
           <div className="flex shrink-0 items-center bg-zinc-950 border border-zinc-800 rounded p-0.5">
             <button
               onClick={() => onChangeViewMode('list')}
-              title={t('Show as a list')}
-              aria-label={t('Show as a list')}
+              title={t('show_as_a_list')}
+              aria-label={t('show_as_a_list')}
               aria-pressed={viewMode === 'list'}
               className={`p-1 rounded cursor-pointer ${
                 viewMode === 'list'
@@ -415,8 +415,8 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
             </button>
             <button
               onClick={() => onChangeViewMode('grid')}
-              title={t('Show as pictures')}
-              aria-label={t('Show as pictures')}
+              title={t('show_as_pictures')}
+              aria-label={t('show_as_pictures')}
               aria-pressed={viewMode === 'grid'}
               className={`p-1 rounded cursor-pointer ${
                 viewMode === 'grid'
@@ -433,7 +433,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
 
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-800/60 text-[11px]">
           <span className="text-zinc-400">
-            {t('Results:')}{' '}
+            {t('results')}{' '}
             <strong className="text-zinc-200 font-mono">
               {totalFiltered.toLocaleString(locale)}
             </strong>
@@ -444,14 +444,14 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
             disabled={totalFiltered === 0}
             className="px-1.5 py-0.5 rounded text-violet-200 hover:bg-violet-500/20 disabled:opacity-40 cursor-pointer"
           >
-            {t('Select all results')}
+            {t('select_all_results')}
           </button>
           <button
             type="button"
             onClick={onPackResults}
             disabled={totalFiltered === 0}
-            title={t('Pack these maps')}
-            aria-label={t('Pack these maps')}
+            title={t('pack_these_maps')}
+            aria-label={t('pack_these_maps')}
             className="p-1 rounded text-violet-200 hover:bg-violet-500/20 disabled:opacity-40 cursor-pointer"
           >
             <Package className="w-3.5 h-3.5" />
@@ -463,7 +463,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
 
       {listError && totalFiltered > 0 && (
         <div role="alert" className="flex items-center justify-between gap-2 border-b border-red-900 bg-red-950/60 px-3 py-1.5 text-xs text-red-200">
-          <span className="min-w-0 break-words">{t('Could not load the map list: {error}', { error: listError })}</span>
+          <span className="min-w-0 break-words">{t('could_not_load_the_map_list_error', { error: listError })}</span>
           {retry}
         </div>
       )}
@@ -475,12 +475,12 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
       >
         {listError && totalFiltered === 0 ? (
           <div className="h-48 flex flex-col items-center justify-center gap-2 text-center px-4 text-red-300 text-xs">
-            <span>{t('Could not load the map list: {error}', { error: listError })}</span>
+            <span>{t('could_not_load_the_map_list_error', { error: listError })}</span>
             {retry}
           </div>
         ) : totalFiltered === 0 ? (
           <div className="h-48 flex flex-col items-center justify-center gap-2 text-center px-4 text-zinc-500 text-xs">
-            <span>{t('No maps match the selected filters.')}</span>
+            <span>{t('no_maps_match_the_selected_filters')}</span>
             {(activeFilters.length > 0 || searchQuery.trim() !== '') && <ClearAllFilters onClear={onClearFilters} />}
           </div>
         ) : (

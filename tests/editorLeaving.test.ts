@@ -60,7 +60,7 @@ async function edited(t: TestContext, sourceBaseName: string | null = 'ctf_ash')
   return editor;
 }
 const change = async (editor: Awaited<ReturnType<typeof openEditor>>) => {
-  await editor.act(() => { editor.now.commitMutation('Move', { ...editor.map, mapName: editor.map.mapName + '!' }); });
+  await editor.act(() => { editor.now.commitMutation('update_map_settings', { ...editor.map, mapName: editor.map.mapName + '!' }); });
 };
 
 test('Save and leave asks for a name once, leaves when the map is saved and stays when it is not', async t => {

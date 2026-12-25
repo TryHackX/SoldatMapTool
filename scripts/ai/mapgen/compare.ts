@@ -1,6 +1,6 @@
 /** Whether a new Map AI is worse than the installed one. The trainers score both networks on the same
  * maps, which neither has learned from; a number stored with a model was measured on other maps. */
-import { MAP_AI_LESSON_BETTER, type MapAiCompared, type MapAiComparison, type MapAiMode, type MapAiModelInfo, type MapAiPart } from '../../../src/shared/mapgen/api';
+import { MAP_AI_LESSON_BETTER, type MapAiCompared, type MapAiComparison, type MapAiLessonOf, type MapAiModelInfo, type MapAiPart } from '../../../src/shared/mapgen/api';
 
 interface Beside<T> { maps:number; installed:T; now:T }
 export type EncoderReport={compared?:Beside<{edge:number;colour:number}>|null};
@@ -38,8 +38,26 @@ export function judgeNetworks(flow:NetworkReport,objects:NetworkReport):Judgemen
 
 /** Extra lessons in one mode as train_flow.py judged them on the held-out maps of that mode, beside the shared
  * network and the lessons it had there before. */
-export interface LessonReport { mode:MapAiMode; maps:number; now:number; shared:number; earlier?:number }
-export const keepsLesson=({now,shared,earlier}:LessonReport)=>now<=MAP_AI_LESSON_BETTER*shared&&(earlier===undefined||now<earlier);
+export interface LessonReport { mode:MapAiLessonOf; maps:number; now:number; shared:number; earlier?:number;
+  /** Of a lesson from corrected drawings, where `maps` are the held-out ones and the loss is that in the corrected places: on how many
+   * the network came to like the correction more than what was drawn, and its loss on ordinary maps. */
+  better?:number; others?:{now:number;shared:number} }
+/** So many of `n` held-out pairs come out better by chance alone in fewer than five of a hundred cases. */
+export function clearlyMost(n:number) {
+  let chance=0,ways=1,k=n;
+  for(;k>=0;k--){
+    chance+=ways/2**n;
+    if(chance>.05)break;
+    ways=ways*k/(n-k+1);
+  }
+  return k+1;
+}
+/** What lessons from corrections may cost on ordinary maps. */
+const OTHERS_WORSE=1.005;
+export function keepsLesson({maps,now,shared,earlier,better,others}:LessonReport) {
+  if(earlier!==undefined&&now>=earlier)return false;
+  return others?now<shared&&better!>=clearlyMost(maps)&&others.now<=OTHERS_WORSE*others.shared:now<=MAP_AI_LESSON_BETTER*shared;
+}
 
 type Tested=Record<string,{loss:number;maps:number}>;
 /** The held-out scores of both long networks for every mode. The map network is tested on the most maps. */

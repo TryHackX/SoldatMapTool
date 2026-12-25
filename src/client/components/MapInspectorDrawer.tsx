@@ -127,11 +127,11 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
     return (
       <aside className="w-72 2xl:w-80 shrink-0 bg-zinc-900/90 border-l border-zinc-800/90 flex items-center justify-center p-6 text-center text-xs text-zinc-500">
         {detailsError ? (
-          <span className="text-red-300">{t('Could not load map details: {error}', { error: detailsError })}</span>
+          <span className="text-red-300">{t('could_not_load_map_details_error', { error: detailsError })}</span>
         ) : loadingDetails ? (
-          t('Loading map details...')
+          t('loading_map_details')
         ) : (
-          t('Choose a map from the list on the left to see its details and files.')
+          t('choose_a_map_from_the_list_on_the_left')
         )}
       </aside>
     );
@@ -156,10 +156,10 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
           <div className="min-w-0">
             <h2 className="flex items-center gap-1.5 font-mono text-sm font-bold text-zinc-100">
               <span className="truncate" title={map.baseName}>{map.baseName}</span>
-              {map.favorite && <Star className="w-3.5 h-3.5 shrink-0 text-yellow-400" fill="currentColor" role="img" aria-label={t('Favourite')} />}
+              {map.favorite && <Star className="w-3.5 h-3.5 shrink-0 text-yellow-400" fill="currentColor" role="img" aria-label={t('favourite')} />}
             </h2>
             <p className="text-[11px] text-zinc-400 truncate">
-              {map.title || t('The map has no description')}
+              {map.title || t('the_map_has_no_description')}
             </p>
             <div className="flex items-center gap-1.5 mt-1 text-[10px]">
               <span
@@ -169,7 +169,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
               <span className="text-zinc-300 font-medium truncate">{tText(map.modeGroupName)}</span>
               <span className="text-zinc-600">•</span>
               <span className="font-mono text-zinc-400">
-                {map.prefix === '__none__' ? t('without prefix') : map.prefix}
+                {map.prefix === '__none__' ? t('without_prefix') : map.prefix}
               </span>
             </div>
           </div>
@@ -180,7 +180,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                 : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
             }`}
           >
-            {map.isVanillaMap ? t('From the game') : t('Custom')}
+            {map.isVanillaMap ? t('from_the_game') : t('custom_2')}
           </span>
         </div>
 
@@ -188,39 +188,39 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
         <CopiesOfMap mapId={map.id} identical={map.duplicateMapIds ?? NO_COPIES} revision={libraryRevision + '/' + ratingsRevision} onCompare={onCompareWith} onOpen={onSelectMapById} />
 
         <div className="grid grid-cols-2 gap-1.5">
-          <MiniCounter label={t('Polygons')} value={map.polygonCount} />
-          <MiniCounter label={t('Active sceneries')} value={map.activePropCount} />
-          <MiniCounter label={t('Colliders')} value={map.activeColliderCount} />
-          <MiniCounter label={t('Spawn points')} value={map.activeSpawnCount} />
+          <MiniCounter label={t('polygons_2')} value={map.polygonCount} />
+          <MiniCounter label={t('active_sceneries')} value={map.activePropCount} />
+          <MiniCounter label={t('colliders_2')} value={map.activeColliderCount} />
+          <MiniCounter label={t('spawn_points')} value={map.activeSpawnCount} />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {onRenameMap && (
-            <button type="button" onClick={onRenameMap} title={t('Rename the map file (F2)')} className={ACTION + ' border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700'}>
-              <FilePenLine className="w-3.5 h-3.5 text-cyan-300 shrink-0" />{t('Rename')}
+            <button type="button" onClick={onRenameMap} title={t('rename_the_map_file_f2')} className={ACTION + ' border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700'}>
+              <FilePenLine className="w-3.5 h-3.5 text-cyan-300 shrink-0" />{t('rename')}
             </button>
           )}
           {onDeleteMap && (
-            <button type="button" onClick={onDeleteMap} title={t('Move the map file to the backup folder (Del)')} className={ACTION + ' border-red-500/35 bg-red-600/10 text-red-200 hover:bg-red-600/25'}>
-              <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />{t('Delete')}
+            <button type="button" onClick={onDeleteMap} title={t('move_the_map_file_to_the_backup_folder')} className={ACTION + ' border-red-500/35 bg-red-600/10 text-red-200 hover:bg-red-600/25'}>
+              <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />{t('delete')}
             </button>
           )}
-          <button type="button" onClick={() => onOpenWorkshop()} title={t('Fix scenery sizes, merge layers, find missing files or protect walls. The window opens on what this map needs.')}
+          <button type="button" onClick={() => onOpenWorkshop()} title={t('fix_scenery_sizes_merge_layers_find')}
             className={ACTION + ' border-amber-500/35 bg-amber-600/15 text-amber-200 hover:bg-amber-600/30'}>
-            <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />{t('Repair and optimize')}
+            <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />{t('repair_and_optimize')}
           </button>
-          <button type="button" onClick={() => openPathInExplorer(map.fullPath)} title={t('Show in folder: {path}', { path: map.fullPath })} aria-label={t('Show the map file in its folder')}
+          <button type="button" onClick={() => openPathInExplorer(map.fullPath)} title={t('show_in_folder_path', { path: map.fullPath })} aria-label={t('show_the_map_file_in_its_folder')}
             className={ACTION + ' border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700'}>
-            <FolderOpen className="w-3.5 h-3.5 shrink-0" />{t('Folder')}
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" />{t('folder')}
           </button>
-          <MenuButton title={t('More for this map')} className={ACTION + ' border-zinc-700 text-zinc-300 hover:bg-zinc-800'} button={<>{t('More')}<ChevronDown className="w-3 h-3" /></>}>
+          <MenuButton title={t('more_for_this_map')} className={ACTION + ' border-zinc-700 text-zinc-300 hover:bg-zinc-800'} button={<>{t('more')}<ChevronDown className="w-3 h-3" /></>}>
             <MenuItem icon={<Star className="w-3.5 h-3.5 text-yellow-400" fill={map.favorite ? 'currentColor' : 'none'} />}
-              onSelect={() => onUpdateUserData(map.id, { favorite: !map.favorite })}>{map.favorite ? t('Remove from favourites') : t('Add to favourites')}</MenuItem>
-            {!taggable && <MenuItem icon={<Tag className="w-3.5 h-3.5" />} onSelect={() => setTagging(map.id)}>{t('Add a tag')}</MenuItem>}
-            <MenuItem icon={<Sparkles className="w-3.5 h-3.5 text-cyan-300" />} title={t('The Map AI draws a new map that keeps the broad layout of this one. Every shape is drawn anew.')}
-              onSelect={onDrawOnPlan}>{t('Draw on the plan of this map')}</MenuItem>
-            <MenuItem icon={<Server className="w-3.5 h-3.5 text-violet-400" />} title={t('Repairs copies of the maps where needed, checks them and packs them with their pictures, all in one go.')}
-              onSelect={onServer}>{t('Make ready for a server')}</MenuItem>
+              onSelect={() => onUpdateUserData(map.id, { favorite: !map.favorite })}>{map.favorite ? t('remove_from_favourites') : t('add_to_favourites')}</MenuItem>
+            {!taggable && <MenuItem icon={<Tag className="w-3.5 h-3.5" />} onSelect={() => setTagging(map.id)}>{t('add_a_tag')}</MenuItem>}
+            <MenuItem icon={<Sparkles className="w-3.5 h-3.5 text-cyan-300" />} title={t('the_map_ai_draws_a_new_map_that_keeps')}
+              onSelect={onDrawOnPlan}>{t('draw_on_the_plan_of_this_map')}</MenuItem>
+            <MenuItem icon={<Server className="w-3.5 h-3.5 text-violet-400" />} title={t('repairs_copies_of_the_maps_where_needed')}
+              onSelect={onServer}>{t('make_ready_for_a_server')}</MenuItem>
           </MenuButton>
         </div>
 
@@ -236,7 +236,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
               <button
                 type="button"
                 onClick={() => onUpdateUserData(map.id, { removeTags: [tag] })}
-                aria-label={t('Remove tag {tag}', { tag })}
+                aria-label={t('remove_tag_tag', { tag })}
                 className="text-zinc-500 hover:text-red-300 cursor-pointer"
               >
                 <X className="w-3 h-3" />
@@ -256,8 +256,8 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
               }
             }}
             onBlur={() => tagInput.trim() && addTag(tagInput)}
-            placeholder={mapTags.length ? '+ tag' : t('Add tag (Enter)…')}
-            aria-label={t('Add a tag to the map')}
+            placeholder={mapTags.length ? '+ tag' : t('add_tag_enter')}
+            aria-label={t('add_a_tag_to_the_map')}
             className="flex-1 min-w-16 bg-transparent border-b border-zinc-800 focus:border-emerald-500/60 px-1 py-0.5 text-[10px] text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
           />
           <datalist id="sms-known-tags">
@@ -273,12 +273,12 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
             <div>
               {tr(
                 map.missingAssetsCount === 1
-                  ? '{count} image file is missing on disk!'
-                  : '{count} image files are missing on disk!',
+                  ? 'image_file_is_missing_on_disk'
+                  : 'image_files_are_missing_on_disk',
                 { count: <strong>{map.missingAssetsCount}</strong> }
               )}
               <button type="button" className="block font-semibold underline underline-offset-2 cursor-pointer"
-                onClick={()=>onOpenWorkshop('missing')}>{t('Review missing files')}</button>
+                onClick={()=>onOpenWorkshop('missing')}>{t('review_missing_files')}</button>
             </div>
           </div>
         )}
@@ -288,19 +288,19 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
             <div className="flex items-center gap-1.5 font-semibold">
               <Ban className="w-3.5 h-3.5 text-red-400 shrink-0" />
               {map.limitViolations?.length > 0
-                ? t("Soldat won't load this map, it is over the limits of the game:")
-                : t('Damaged PMS file:')}
+                ? t('soldat_wont_load_this_map_it_is_over')
+                : t('damaged_pms_file')}
             </div>
             {map.limitViolations?.map((v) => (
               <div key={v.key} className="font-mono text-[10px]">
                 •{' '}
-                {t('{label}: {value} (game limit: {limit})', {
+                {t('label_value_game_limit_limit', {
                   label: tText(v.label),
                   value: v.value,
                   limit: v.limit,
                 })}
                 {/* Names the button above in the same words */}
-                {v.key === 'maxProps' && ` — ${t('{button} will help', { button: t('Repair and optimize') })}`}
+                {v.key === 'maxProps' && ` — ${t('button_will_help', { button: t('repair_and_optimize') })}`}
               </div>
             ))}
             {map.parseWarnings?.map((w, i) => (
@@ -326,7 +326,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
           }`}
         >
           <Info className="w-3.5 h-3.5" />
-          {t('Parameters')}
+          {t('parameters')}
         </button>
         <button
           type="button"
@@ -339,7 +339,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
           }`}
         >
           <FileImage className="w-3.5 h-3.5" />
-          {t('Files ({count})', { count: 1 + uniqueSceneryAssets.length })}
+          {t('files', { count: 1 + uniqueSceneryAssets.length })}
         </button>
       </div>
 
@@ -347,49 +347,49 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
       <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
         {tab === 'stats' ? (
           <>
-            <FoldSection card title={t('Terrain and surroundings')}>
+            <FoldSection card title={t('terrain_and_surroundings')}>
               <div className="space-y-1.5">
-                <StatRow label={t('Source')} value={tText(map.sourceLabel)} />
+                <StatRow label={t('source_2')} value={tText(map.sourceLabel)} />
                 <StatRow
-                  label={t('Polygon size')}
-                  value={t('{w} × {h} units', { w: Math.round(map.polyBounds.width), h: Math.round(map.polyBounds.height) })}
+                  label={t('polygon_size')}
+                  value={t('w_h_units', { w: Math.round(map.polyBounds.width), h: Math.round(map.polyBounds.height) })}
                   mono
                 />
                 <StatRow
-                  label={t('Size with the sceneries')}
-                  value={t('{w} × {h} units', { w: Math.round(map.fullBounds.width), h: Math.round(map.fullBounds.height) })}
+                  label={t('size_with_the_sceneries')}
+                  value={t('w_h_units', { w: Math.round(map.fullBounds.width), h: Math.round(map.fullBounds.height) })}
                   mono
                 />
-                <StatRow label={t('.pms size')} value={formatBytes(map.fileSize)} mono />
+                <StatRow label={t('pms_size')} value={formatBytes(map.fileSize)} mono />
                 <StatRow
                   label="CRC32 (OpenSoldat)"
                   value={`0x${(map.crc32 >>> 0).toString(16).toUpperCase()}`}
                   mono
                 />
                 <StatRow
-                  label={t('Weather')}
-                  value={WEATHER_NAMES[map.weather] ? t(WEATHER_NAMES[map.weather]) : t('Type {n}', { n: map.weather })}
+                  label={t('weather_2')}
+                  value={WEATHER_NAMES[map.weather] ? t(WEATHER_NAMES[map.weather]) : t('type_3', { n: map.weather })}
                 />
                 <StatRow
-                  label={t('Ground (footsteps)')}
-                  value={STEPS_NAMES[map.steps] ? t(STEPS_NAMES[map.steps]) : t('Type {n}', { n: map.steps })}
+                  label={t('ground_footsteps')}
+                  value={STEPS_NAMES[map.steps] ? t(STEPS_NAMES[map.steps]) : t('type_3', { n: map.steps })}
                 />
                 <StatRow
-                  label={t('Jet fuel')}
-                  value={map.startJet > 0 ? `${map.startJetGame} (${map.startJet})` : t('None (0)')}
+                  label={t('jet_fuel')}
+                  value={map.startJet > 0 ? `${map.startJetGame} (${map.startJet})` : t('none_0')}
                   mono
                 />
                 <StatRow
-                  label={t('Packs: grenades / medikits')}
+                  label={t('packs_grenades_medikits')}
                   value={`${map.grenadePacks} / ${map.medikits}`}
                   mono
                 />
                 <div className="flex items-center justify-between pt-1">
-                  <span className="text-zinc-400">{t('Background colours:')}</span>
+                  <span className="text-zinc-400">{t('background_colours')}</span>
                   <div className="flex items-center gap-1.5">
                     <span
                       className="w-5 h-4 rounded border border-zinc-700"
-                      title={t('Top: RGB({r}, {g}, {b})', {
+                      title={t('top_rgb_r_g_b', {
                         r: map.bgColorTop.r,
                         g: map.bgColorTop.g,
                         b: map.bgColorTop.b,
@@ -401,7 +401,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                     <span className="text-zinc-600">→</span>
                     <span
                       className="w-5 h-4 rounded border border-zinc-700"
-                      title={t('Bottom: RGB({r}, {g}, {b})', {
+                      title={t('bottom_rgb_r_g_b', {
                         r: map.bgColorBtm.r,
                         g: map.bgColorBtm.g,
                         b: map.bgColorBtm.b,
@@ -413,18 +413,18 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-1 text-zinc-400">
-                  <span>{t('Sceneries:')}</span>
-                  <span>{t('Back:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[0]}</strong></span>
-                  <span>{t('Middle:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[1]}</strong></span>
-                  <span>{t('Front:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[2]}</strong></span>
+                  <span>{t('sceneries_4')}</span>
+                  <span>{t('back_2')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[0]}</strong></span>
+                  <span>{t('middle_2')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[1]}</strong></span>
+                  <span>{t('front_3')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[2]}</strong></span>
                 </div>
-                <StatRow label={t('Bot waypoints')} value={String(map.activeWaypointCount)} mono />
+                <StatRow label={t('bot_waypoints')} value={String(map.activeWaypointCount)} mono />
               </div>
             </FoldSection>
 
-            <FoldSection card title={t('Spawn points, flags and bonuses')}>
+            <FoldSection card title={t('spawn_points_flags_and_bonuses')}>
               {spawnEntries.length === 0 ? (
-                <div className="text-zinc-500 text-[11px]">{t('No spawn points on the map.')}</div>
+                <div className="text-zinc-500 text-[11px]">{t('no_spawn_points_on_the_map')}</div>
               ) : (
                 <div className="divide-y divide-zinc-800/60">
                   {spawnEntries.map(({ meta, team, count }) => (
@@ -435,7 +435,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                           style={{ backgroundColor: meta?.color || '#94a3b8' }}
                         />
                         <span className="text-zinc-200 truncate">
-                          {meta ? spawnTypeName(meta) : t('Type {n}', { n: team })}
+                          {meta ? spawnTypeName(meta) : t('type_3', { n: team })}
                         </span>
                       </span>
                       <span className="font-mono text-zinc-300 bg-zinc-800 px-1.5 py-0.5 rounded text-[11px]">
@@ -447,7 +447,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
               )}
             </FoldSection>
 
-            <FoldSection card title={t('Polygon types')}>
+            <FoldSection card title={t('polygon_types')}>
               <div className="divide-y divide-zinc-800/60">
                 {polyEntries.map(({ meta, id, count }) => (
                   <div key={id} className="px-2.5 py-1.5 flex items-center justify-between">
@@ -457,7 +457,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                         style={{ backgroundColor: meta?.color || '#64748b' }}
                       />
                       <span className="text-zinc-300 truncate">
-                        {meta ? polyTypeName(meta) : t('Type #{n}', { n: id })}
+                        {meta ? polyTypeName(meta) : t('type_2', { n: id })}
                       </span>
                     </span>
                     <span className="font-mono text-zinc-400 text-[11px]">{count}</span>
@@ -470,12 +470,12 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
           /* Assets / Dependencies Auditor Tab */
           <div className="space-y-3">
             <div>
-              <SectionTitle title={t('Main texture')} />
+              <SectionTitle title={t('main_texture')} />
               <div className="mt-1 space-y-1">
                 <AssetRowCard asset={map.textureInfo} mapId={map.id} />
                 {map.textureInfo.edgeDiskName && (
                   <div className="text-[10px] font-mono text-emerald-300/80 px-2">
-                    {t('+ edges: textures/edges/{name}', { name: map.textureInfo.edgeDiskName })}
+                    {t('edges_textures_edges_name', { name: map.textureInfo.edgeDiskName })}
                   </div>
                 )}
               </div>
@@ -483,7 +483,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <SectionTitle title={t('Sceneries ({count})', { count: uniqueSceneryAssets.length })} />
+                <SectionTitle title={t('sceneries_3', { count: uniqueSceneryAssets.length })} />
                 {map.unusedSceneryCount > 0 && (
                   <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer">
                     <input
@@ -492,13 +492,13 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                       onChange={(e) => setHideUnusedScenery(e.target.checked)}
                       className="rounded border-zinc-700 bg-zinc-900"
                     />
-                    {t('Hide unused ({count})', { count: map.unusedSceneryCount })}
+                    {t('hide_unused', { count: map.unusedSceneryCount })}
                   </label>
                 )}
               </div>
 
               {uniqueSceneryAssets.length === 0 ? (
-                <div className="text-zinc-500 text-[11px]">{t('The map uses no sceneries.')}</div>
+                <div className="text-zinc-500 text-[11px]">{t('the_map_uses_no_sceneries')}</div>
               ) : (
                 <div className="space-y-1.5">
                   {uniqueSceneryAssets.map((sc) => (
@@ -548,12 +548,12 @@ const AssetRowCard: React.FC<{
 
       <div className="min-w-0 flex-1">
         <div className="font-mono text-[11px] font-medium text-zinc-100 truncate" title={asset.referencedName}>
-          {asset.referencedName || t('(default)')}
+          {asset.referencedName || t('default_2')}
         </div>
         {asset.diskName && asset.diskName !== asset.referencedName && (
           <div
             className="text-[10px] font-mono text-zinc-400 truncate"
-            title={t('File on disk: {name}', { name: asset.diskName })}
+            title={t('file_on_disk_name', { name: asset.diskName })}
           >
             → {asset.diskName}
           </div>
@@ -563,7 +563,7 @@ const AssetRowCard: React.FC<{
             {badge.label}
           </span>
           <span className="flex items-center gap-1 text-[10px] font-mono text-zinc-500">
-            {asset.usedCount > 0 ? `×${asset.usedCount}` : t('0 (unused)')}{' '}
+            {asset.usedCount > 0 ? `×${asset.usedCount}` : t('0_unused')}{' '}
             {asset.fileSize > 0 ? `• ${formatBytes(asset.fileSize)}` : ''}
             {onPicture && <PictureMapsButton short count={maps} onOpen={() => onPicture(asset.referencedName)} />}
           </span>
@@ -577,27 +577,27 @@ function getStatusBadge(status: AssetStatus): { label: string; cls: string } {
   switch (status) {
     case 'vanilla':
       return {
-        label: t('From the game (Soldat)'),
+        label: t('from_the_game_soldat'),
         cls: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
       };
     case 'custom':
       return {
-        label: t('Custom (for the pack)'),
+        label: t('custom_for_the_pack'),
         cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
       };
     case 'png-override':
       return {
-        label: t('Custom (.PNG HD)'),
+        label: t('custom_png_hd'),
         cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
       };
     case 'case-mismatch':
       return {
-        label: t('Letter case (Linux)'),
+        label: t('letter_case_linux'),
         cls: 'bg-orange-500/15 text-orange-300 border-orange-500/35',
       };
     case 'missing':
       return {
-        label: t('MISSING FILE!'),
+        label: t('missing_file'),
         cls: 'bg-red-500/20 text-red-300 border-red-500/40',
       };
   }

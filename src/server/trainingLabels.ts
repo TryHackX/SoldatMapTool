@@ -12,6 +12,7 @@ import {
   LOW_TRAINING_CONFIDENCE, SHEET_MOST, TRAINING_MODES, TRAINING_PAGE_SIZE, type TrainingCategory, type TrainingEdit, type TrainingEditResult, type TrainingMode,
   validDeferredMaps, type JudgedMap, type MapEstimates, type MapReviewQueue, type QualityHint, type TrainingFilter, type TrainingMap, type TrainingPage, type TrainingPageRequest, type TrainingRef, type TrainingSourceLabel, type TrainingSuggestion,
 } from '../shared/trainingLabels';
+import { allowsOwnWord, cleanOwnWord, noOwnWords, ownWordOf, type OwnWordCounts, type OwnWordFilter } from '../shared/ownWord';
 import { browseOrder, browseStep, validBrowse, validBrowseSeed } from '../shared/trainingBrowse';
 import type { MapQueryLens, SoldatMapScanner } from './soldatScanner';
 import { extraCandidate, sourceSuggestion } from './trainingModes';
@@ -61,9 +62,6 @@ function readCategories(db: DatabaseSync) {
 }
 
 const undamaged=(entry:MapCompactEntry)=>!entry.limitViolationCount && !entry.parseWarningCount && entry.polygonCount>0;
-function needsRating(entry:MapCompactEntry, label?:TrainingSourceLabel) {
-  return !!label?.categoryId && label.mode!=='exclude' && !label.rating && undamaged(entry);
-}
 
 /** The category of the owner is not the one the AI thinks */
 const isMistake=(label?:TrainingSourceLabel,ai?:TrainingSuggestion)=>!!label?.categoryId&&label.mode!=='exclude'&&!!ai&&ai.mode!==label.mode;
@@ -128,9 +126,11 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
   check(f.mistakes === undefined || typeof f.mistakes === 'boolean');
   check(f.rscsCandidates === undefined || typeof f.rscsCandidates === 'boolean');
   check(f.candidatesFor === undefined || (extraMode(f.candidatesFor)&&!f.rscsCandidates));
-  check(f.categoryId === undefined || isNumber(f.categoryId));
-  check(f.rating === undefined || f.rating === 0 || isStarRating(f.rating));
-  check(f.labelState === undefined || ['labelled','corrected','unrated','rated','excluded'].includes(f.labelState));
+  check(f.categoryId === undefined || isNumber(f.categoryId,1));
+  check(f.rating === undefined || isStarRating(f.rating));
+  check(f.corrected === undefined || typeof f.corrected === 'boolean');
+  const ownWord=cleanOwnWord(f.ownWord);
+  check(f.ownWord === undefined || ownWord);
   if (f.query !== undefined) {
     const q = f.query;
     check(q && typeof q === 'object' && !Array.isArray(q));
@@ -141,7 +141,7 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
   }
   const {categories,rows,stale,excluded}=currentLabels(db,scanner);
   const corrections=new Set<string>();
-  if(f.labelState==='corrected'){
+  if(f.corrected){
     for (const row of db.prepare('SELECT id FROM training_corrections').iterate()) corrections.add(String(row.id));
   }
   // The model sees the complete library independently of the visible search scope.
@@ -201,6 +201,7 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
   }
   const priorities=f.qualityOrder==='useful'?taste?.useful?.()??new Map<string,number>():undefined;
   const ordered=f.qualityOrder==='differs'?taste?.rated:taste?.hints;
+  const ownWords=noOwnWords();
   const matches = entries.filter(e => {
     if(priorities&&!priorities.has(e.id))return false;
     if (inScope&&!inScope.has(e.id))return false;
@@ -215,11 +216,7 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
     const label = rows.get(e.id);
     if (f.rating !== undefined && !ratingMatches(label?.rating ?? 0, f.rating)) return false;
     if (f.categoryId !== undefined && (label?.categoryId ?? 0) !== f.categoryId) return false;
-    if (f.labelState==='labelled' && !label?.categoryId) return false;
-    if (f.labelState==='excluded' && label?.mode!=='exclude') return false;
-    if (f.labelState==='rated' && !label?.rating) return false;
-    if (f.labelState==='unrated' && !needsRating(e,label)) return false;
-    if (f.labelState==='corrected') {
+    if (f.corrected) {
       if (!label?.categoryId || label.mode==='exclude') return false;
       // The network may now agree after retraining. Keep saved corrections
       // and independently compare both available sources for older labels.
@@ -237,7 +234,10 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
     if (f.mistakes && !isMistake(label,predictions.get(e.id))) return false;
     if (f.aiMode && predictions.get(e.id)?.mode !== f.aiMode) return false;
     if (f.uncertain && (aiUnavailable || label?.categoryId || (predictions.get(e.id)?.confidence ?? 0) >= LOW_TRAINING_CONFIDENCE)) return false;
-    return !f.mode || label?.mode === f.mode;
+    if (f.mode && label?.mode !== f.mode) return false;
+    const word=ownWordOf(label&&{...label,category:label.categoryId});
+    ownWords[word]++;
+    return allowsOwnWord(ownWord,word);
   });
   // Surface unreviewed disagreements with strong model support first. The
   // uncertainty queue starts with close calls and leaves missing data last.
@@ -267,7 +267,7 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
   }
   const hash = createHash('sha256');
   for (const e of matches) hash.update(JSON.stringify([e.id,e.crc32,e.fileSize]));
-  return { taste, listProgress, listOmitted, qualityOrder:f.qualityOrder, library, matches, categories, rows, suggest, predictions, aiUnavailable, rscs, rscsCandidates, additional, candidates, stale, excluded, copies, selection: hash.digest('hex') };
+  return { ownWords, taste, listProgress, listOmitted, qualityOrder:f.qualityOrder, library, matches, categories, rows, suggest, predictions, aiUnavailable, rscs, rscsCandidates, additional, candidates, stale, excluded, copies, selection: hash.digest('hex') };
 }
 
 /** The two with the highest score; `before` decides between equal ones. */
@@ -436,7 +436,7 @@ function page(db: DatabaseSync, context: Context, request:TrainingPageRequest): 
     const at=Math.max(0,order.indexOf(sheet.from??'')),first=at-at%sheet.size;
     asked.push(...order.slice(first,first+2*sheet.size));
   }
-  return { revision: now, undo:lastAssignment(db,id=>!!context.scanner.getMapEntry(id)), labelled, quality:taste?.report, listProgress:filtered.listProgress, listOmitted:filtered.listOmitted, total, offset, selection, items, stale:stale.size, rscs:filtered.rscs, additional:filtered.additional, modelStamp,
+  return { revision: now, undo:lastAssignment(db,id=>!!context.scanner.getMapEntry(id)), labelled, quality:taste?.report, listProgress:filtered.listProgress, listOmitted:filtered.listOmitted, ownWords:filtered.ownWords, total, offset, selection, items, stale:stale.size, rscs:filtered.rscs, additional:filtered.additional, modelStamp,
     review:!filtered.listProgress&&predictions.size?recommendMaps(filtered,skipped,last,asMap):undefined,
     ratings:recommendRatings(queue,asMap),
     sheet:order,
@@ -624,7 +624,7 @@ const needsView = (q: MapQueryRequest) => !!q.aiCategories?.length || !!q.aiMinS
 export function libraryLens(view: ReadonlyMap<string, LibraryAiEntry> | undefined, q: MapQueryRequest) {
   const {categories, minStars} = aiOptions(q);
   if (!categories && !minStars && q.sortField !== 'rating') return undefined;
-  if (!view) throw new WorkshopError(t('The map list is still loading'), 503);
+  if (!view) throw new WorkshopError(t('the_map_list_is_still_loading'), 503);
   const filtered = !!categories || minStars > 0;
   const allow = filtered ? new Set<string>() : undefined, stars = new Map<string, number>();
   for (const [id, entry] of view) {
@@ -721,29 +721,32 @@ export function trainingLabelsRouter(dir: string, scanner: Library,
       return items;
     } finally { db?.close(); }
   };
-  /** The maps the filter by the owner's own word lets through */
-  const ownWord = (db: DatabaseSync, wanted: unknown): Set<string> | undefined => {
-    if (wanted !== 'unrated' && wanted !== 'rated' && wanted !== 'excluded') return undefined;
-    const rated = new Set<string>(), excluded = new Set<string>();
-    for (const record of storedRecords(db)) {
-      const entry = scanner.getMapEntry(record.id);
-      if (!entry || !sameMap(entry, record)) continue;
-      if (record.rating) rated.add(entry.id);
-      if (record.mode === 'exclude') excluded.add(entry.id);
-    }
-    return wanted === 'rated' ? rated : wanted === 'excluded' ? excluded
-      : new Set(scanner.getAllEntries().map(e => e.id).filter(id => !rated.has(id) && !excluded.has(id)));
+  /** The maps of the library with what the owner said of them himself */
+  const ownWords = (db: DatabaseSync) => {
+    const said = new Map(storedRecords(db).map(record => [record.id, record]));
+    return scanner.getAllEntries().map(entry => {
+      const record = said.get(entry.id);
+      return {id: entry.id, word: ownWordOf(record && sameMap(entry, record) ? {...record, category: record.mode} : undefined)};
+    });
+  };
+  const allowedByOwnWord = (db: DatabaseSync, filter: OwnWordFilter) =>
+    new Set(ownWords(db).filter(({word}) => allowsOwnWord(filter, word)).map(({id}) => id));
+  const countOwnWords = (db: DatabaseSync): OwnWordCounts => {
+    const counts = noOwnWords();
+    for (const {word} of ownWords(db)) counts[word]++;
+    return counts;
   };
   const lens = (db: DatabaseSync, q: MapQueryRequest): MapQueryLens | undefined => {
-    const byView = libraryLens(needsView(q) ? libraryView(db) : undefined, q), own = ownWord(db, q.ownWord);
+    const byView = libraryLens(needsView(q) ? libraryView(db) : undefined, q), wanted = cleanOwnWord(q.ownWord), own = wanted && allowedByOwnWord(db, wanted);
     return own ? {...byView, allow: byView?.allow ? new Set([...own].filter(id => byView.allow!.has(id))) : own} : byView;
   };
   /** The last lists that follow the ratings, each as it was when its first page was read: the map he has just rated must
    * not push the ones behind it over the edge of a page that is read later. */
   let lists: {key: string; state: string; lens: MapQueryLens & {snapshot: number}}[] = [], snapshots = Date.now();
   const listLens = (q: MapQueryRequest): MapQueryLens | undefined => {
-    if (!needsView(q) && !q.ownWord) return undefined;
-    const key = JSON.stringify([q.aiCategories, q.aiMinStars, q.ownWord, q.sortField === 'rating']);
+    const wanted = cleanOwnWord(q.ownWord);
+    if (!needsView(q) && !wanted) return undefined;
+    const key = JSON.stringify([q.aiCategories, q.aiMinStars, wanted, q.sortField === 'rating']);
     const begun = lists.find(list => list.key === key && list.lens.snapshot === q.snapshot);
     if (begun) return begun.lens;
     const db = openStore(dir);
@@ -806,7 +809,7 @@ export function trainingLabelsRouter(dir: string, scanner: Library,
     } catch (error) { logOnce('The ratings cannot be read', error); res.status(503).json({error:'storage'}); }
     finally { db?.close(); }
   });
-  for (const operation of ['map','estimates','page','edit','rating-list'] as const) {
+  for (const operation of ['own-words','map','estimates','page','edit','rating-list'] as const) {
     router.post('/' + operation, async (req, res) => {
       res.set('Cache-Control', 'no-store');
       if (!scanner.isIndexReady()) { res.status(503).json({error:'index'}); return; }
@@ -816,7 +819,8 @@ export function trainingLabelsRouter(dir: string, scanner: Library,
         if (operation === 'page' && req.body.filter?.excludedCopies === true) await excludedCopies()?.search();
         db = openStore(dir);
         db.exec(operation === 'edit' ? 'BEGIN IMMEDIATE' : 'BEGIN');
-        const response = operation === 'map' ? judged(db, scanner, req.body.id)
+        const response = operation === 'own-words' ? countOwnWords(db)
+          : operation === 'map' ? judged(db, scanner, req.body.id)
           : operation === 'estimates' ? estimates(db, req.body.ids)
           : operation === 'page' ? page(db, context, req.body)
           : operation === 'rating-list' ? ratingList(db,context,req.body).preview

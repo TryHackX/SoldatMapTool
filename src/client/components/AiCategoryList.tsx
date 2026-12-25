@@ -44,13 +44,13 @@ export function AiCategoryList({ selected, alone, onToggle, onSelectAll, minStar
 
   return <div className="space-y-0.5">
     {problem && <p className="px-1 text-[11px] text-rose-300">{problem}</p>}
-    {summary && !summary.available && <p className="px-1 text-[11px] text-amber-300">{t('The AI has not analysed the library yet. Train the recognition first, under Settings → AI training.')}</p>}
-    {summary && minStars > 0 && <p className="px-1 text-[11px] text-zinc-500">{tp(summary.total, '{n} map rated high enough', '{n} maps rated high enough', { n: summary.total.toLocaleString(locale) })}</p>}
+    {summary && !summary.available && <p className="px-1 text-[11px] text-amber-300">{t('the_ai_has_not_analysed_the_library_yet')}</p>}
+    {summary && minStars > 0 && <p className="px-1 text-[11px] text-zinc-500">{tp(summary.total, 'maps_rated_high_enough', { n: summary.total.toLocaleString(locale) })}</p>}
     {rows.map((c) => {
       const name = aiCategoryName(c.id);
       return <SidebarRow key={c.id} active={selected.includes(c.id)} alone={alone} name={name} count={c.count}
-        title={c.id === 'uncertain' ? t('Maps without your category whose mode the AI is not sure about')
-          : c.own ? `${name}: ${t('{n} of them from your own categories', { n: c.own.toLocaleString(locale) })}` : undefined}
+        title={c.id === 'uncertain' ? t('maps_without_your_category_whose_mode')
+          : c.own ? `${name}: ${t('of_them_from_your_own_categories', { n: c.own.toLocaleString(locale) })}` : undefined}
         onToggle={(multi) => onToggle(c.id, multi)} onSelectAll={() => onSelectAll(c.id)}>
         <Bot className={'h-3.5 w-3.5 shrink-0 ' + (c.id === 'uncertain' || c.id === 'unknown' ? 'text-zinc-500' : 'text-cyan-300')}/>
         <span className="truncate">{name}</span>

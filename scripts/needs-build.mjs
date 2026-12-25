@@ -2,6 +2,7 @@
 // source file, so the launcher rebuilds the UI automatically after an update instead of serving a stale interface.
 import fs from 'fs';
 import path from 'path';
+import './english.mjs';
 
 const dist = path.join('dist', 'client');
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
@@ -17,5 +18,5 @@ function hasNewerFile(p) {
   return st.mtimeMs > builtAt;
 }
 
-const inputs = ['src/client', 'src/shared', 'index.html', 'vite.config.ts', 'package.json', 'package-lock.json', 'tsconfig.json'];
+const inputs = ['src/client', 'src/shared', 'languages/en.json', 'languages/earlier-keys.json', 'index.html', 'vite.config.ts', 'package.json', 'package-lock.json', 'tsconfig.json'];
 process.exit(inputs.some((p) => fs.existsSync(p) && hasNewerFile(p)) ? 1 : 0);

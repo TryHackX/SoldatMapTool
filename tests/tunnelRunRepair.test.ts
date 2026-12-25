@@ -43,7 +43,7 @@ function swap(doc: EditorDocument, knotIndex: number, style: SectionVariantRepor
   assert.ok(pick?.trial?.reached);
   const preview = rebuildTunnelSection(map,project,knotIndex,pick.change);
   assert.ok(preview.ok);
-  doc.commit({label:'Apply section variant',nextMap:{...preview.map,editorTunnels:[preview.project]}});
+  doc.commit({label:'apply_section_variant',nextMap:{...preview.map,editorTunnels:[preview.project]}});
 }
 
 test('changing one jump remeasures the complete run, including its downstream time changes', () => {

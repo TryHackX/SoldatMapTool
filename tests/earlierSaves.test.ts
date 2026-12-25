@@ -6,13 +6,14 @@ import path from 'node:path';
 import { createElement } from 'react';
 import { EarlierSaves } from '../src/client/editor/components/EarlierSaves';
 import { EditorNewMapModal } from '../src/client/editor/components/EditorNewMapModal';
-import { claimDraft } from '../src/client/editor/keptMaps';
+import { claimDraft, keptOverlay } from '../src/client/editor/keptMaps';
 import { compareMaps } from '../src/server/nearCopies';
 import { SoldatMapEditorService } from '../src/server/editorService';
+import { KeptOverlays } from '../src/server/keptOverlays';
 import { GeneratedOutputRegistry } from '../src/server/safeFileWriter';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 import { mapOf, openEditor, triangle } from './openEditor';
-import { openScanner, soldatFolder } from './scratch';
+import { openScanner, soldatFolder, tempDir } from './scratch';
 
 const mapWith = (polygons: number) => mapOf({ polygons: Array.from({ length: polygons }, (_, i) => triangle([i * 200, 0], [i * 200 + 100, 0], [i * 200 + 100, 80])) });
 const bytes = (polygons: number) => Buffer.from(serializePms(mapWith(polygons)));
@@ -36,6 +37,7 @@ async function studio(t: TestContext) {
       if (url.pathname === '/api/editor/versions') return Response.json(service.listVersions({ mapIds: [ask.mapId, ask.openedMapId].filter(Boolean),
         save: ask.baseName ? { baseName: ask.baseName, destination: ask.destination as 'soldat_maps' } : undefined }));
       if (url.pathname === '/api/editor/save') return Response.json(await service.saveEditedMap(body));
+      if (url.pathname === '/api/editor/overlay') return Response.json(service.overlayOf(ask.mapId) ?? null);
       if (url.pathname.startsWith('/api/editor/drafts/')) {
         if (init.method === 'POST') return Response.json(service.saveDraft(id, body));
         if (ask.discard) service.discardDraft(id); else service.deleteDraft(id);
@@ -58,10 +60,52 @@ async function studio(t: TestContext) {
   const page = await render(node());
   const draw = async () => { await settle(60); await page.rerender(node()); await settle(60); };
   const press = async (name: string, nth = 0) => { await click(all('button', name)[nth]); await draw(); };
-  const edit = (polygons: number) => editor.act(() => { editor.now.commitMutation('Edit', { ...editor.map, polygons: mapWith(polygons).polygons }); });
+  const edit = (polygons: number) => editor.act(() => { editor.now.commitMutation('edit', { ...editor.map, polygons: mapWith(polygons).polygons }); });
   const save = (baseName: string) => editor.act(async () => { await editor.now.saveMapToDisk({ baseName, destination: 'soldat_maps', confirmOverwrite: true }); });
   return { editor, service, file, open, draw, press, edit, save, onDisk: () => parsePmsFull(fs.readFileSync(file)).polygons.length };
 }
+
+test('an overlay over a map that was saved as .pms is back when that map is opened again', async t => {
+  const { editor, service, draw, edit, save } = await studio(t), place = { x: 0, y: 0, width: 400, height: 200, angle: 0 };
+  const overlay = { ...place, home: place, name: 'sketch.png', picture: 'data:image/webp;base64,AAAA', opacity: 0.5, behind: false, locked: true, snap: false };
+  await editor.act(() => { editor.now.mapOverlay.lay(overlay); });
+  await edit(2); await save('ctf_ash');
+  assert.deepEqual([editor.map.editorOverlay, editor.now.isDirty], [overlay, false], 'it stays over the open map, and nothing is asked');
+  await editor.act(() => { assert.equal(editor.now.closeEditor(), true); });
+  await draw();
+  assert.deepEqual(service.listVersions({ mapIds: ['ctf_ash'] }).discarded, [], 'nothing was thrown away');
+  assert.deepEqual(await keptOverlay('ctf_ash'), overlay);
+  assert.equal(await keptOverlay('ctf_other'), undefined);
+
+  // An earlier save goes back into the file: what he draws after stays over it. Taken away and saved, it does not come back
+  await editor.act(() => editor.now.openMapInEditor({ map: { ...mapWith(2), editorOverlay: overlay }, sourceMapId: 'ctf_ash', sourceBaseName: 'ctf_ash' }));
+  await edit(3); await save('ctf_ash');
+  await editor.act(async () => { await editor.now.putBack(service.listVersions({ mapIds: ['ctf_ash'] }).versions[0]); });
+  assert.deepEqual([editor.map.polygons.length, await keptOverlay('ctf_ash')], [2, overlay]);
+  await editor.act(() => editor.now.mapOverlay.remove());
+  await save('ctf_ash');
+  assert.equal(await keptOverlay('ctf_ash'), undefined);
+});
+
+test('one overlay is kept for each document, the newest of all, and a damaged one is none', () => {
+  const folder = path.join(tempDir('sms-overlays-'), 'editor-overlays'), kept = new KeptOverlays(folder, 3), place = { x: 0, y: 0, width: 4, height: 2, angle: 0 };
+  const overlay = (name: string) => ({ ...place, home: place, name, picture: 'data:image/webp;base64,AAAA', opacity: 0.5, behind: false, locked: true, snap: false });
+  // Every .pms gets a number of its own when it is written
+  const files = [1, 2, 3, 4, 5].map(bytes), file = (n: number) => files[n - 1], names = () => files.map((one) => kept.of(one)?.name);
+  kept.keep(file(1), 'one', overlay('first'));
+  kept.keep(file(2), 'one', overlay('second'));
+  assert.deepEqual(names(), [undefined, 'second', undefined, undefined, undefined], 'the state before is not in the file any more');
+  for (const [n, at] of [[3, 100], [4, 200]]) {
+    kept.keep(file(n), `more-${n}`, overlay(`of ${n}`));
+    for (const name of fs.readdirSync(folder)) if (name.includes(`more-${n}`)) fs.utimesSync(path.join(folder, name), at, at);
+  }
+  kept.keep(file(5), 'five', overlay('of 5'));
+  assert.deepEqual(names(), [undefined, 'second', undefined, 'of 4', 'of 5'], 'the oldest goes');
+  kept.keep(file(5), 'six', undefined);
+  assert.equal(kept.of(file(5)), undefined, 'the same map without an overlay');
+  for (const name of fs.readdirSync(folder)) fs.writeFileSync(path.join(folder, name), '{');
+  assert.deepEqual(names(), [undefined, undefined, undefined, undefined, undefined]);
+});
 
 /** The second line of every entry */
 const rows = () => [...document.querySelectorAll('li')].map((row) => row.querySelectorAll('[title]')[1].textContent);

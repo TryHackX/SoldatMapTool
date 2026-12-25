@@ -16,6 +16,7 @@ import { writeFileAtomic } from './safeFileWriter';
 import type { UserDataStore } from './userDataStore';
 import { countOf, lostExclusions, lostRecords, manyLost, readTrainingCheckpoint, recordFile, type TrainingKeys } from './trainingCheckpoint';
 import { followInHistory, rememberAssignment, stepDropped, undoEarlierStep, type Change, type Stored } from './trainingUndo';
+import { inEnglish } from '../shared/i18n';
 
 export type Fingerprint = Pick<TrainingRef, 'crc32' | 'fileSize'>;
 type StoredRecord = TrainingRef & { rating: number | null; name: string | null; mode: TrainingMode | null };
@@ -71,7 +72,7 @@ export function openStore(dir: string, decided = false) {
       }
       const insert = db.prepare("INSERT INTO training_category(name,folded,mode,specialMode) VALUES(?,?,'other',?)");
       for (const mode of missingModes(db)) {
-        const name = freeCategoryName(db, EXTRA_NAMES[mode]);
+        const name = freeCategoryName(db, inEnglish(EXTRA_NAMES[mode]));
         insert.run(name, name.toLowerCase(), mode + '-base');
       }
       db.exec('COMMIT');
@@ -477,10 +478,10 @@ export function trainingLibrary(dir: string, entries: Iterable<TrainingRef & { g
 export class RatingsMissing extends Error {
   readonly status = 503;
   constructor(public readonly missing: MissingRatings) {
-    super(missing.damaged ? t('The file with your ratings and categories is damaged. Open “Rate and sort” above the map list to put them back.') :
-      !missing.now.records || manyLost(missing.lost, missing.total) ? t('Your ratings and categories are missing: {n} of the {total} known from the last training. Open “Rate and sort” above the map list to add them again.',
+    super(missing.damaged ? t('the_file_with_your_ratings') :
+      !missing.now.records || manyLost(missing.lost, missing.total) ? t('your_ratings_and_categories_are_missing_3',
         { n: missing.lost, total: missing.total }) :
-      t('Maps you had excluded would be learned from again: {n}. Open “Rate and sort” above the map list to decide about them.', { n: missing.freed }));
+      t('maps_you_had_excluded_would_be_learned', { n: missing.freed }));
   }
 }
 

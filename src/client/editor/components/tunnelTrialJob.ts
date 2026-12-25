@@ -8,25 +8,25 @@ export const RUN_DELAY = 400;
 const seconds = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 export function describeSectionTrial(trial: TunnelTrialResult, section: number) {
-  if (trial.reached) return t('Pilot passed section {section} with a run-up in {s} s.', {section, s:seconds.format(trial.ticks / 60)});
-  if (trial.reason === 'no-run-up') return t('The pilot could not start safely on the approach.');
-  if (trial.reason === 'invalid-route') return t('The pilot could not follow this route axis.');
+  if (trial.reached) return t('pilot_passed_section_section_with_a_run', {section, s:seconds.format(trial.ticks / 60)});
+  if (trial.reason === 'no-run-up') return t('the_pilot_could_not_start_safely');
+  if (trial.reason === 'invalid-route') return t('the_pilot_could_not_follow_this_route');
   return trial.reason === 'budget'
-    ? t('Section {section} unconfirmed. The pilot ran out of attempts.', {section})
-    : t('Section {section} unconfirmed. The pilot stopped before the exit.', {section});
+    ? t('section_section_unconfirmed_the_pilot', {section})
+    : t('section_section_unconfirmed_the_pilot_2', {section});
 }
 
 export function describeTrial(trial: TunnelTrialResult, sketchEnds = false) {
   if (trial.reached) {
     const s = seconds.format(trial.ticks / 60);
-    return sketchEnds ? t('Pilot reached the end of the sketch in {s} s.', { s }) : t('Pilot reached the flag in {s} s.', { s });
+    return sketchEnds ? t('pilot_reached_the_end_of_the_sketch_in_s', { s }) : t('pilot_reached_the_flag_in_s_s', { s });
   }
-  if (trial.reason === 'missing-spawn' || trial.reason === 'missing-flag') return t('The pilot needs a start and a finish.');
-  if (trial.reason === 'invalid-route') return t('The pilot could not follow this route axis.');
+  if (trial.reason === 'missing-spawn' || trial.reason === 'missing-flag') return t('the_pilot_needs_a_start_and_a_finish');
+  if (trial.reason === 'invalid-route') return t('the_pilot_could_not_follow_this_route');
   const n = Math.round(trial.progress * 100);
   return trial.reason === 'budget'
-    ? t('The pilot ran out of attempts after {n}% of the route.', { n })
-    : t('Pilot stopped at {n}% of the route.', { n });
+    ? t('the_pilot_ran_out_of_attempts_after', { n })
+    : t('pilot_stopped_at_of_the_route', { n });
 }
 
 export function startTrial(request: TunnelTrialRequest, complete: (result: TunnelTrialResult, worker: Worker) => void, fail: (worker: Worker) => void) {

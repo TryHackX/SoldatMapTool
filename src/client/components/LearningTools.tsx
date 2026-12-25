@@ -21,19 +21,19 @@ export function acknowledge(kind:LearningKind,time:number){
 
 export function changeLabel(score:MatchedScore){
   const n=score.correct-score.before;
-  if(!n)return t('Unchanged');
+  if(!n)return t('unchanged');
   const diff=(100*n/score.total).toLocaleString(locale,{maximumFractionDigits:2,signDisplay:'always'});
-  return t('{diff} pp',{diff});
+  return t('diff_pp',{diff});
 }
 export type ResultKind=LearningKind;
-export const kindLabel=(kind:ResultKind)=>kind==='maps'?t('Maps'):t('Pictures of scenery');
+export const kindLabel=(kind:ResultKind)=>kind==='maps'?t('maps'):t('pictures_of_scenery');
 
 export function ReportButton({kind,children,className}:{kind:ResultKind;children?:ReactNode;className?:string}){
   const [open,setOpen]=useState(false);
   return <>
     <button type="button" className={className??'inline-flex items-center gap-1 text-cyan-200 hover:underline'}
       onClick={()=>setOpen(true)} aria-haspopup="dialog">
-      {children??<><ChartNoAxesCombined size={14}/>{t('Training results')}</>}
+      {children??<><ChartNoAxesCombined size={14}/>{t('training_results')}</>}
     </button>
     {open&&<Suspense fallback={null}><Results initial={kind} onClose={()=>setOpen(false)}/></Suspense>}
   </>;
@@ -73,10 +73,10 @@ export function RateButton({onOpen}:{onOpen:()=>void}){
     };
   },[]);
   const fresh=learningSections.filter(kind=>(data?.[kind][0]?.time??0)>readTime(kind));
-  return <button type="button" title={fresh.length?t('A training has finished. Its result stands in this window.'):t('Your stars and categories, and the maps the AI is not sure about')}
+  return <button type="button" title={fresh.length?t('a_training_has_finished_its_result'):t('your_stars_and_categories_and_the_maps')}
     onClick={()=>{for(const kind of fresh)acknowledge(kind,data![kind][0].time);onOpen();}}
     className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/20">
-    <GraduationCap size={14}/>{t('Rate and sort')}
-    {!!fresh.length&&<span role="status" aria-label={t('New training result')} className="size-2 rounded-full bg-cyan-300"/>}
+    <GraduationCap size={14}/>{t('rate_and_sort')}
+    {!!fresh.length&&<span role="status" aria-label={t('new_training_result')} className="size-2 rounded-full bg-cyan-300"/>}
   </button>;
 }

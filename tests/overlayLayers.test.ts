@@ -8,6 +8,7 @@ import { terrainOutline } from '../src/client/renderer/terrainOutline';
 import { anyOverlay, DEFAULT_RENDER_LAYERS, STAGE_OVERLAYS, type OverlayLayers } from '../src/client/renderer/types';
 import { setOutlineColor } from '../src/client/utils/outlineColor';
 import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
+import { groundShades } from '../src/shared/groundShades';
 import { sceneryCorners } from '../src/shared/mapChanges';
 import type { PmsMapData } from '../src/shared/pmsParser';
 import { POLY_TYPES, SPAWN_TYPES } from '../src/shared/soldatConstants';
@@ -84,6 +85,18 @@ test('the wireframe is one pixel thin at any zoom and has the colours of the spe
   // The windows: no line on types 3, 24 and 25
   assert.deepEqual(mesh(true), { width: 1, colours: [plain, deadly, bravo], triangles: 8 });
   for (const solidMesh of [false, true]) assert.equal(mesh(solidMesh, 16).width, 1);
+});
+
+test('shading over solid ground has no colour of its own and is not counted, what juts out of the ground does', () => {
+  const shaded = { ...map, polygons: [...makeQuadPolys(0, 0, 200, 100, { polyType: 4 }), ...makeQuadPolys(10, 0, 110, 60, { polyType: 3 }), ...makeQuadPolys(150, 50, 300, 90, { polyType: 3 })] };
+  assert.deepEqual([...groundShades(shaded.polygons)], shaded.polygons.slice(2, 4));
+  const { ctx, drawn } = recorder();
+  renderMapOverlays(ctx, 800, 400, shaded, { bounds, layers: { ...DEFAULT_RENDER_LAYERS, showPolyTypes: true }, sprites: null });
+  assert.equal(only(drawn, 'fill').length, 4);
+  assert.equal(overlayCounts(shaded).specialPolys, 4);
+  // A damaged map with a polygon as wide as the numbers go, and one without a place
+  const [wide, lost, small] = [[-1e9, -1e9, 1e9, 1e9], [NaN, 0, 10, 10], [0, 0, 10, 10]].map(([x0, y0, x1, y1], i) => makeQuadPolys(x0, y0, x1, y1, { polyType: i === 2 ? 3 : 0 }));
+  assert.equal(groundShades([...wide, ...lost, ...small]).size, 2);
 });
 
 test('the outline is drawn where the terrain ends, in the colours of the types on a dark edge, without what is not in view', () => {

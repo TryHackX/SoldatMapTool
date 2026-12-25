@@ -162,8 +162,8 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
       else ahead.current={id:map.id,steps:0};
     });
   }
-  const fullTitle=t(full?'Leave full screen':'Full screen');
-  return <div {...backdrop} aria-label={t('Map preview in the ratings window')}
+  const fullTitle=t(full?'leave_full_screen':'full_screen');
+  return <div {...backdrop} aria-label={t('map_preview_in_the_ratings_window')}
     className={'fixed inset-0 z-[90] flex items-center justify-center bg-black/85 '+(full?'':'p-2 sm:p-5')}
     onClick={e=>{
       backdrop.onClick(e);
@@ -210,83 +210,83 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
             {current && ' · '+Math.round(current.polyBounds.width)+' × '+Math.round(current.polyBounds.height)+' u'}</p>
         </div>
         {visiting||queue ? <>
-          <button type="button" className={button} aria-label={t('Back to the map before')} title={t('Back to the map before')+' (←)'} disabled={frozen||!back}
+          <button type="button" className={button} aria-label={t('back_to_the_map_before')} title={t('back_to_the_map_before')+' (←)'} disabled={frozen||!back}
             onClick={()=>move(-1)}><ChevronLeft size={17}/></button>
           {picture&&<span className="tabular-nums">{picture.place}</span>}
-          {!visiting&&<span className="text-zinc-400 tabular-nums">{t('Remaining · {n}',{n:line?.available??0})}</span>}
-          <button type="button" className={button} aria-label={t(visiting?'Next map':'Put this map at the end')} disabled={frozen}
-            title={visiting?t('Next map')+' (→)':t('Put this map at the end of the queue. Nothing is saved.')+' (→)'} onClick={()=>move(1)}><ChevronRight size={17}/></button>
+          {!visiting&&<span className="text-zinc-400 tabular-nums">{t('remaining',{n:line?.available??0})}</span>}
+          <button type="button" className={button} aria-label={t(visiting?'next_map':'put_this_map_at_the_end')} disabled={frozen}
+            title={visiting?t('next_map')+' (→)':t('put_this_map_at_the_end_of_the_queue')+' (→)'} onClick={()=>move(1)}><ChevronRight size={17}/></button>
           {skip&&<button type="button" className={button} disabled={frozen} onClick={skipMap} aria-keyshortcuts="S"
-            title={t(inList?'Skip this map in the current list':'Skip until the next training of the maps. Nothing is saved.')}>
-            <SkipForward size={15}/>{t('Skip map')} <kbd className="hidden text-zinc-400 sm:inline">S</kbd>
+            title={t(inList?'skip_this_map_in_the_current_list':'skip_until_the_next_training_of_the_maps')}>
+            <SkipForward size={15}/>{t('skip_map')} <kbd className="hidden text-zinc-400 sm:inline">S</kbd>
           </button>}
         </> : <>
-          <button type="button" className={button} aria-label={t('Previous map in list')} disabled={frozen||!behind&&!hasPrevious}
+          <button type="button" className={button} aria-label={t('previous_map_in_list')} disabled={frozen||!behind&&!hasPrevious}
             onClick={()=>move(-1)}><ChevronLeft size={17}/></button>
           <span className="tabular-nums">{behind?'…':position+1} / {total}</span>
-          <button type="button" className={button} aria-label={t('Next map in list')} disabled={frozen||!behind&&!hasNext}
+          <button type="button" className={button} aria-label={t('next_map_in_list')} disabled={frozen||!behind&&!hasNext}
             onClick={()=>move(1)}><ChevronRight size={17}/></button>
           {order&&<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <button type="button" className={button+(order.seed?' border-cyan-400/50 text-cyan-200':'')} disabled={saving}
-              title={t('Step through these maps in a new random order. The list behind keeps its order.')} onClick={order.shuffle}>
-              <Shuffle size={15}/><span className="hidden sm:inline">{t('Shuffle list')}</span>
+              title={t('step_through_these_maps_in_a_new_random')} onClick={order.shuffle}>
+              <Shuffle size={15}/><span className="hidden sm:inline">{t('shuffle_list')}</span>
             </button>
             {order.seed&&<button type="button" className="text-zinc-300 underline hover:text-white disabled:opacity-40" disabled={saving}
-              onClick={order.plain}>{t('Normal order')}</button>}
-            <label className="flex items-center gap-1.5 text-zinc-100" title={t('Skip maps that already have your stars. A map you rate here stays until you move on.')}>
+              onClick={order.plain}>{t('normal_order')}</button>}
+            <label className="flex items-center gap-1.5 text-zinc-100" title={t('skip_maps_that_already_have_your_stars')}>
               <input type="checkbox" className="accent-cyan-400" checked={order.hideRated} disabled={saving}
-                onChange={e=>order.hide(e.target.checked)}/>{t('Hide already rated')}</label>
-            {allRated&&<span role="status" className="text-emerald-300">{t('No unrated maps left in this list.')}</span>}
+                onChange={e=>order.hide(e.target.checked)}/>{t('hide_already_rated')}</label>
+            {allRated&&<span role="status" className="text-emerald-300">{t('no_unrated_maps_left_in_this_list')}</span>}
           </div>}
         </>}
         <button type="button" className={button} aria-label={fullTitle} aria-keyshortcuts="F" title={fullTitle+' (F)'} onClick={toggleFull}>
           {full?<Minimize size={16}/>:<Maximize size={16}/>}<span className="hidden sm:inline">{fullTitle}</span><kbd className="hidden text-zinc-400 sm:inline">F</kbd>
         </button>
-        <button type="button" className={button} disabled={saving} aria-label={t('Close preview')} onClick={close}><X size={17}/>{!full&&<span className="hidden sm:inline">Esc</span>}</button>
+        <button type="button" className={button} disabled={saving} aria-label={t('close_preview')} onClick={close}><X size={17}/>{!full&&<span className="hidden sm:inline">Esc</span>}</button>
       </div>
       {/* The map before stays in the picture until the next one is there */}
       <div className="relative min-h-40 flex-1">
         {data&&!failed ? <MapStage map={data} frame={data.polyBounds.width>0&&data.polyBounds.height>0?data.polyBounds:undefined}
             geometryOnly={terrain} overlays={overlays} onShown={setDrawn}/> :
-          <div className="grid h-full min-h-40 place-items-center rounded-lg bg-zinc-950 text-zinc-300" role="status">{failed?t('No preview'):t('Loading…')}</div>}
+          <div className="grid h-full min-h-40 place-items-center rounded-lg bg-zinc-950 text-zinc-300" role="status">{failed?t('no_preview'):t('loading')}</div>}
         {data&&!failed&&<span className={'pointer-events-none absolute left-2 top-2 rounded bg-zinc-950/85 px-2 py-1 text-zinc-200 transition-opacity '+(current?'opacity-0':'opacity-100 delay-500')}
-          aria-hidden={!!current}>{t('Loading…')}</span>}
+          aria-hidden={!!current}>{t('loading')}</span>}
       </div>
       {/* The same buttons, icons and drawing as the main preview, after this window's own switch to bare terrain */}
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
-        <LayerChip active={terrain} onClick={()=>setTerrain(on=>!on)} label={t('Terrain only')}/>
+        <LayerChip active={terrain} onClick={()=>setTerrain(on=>!on)} label={t('terrain_only')}/>
         <OverlayLayerChips layers={overlays} counts={counts} onToggle={layer=>setOverlays(now=>({...now,[layer]:!now[layer]}))}/>
         <SceneryMotionChip count={counts?.gifs}/>
         <AllObjectsButton onClick={()=>setOverlays(toggledObjects)}/>
-        <span className="hidden md:inline">{t(queue==='mode'?'Rate first if you like. Choosing a mode opens the next map.':queue==='stars'?'Choose 1–5 stars to save and continue.':'Use ← → to switch maps. Scroll to zoom at the cursor and drag to move the view.')}</span>
+        <span className="hidden md:inline">{t(queue==='mode'?'rate_first_if_you_like_choosing_a_mode':queue==='stars'?'choose_1_5_stars_to_save_and_continue':'use_to_switch_maps_scroll_to_zoom')}</span>
         <span role="status" className="ml-auto break-all text-cyan-200">{notice}</span>
         {undo}
-        {discard&&<button type="button" className={button} onClick={discard}>{t('Discard unsent changes')}</button>}
-        {reload&&<button type="button" className={button} onClick={reload}>{t('Reload')}</button>}
+        {discard&&<button type="button" className={button} onClick={discard}>{t('discard_unsent_changes')}</button>}
+        {reload&&<button type="button" className={button} onClick={reload}>{t('reload')}</button>}
       </div>
       <fieldset disabled={blocked} className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-700 pt-2 transition-opacity disabled:opacity-50 disabled:delay-500">
-        {map.previous && <div className="basis-full text-amber-200">{t('This file changed. Look at the map before you use its earlier rating and category again.')}
+        {map.previous && <div className="basis-full text-amber-200">{t('this_file_changed_look_at_the_map_before')}
           <button type="button" className={button+' ml-2'} onClick={()=>save({kind:'assign',target:[map],...map.previous})}>
-            {t('Use it again')} · {previous&&name(previous)} {map.previous.rating?formatStars(map.previous.rating):null}
+            {t('use_it_again')} · {previous&&name(previous)} {map.previous.rating?formatStars(map.previous.rating):null}
           </button>
         </div>}
         <BarredCopy map={map} save={save}/>
         <ExcludedCopy map={map} categories={page.categories} save={save} keep={keepCopy}/>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium text-zinc-200">{t('Map rating')} <kbd className="text-[11px] text-zinc-400" title={t('Shift with a digit takes off half a star')}>1–5 · ⇧ −½</kbd></span>
+          <span className="font-medium text-zinc-200">{t('map_rating')} <kbd className="text-[11px] text-zinc-400" title={t('shift_with_a_digit_takes_off_half_a_star')}>1–5 · ⇧ −½</kbd></span>
           <SourceRating key={key} map={map} save={save} large confirm={confirm}/>
-          {queue!=='mode'&&<label className="flex items-center gap-1.5 text-zinc-300" title={t('One click saves the rating and the mode the AI suggests, for maps without your own category')}>
+          {queue!=='mode'&&<label className="flex items-center gap-1.5 text-zinc-300" title={t('one_click_saves_the_rating_and_the_mode')}>
             <input type="checkbox" className="accent-cyan-400" checked={quickConfirm} onChange={e=>{
               setQuickConfirm(e.target.checked);
               try { localStorage.setItem(quickConfirmStorage,e.target.checked?'1':'0'); } catch { /* Storage is optional. */ }
-            }}/>{t('A star also confirms the AI mode')}</label>}
-          {confirm&&<span className="text-cyan-200">{t('Also saves {mode}',{mode:name(confirm)})}</span>}
+            }}/>{t('a_star_also_confirms_the_ai_mode')}</label>}
+          {confirm&&<span className="text-cyan-200">{t('also_saves_mode',{mode:name(confirm)})}</span>}
         </div>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           {exclude&&!excluded&&<button type="button" className={button+' border-rose-400/25 text-rose-200 hover:bg-rose-400/10'}
-            aria-keyshortcuts="X" onClick={excludeMap}><Ban size={15}/>{t('Exclude from training')} <kbd className="rounded border border-rose-400/30 px-1">X</kbd></button>}
+            aria-keyshortcuts="X" onClick={excludeMap}><Ban size={15}/>{t('exclude_from_training')} <kbd className="rounded border border-rose-400/30 px-1">X</kbd></button>}
           <button type="button" className={button+' border-rose-400/25 text-rose-200 hover:bg-rose-400/10'} aria-keyshortcuts="Delete" onClick={junkMap}
-            title={t('Excludes the map from training and moves it to the bin, both in one step. Undo brings both back.')}><Trash2 size={15}/>{t('Junk')} <kbd className="rounded border border-rose-400/30 px-1">Del</kbd></button>
+            title={t('excludes_the_map_from_training_and_moves')}><Trash2 size={15}/>{t('junk')} <kbd className="rounded border border-rose-400/30 px-1">Del</kbd></button>
         </span>
         <CategoryButtons key={key+'/'+(map.categoryId??0)} map={map} categories={page.categories} assign={assign}/>
       </fieldset>

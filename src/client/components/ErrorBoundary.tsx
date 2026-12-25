@@ -55,12 +55,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <div className="flex items-center gap-2.5 text-red-400">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               <h3 className="font-bold text-sm">
-                {outdated ? t('The program was updated') : this.props.fallbackTitle || t('This part of the window could not be shown')}
+                {outdated ? t('the_program_was_updated') : this.props.fallbackTitle || t('this_part_of_the_window_could_not')}
               </h3>
             </div>
-            {outdated ? <p className="text-xs text-zinc-300">{t('This page is older than the program now. Load it again.')}</p> : (
+            {outdated ? <p className="text-xs text-zinc-300">{t('this_page_is_older_than_the_program_now')}</p> : (
               <p className="text-xs text-zinc-300 font-mono bg-zinc-950 border border-zinc-800 rounded p-2.5 break-words">
-                {this.state.errorMessage || t('Unknown error')}
+                {this.state.errorMessage || t('unknown_error')}
               </p>
             )}
             <div className="flex flex-wrap justify-end gap-2">
@@ -70,7 +70,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                   onClick={this.handleReset}
                   className="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-semibold cursor-pointer"
                 >
-                  {t('Restore view')}
+                  {t('restore_view')}
                 </button>
               )}
               <button
@@ -79,7 +79,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                {t('Reload page')}
+                {t('reload_page')}
               </button>
             </div>
           </div>

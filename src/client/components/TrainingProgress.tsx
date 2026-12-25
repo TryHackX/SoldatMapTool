@@ -30,22 +30,22 @@ export function TrainingProgress({kind,revision,created}:{kind:'maps'|'scenery';
   },[revision,kind]);
   if(!data)return null;
   if(data.missing||data.unavailable)return <p role="status" className="flex items-center gap-2 text-[11px] text-amber-300">
-    <GraduationCap size={14}/>{data.missing?t('Trainings wait: ratings and categories are missing.'):t('Cannot read corrections. Automatic training is paused for this model.')}</p>;
+    <GraduationCap size={14}/>{data.missing?t('trainings_wait_ratings_and_categories'):t('cannot_read_corrections_automatic')}</p>;
   const time=data.nextAt&&new Date(data.nextAt).toLocaleString(locale,{hour:'2-digit',minute:'2-digit',
     ...(new Date(data.nextAt).toDateString()===new Date().toDateString()?{}:{day:'numeric',month:'short'})});
-  const message=data.running?t('Training in progress'):data.failedAt?
-      time?t('The last training brought no result. Next attempt after {time}.',{time}):
-      data.failure&&!data.trainedAt?t('The first training failed. Settings → AI training says why; the next one is started there.'):
-      t('The last training brought no result.'):
-    !data.goal?t('Training by hand'):time?t('Next run after {time}',{time}):'';
+  const message=data.running?t('training_in_progress'):data.failedAt?
+      time?t('the_last_training_brought_no_result_next',{time}):
+      data.failure&&!data.trainedAt?t('the_first_training_failed_settings_ai'):
+      t('the_last_training_brought_no_result'):
+    !data.goal?t('training_by_hand'):time?t('next_run_after_time',{time}):'';
   return <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-zinc-400">
     <GraduationCap size={14} className="text-cyan-300"/>
-    <span>{kind==='maps'?t('Map edits for training'):t('Scenery edits for training')}</span>
+    <span>{kind==='maps'?t('map_edits_for_training'):t('scenery_edits_for_training')}</span>
     <strong className="font-mono text-cyan-200">{data.pending}{data.goal>0&&' / '+data.goal}</strong>
     {message&&<span className={data.failedAt?'text-amber-300':''}>{message}</span>}
-    <ReportButton kind={kind}>{t('Training results')}{data.result&&' · '+data.result.correct+'/'+data.result.total}</ReportButton>
+    <ReportButton kind={kind}>{t('training_results')}{data.result&&' · '+data.result.correct+'/'+data.result.total}</ReportButton>
     {data.result?.own&&data.result.matched&&clearlyWorse(data.result.matched)&&
-      <span className="text-amber-300">{t('After the last training the AI recognises your maps clearly worse than before.')}</span>}
-    {created&&data.created&&created!==data.created&&<span className="text-emerald-300">{t('There is a newer list of pictures. Open the window with the pictures again to use it.')}</span>}
+      <span className="text-amber-300">{t('after_the_last_training_the_ai')}</span>}
+    {created&&data.created&&created!==data.created&&<span className="text-emerald-300">{t('there_is_a_newer_list_of_pictures_open')}</span>}
   </div>;
 }

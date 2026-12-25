@@ -44,11 +44,11 @@ export function useUndoSteps(onUndone: (result: LibraryRestoreResult, undo: Libr
       const result = await undoRemoval(step.undo), { failed, restored } = result, { step: ratings, marks, back } = step.undo;
       // Until every map is back it can be tried again
       const stuck = failed.length ? [...failed.map(({ name, error }) => `${name}: ${error}`),
-        ...(restored.length && !back && (ratings !== undefined || marks?.length) ? [t('Until all maps are back, the copies that stayed keep the stars, categories and tags they took over.')] : [])].join('\n') : undefined;
+        ...(restored.length && !back && (ratings !== undefined || marks?.length) ? [t('until_all_maps_are_back_the_copies')] : [])].join('\n') : undefined;
       if (stuck) setProblem(stuck);
       else {
         forget(step);
-        setBar({ text: undoneText(result, step.undo) || t('Taken back: {step}', { step: step.text }), fresh: false });
+        setBar({ text: undoneText(result, step.undo) || t('taken_back_step', { step: step.text }), fresh: false });
         step.undone?.(result.revision);
       }
       after.current(result, step.undo);

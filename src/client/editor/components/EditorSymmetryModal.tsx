@@ -6,9 +6,9 @@ import { mirrorMapElements } from '@shared/pmsCompiler';
 import { symmetrizeMap } from '@shared/symmetrizeMap';
 import { mapLimitCounts, PmsMapData, SOLDAT_MAP_LIMITS } from '@shared/pmsParser';
 import { FlipHorizontal2, X } from 'lucide-react';
-import { t, tp } from '../../i18n';
+import { t, tp, type TextKey } from '../../i18n';
 import { useModalDismiss } from '../../utils/useModalDismiss';
-import { EditorDocumentSnapshot } from '../EditorDocument';
+import { EditorDocumentSnapshot, type StepName } from '../EditorDocument';
 import { EditorSelection, SelectionSummary } from '../types';
 import { NumberInput } from './EditorFields';
 
@@ -19,7 +19,7 @@ interface EditorSymmetryModalProps {
   selectionSummary: SelectionSummary;
   onPreviewAxis: (axis: MirrorAxis | null) => void;
   /** False when the map did not take it; a message says why */
-  onApplyMirror: (label: string, nextMap: PmsMapData, nextSelection: EditorSelection) => boolean;
+  onApplyMirror: (label: StepName, nextMap: PmsMapData, nextSelection: EditorSelection) => boolean;
   /** Edits both halves from now on, or with null no longer */
   onSetMirror: (mirror: HalvesMirror | null) => void;
   /** Makes one half the mirror image of the other first */
@@ -105,7 +105,7 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
       // One half is kept, the other is replaced by its mirror image. Always the whole map.
       const made = symmetrizeMap(snapshot.map, { axis: mirror, side: keptSide, swapTeams });
       if (!made) setNoTerrain(true);
-      else if (onApplyMirror('Make the map symmetric', groupImages(snapshot.map, made.map, imagesOppositeOf(made.map, mirror, made.side), mirror),
+      else if (onApplyMirror('make_the_map_symmetric', groupImages(snapshot.map, made.map, imagesOppositeOf(made.map, mirror, made.side), mirror),
         { polygons: [], vertices: [], props: [], spawns: [], colliders: [], waypoints: [] })) onClose();
       return;
     }
@@ -124,8 +124,8 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
           }
         : null,
     });
-    const label =
-      mode === 'mirror_copy' ? 'Mirrored copy across the axis' : 'Flip across symmetry axis';
+    const label: TextKey =
+      mode === 'mirror_copy' ? 'mirrored_copy_across_the_axis' : 'flip_across_symmetry_axis';
     const next = mode === 'mirror_copy'
       ? groupCopies(res.nextMap, res.resultIndices, useSel ? wholeGroupsAmong(snapshot.map, snapshot.selection) : snapshot.map.editorGroups ?? [])
       : res.nextMap;
@@ -142,11 +142,11 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
   const { alone, across, different } = report;
   const flags = alone.spawnpoints.length;
   const lonely = [
-    alone.polygons.length && tp(alone.polygons.length, '{n} polygon', '{n} polygons'),
-    alone.props.length && tp(alone.props.length, '{n} scenery', '{n} sceneries'),
-    flags && tp(flags, '{n} start, flag or kit', '{n} starts, flags or kits'),
-    alone.colliders.length && tp(alone.colliders.length, '{n} collider', '{n} colliders'),
-    alone.waypoints.length && tp(alone.waypoints.length, '{n} bot point', '{n} bot points'),
+    alone.polygons.length && tp(alone.polygons.length, 'polygons_6'),
+    alone.props.length && tp(alone.props.length, 'sceneries_5'),
+    flags && tp(flags, 'starts_flags_or_kits'),
+    alone.colliders.length && tp(alone.colliders.length, 'colliders_4'),
+    alone.waypoints.length && tp(alone.waypoints.length, 'bot_points'),
   ].filter(Boolean).join(', ');
   const counts = mapLimitCounts(snapshot.map);
   const roomFor = (most: number, now: number) => Math.max(0, Math.floor((most - now) / 2));
@@ -156,12 +156,12 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
     if (made === 'done') onClose();
     setNoTerrain(made === 'no-terrain');
   };
-  const sideNames = kind === 'level' ? [t('Keep the upper half ↓'), t('Keep the lower half ↑')] : [t('Keep the left half →'), t('← Keep the right half')];
+  const sideNames = kind === 'level' ? [t('keep_the_upper_half'), t('keep_the_lower_half')] : [t('keep_the_left_half'), t('keep_the_right_half')];
 
   return (
     <div
       {...backdropProps}
-      aria-label={t('Mirror and symmetry')}
+      aria-label={t('mirror_and_symmetry')}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <form
@@ -172,12 +172,12 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
         <div className="px-5 py-3.5 bg-zinc-950 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold text-sm text-zinc-100">
             <FlipHorizontal2 className="w-4 h-4 text-fuchsia-400" />
-            <span>{t('Mirror and symmetry')}</span>
+            <span>{t('mirror_and_symmetry')}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('Close')}
+            aria-label={t('close')}
             className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -188,15 +188,15 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
           {/* The axis, for everything below */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-zinc-300">{t('Mirror axis')}</span>
+              <span className="font-semibold text-zinc-300">{t('mirror_axis')}</span>
               <span className="font-mono text-fuchsia-300">{axisText(mirror)}</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  ['upright', t('Upright line')],
-                  ['level', t('Level line')],
-                  ['turn', t('Turned by 180°')],
+                  ['upright', t('upright_line')],
+                  ['level', t('level_line')],
+                  ['turn', t('turned_by_180')],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -218,9 +218,9 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
               {(
                 [
                   ['origin', axisText({ kind, x: 0, y: 0 })],
-                  ['map_center', t('Map centre')],
-                  ['selection_center', t('Selection')],
-                  ['custom', t('Custom axis')],
+                  ['map_center', t('map_centre')],
+                  ['selection_center', t('selection')],
+                  ['custom', t('custom_axis')],
                 ] as const
               ).map(([id, label]) => {
                 const disabled = id === 'selection_center' && !selectionSummary.bounds;
@@ -249,7 +249,7 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                 {(['x', 'y'] as const).filter((key) => kind === 'turn' || key === (kind === 'level' ? 'y' : 'x')).map((key) => (
                   <NumberInput
                     key={key}
-                    aria-label={key === 'x' ? t('Mirror axis (X)') : t('Mirror axis (Y)')}
+                    aria-label={key === 'x' ? t('mirror_axis_x') : t('mirror_axis_y')}
                     value={custom[key]}
                     onChange={(e) => setCustom((now) => ({ ...now, [key]: Number(e.target.value) || 0 }))}
                     className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100"
@@ -264,8 +264,8 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                 onChange={(e) => setSwapTeams(e.target.checked)}
                 className="mt-0.5 rounded border-zinc-700 bg-zinc-900 accent-fuchsia-400"
               />
-              <span title={t('Swaps the Alpha and Bravo spawns (1↔2), flags (5↔6), team polygons (10↔12, 11↔13) and bot paths (1↔2).')}>
-                {t('Swap the teams Alpha ↔ Bravo automatically')}
+              <span title={t('swaps_the_alpha_and_bravo_spawns_1_2')}>
+                {t('swap_the_teams_alpha_bravo_automatically')}
               </span>
             </label>
           </div>
@@ -273,63 +273,61 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
           {/* Editing both halves */}
           <div className="space-y-2 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-fuchsia-100">{t('Edit both halves')}</span>
+              <span className="font-semibold text-fuchsia-100">{t('edit_both_halves')}</span>
               <span className="flex items-center gap-2">
                 <span className={live ? 'rounded bg-fuchsia-500/25 px-1.5 py-0.5 font-mono text-[11px] text-fuchsia-100' : 'text-[11px] text-zinc-400'}>
-                  {live ? t('On · {axis}', { axis: axisText(live) }) : t('Off')}
+                  {live ? t('on_axis', { axis: axisText(live) }) : t('off_2')}
                 </span>
                 {live && (
                   <button type="button" onClick={() => { onSetMirror(null); onClose(); }}
                     className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-zinc-800 cursor-pointer">
-                    {t('Turn off')}
+                    {t('turn_off')}
                   </button>
                 )}
                 {!isLive && (
                   <button type="button" onClick={() => { onSetMirror(mirror); onClose(); }}
                     className="rounded bg-fuchsia-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-fuchsia-500 cursor-pointer">
-                    {live ? t('Use this axis') : t('Turn on')}
+                    {live ? t('use_this_axis') : t('turn_on')}
                   </button>
                 )}
               </span>
             </div>
             <p className="text-[11px] text-zinc-300">
-              {t('What you draw, move, paint or delete on one half happens on the other half too: terrain, colours, textures, scenery, starts, flags, kits, colliders and bot paths. One Ctrl+Z takes back both.')}
+              {t('what_you_draw_move_paint_or_delete')}
             </p>
             {lonely ? (
               <div role="status" className="flex items-start justify-between gap-2 text-[11px] text-amber-200">
-                <span>{t('Without a counterpart on the other half: {list}. These are changed alone.', { list: lonely })}</span>
+                <span>{t('without_a_counterpart_on_the_other_half', { list: lonely })}</span>
                 <button type="button"
                   onClick={() => {
                     onSelect({ polygons: alone.polygons, vertices: [], props: alone.props, spawns: alone.spawnpoints, colliders: alone.colliders, waypoints: alone.waypoints });
                     onClose();
                   }}
                   className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-zinc-200 hover:bg-zinc-800 cursor-pointer">
-                  {t('Select them')}
+                  {t('select_them')}
                 </button>
               </div>
             ) : (
-              <p role="status" className="text-[11px] text-emerald-200">{t('Everything has its counterpart on the other half.')}</p>
+              <p role="status" className="text-[11px] text-emerald-200">{t('everything_has_its_counterpart')}</p>
             )}
             {different > 0 && (
               <p className="text-[11px] text-zinc-300">
-                {tp(different, '{n} pair looks different on the two halves (colour, type, team or layer). That stays until you change it.',
-                  '{n} pairs look different on the two halves (colour, type, team or layer). That stays until you change it.')}
+                {tp(different, 'pairs_look_different_on_the_two_halves')}
               </p>
             )}
             {across.length > 0 && (
               <div className="flex items-start justify-between gap-2 text-[11px] text-zinc-300">
-                <span>{tp(across.length, '{n} of these polygons lies across the axis. Cut there, each half of it can be changed on its own; the map looks as before.',
-                  '{n} of these polygons lie across the axis. Cut there, each half of them can be changed on its own; the map looks as before.')}</span>
+                <span>{tp(across.length, 'of_these_polygons_lie_across_the_axis')}</span>
                 <button type="button" onClick={() => onCutHalvesApart(mirror)}
                   className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-zinc-200 hover:bg-zinc-800 cursor-pointer">
-                  {t('Cut at the axis')}
+                  {t('cut_at_the_axis')}
                 </button>
               </div>
             )}
             {(lonely || different > 0) && (
               <div className="space-y-1.5 border-t border-fuchsia-500/25 pt-2">
                 <p className="text-[11px] text-zinc-300">
-                  {t('Or make the halves the same first: one stays, the other becomes its mirror image, and both are edited from then on. Ctrl+Z brings the old half back.')}
+                  {t('or_make_the_halves_the_same_first_one')}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   {(['left', 'right'] as const).map((side, i) => (
@@ -342,24 +340,24 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                 <label className="flex items-center gap-2 cursor-pointer text-[11px] text-zinc-300">
                   <input type="checkbox" checked={sceneryOnly} onChange={(e) => setSceneryOnly(e.target.checked)}
                     className="rounded border-zinc-700 bg-zinc-900 accent-fuchsia-400" />
-                  {t('Only the scenery; terrain, starts and flags stay as they are')}
+                  {t('only_the_scenery_terrain_starts')}
                 </label>
               </div>
             )}
             <p className="text-[11px] text-zinc-400">
-              {t('What you add counts twice. Room on each half: polygons {polygons}, sceneries {sceneries}.', {
+              {t('what_you_add_counts_twice_room_on_each', {
                 polygons: roomFor(SOLDAT_MAP_LIMITS.maxPolys, counts.polygonCount), sceneries: roomFor(SOLDAT_MAP_LIMITS.maxProps, counts.propCount) })}
             </p>
             {noTerrain && mode !== 'symmetrize' && (
               <p role="alert" className="text-[11px] text-amber-200">
-                {t('There is no terrain on the half to keep. Choose the other half or move the axis.')}
+                {t('there_is_no_terrain_on_the_half_to_keep')}
               </p>
             )}
           </div>
 
           {/* Scope: 'Make symmetric' always rebuilds the whole map */}
           {mode !== 'symmetrize' && <div className="space-y-1.5">
-            <span className="font-semibold text-zinc-300 block">{t('What to mirror')}</span>
+            <span className="font-semibold text-zinc-300 block">{t('what_to_mirror')}</span>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -374,9 +372,9 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                     : 'cursor-pointer bg-zinc-950 border-zinc-800 hover:border-zinc-700'
                 }`}
               >
-                <div className="font-semibold">{t('Current selection')}</div>
+                <div className="font-semibold">{t('current_selection')}</div>
                 <div className="text-[11px] text-zinc-400">
-                  {t('{count} selected objects', { count: selectionSummary.totalObjects })}
+                  {t('selected_objects', { count: selectionSummary.totalObjects })}
                 </div>
               </button>
               <button
@@ -389,9 +387,9 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                     : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700'
                 }`}
               >
-                <div className="font-semibold">{t('Entire map')}</div>
+                <div className="font-semibold">{t('entire_map')}</div>
                 <div className="text-[11px] text-zinc-400">
-                  {t('All polygons, sceneries, spawns, colliders and bot paths')}
+                  {t('all_polygons_sceneries_spawns_colliders')}
                 </div>
               </button>
             </div>
@@ -399,7 +397,7 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
 
           {/* Operation mode */}
           <div className="space-y-1.5">
-            <span className="font-semibold text-zinc-300 block">{t('Mirror once')}</span>
+            <span className="font-semibold text-zinc-300 block">{t('mirror_once')}</span>
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
@@ -411,9 +409,9 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                     : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700'
                 }`}
               >
-                <div className="font-semibold">{t('Duplicate and mirror (for CTF maps)')}</div>
+                <div className="font-semibold">{t('duplicate_and_mirror_for_ctf_maps')}</div>
                 <div className="text-[11px] text-zinc-400">
-                  {t('Keep existing side and create mirrored opposite half')}
+                  {t('keep_existing_side_and_create_mirrored')}
                 </div>
               </button>
               <button
@@ -426,9 +424,9 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                     : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700'
                 }`}
               >
-                <div className="font-semibold">{t('Flip in place')}</div>
+                <div className="font-semibold">{t('flip_in_place')}</div>
                 <div className="text-[11px] text-zinc-400">
-                  {t('Turn the chosen objects over, across the axis')}
+                  {t('turn_the_chosen_objects_over_across')}
                 </div>
               </button>
               <button
@@ -441,30 +439,30 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
                     : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700'
                 }`}
               >
-                <div className="font-semibold">{t('Make symmetric')}</div>
+                <div className="font-semibold">{t('make_symmetric')}</div>
                 <div className="text-[11px] text-zinc-400">
-                  {t('Keep one half of the whole map and replace the other with its mirror image')}
+                  {t('keep_one_half_of_the_whole_map')}
                 </div>
               </button>
             </div>
             {mode === 'symmetrize' && (
               <label className="flex items-center justify-between gap-2 pt-1">
-                <span className="text-zinc-300">{t('Half to keep')}</span>
+                <span className="text-zinc-300">{t('half_to_keep')}</span>
                 <select
-                  aria-label={t('Half to keep')}
+                  aria-label={t('half_to_keep')}
                   value={keptSide}
                   onChange={(e) => setKeptSide(e.target.value as SymmetrySide | 'auto')}
                   className="bg-zinc-950 border border-zinc-700 rounded px-2 py-1 text-zinc-100"
                 >
-                  <option value="auto">{t('Auto · the half with more starts and terrain')}</option>
-                  <option value="left">{kind === 'level' ? t('Above the axis') : t('Left of the axis')}</option>
-                  <option value="right">{kind === 'level' ? t('Below the axis') : t('Right of the axis')}</option>
+                  <option value="auto">{t('auto_the_half_with_more_starts')}</option>
+                  <option value="left">{kind === 'level' ? t('above_the_axis') : t('left_of_the_axis')}</option>
+                  <option value="right">{kind === 'level' ? t('below_the_axis') : t('right_of_the_axis')}</option>
                 </select>
               </label>
             )}
             {noTerrain && mode === 'symmetrize' && (
               <p role="alert" className="text-amber-200">
-                {t('There is no terrain on the half to keep. Choose the other half or move the axis.')}
+                {t('there_is_no_terrain_on_the_half_to_keep')}
               </p>
             )}
           </div>
@@ -476,7 +474,7 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
               onChange={(e) => setMirrorUvs(e.target.checked)}
               className="rounded border-zinc-700 bg-zinc-900 accent-fuchsia-400"
             />
-            <span className="text-zinc-200">{t('Mirror the texture of the polygons too')}</span>
+            <span className="text-zinc-200">{t('mirror_the_texture_of_the_polygons_too')}</span>
           </label>}
         </div>
 
@@ -486,13 +484,13 @@ export const EditorSymmetryModal: React.FC<EditorSymmetryModalProps> = ({
             onClick={onClose}
             className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
           >
-            {t('Cancel')}
+            {t('cancel')}
           </button>
           <button
             type="submit"
             className="px-4 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-semibold cursor-pointer"
           >
-            {t('Mirror')}
+            {t('mirror')}
           </button>
         </div>
       </form>

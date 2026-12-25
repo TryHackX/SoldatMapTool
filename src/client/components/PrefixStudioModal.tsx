@@ -14,7 +14,7 @@ import {
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { BuiltinPrefixEditor } from './BuiltinPrefixEditor';
 import { UnsavedQuestion } from './UnsavedQuestion';
-import { t, tr, tText } from '../i18n';
+import { speaker, t, tr, tText } from '../i18n';
 import {
   ArrowDown,
   ArrowUp,
@@ -27,6 +27,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { markWords } from '@shared/nameMarks';
 
 interface PrefixStudioModalProps {
   open: boolean;
@@ -61,7 +62,7 @@ type RuleForm = { id: string | null; name: string; prefixes: string; pattern: st
 const EMPTY_FORM: RuleForm = { id: null, name: '', prefixes: '', pattern: '', groupId: '', color: '#a855f7' };
 const seriesForm = (prefix: string): RuleForm => ({
   ...EMPTY_FORM,
-  name: t('Series {tag}', { tag: prefix.replace(/_+$/, '').toUpperCase() }),
+  name: t('series_tag', { tag: prefix.replace(/_+$/, '').toUpperCase() }),
   prefixes: prefix,
 });
 const sameContent = (a: object, b: object) =>
@@ -155,24 +156,24 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
     setError(null);
     const parsedPrefixes = form.prefixes
       .split(/[,;\s]+/)
-      .map((s) => normalizePrefixToken(s))
+      .map((s) => normalizePrefixToken(s, markWords(speaker().language.marks, 'none')))
       .filter(Boolean);
 
     const trimmedName = form.name.trim();
     const trimmedPattern = form.pattern.trim();
 
     if (!trimmedName) {
-      return refuse(t('Enter a name for the rule or custom category (e.g. "NS Clan Maps" or "RSCS Extra").'));
+      return refuse(t('enter_a_name_for_the_rule_or_custom'));
     }
     if (parsedPrefixes.length === 0 && !trimmedPattern) {
-      return refuse(t('Enter at least one prefix (e.g. ctf_ns_) or a pattern (e.g. *_fix).'));
+      return refuse(t('enter_at_least_one_prefix_e_g_ctf_ns'));
     }
     // Saving drops what the classifier cannot use, so a typo is caught here instead of losing the rule on disk
     if (trimmedPattern && !isUsableRulePattern(trimmedPattern)) {
-      return refuse(t('The pattern is not valid (at most 200 characters).'));
+      return refuse(t('the_pattern_is_not_valid_at_most_200'));
     }
     if (!form.id && rules.length >= MAX_CUSTOM_RULES) {
-      return refuse(t('At most {max} rules are allowed. Remove a rule before adding another.', { max: MAX_CUSTOM_RULES }));
+      return refuse(t('at_most_max_rules_are_allowed_remove', { max: MAX_CUSTOM_RULES }));
     }
 
     const content = {
@@ -235,11 +236,11 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
         const parsed = JSON.parse(String(reader.result || '[]'));
         const legacy = Array.isArray(parsed);
         const input = legacy ? parsed : parsed?.customRules;
-        if (!Array.isArray(input)) throw new Error(t('The JSON file must contain a list of rules.'));
+        if (!Array.isArray(input)) throw new Error(t('the_json_file_must_contain_a_list'));
         const incoming = legacy ? undefined : readBuiltinPrefixOverrides(parsed.builtinPrefixOverrides);
         const valid = sanitizeCustomRules(input);
         if (valid.length === 0 && input.length > 0) {
-          throw new Error(t('The file contains no valid rule (a name and a prefix or pattern are required).'));
+          throw new Error(t('the_file_contains_no_valid_rule_a_name'));
         }
         setRules(valid);
         // The rule in the form belonged to the list that is replaced: it can only become a new one
@@ -247,14 +248,14 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
         if (incoming) setOverrides(incoming);
         setError(
           valid.length < input.length
-            ? t('{valid} of {total} rules were read. Faulty ones were left out.', {
+            ? t('valid_of_total_rules_were_read_faulty', {
                 valid: valid.length,
                 total: input.length,
               })
             : null
         );
       } catch (err) {
-        setError(err instanceof Error ? t(err.message) : t('This is not a valid JSON file.'));
+        setError(err instanceof Error ? tText(err.message) : t('this_is_not_a_valid_json_file'));
       }
     };
     reader.readAsText(file);
@@ -273,7 +274,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
       await onSaveRules(list, overrides);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? t(err.message) : String(err));
+      setError(err instanceof Error ? tText(err.message) : String(err));
     } finally {
       setSaving(false);
     }
@@ -282,7 +283,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
   return (
     <div
       {...backdropProps}
-      aria-label={t('Map prefixes')}
+      aria-label={t('map_prefixes')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl w-full max-w-5xl h-[86vh] flex flex-col overflow-hidden">
@@ -291,16 +292,16 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
           <div className="flex items-center gap-2.5">
             <Tags className="w-5 h-5 text-emerald-400" />
             <div>
-              <h2 className="text-base font-bold text-zinc-100">{t('Map prefixes')}</h2>
+              <h2 className="text-base font-bold text-zinc-100">{t('map_prefixes')}</h2>
               <p className="text-[11px] text-zinc-400">
-                {t('Which beginnings of map names belong to which mode')}
+                {t('which_beginnings_of_map_names_belong')}
               </p>
             </div>
           </div>
 
           <button
             onClick={requestClose}
-            aria-label={t('Close the prefix window')}
+            aria-label={t('close_the_prefix_window')}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -318,17 +319,17 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
             className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-950/70"
           >
             <summary className="px-3 py-2 font-semibold text-zinc-100 cursor-pointer">
-              {t('Your own rules ({n})', { n: rules.length })}
+              {t('your_own_rules', { n: rules.length })}
             </summary>
             <div className="px-3 pb-3 space-y-3">
               <p className="text-zinc-400">
-                {t('An own pattern wins over built-in prefixes. Otherwise the longer prefix wins, and of two equal ones yours.')}
+                {t('an_own_pattern_wins_over_built')}
               </p>
               <div className="divide-y divide-zinc-800/70 rounded-md border border-zinc-800">
                 {rules.length === 0 ? (
                   <div className="p-6 text-center text-zinc-500">
                     {t(
-                      'You have no rules of your own. The built-in prefixes work without them; add one for a clan, a league or a series.'
+                      'you_have_no_rules_of_your_own_the_built'
                     )}
                   </div>
                 ) : (
@@ -361,14 +362,14 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                             {r.name}
                             {r.targetGroupId && (
                               <span className="ml-2 text-[10px] font-normal text-zinc-400">
-                                {t('→ attached to: {group}', { group: r.targetGroupId.toUpperCase() })}
+                                {t('attached_to_group', { group: r.targetGroupId.toUpperCase() })}
                               </span>
                             )}
                           </div>
                           <div className="font-mono text-[11px] text-emerald-300/90 truncate">
                             {r.prefixes.length > 0 && r.prefixes.join(', ')}
                             {r.pattern && (
-                              <span className="text-amber-300 ml-2">{t('pattern: {pattern}', { pattern: r.pattern })}</span>
+                              <span className="text-amber-300 ml-2">{t('pattern_pattern', { pattern: r.pattern })}</span>
                             )}
                           </div>
                         </div>
@@ -380,7 +381,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                           onClick={() => moveRule(idx, -1)}
                           disabled={idx === 0}
                           className="p-1 rounded hover:bg-zinc-800 text-zinc-400 disabled:opacity-30 cursor-pointer"
-                          title={t('Higher priority')}
+                          title={t('higher_priority')}
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
@@ -389,7 +390,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                           onClick={() => moveRule(idx, 1)}
                           disabled={idx === rules.length - 1}
                           className="p-1 rounded hover:bg-zinc-800 text-zinc-400 disabled:opacity-30 cursor-pointer"
-                          title={t('Lower priority')}
+                          title={t('lower_priority')}
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
@@ -398,13 +399,13 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                           onClick={() => startEditRule(r)}
                           className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200 cursor-pointer"
                         >
-                          {t('Edit')}
+                          {t('edit')}
                         </button>
                         <button
                           type="button"
                           onClick={() => deleteRule(r.id)}
                           className="p-1 rounded hover:bg-red-500/20 text-zinc-500 hover:text-red-400 cursor-pointer"
-                          title={t('Delete rule')}
+                          title={t('delete_rule')}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -417,7 +418,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
                     <Plus className="w-4 h-4 text-emerald-400" />
-                    {form.id ? t('Edit prefix rule') : t('Add custom prefix / category')}
+                    {form.id ? t('edit_prefix_rule') : t('add_custom_prefix_category')}
                   </span>
                   {form.id && (
                     <button
@@ -425,39 +426,39 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                       onClick={() => fillForm(EMPTY_FORM)}
                       className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
                     >
-                      {t('Cancel editing')}
+                      {t('cancel_editing')}
                     </button>
                   )}
                 </div>
 
                 <div>
                   <label htmlFor="prefix-rule-name" className="block text-zinc-300 font-medium mb-1">
-                    {t('Category or rule name')}
+                    {t('category_or_rule_name')}
                   </label>
                   <input
                     id="prefix-rule-name"
                     type="text"
                     value={form.name}
                     onChange={(e) => editForm({ name: e.target.value })}
-                    placeholder={t('e.g. SCTFL League, NS Clan Maps, Fixed (_f)')}
+                    placeholder={t('e_g_sctfl_league_ns_clan_maps_fixed_f')}
                     className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div>
                   <label htmlFor="prefix-rule-prefixes" className="block text-zinc-300 font-medium mb-1">
-                    {t('Prefixes (separated by commas or spaces)')}
+                    {t('prefixes_separated_by_commas_or_spaces')}
                   </label>
                   <input
                     id="prefix-rule-prefixes"
                     type="text"
                     value={form.prefixes}
                     onChange={(e) => editForm({ prefixes: e.target.value })}
-                    placeholder={t('e.g. ctf_ns_, sctfl_, ctf_cup_')}
+                    placeholder={t('e_g_ctf_ns_sctfl_ctf_cup')}
                     className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
                   <div className="text-[10px] text-zinc-500 mt-1">
-                    {tr('Longer prefixes (e.g. {long}) automatically take priority over the general {short}.', {
+                    {tr('longer_prefixes_e_g_long_automatically', {
                       long: <code>ctf_ns_</code>,
                       short: <code>ctf_</code>,
                     })}
@@ -466,7 +467,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
 
                 <div>
                   <label htmlFor="prefix-rule-group" className="block text-zinc-300 font-medium mb-1">
-                    {t('Assign to a sidebar group')}
+                    {t('assign_to_a_sidebar_group')}
                   </label>
                   <select
                     id="prefix-rule-group"
@@ -474,22 +475,22 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                     onChange={(e) => editForm({ groupId: e.target.value })}
                     className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
                   >
-                    <option value="">{t('★ Make a category of its own on the list of modes')}</option>
+                    <option value="">{t('make_a_category_of_its_own_on_the_list')}</option>
                     {BUILTIN_MODE_GROUPS.filter((g) => g.id !== 'other').map((g) => (
                       <option key={g.id} value={g.id}>
-                        {t('Attach to existing mode: {name}', { name: tText(g.name) })}
+                        {t('attach_to_existing_mode_name', { name: tText(g.name) })}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <details open={!!filledForm.pattern}>
-                  <summary className="cursor-pointer text-zinc-300">{t('More: pattern and colour')}</summary>
+                  <summary className="cursor-pointer text-zinc-300">{t('more_pattern_and_colour')}</summary>
                   <div className="mt-2 space-y-3">
                     <div>
                       <label htmlFor="prefix-rule-pattern" className="block text-zinc-300 font-medium mb-1">
-                        {tr('Pattern with a star or a regular expression {optional}', {
-                          optional: <span className="text-zinc-500">{t('(optional)')}</span>,
+                        {tr('pattern_with_a_star_or_a_regular', {
+                          optional: <span className="text-zinc-500">{t('optional')}</span>,
                         })}
                       </label>
                       <input
@@ -497,14 +498,14 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                         type="text"
                         value={form.pattern}
                         onChange={(e) => editForm({ pattern: e.target.value })}
-                        placeholder={t('e.g. *_f, *arena* or /^ctf_[0-9]+_/i')}
+                        placeholder={t('e_g_f_arena_or_ctf_0_9_i')}
                         className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
 
                     <div>
-                      <div className="block text-zinc-300 font-medium mb-1">{t('Colour of the badge')}</div>
-                      <div role="group" aria-label={t('Colour of the badge')} className="flex items-center gap-1.5 flex-wrap">
+                      <div className="block text-zinc-300 font-medium mb-1">{t('colour_of_the_badge')}</div>
+                      <div role="group" aria-label={t('colour_of_the_badge')} className="flex items-center gap-1.5 flex-wrap">
                         {PRESET_COLORS.map((c) => (
                           <button
                             key={c}
@@ -525,7 +526,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                           value={form.color}
                           onChange={(e) => editForm({ color: e.target.value })}
                           className="w-6 h-6 bg-transparent border-0 cursor-pointer ml-1"
-                          title={t('Pick any colour')}
+                          title={t('pick_any_colour')}
                         />
                       </div>
                     </div>
@@ -538,7 +539,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                   className="w-full py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Check className="w-4 h-4" />
-                  {form.id ? t('Update the rule in the list') : t('Add the rule to the list')}
+                  {form.id ? t('update_the_rule_in_the_list') : t('add_the_rule_to_the_list')}
                 </button>
               </div>
             </div>
@@ -547,28 +548,28 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
           {discoveredSubprefixes.length > 0 && (
             <details className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-950/70">
               <summary className="px-3 py-2 font-semibold text-zinc-100 cursor-pointer">
-                {t('Series in your library ({n})', { n: discoveredSubprefixes.length })}
+                {t('series_in_your_library', { n: discoveredSubprefixes.length })}
               </summary>
               <div className="px-3 pb-3 space-y-2">
                 <p className="text-zinc-400">
-                  {t('Maps whose names begin alike, for example ctf_ns_. A click on a name makes a prefix of your own from it, the eye shows its maps.')}
+                  {t('maps_whose_names_begin_alike_for_example')}
                 </p>
                 <input
                   type="search"
                   value={seriesQuery}
                   onChange={(e) => setSeriesQuery(e.target.value)}
-                  aria-label={t('Search the series')}
-                  placeholder={t('Search the series')}
+                  aria-label={t('search_the_series')}
+                  placeholder={t('search_the_series')}
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
                 />
-                {series.length === 0 && <p className="text-zinc-500">{t('No series has this in its name.')}</p>}
+                {series.length === 0 && <p className="text-zinc-500">{t('no_series_has_this_in_its_name')}</p>}
                 <div className="flex flex-wrap gap-1.5 max-h-60 overflow-y-auto">
                   {series.map(({ subprefix, count }) => (
                     <span key={subprefix} className="flex items-center rounded bg-zinc-900 border border-zinc-800 font-mono text-[11px] text-zinc-300">
                       <button
                         type="button"
                         onClick={() => useSeries(subprefix)}
-                        title={t('Make a prefix of your own from {name}', { name: subprefix })}
+                        title={t('make_a_prefix_of_your_own_from_name', { name: subprefix })}
                         className="px-2 py-1 hover:text-emerald-200 cursor-pointer"
                       >
                         {subprefix} <span className="text-zinc-500">({count})</span>
@@ -579,8 +580,8 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                           onShowSeries(subprefix);
                           requestClose();
                         }}
-                        aria-label={t('Show the maps of {name}', { name: subprefix })}
-                        title={t('Show the maps of {name}', { name: subprefix })}
+                        aria-label={t('show_the_maps_of_name', { name: subprefix })}
+                        title={t('show_the_maps_of_name', { name: subprefix })}
                         className="p-1.5 text-zinc-500 hover:text-emerald-200 cursor-pointer"
                       >
                         <Eye className="w-3 h-3" />
@@ -594,19 +595,19 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
 
           <details className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-950/70">
             <summary className="px-3 py-2 font-semibold text-zinc-100 cursor-pointer">
-              {t('More: try a name, rules in a file')}
+              {t('more_try_a_name_rules_in_a_file')}
             </summary>
             <div className="px-3 pb-3 space-y-3">
               <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3 flex items-center justify-between gap-3">
                 <div className="flex-1">
                   <div className="text-[11px] text-zinc-400 mb-1">
-                    {t('Try where a map goes (type any map name):')}
+                    {t('try_where_a_map_goes_type_any_map_name')}
                   </div>
                   <input
                     type="text"
                     value={testMapName}
                     onChange={(e) => setTestMapName(e.target.value)}
-                    placeholder={t('e.g. ctf_cs_747, ctf_ttw_bunker, tw_cathedral...')}
+                    placeholder={t('e_g_ctf_cs_747_ctf_ttw_bunker_tw')}
                     className="w-full bg-zinc-900 border border-zinc-800 rounded px-2.5 py-1 font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -622,9 +623,9 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                       </span>
                     </div>
                     <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
-                      {t('Prefix:')} <span className="text-emerald-300">{liveTestResult.prefix}</span>
+                      {t('prefix_2')} <span className="text-emerald-300">{liveTestResult.prefix}</span>
                       {liveTestResult.subprefix
-                        ? ` • ${t('Series: {subprefix}', { subprefix: liveTestResult.subprefix })}`
+                        ? ` • ${t('series_subprefix', { subprefix: liveTestResult.subprefix })}`
                         : ''}
                     </div>
                   </div>
@@ -636,10 +637,10 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                   onClick={handleExportJson}
                   className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" /> {t('Save the rules to a file')}
+                  <Download className="w-3.5 h-3.5" /> {t('save_the_rules_to_a_file')}
                 </button>
                 <label className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" /> {t('Read rules from a file')}
+                  <Upload className="w-3.5 h-3.5" /> {t('read_rules_from_a_file')}
                   <input type="file" accept=".json" onChange={handleImportJson} className="hidden" />
                 </label>
               </div>
@@ -660,7 +661,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
               onClick={requestClose}
               className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
             >
-              {t('Cancel')}
+              {t('cancel')}
             </button>
             <button
               type="button"
@@ -668,7 +669,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
               onClick={handleSaveAll}
               className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg shadow-emerald-950/50 cursor-pointer"
             >
-              {saving ? t('Saving...') : t('Save')}
+              {saving ? t('saving') : t('save')}
             </button>
           </div>
         </div>

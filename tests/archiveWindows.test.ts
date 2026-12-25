@@ -194,7 +194,7 @@ test('an empty pack says how to add maps and offers the maps the list shows', as
 test('the name of a pack says what the filters show, in words a file name takes', () => {
   const groups: Record<string, string> = { ctf: 'Capture the Flag (CTF)', climb: 'Climb / Kreedz / Race' }, name = (filters: Parameters<typeof packNameOf>[0]) => packNameOf(filters, (id) => groups[id]);
   assert.equal(name({ selectedModeGroupIds: ['ctf'], aiMinStars: 4 }), 'CTF 4 stars');
-  assert.equal(name({ selectedModeGroupIds: ['climb', 'ctf'], ownWord: 'unrated' }), 'Climb CTF Unrated');
+  assert.equal(name({ selectedModeGroupIds: ['climb', 'ctf'], ownWord: { stars: 'without', category: 'with' } }), 'Climb CTF Without my stars With my category');
   assert.equal(name({ selectedPrefixes: ['ctf_', '__none__'], aiMinStars: 1, statusFilter: 'favorites' }), 'ctf Favourites 1 star');
   assert.equal(name({ searchQuery: 'snow uses:"a/b.png" -ice polys>300' }), 'snow a b.png');
   assert.equal(name({ searchQuery: 'x'.repeat(200) }).length, 60);

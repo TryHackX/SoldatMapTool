@@ -2,7 +2,7 @@ import { FREE, LAYERS, circle, mapOf, picture, spawn, triangle } from './openEdi
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decodeProjectFile, encodeProjectFile } from '../src/client/editor/projectFile';
-import { deleteSelection, duplicateSelection, EditorDocument, emptySelection, extractSelectionBundle, insertElementBundle, reorderSelectedPolygons, reorderSelectedProps } from '../src/client/editor/EditorDocument';
+import { deleteSelection, duplicateSelection, EditorDocument, emptySelection, extractSelectionBundle, insertElementBundle, reorderSelectedPolygons, reorderSelectedProps, type StepName } from '../src/client/editor/EditorDocument';
 import { splitEdgeAt } from '../src/client/editor/vertexTool';
 import { EditorSpatialIndex } from '../src/client/editor/spatialIndex';
 import { cutAtAxis, groupImages, imagesOppositeOf } from '../src/shared/bothHalves';
@@ -38,20 +38,20 @@ const MIRROR: HalvesMirror = { ...uprightAxis(0), swapTeams: true };
 
 test('a group follows its objects through deleting, ordering, cutting and undo', () => {
   const doc = new EditorDocument({ map: garden() });
-  const edit = (label: string, change: (map: PmsMapData) => PmsMapData) => doc.commit({ label, nextMap: change(doc.getSnapshot().map) }).map;
+  const edit = (label: StepName, change: (map: PmsMapData) => PmsMapData) => doc.commit({ label, nextMap: change(doc.getSnapshot().map) }).map;
   const middle = (map: PmsMapData) => {
     const { polygons, props, spawns, colliders } = objectsOfGroup(map, map.editorGroups![0].id);
     return [...polygons.map((i) => map.polygons[i].vertices[0].x), ...props.map((i) => map.props[i].x), ...spawns.map((i) => map.spawnpoints[i].x), ...colliders.map((i) => map.colliders[i].x)];
   };
-  const tree = middle(edit('Make a group', (map) => planted(map)));
-  edit('Delete selection', (map) => deleteSelection(map, chosen({ polygons: [0], props: [0], spawns: [0] })));
+  const tree = middle(edit('make_a_group', (map) => planted(map)));
+  edit('delete_selection', (map) => deleteSelection(map, chosen({ polygons: [0], props: [0], spawns: [0] })));
   assert.deepEqual(middle(doc.getSnapshot().map), tree, 'what lay before it is gone and all numbers moved up');
-  edit('Scenery order: front', (map) => reorderSelectedProps(map, [0], 'front').nextMap);
-  edit('Polygon draw order', (map) => reorderSelectedPolygons(map, [0], 'front').nextMap);
+  edit('scenery_order_front', (map) => reorderSelectedProps(map, [0], 'front').nextMap);
+  edit('polygon_draw_order', (map) => reorderSelectedPolygons(map, [0], 'front').nextMap);
   assert.deepEqual(middle(doc.getSnapshot().map), tree);
-  edit('Divide polygons', (map) => subdividePolygons(map, objectsOfGroup(map, 1).polygons).nextMap);
+  edit('divide_polygons', (map) => subdividePolygons(map, objectsOfGroup(map, 1).polygons).nextMap);
   assert.deepEqual(sizes(doc.getSnapshot().map, 'Tree'), [4, 1, 1, 1, 0], 'the pieces of a polygon stay in its group');
-  edit('Split polygon edge', (map) => splitEdgeAt(map, { polyIndex: objectsOfGroup(map, 1).polygons[0], edgeIndex: 0, x: -210, y: -100 }, true).map);
+  edit('split_polygon_edge', (map) => splitEdgeAt(map, { polyIndex: objectsOfGroup(map, 1).polygons[0], edgeIndex: 0, x: -210, y: -100 }, true).map);
   assert.deepEqual(sizes(doc.getSnapshot().map, 'Tree'), [5, 1, 1, 1, 0]);
   doc.jumpToHistoryDepth(1);
   assert.deepEqual(middle(doc.getSnapshot().map), tree);
@@ -60,7 +60,7 @@ test('a group follows its objects through deleting, ordering, cutting and undo',
   doc.redo();
   doc.redo();
   assert.deepEqual(middle(doc.getSnapshot().map), tree);
-  edit('Delete selection', (map) => deleteSelection(map, { ...emptySelection(), ...objectsOfGroup(map, 1) }));
+  edit('delete_selection', (map) => deleteSelection(map, { ...emptySelection(), ...objectsOfGroup(map, 1) }));
   assert.equal(doc.getSnapshot().map.editorGroups, undefined, 'a group without objects is gone');
 });
 
@@ -126,16 +126,16 @@ test('with both halves edited a new group gets a counterpart, and no edit mixes 
   doc.setMirror(MIRROR);
   const { bundle, bounds } = extractSelectionBundle(planted(), chosen(TREE))!;
   const put = insertElementBundle(doc.getSnapshot().map, bundle, bounds, -200, -100);
-  const { map, selection } = doc.commit({ label: 'Paste elements', ...put });
+  const { map, selection } = doc.commit({ label: 'paste_elements', ...put });
   assert.deepEqual(names(map), ['Tree', 'Tree 2']);
   assert.deepEqual([sizes(map, 'Tree'), sizes(map, 'Tree 2')], [[1, 1, 1, 1, 0], [1, 1, 1, 1, 0]]);
   assert.equal(groupFormedBy(map, selection)?.name, 'Tree', 'the one that was put down is selected');
   // One more picture in the tree on the left goes into the tree on the right as well
   doc.setOpenGroup(1, emptySelection());
   const next = { ...map, props: [...map.props, picture(-230, -100, 20, 20, { index: map.props.length })] };
-  const grown = doc.commit({ label: 'Place scenery', nextMap: next, nextSelection: chosen({ props: [map.props.length] }) }).map;
+  const grown = doc.commit({ label: 'place_scenery', nextMap: next, nextSelection: chosen({ props: [map.props.length] }) }).map;
   assert.deepEqual([sizes(grown, 'Tree'), sizes(grown, 'Tree 2')], [[1, 2, 1, 1, 0], [1, 2, 1, 1, 0]]);
-  const cleared = doc.commit({ label: 'Delete selection', nextMap: deleteSelection(grown, chosen(objectsOfGroup(grown, 1))), nextSelection: emptySelection() }).map;
+  const cleared = doc.commit({ label: 'delete_selection', nextMap: deleteSelection(grown, chosen(objectsOfGroup(grown, 1))), nextSelection: emptySelection() }).map;
   assert.equal(cleared.editorGroups, undefined);
 });
 
@@ -148,7 +148,7 @@ test('a project file keeps the groups, and the map in it is the same as without 
   // The first picture is never drawn: saving edited scenery drops it, and the numbers behind it move up
   const plain = parsePmsFull(serializePms(prepareMapForSave(garden(), { geometryDirty: true, sceneryDirty: true })));
   const doc = new EditorDocument({ map: plain });
-  doc.commit({ label: 'Make a group', nextMap: planted(plain) });
+  doc.commit({ label: 'make_a_group', nextMap: planted(plain) });
   assert.equal(doc.isSceneryDirty(), false, 'joining pictures is no change of the scenery');
   const prepared = prepareMapForSave(doc.getSnapshot().map, { geometryDirty: doc.isGeometryDirty(), sceneryDirty: doc.isSceneryDirty() });
   assert.deepEqual(serializePms(prepared), serializePms(plain));

@@ -1,3 +1,5 @@
+import { inEnglish } from './i18n';
+
 export interface ModeGroupDefinition {
   id: string;
   name: string;
@@ -28,29 +30,29 @@ export interface MapClassification {
 export const BUILTIN_MODE_GROUPS: ModeGroupDefinition[] = [
   {
     id: 'ctf',
-    name: 'Capture the Flag (CTF)',
-    shortName: 'CTF',
+    name: inEnglish('capture_the_flag_ctf'),
+    shortName: inEnglish('ctf'),
     badgeColor: '#ef4444',
     defaultPrefixes: ['ctf_', 'sctf_'],
   },
   {
     id: 'rscs',
-    name: 'RSCS (Counter-Strike)',
-    shortName: 'RSCS',
+    name: inEnglish('rscs_counter_strike_2'),
+    shortName: inEnglish('rscs'),
     badgeColor: '#f59e0b',
     defaultPrefixes: ['ctf_cs_', 'ctf_de_', 'cs_', 'de_', 'aim_', 'awp_', 'fy_', 'as_', 'es_', 'ka_', 'he_'],
   },
   {
     id: 'trenchwars',
-    name: 'Trenchwars (TW / TTW)',
-    shortName: 'Trenchwars',
+    name: inEnglish('trenchwars_tw_ttw'),
+    shortName: inEnglish('trenchwars'),
     badgeColor: '#f97316',
     defaultPrefixes: ['tw_', 'ttw_', 'ctf_tw_', 'ctf_ttw_', 'inf_tw_', 'htf_tw_', 'dm_tw_'],
   },
   {
     id: 'climb',
-    name: 'Climb / Kreedz / Race',
-    shortName: 'Climb & Race',
+    name: inEnglish('climb_kreedz_race'),
+    shortName: inEnglish('climb_race'),
     badgeColor: '#10b981',
     defaultPrefixes: [
       'kz_',
@@ -72,71 +74,71 @@ export const BUILTIN_MODE_GROUPS: ModeGroupDefinition[] = [
   },
   {
     id: 'inf',
-    name: 'Infiltration (INF)',
-    shortName: 'INF',
+    name: inEnglish('infiltration_inf'),
+    shortName: inEnglish('inf'),
     badgeColor: '#3b82f6',
     defaultPrefixes: ['inf_'],
   },
   {
     id: 'htf',
-    name: 'Hold the Flag (HTF)',
-    shortName: 'HTF',
+    name: inEnglish('hold_the_flag_htf'),
+    shortName: inEnglish('htf'),
     badgeColor: '#eab308',
     defaultPrefixes: ['htf_'],
   },
   {
     id: 'dm',
-    name: 'Deathmatch / TM / PM / RM',
-    shortName: 'DM / Classic',
+    name: inEnglish('deathmatch_tm_pm_rm'),
+    shortName: inEnglish('dm_classic'),
     badgeColor: '#94a3b8',
     defaultPrefixes: ['__none__', 'dm_', 'tm_', 'tdm_', 'pm_', 'rm_', 'rambo_', 'ffa_'],
   },
   {
     id: 'sniper',
-    name: 'Longshot / Sniper',
-    shortName: 'Longshot',
+    name: inEnglish('longshot_sniper'),
+    shortName: inEnglish('longshot'),
     badgeColor: '#8b5cf6',
     defaultPrefixes: ['ls_', 'ctf_ls_', 'sniper_', 'snip_', 'bar_', 'b82_', 'r77_'],
   },
   {
     id: 'hns_zombie',
-    name: 'Hide & Seek / Zombie / RPG',
-    shortName: 'HNS & Zombie',
+    name: inEnglish('hide_seek_zombie_rpg'),
+    shortName: inEnglish('hns_zombie'),
     badgeColor: '#ec4899',
     defaultPrefixes: ['hns_', 'zrpg_', 'zm_', 'ze_', 'zomb_', 'zombie_', 'hex_', 'rpg_', 'surv_', 'coop_', 'boss_'],
   },
   {
     id: 'weapon_arena',
-    name: 'Weapon Arenas (Knife / M79 / Saw)',
-    shortName: 'Weapon Arenas',
+    name: inEnglish('weapon_arenas_knife_m79_saw'),
+    shortName: inEnglish('weapon_arenas'),
     badgeColor: '#06b6d4',
     defaultPrefixes: ['kn_', 'knife_', 'm79_', 'nad_', 'nade_', 'saw_', 'chainsaw_', 'law_', 'flamer_', 'bow_', 'dgl_', 'deagle_'],
   },
   {
     id: 'sports_fun',
-    name: 'Dodgeball / Sports / Fun',
-    shortName: 'Sport & Fun',
+    name: inEnglish('dodgeball_sports_fun'),
+    shortName: inEnglish('sport_fun'),
     badgeColor: '#f43f5e',
     defaultPrefixes: ['db_', 'dodge_', 'ball_', 'fb_', 'foot_', 'vol_', 'vlk_', 'disk_', 'kbx_', 'pong_', 'fun_', 'maze_', 'box_', 'arena_'],
   },
   {
     id: 'kb',
-    name: 'Knife Basketball (KB)',
-    shortName: 'Knife Basketball',
+    name: inEnglish('knife_basketball_kb'),
+    shortName: inEnglish('knife_basketball'),
     badgeColor: '#ea580c',
     defaultPrefixes: ['kb_'],
   },
   {
     id: 'realistic',
-    name: 'Realistic / Tactical',
-    shortName: 'Realistic',
+    name: inEnglish('realistic_tactical'),
+    shortName: inEnglish('realistic'),
     badgeColor: '#84cc16',
     defaultPrefixes: ['real_', 'rl_', 'tac_', 'war_', 'mil_', 'ww2_', 'dday_'],
   },
   {
     id: 'other',
-    name: 'Other / Custom Prefixes',
-    shortName: 'Other',
+    name: inEnglish('other_custom_prefixes'),
+    shortName: inEnglish('other'),
     badgeColor: '#64748b',
     defaultPrefixes: [],
   },
@@ -153,14 +155,14 @@ export function readBuiltinPrefixOverrides(raw: unknown, ignoreInvalid = false):
   if (raw === undefined) return {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     if (ignoreInvalid) return {};
-    throw Error('The groups of the built-in prefixes are not valid.');
+    throw Error(inEnglish('the_groups_of_the_built_in_prefixes'));
   }
   const overrides: BuiltinPrefixOverrides = {};
   for (const [prefix, group] of Object.entries(raw)) {
     const original = BUILTIN_MODE_GROUPS.find(g => g.defaultPrefixes.includes(prefix));
     if (!original || (group !== null && (typeof group !== 'string' || !BUILTIN_GROUP_MAP.has(group)))) {
       if (ignoreInvalid) continue;
-      throw Error('The groups of the built-in prefixes are not valid.');
+      throw Error(inEnglish('the_groups_of_the_built_in_prefixes'));
     }
     if (group !== original.id) overrides[prefix] = group;
   }
@@ -191,10 +193,11 @@ interface PatternMatcherEntry {
   userPriority: number;
 }
 
-export function normalizePrefixToken(raw: string): string {
+/** `none` are the words for "no prefix" beside the English one */
+export function normalizePrefixToken(raw: string, none: string[] = []): string {
   const clean = raw.trim().toLowerCase();
   if (!clean) return '';
-  if (clean === '__none__' || clean === 'none' || clean === 'brak') return '__none__';
+  if (clean === '__none__' || clean === 'none' || none.includes(clean)) return '__none__';
   return clean.endsWith('_') ? clean : `${clean}_`;
 }
 
@@ -253,7 +256,7 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
       }
       prefixMetaLookup.set(pfx, {
         prefix: pfx,
-        label: pfx === '__none__' ? '(no prefix)' : pfx,
+        label: pfx === '__none__' ? inEnglish('no_prefix') : pfx,
         modeGroupId: grp.id,
         modeName: grp.name,
         badgeColor: grp.badgeColor,
@@ -272,7 +275,7 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
   for (const rule of activeRules) {
     const targetBuiltIn = rule.targetGroupId ? BUILTIN_GROUP_MAP.get(rule.targetGroupId) : undefined;
     const groupId = targetBuiltIn ? targetBuiltIn.id : `custom:${rule.id}`;
-    const groupName = targetBuiltIn ? targetBuiltIn.name : rule.name || 'Custom Category';
+    const groupName = targetBuiltIn ? targetBuiltIn.name : rule.name || inEnglish('custom_category');
     const badgeColor = rule.badgeColor || targetBuiltIn?.badgeColor || '#a855f7';
 
     if (!targetBuiltIn) {
@@ -302,7 +305,7 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
       customLabelled.add(pfx);
       prefixMetaLookup.set(pfx, {
         prefix: pfx,
-        label: pfx === '__none__' ? '(no prefix)' : pfx,
+        label: pfx === '__none__' ? inEnglish('no_prefix') : pfx,
         modeGroupId: groupId,
         modeName: groupName,
         badgeColor,
@@ -378,8 +381,8 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
     if (custom) return custom;
     return {
       id: 'other',
-      name: 'Other / Custom',
-      shortName: 'Other',
+      name: inEnglish('other_custom'),
+      shortName: inEnglish('other'),
       badgeColor: '#64748b',
       isCustom: false,
     };
@@ -390,9 +393,9 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
     if (known) return known;
     return {
       prefix,
-      label: prefix === '__none__' ? '(no prefix)' : prefix,
+      label: prefix === '__none__' ? inEnglish('no_prefix') : prefix,
       modeGroupId: 'other',
-      modeName: 'Other / Custom Prefixes',
+      modeName: inEnglish('other_custom_prefixes'),
       badgeColor: '#64748b',
     };
   };
@@ -468,7 +471,7 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
     return {
       prefix: pfx,
       modeGroupId: 'other',
-      modeGroupName: 'Other / Custom Prefixes',
+      modeGroupName: inEnglish('other_custom_prefixes'),
       badgeColor: '#64748b',
       subprefix: extractCompoundSubprefix(normalizedForMatch, pfx),
     };

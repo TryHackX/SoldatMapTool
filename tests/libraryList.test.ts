@@ -61,7 +61,7 @@ async function openLibrary(t: TestContext, remembered?: object, atOnce = false) 
   /** Requests for rows that get no answer, as while the server restarts */
   let down: (request: MapQueryRequest) => boolean = () => false;
   const found = ({ statusFilter, packMapIds, requireWaypoints, ownWord, snapshot }: MapQueryRequest) =>
-    ownWord === 'unrated' ? begun.get(snapshot ?? -1) ?? maps.filter((id) => !stars[id] && !excluded.has(id)) : requireWaypoints ? [] : statusFilter === 'in_pack' ? maps.filter((id) => packMapIds?.includes(id)) : maps;
+    typeof ownWord === 'object' ? begun.get(snapshot ?? -1) ?? maps.filter((id) => !stars[id] && !excluded.has(id)) : requireWaypoints ? [] : statusFilter === 'in_pack' ? maps.filter((id) => packMapIds?.includes(id)) : maps;
   const server = serve({
     '/api/index/meta': meta,
     '/api/maps/query-ids': (body: unknown) => {
@@ -77,6 +77,7 @@ async function openLibrary(t: TestContext, remembered?: object, atOnce = false) 
         index: String(state), ...(locateId ? { locatedIndex: list.indexOf(locateId) } : {}) };
     },
     '/api/library/manage': () => settings, '/api/library/ai-categories': { available: false, total: 0, categories: [] },
+    '/api/library/training/own-words': { excluded: 0, both: 0, stars: 0, category: 0, neither: 0 },
     '/api/library/training/revision': () => ({ ...labels, index: String(state) }),
     '/api/library/training/estimates': (body: unknown) => ({ revision: 0, estimates: Object.fromEntries((body as { ids: string[] }).ids.flatMap((id) => estimates[id] ? [[id, estimates[id]]] : [])) }),
     '/api/library/training/map': (body: unknown) => {
@@ -774,8 +775,8 @@ test('Ctrl+K opens every action of the library and any map by its name', async (
 const digit = (n: number, more = {}) => press(String(n), { code: 'Digit' + n, ...more });
 
 test('1 to 5 and X judge the open map on any list, the map stays in its place, and Backspace takes back one after another', async (t) => {
-  const { rows, stars, excluded, asked, cell, wanted } = await openLibrary(t, { ownWord: 'unrated', activeMapId: 'm0000' });
-  assert.equal(wanted().ownWord, 'unrated');
+  const { rows, stars, excluded, asked, cell, wanted } = await openLibrary(t, { ownWord: { stars: 'without' }, activeMapId: 'm0000' });
+  assert.deepEqual(wanted().ownWord, { stars: 'without' });
   const lists = asked('/api/maps/query'), before = rows();
   await digit(4);
   await press('ArrowDown');
@@ -877,7 +878,7 @@ test('no digit reaches a map from a text field or a window, or while the map is 
 });
 
 test('among maps without stars the rows further down follow the list as it was begun, whatever was rated since', async (t) => {
-  const { scroll, rows, wanted, cell } = await openLibrary(t, { ownWord: 'unrated', activeMapId: 'm0000' });
+  const { scroll, rows, wanted, cell } = await openLibrary(t, { ownWord: { stars: 'without' }, activeMapId: 'm0000' });
   for (let i = 0; i < 3; i++) { await digit(5); await press('ArrowDown'); await settle(120); }
   await scroll(400 * 46);
   await settle(100);
@@ -890,22 +891,22 @@ test('among maps without stars the rows further down follow the list as it was b
 test('what the list shows is kept under a name, opened with one click, renamed and removed', async (t) => {
   const { views, wanted } = await openLibrary(t);
   assert.equal(all('button', 'Save this view').length, 0, 'every map is no view');
-  await type(get('field', 'Your rating'), 'unrated');
+  await type(get('field', 'My stars'), 'without');
   await type(get('field', 'Search maps'), 'ctf_');
   await settle(200);
   await click(get('button', 'Save this view'));
-  assert.equal((get('field', 'Name of the view') as HTMLInputElement).value, 'Unrated');
+  assert.equal((get('field', 'Name of the view') as HTMLInputElement).value, 'Without my stars');
   await type(get('field', 'Name of the view'), 'CTF without stars');
   await click(get('button', 'Save'));
   await settle(50);
-  assert.deepEqual([views[0].name, views[0].filters.ownWord, views[0].filters.searchQuery], ['CTF without stars', 'unrated', 'ctf_']);
+  assert.deepEqual([views[0].name, views[0].filters.ownWord, views[0].filters.searchQuery], ['CTF without stars', { stars: 'without' }, 'ctf_']);
   assert.equal(get('button', 'CTF without stars').getAttribute('aria-pressed'), 'true');
   await click(get('button', 'Clear all filters'));
   await settle(200);
   assert.deepEqual([wanted().ownWord, get('button', 'CTF without stars').getAttribute('aria-pressed')], [undefined, 'false']);
   await click(get('button', 'CTF without stars'));
   await settle(200);
-  assert.deepEqual([wanted().ownWord, wanted().searchQuery], ['unrated', 'ctf_']);
+  assert.deepEqual([wanted().ownWord, wanted().searchQuery], [{ stars: 'without' }, 'ctf_']);
   await click(get('button', 'More for the view CTF without stars'));
   await click(get('menuitem', 'Rename'));
   await type(get('field', 'Name of the view'), 'To rate');

@@ -28,9 +28,9 @@ export function StageControls({camera,onCamera}:{
 }) {
   const zoom=camera.zoom;
   return <div className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-zinc-950/85 px-1 text-[11px] text-white">
-    <button type="button" className="p-1 disabled:opacity-40" aria-label={t('Zoom out')} disabled={zoom<=1} onClick={()=>onCamera(c=>zoomStageAt(c,.5,.5,.5,MAX_STAGE_ZOOM))}><Minus size={13}/></button>
-    <button type="button" className="flex items-center gap-1 py-1" title={t('Fit map')} onClick={()=>onCamera(()=>WHOLE_STAGE)}><Crosshair size={12}/>{zoom.toLocaleString(locale,{maximumFractionDigits:zoom<10?1:0})}×</button>
-    <button type="button" className="p-1 disabled:opacity-40" aria-label={t('Zoom in')} disabled={zoom>=MAX_STAGE_ZOOM} onClick={()=>onCamera(c=>zoomStageAt(c,.5,.5,2,MAX_STAGE_ZOOM))}><Plus size={13}/></button>
+    <button type="button" className="p-1 disabled:opacity-40" aria-label={t('zoom_out')} disabled={zoom<=1} onClick={()=>onCamera(c=>zoomStageAt(c,.5,.5,.5,MAX_STAGE_ZOOM))}><Minus size={13}/></button>
+    <button type="button" className="flex items-center gap-1 py-1" title={t('fit_map')} onClick={()=>onCamera(()=>WHOLE_STAGE)}><Crosshair size={12}/>{zoom.toLocaleString(locale,{maximumFractionDigits:zoom<10?1:0})}×</button>
+    <button type="button" className="p-1 disabled:opacity-40" aria-label={t('zoom_in')} disabled={zoom>=MAX_STAGE_ZOOM} onClick={()=>onCamera(c=>zoomStageAt(c,.5,.5,2,MAX_STAGE_ZOOM))}><Plus size={13}/></button>
   </div>;
 }
 
@@ -227,7 +227,7 @@ export function MapStage({map,frame,geometryOnly=false,overlays=STAGE_OVERLAYS,c
       }}
       onPointerUp={()=>{pan.current=undefined;setDragging(false);}}
       onLostPointerCapture={()=>{pan.current=undefined;setDragging(false);}}>
-      {!geometryOnly && <canvas key={card} ref={canvas} role="img" aria-label={t('Map with textures and scenery')} data-render={loaded}
+      {!geometryOnly && <canvas key={card} ref={canvas} role="img" aria-label={t('map_with_textures_and_scenery')} data-render={loaded}
         className={'absolute inset-0 h-full w-full '+(loaded==='ready'||held?'':'invisible')}/>}
       {(loaded!=='ready'&&!held||geometryOnly) && <BareTerrain map={map} view={visible} box={box}/>}
       {/* Turned back inside a picture the caller turned over, and drawn with the places turned over instead */}
@@ -236,6 +236,6 @@ export function MapStage({map,frame,geometryOnly=false,overlays=STAGE_OVERLAYS,c
     </div>
     {overlays.showPolyTypes && controls && <TerrainLegend polygons={map.polygons}/>}
     {controls && <StageControls camera={cam} onCamera={setCam}/>}
-    {loaded==='error' && <span className="absolute left-2 top-1 rounded bg-zinc-950/80 p-1 text-amber-300">{t('Only the shapes · the textures could not be loaded')}</span>}
+    {loaded==='error' && <span className="absolute left-2 top-1 rounded bg-zinc-950/80 p-1 text-amber-300">{t('only_the_shapes_the_textures_could_not')}</span>}
   </div>;
 }

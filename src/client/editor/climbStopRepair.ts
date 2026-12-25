@@ -4,12 +4,13 @@ import {doesPolyCollideSoldier,SOLDIER_COLLISION} from '@shared/soldatConstants'
 import {rebuildTunnelSection,tunnelSectionPolygonIndices,tunnelTrialRoute,type TunnelProject,type TunnelSectionChange} from '@shared/tunnelProject';
 import {prepareProjectTrial} from './projectTrialRoute';
 import {runPmsTunnelTrial,type TunnelTrialResult} from './tunnelTrial';
+import type { TextKey } from '../i18n';
 
 export interface RepairRequest {map:PmsMapData;project:TunnelProject;trial:TunnelTrialResult;sketch:boolean}
 const TITLES={
-  lower:'Lower the landing', shelf:'Extend the landing edges', spring:'Add lift at takeoff',
-  tame:'Soften the rebound', roof:'Open headroom', step:'Ease the rise and extend the landing',
-} as const;
+  lower:'lower_the_landing', shelf:'extend_the_landing_edges', spring:'add_lift_at_takeoff',
+  tame:'soften_the_rebound', roof:'open_headroom', step:'ease_the_rise_and_extend_the_landing',
+} as const satisfies Record<string,TextKey>;
 export type RepairKind=keyof typeof TITLES;
 export const REPAIR_TITLES=TITLES;
 

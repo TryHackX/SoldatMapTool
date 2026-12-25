@@ -21,7 +21,13 @@ come from the networks. Click a drawing to open it in the editor; it is an ordin
   the whole map with a few changes. A map you excluded cannot be chosen.
 - **Another number of polygons** takes about a second (a few for very large maps) and draws nothing anew: the buttons under a drawing. **For editing by hand** gives
   mostly a few hundred polygons, with corners only where the outline turns.
+- A soldier runs over the ground of a drawing about as freely as over rated maps, though a landing can still stop him: it is made of large
+  polygons, and the fine shading lies over them as polygons nothing collides with. For a map from an earlier version, **Checks → Smooth the
+  floors** in the editor does the same.
 - **More like this** under a drawing you like draws new maps on its plan and in its style, or the same map with only small changes.
+- **Use as an overlay** opens an empty map with the sky, texture and size of a drawing, and the drawing lies over it half see-through. You build the
+  ground yourself, and corners jump to its outline. The starts, flags and kits can stand there from the beginning. With a map open in the editor the
+  drawing can lie over that one. The .pms does not hold it, but when you open the map here again it is back.
 - The last 20 drawings wait under **Drawn earlier**, also after you close the program. A mark shows which ones you opened or saved.
 - **Gallery: many AI maps** in the same window draws up to 200 maps one after another, for example over night (the computer must not go to
   sleep). It goes on after a restart, waits while a training runs and can be paused. Look the drawings through as a sheet of pictures, give stars with
@@ -36,7 +42,12 @@ come from the networks. Click a drawing to open it in the editor; it is an ordin
   does not find. A start from which nobody gets out moves to the nearest other start of its team.
 - **Paths for bots** are laid on every drawing but climbs, so that bots move when you try the map alone in the game. They are a rough start, to be
   improved with the tool for bot paths in the editor. A tick box in the window leaves them out.
-- No training learns from a drawing you saved, whatever its stars, until you change its ground in the editor.
+- **What the Map AI learns from your corrections.** From a drawing you saved as it was it learns nothing, whatever its stars. Change its ground,
+  and the program keeps both maps, before and after. From 40 such maps on, **Settings → AI training** offers a lesson from what your corrections have in
+  common. Up to about a tenth of the ground a map teaches only in this way, because learned from like other maps it would teach the Map AI its own
+  drawings. Change more, and it is one of yours as well: the next training learns from it as from a map with four stars, or with the stars you give it.
+  "Smooth the floors", a part you had drawn again, other colours and other scenery are no such corrections. Exclude or delete the map, and nothing is
+  learned from it.
 - **Size** follows the maps of the mode, or is small, medium, large or your own width and height.
 - **Advanced** holds **Scenery**, **Polygon detail**, **Symmetry** (for a map drawn from nothing), the seed, how strictly to follow the mode and
   **In the style of my highest-rated maps**.
@@ -63,7 +74,7 @@ They decide what is learned: the **category** of a map is its game mode, the **s
 learned from. Open them with **Rate and sort** above the map list. In the library itself **1–5**, **0** and **X** judge the
 open map on any list, and a click on the stars of a row does the same; the map keeps its place until the list is read again.
 
-- **Rating many maps**: filter (for example **Unrated** and **Climb**), then **Rate these maps**. The next map is there at once, saving
+- **Rating many maps**: filter (for example **No stars** and **Climb**), then **Rate these maps**. The next map is there at once, saving
   happens in the background. **1–5** gives stars (with Shift half a star), **0** clears them, **Enter** confirms the mode the AI suggests,
   **Shift+Enter** takes its second guess, **X** excludes, **F** is full screen. **→** puts a map at the end of the queue, **S** leaves it until the next
   training, **←** goes back, **Del** excludes a map and throws it into the bin. The last 1,000 steps can be undone, also after a restart.
@@ -101,6 +112,9 @@ training runs for hours and replaces the model.
 - **Extra lessons in one mode**, for the modes with at least 25 test maps: about 20 minutes that go above all into maps of that mode, after some 20
   minutes of reading the maps. They stay only when the mode then tests at least 2 % better, and the next training of the whole Map AI ends them.
   In a terminal: `--focus ctf`.
+- **A lesson from your corrections**, once there are 40 drawings you corrected: the page counts them. It takes about as long, and stays only
+  when it helps on corrections it has not seen and the other maps come out no worse. Nobody can say yet whether 40 are enough, so a first try may
+  well bring nothing. In a terminal: `--focus corrections`.
 - **Cancelled, failed, power gone:** nothing is lost. **Finish it** goes on where the training stopped, with the maps and ratings of the day it
   began, minus the maps you excluded since. **Discard** deletes its files. In a terminal: `--resume` and `--fresh`.
 - **Pausing**, for example for a quiet night: `powershell -ExecutionPolicy Bypass -File scripts\pause-training.ps1`, and the same with `-Resume` to go on.

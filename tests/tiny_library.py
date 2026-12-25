@@ -61,3 +61,28 @@ def write_latents(folder, maps, alike=None):
     with open(os.path.join(folder, 'latents.json'), 'w', encoding='utf-8') as f:
         json.dump(dict(version=1, channels=16, count=maps, dataset='tiny', mean=[0.] * 16, std=[1.] * 16, empty=[0.] * 16,
                        maps=[dict(offset=i * size, h=CELLS, w=CELLS, symmetry=0., stretch=0.) for i in range(maps)]), f)
+
+
+def write_pairs(folder, latents, count, corrected):
+    """Corrected drawings as export-pairs.ts and latents.py leave them. `corrected(rng, k)` is what a correction adds to the
+    latents of its cells, [16]. The first quarter of the pairs is held out."""
+    write_library(folder, 0, 0)
+    os.makedirs(latents, exist_ok=True)
+    rng = np.random.default_rng(3)
+    ground, grids = rng.normal(size=(16, CELLS, CELLS)), []
+    with open(os.path.join(folder, 'maps.jsonl'), 'w', encoding='utf-8', newline='\n') as lines:
+        for k in range(count):
+            drawn = ground + .3 * rng.normal(size=ground.shape)
+            top, left = rng.integers(0, CELLS - 2, 2)
+            better = drawn.copy()
+            better[:, top:top + 3, left:left + 3] += corrected(rng, k)[:, None, None]
+            grids += [np.stack((grid, grid[:, :, ::-1])) for grid in (drawn, better)]
+            changed = [int(y * CELLS + x) for y in range(top, top + 3) for x in range(left, left + 3)]
+            for side in ('drawn', 'corrected'):
+                lines.write(json.dumps(dict(row(0, k < count / 4), key='%d|%s' % (k, side), stars=0, changed=changed, shard=0, offset=0, length=0)) + '\n')
+    grids = np.stack(grids).astype(np.float16)
+    grids.tofile(os.path.join(latents, 'latents.bin'))
+    size = grids[0].nbytes
+    with open(os.path.join(latents, 'latents.json'), 'w', encoding='utf-8') as f:
+        json.dump(dict(version=1, channels=16, count=len(grids), dataset='tiny', mean=[0.] * 16, std=[1.] * 16, empty=[0.] * 16,
+                       maps=[dict(offset=i * size, h=CELLS, w=CELLS, symmetry=0., stretch=0.) for i in range(len(grids))]), f)

@@ -187,7 +187,7 @@ test('file names and the finished map',()=>{
   assert.notEqual(drawn.mapName,created.mapName);
 });
 
-const report=(patch:Partial<AssembleReport>={}):AssembleReport=>({polygons:1500,regions:10,tolerance:1.5,steiner:0,dropped:0,specks:3,steps:0,
+const report=(patch:Partial<AssembleReport>={}):AssembleReport=>({polygons:1500,regions:10,tolerance:1.5,steiner:0,shades:0,dropped:0,specks:3,steps:0,
   starts:12,flags:2,yellowFlags:0,pickups:4,props:80,scenery:20,colliders:0,missingPictures:0,barredProps:0,unsupportedProps:0,coveringProps:0,movedSpawns:0,droppedSpawns:0,texture:'default.bmp',
   textureBend:0,texturePlaced:0,plainBent:0,smeared:0,...patch});
 
@@ -479,6 +479,22 @@ test('the drawings of the last days wait after a restart and get another number 
   assert.deepEqual(created,[{title:'Soldat Map Studio AI',drawing:'old-one-1'}]);
   assert.deepEqual(ai.told.slice(2),['old-one-1 hand','old-one-1 opened']);
   assert.equal(ai.asked.length,0);
+});
+
+test('a map built over a drawing does not come from it, so it is no correction of it',async t=>{
+  Object.assign(mapAiSession,newMapAiSession());
+  const ai=drawingServer([keptDrawing('old-one-0')]);
+  t.after(ai.restore);
+  const laid:unknown[]=[];
+  await openWindow({onUseAsOverlay:async({map,initialBaseName,...from},wish)=>{laid.push(from,wish);return true;}});
+  await settle();
+  await click(earlier()[0]);
+  await settle(20);
+  await click(get('button','Use as an overlay'));
+  await click(get('menuitem','Only the picture'));
+  await settle();
+  assert.deepEqual(laid,[{mapAiMode:'climb'},{marks:false,here:false}]);
+  assert.equal(ai.told.at(-1),'old-one-0 opened');
 });
 
 test('a drawing says whether all flags can be reached, marks the place, and is taken over with paths for bots unless they are not wanted',async t=>{

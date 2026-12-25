@@ -31,7 +31,7 @@ export function useGroups({ docRef, snapshot, setSnapshot, layers, locks, notify
     }).map(({ name }) => name).join(', ');
   }, [snapshot?.map, snapshot?.selection, snapshot?.openGroup, layers, locks]);
   useEffect(() => {
-    if (heldBack) notify('info', t('A part of the group lies on a hidden or locked layer and stays as it is: {groups}.', { groups: heldBack }));
+    if (heldBack) notify('info', t('a_part_of_the_group_lies_on_a_hidden', { groups: heldBack }));
   }, [heldBack, notify]);
 
   const join = useCallback(() => {
@@ -39,25 +39,25 @@ export function useGroups({ docRef, snapshot, setSnapshot, layers, locks, notify
     if (!st) return;
     const chosen = changeable(st.selection);
     if (!chosen || countSelectedObjects(chosen) < 2) {
-      if (chosen || !countSelectedObjects(st.selection)) notify('info', t('Select at least two objects to make a group of them.'));
+      if (chosen || !countSelectedObjects(st.selection)) notify('info', t('select_at_least_two_objects_to_make'));
       return;
     }
     const already = groupFormedBy(st.map, chosen);
-    if (already) return notify('info', t('This is one group already: {name}.', { name: already.name }));
-    const { map, id } = joinToGroup(st.map, chosen, t('Group'));
+    if (already) return notify('info', t('this_is_one_group_already_name', { name: already.name }));
+    const { map, id } = joinToGroup(st.map, chosen, t('group'));
     // "Edit both halves" is about the map; which objects belong together is chosen here alone
-    if (!commitMutation('Make a group', map, chosen, undefined, { alone: true })) return;
+    if (!commitMutation('make_a_group', map, chosen, undefined, { alone: true })) return;
     const { name } = groupById(map, id)!, count = countSelectedObjects(chosen);
-    notify('success', tp(count, '{count} object is one group: {name}', '{count} objects are one group: {name}', { name }));
-    if (!isEditableProject(st)) notify('info', t('Groups are kept in a project file: Ctrl+S saves the project now. The map for the game comes from File, "{export}".', { export: t('Export the map for Soldat (.pms)') }));
+    notify('success', tp(count, 'objects_are_one_group_name', { name }));
+    if (!isEditableProject(st)) notify('info', t('groups_are_kept_in_a_project_file_ctrl_s', { export: t('export_the_map_for_soldat_pms') }));
   }, [changeable, commitMutation, notify]);
 
   /** Takes the selected objects out of their groups: a whole one falls apart. */
   const takeApart = useCallback(() => {
     const st = docRef.current?.getSnapshot(), chosen = st && changeable(st.selection);
     if (!st || (!chosen && countSelectedObjects(st.selection))) return;
-    if (!chosen || !groupsAmong(st.map, chosen).length) return notify('info', t('No group is selected.'));
-    commitMutation('Take a group apart', leaveGroups(st.map, chosen), undefined, undefined, { alone: true });
+    if (!chosen || !groupsAmong(st.map, chosen).length) return notify('info', t('no_group_is_selected'));
+    commitMutation('take_a_group_apart', leaveGroups(st.map, chosen), undefined, undefined, { alone: true });
   }, [changeable, commitMutation, notify]);
 
   /** Goes inside a group: from then on a click takes one of its objects. */
@@ -76,7 +76,7 @@ export function useGroups({ docRef, snapshot, setSnapshot, layers, locks, notify
   const rename = useCallback((id: number, typed: string) => {
     const map = docRef.current?.getSnapshot().map, name = typed.trim().slice(0, GROUP_NAME_LENGTH);
     if (!map || !name || groupById(map, id)?.name === name) return;
-    commitMutation('Rename a group', changeGroup(map, id, { name: freeGroupName(map.editorGroups!.filter((group) => group.id !== id), name) }));
+    commitMutation('rename_a_group', changeGroup(map, id, { name: freeGroupName(map.editorGroups!.filter((group) => group.id !== id), name) }));
   }, [commitMutation]);
 
   /** Hides or locks a group, or takes that back. What can no longer be changed is let go of. */
@@ -84,13 +84,13 @@ export function useGroups({ docRef, snapshot, setSnapshot, layers, locks, notify
     const st = docRef.current?.getSnapshot();
     if (!st) return;
     const map = changeGroup(st.map, id, change);
-    commitMutation('hidden' in change ? (change.hidden ? 'Hide a group' : 'Show a group') : change.locked ? 'Lock a group' : 'Unlock a group',
+    commitMutation('hidden' in change ? (change.hidden ? 'hide_a_group' : 'show_a_group') : change.locked ? 'lock_a_group' : 'unlock_a_group',
       map, openPart(map, st.selection, layers, locks));
   }, [layers, locks, commitMutation]);
 
   const showAll = useCallback(() => {
     const map = docRef.current?.getSnapshot().map;
-    if (map) commitMutation('Show and unlock all groups', { ...map, editorGroups: map.editorGroups?.map(({ id, name }) => ({ id, name })) });
+    if (map) commitMutation('show_and_unlock_all_groups', { ...map, editorGroups: map.editorGroups?.map(({ id, name }) => ({ id, name })) });
   }, [commitMutation]);
 
   return useMemo(() => ({ withGroups, join, takeApart, enter, leave, rename, close, showAll }),

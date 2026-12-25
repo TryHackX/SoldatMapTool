@@ -19,19 +19,19 @@ const BUTTON = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-7
 const number = (n: number) => n.toLocaleString(locale);
 
 const kindName = (kind: FaultKind): string => ({
-  walls: t('Walls players walk through'), gaps: t('Gaps inside walls'), bots: t('Broken bot paths'), scenery: t('Scenery nobody can see'),
+  walls: t('walls_players_walk_through'), gaps: t('gaps_inside_walls'), bots: t('broken_bot_paths'), scenery: t('scenery_nobody_can_see'),
 })[kind];
 const kindText = (kind: FaultKind): string => ({
-  walls: t('These walls and floors look solid, but the game does not stop anybody there: players fall through or walk through. The copy has them solid. Look at it before you replace your map, because such a wall can hide a secret way.'),
-  gaps: t('Inside thick walls the game has holes: whoever gets in there at full speed, or a bullet, meets nothing. The copy has them filled. Nothing changes where players can go.'),
-  bots: t('Some points of the bot paths lead to points that do not exist. The copy has those links taken out.'),
-  scenery: t('Some objects stand so far away from the map that nobody can ever see them. The copy has them switched off.'),
+  walls: t('these_walls_and_floors_look_solid'),
+  gaps: t('inside_thick_walls_the_game_has_holes'),
+  bots: t('some_points_of_the_bot_paths_lead'),
+  scenery: t('some_objects_stand_so_far_away'),
 })[kind];
 
 function faultText(kind: FaultKind, { [kind]: n = 0, bottomless }: MapFaults): string {
-  if (kind === 'walls') return bottomless ? t('nothing is solid: players fall through the whole map') : tp(n, '{n} polygon stops nobody', '{n} polygons stop nobody', { n: number(n) });
-  return kind === 'gaps' ? tp(n, '{n} gap', '{n} gaps', { n: number(n) }) : kind === 'bots' ? tp(n, '{n} point with a dead link', '{n} points with dead links', { n: number(n) })
-    : tp(n, '{n} object out of reach', '{n} objects out of reach', { n: number(n) });
+  if (kind === 'walls') return bottomless ? t('nothing_is_solid_players_fall_through') : tp(n, 'polygons_stop_nobody', { n: number(n) });
+  return kind === 'gaps' ? tp(n, 'gaps', { n: number(n) }) : kind === 'bots' ? tp(n, 'points_with_dead_links', { n: number(n) })
+    : tp(n, 'objects_out_of_reach', { n: number(n) });
 }
 /** What a repair of this kind does to a map with these faults */
 const repairText = (faults: MapFaults): string => FAULT_KINDS.filter((kind) => faults[kind]).map((kind) => faultText(kind, faults)).join(' · ');
@@ -55,10 +55,10 @@ function Row({ map, kind, ticked, estimate, busy, onTick, onRepair, onCompare }:
       </span>
     </label>
     {copy ? <span className="flex min-w-0 items-center gap-2">
-      <span className="truncate text-emerald-300">{t('repaired copy: {name}', { name: copy.name })}</span>
-      <button type="button" disabled={busy} onClick={onCompare} className={small}><Columns2 className="h-3.5 w-3.5"/>{t('Compare')}</button>
-    </span> : <button type="button" disabled={busy} onClick={onRepair} title={t('Writes a repaired copy and shows both maps. Your map stays as it is.')} className={small}>
-      <Wrench className="h-3.5 w-3.5"/>{t('Repair')}</button>}
+      <span className="truncate text-emerald-300">{t('repaired_copy_name', { name: copy.name })}</span>
+      <button type="button" disabled={busy} onClick={onCompare} className={small}><Columns2 className="h-3.5 w-3.5"/>{t('compare')}</button>
+    </span> : <button type="button" disabled={busy} onClick={onRepair} title={t('writes_a_repaired_copy_and_shows_both')} className={small}>
+      <Wrench className="h-3.5 w-3.5"/>{t('repair')}</button>}
     <span className="flex w-20 shrink-0 flex-col items-end">
       <span className="min-h-3.5 leading-3.5"><QualityBadge hint={estimate} rated={!!map.record?.rating} narrow/></span>
       <StarsShown value={map.record?.rating} size={10}/>
@@ -170,52 +170,52 @@ export function FaultsPanel({ undone, onMetaUpdated, onMapsRemoved, onUndo }: {
   const reading = found && !found.maps ? found : undefined, unread = found?.maps ? found.unread : 0;
   const fresh = written?.copies.filter(({ already }) => !already) ?? [];
   return <div className="space-y-3 text-sm text-zinc-300">
-    <p className="text-zinc-400">{t('Some faults of a map cannot be seen on its picture. Here are the maps that have them, your best ones first. A repair writes a copy into the library: your map stays as it is until you replace it yourself.')}</p>
+    <p className="text-zinc-400">{t('some_faults_of_a_map_cannot_be_seen')}</p>
     {problem && <p role="alert" className="whitespace-pre-line text-rose-300">{problem}</p>}
-    {!found && !problem && <p className="text-zinc-500">{t('Loading the list…')}</p>}
+    {!found && !problem && <p className="text-zinc-500">{t('loading_the_list')}</p>}
     {unread > 0 && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
       <button type="button" onClick={() => void search()} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500">
-        <Search className="h-4 w-4"/>{tp(unread, 'Look for faults in {n} map', 'Look for faults in {n} maps', { n: number(unread) })}</button>
-      <span className="text-zinc-400">{t('This takes about a minute for a large library, and you can go on working. Later only new maps are read.')}</span>
+        <Search className="h-4 w-4"/>{tp(unread, 'look_for_faults_in_maps', { n: number(unread) })}</button>
+      <span className="text-zinc-400">{t('this_takes_about_a_minute_for_a_large')}</span>
     </div>}
     {reading && <div className="space-y-2">
       <div className="flex items-center gap-3">
         <Loader2 className="h-4 w-4 animate-spin text-emerald-400"/>
-        <span role="status">{t('Read {done} of {total} maps', { done: number(reading.done), total: number(reading.total) })}</span>
-        <button type="button" onClick={() => void search(true)} className={BUTTON}>{t('Stop')}</button>
+        <span role="status">{t('read_done_of_total_maps', { done: number(reading.done), total: number(reading.total) })}</span>
+        <button type="button" onClick={() => void search(true)} className={BUTTON}>{t('stop')}</button>
       </div>
-      <progress className="h-1.5 w-full accent-emerald-500" max={reading.total} value={reading.done} aria-label={t('Looking for faults in maps')}/>
+      <progress className="h-1.5 w-full accent-emerald-500" max={reading.total} value={reading.done} aria-label={t('looking_for_faults_in_maps')}/>
     </div>}
     {found?.maps && (maps.length > 0 || !unread) && <>
-      <div role="radiogroup" aria-label={t('Kind of fault')} className="flex flex-wrap gap-1 text-xs">
+      <div role="radiogroup" aria-label={t('kind_of_fault')} className="flex flex-wrap gap-1 text-xs">
         {FAULT_KINDS.map((one) => <button key={one} type="button" role="radio" aria-checked={kind === one} disabled={!!run} onClick={() => { setKind(one); setTicks(new Set()); setShown(PAGE); }}
           className={'rounded-md border px-2.5 py-1.5 font-semibold ' + (kind === one ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : 'border-zinc-800 text-zinc-400 hover:text-zinc-200')}>
           {kindName(one)} <span className="font-mono font-normal text-zinc-500">{number(counts[one])}</span></button>)}
       </div>
-      {!list.length ? <p className="flex items-center gap-2 text-emerald-300"><CheckCircle2 className="h-4 w-4"/>{unread ? t('None in the maps read so far.') : t('No map of the library has this fault.')}</p> : <>
+      {!list.length ? <p className="flex items-center gap-2 text-emerald-300"><CheckCircle2 className="h-4 w-4"/>{unread ? t('none_in_the_maps_read_so_far') : t('no_map_of_the_library_has_this_fault')}</p> : <>
         <p className="text-xs leading-relaxed text-zinc-400">{kindText(kind)}
-          {repairedWith(kind).length > 1 && ' ' + t('Faults of the other kinds that change nothing for players are repaired in the same copy.')}</p>
+          {repairedWith(kind).length > 1 && ' ' + t('faults_of_the_other_kinds_that_change')}</p>
         <div className="flex flex-wrap items-center gap-2">
           {run ? <>
-            <span role="status" className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{t('{done} of {total}', { done: number(run.done), total: number(run.total) })}</span>
-            <button type="button" onClick={() => stop.current?.abort()} className={BUTTON}>{t('Stop')}</button>
+            <span role="status" className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin"/>{t('done_of_total', { done: number(run.done), total: number(run.total) })}</span>
+            <button type="button" onClick={() => stop.current?.abort()} className={BUTTON}>{t('stop')}</button>
           </> : <>
             <button type="button" disabled={!chosen.length} onClick={() => void repair(chosen, false)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-40">
-              <Wrench className="h-4 w-4"/>{tp(chosen.length, 'Write a repaired copy of {n} map', 'Write repaired copies of {n} maps', { n: number(chosen.length) })}</button>
+              <Wrench className="h-4 w-4"/>{tp(chosen.length, 'write_repaired_copies_of_maps', { n: number(chosen.length) })}</button>
             {open.length > 0 && <button type="button" className={BUTTON} onClick={() => setTicks(chosen.length === open.length ? new Set() : new Set(open.map(({ id }) => id)))}>
-              {chosen.length === open.length ? t('Deselect all') : t('Tick those shown below')}</button>}
+              {chosen.length === open.length ? t('deselect_all') : t('tick_those_shown_below')}</button>}
           </>}
         </div>
       </>}
       {written && <ResultBox done={written.copies.length} failed={written.failed.length} stopped={written.stopped}
-        title={tp(written.copies.length, '{n} repaired copy is in the library', '{n} repaired copies are in the library', { n: number(written.copies.length) })}>
+        title={tp(written.copies.length, 'repaired_copies_are_in_the_library', { n: number(written.copies.length) })}>
         {written.copies.slice(0, 5).map(({ id, name, copy, repaired }) => <p key={id} className="break-words text-xs text-zinc-300">{name} → <strong>{copy.name}</strong>: {repairText(repaired)}</p>)}
-        {written.copies.length > 5 && <p className="text-xs text-zinc-400">{tp(written.copies.length - 5, 'and {n} more', 'and {n} more', { n: number(written.copies.length - 5) })}</p>}
+        {written.copies.length > 5 && <p className="text-xs text-zinc-400">{tp(written.copies.length - 5, 'and_more', { n: number(written.copies.length - 5) })}</p>}
         {written.failed.map(({ name, error }) => <p key={name} className="break-words text-xs text-red-200">{name}: {error}</p>)}
         {written.copies.length > 0 && <div className="flex flex-wrap gap-2 pt-1 text-xs">
-          <button type="button" disabled={!!run} onClick={() => setPairs(written.copies.map(toPair))} className={BUTTON}><Columns2 className="h-3.5 w-3.5"/>{t('Compare with the originals')}</button>
-          {canDelete && fresh.length > 0 && <button type="button" disabled={!!run} onClick={() => void removeCopies(fresh)} title={t('The copies go to the bin. Your maps stay as they are.')} className={BUTTON}>{t('Remove these copies again')}</button>}
+          <button type="button" disabled={!!run} onClick={() => setPairs(written.copies.map(toPair))} className={BUTTON}><Columns2 className="h-3.5 w-3.5"/>{t('compare_with_the_originals')}</button>
+          {canDelete && fresh.length > 0 && <button type="button" disabled={!!run} onClick={() => void removeCopies(fresh)} title={t('the_copies_go_to_the_bin_your_maps_stay')} className={BUTTON}>{t('remove_these_copies_again')}</button>}
         </div>}
       </ResultBox>}
       {list.length > 0 && <ul className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 text-xs">
@@ -223,8 +223,8 @@ export function FaultsPanel({ undone, onMetaUpdated, onMapsRemoved, onUndo }: {
           onTick={() => setTicks((old) => { const next = new Set(old); if (!next.delete(map.id)) next.add(map.id); return next; })}
           onRepair={() => void repair([map], true)} onCompare={() => setPairs([pairOf(map)])}/>)}
       </ul>}
-      {shown < list.length && <button type="button" onClick={() => setShown((n) => n + PAGE)} className={BUTTON}>{t('Show more ({n} left)', { n: number(list.length - shown) })}</button>}
-      {found.unreadable > 0 && <p className="text-xs text-zinc-500">{tp(found.unreadable, '{n} map is damaged and could not be read to its end.', '{n} maps are damaged and could not be read to their end.', { n: number(found.unreadable) })}</p>}
+      {shown < list.length && <button type="button" onClick={() => setShown((n) => n + PAGE)} className={BUTTON}>{t('show_more_left', { n: number(list.length - shown) })}</button>}
+      {found.unreadable > 0 && <p className="text-xs text-zinc-500">{tp(found.unreadable, 'maps_are_damaged_and_could_not_be_read', { n: number(found.unreadable) })}</p>}
     </>}
     {pairs && <RepairCompare pairs={pairs} canDelete={canDelete} undone={undone} onMetaUpdated={onMetaUpdated} onUndo={onUndo}
       onMapsRemoved={(ids, partial, result) => { onMapsRemoved?.(ids, partial, result); setWritten(undefined); }}

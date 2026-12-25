@@ -279,7 +279,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
 
     try {
       if (mode === 'single') {
-        if (!currentMapEntry) throw new Error(t('No map selected.'));
+        if (!currentMapEntry) throw new Error(t('no_map_selected_2'));
         const mapData = currentMapData ?? (await fetchAndParseMap(currentMapEntry.id));
         const settings: FullSizeExportSettings = {
           scale,
@@ -311,7 +311,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         );
         setLastResult({ ...res, draw: () => drawPictureToCopy(mapData, currentMapEntry.baseName, settings) });
       } else {
-        setStatusText(t('Reading the list of maps...'));
+        setStatusText(t('reading_the_list_of_maps'));
         // A resumed batch uses exactly its saved settings (also "skip existing": the user may have chosen to
         // overwrite old screens) and continues after the maps it had already processed
         const batch: BatchSettings = resume
@@ -351,11 +351,11 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
           if (candidates.length === 0) {
             clearSavedBatchJob();
             setSavedJob(null);
-            setStatusText(t('These pictures were already finished.'));
+            setStatusText(t('these_pictures_were_already_finished'));
             return;
           }
         } else if (candidates.length === 0) {
-          throw new Error(t('There are no maps to make screenshots of.'));
+          throw new Error(t('there_are_no_maps_to_make_screenshots_of'));
         }
         const folder = await checkScreenshotFolder(
           candidates.map((entry) => ({
@@ -465,13 +465,12 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         setLastResult(lastOut);
         setStatusText(
           controller.signal.aborted
-            ? tp(total, 'Stopped after processing {done} / {n} map.', 'Stopped after processing {done} / {n} maps.', {
+            ? tp(total, 'stopped_after_processing_done_maps', {
                 done: completed,
               })
             : tp(
                 completed,
-                'Done! Processed {n} map (existing skipped: {skipped}, errors: {failed}).',
-                'Done! Processed {n} maps (existing skipped: {skipped}, errors: {failed}).',
+                'done_processed_maps_existing_skipped',
                 { skipped, failed }
               )
         );
@@ -490,7 +489,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
   return (
     <div
       {...backdropProps}
-      aria-label={t('Screenshots of maps')}
+      aria-label={t('screenshots_of_maps')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
@@ -499,13 +498,13 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
           <div className="flex items-center gap-2.5">
             <Camera className="w-5 h-5 text-emerald-400" />
             <h2 className="text-base font-bold text-zinc-100">
-              {t('Screenshots of maps')}
+              {t('screenshots_of_maps')}
             </h2>
           </div>
           <button
             onClick={onClose}
             disabled={busy}
-            aria-label={t('Close the screenshot generator')}
+            aria-label={t('close_the_screenshot_generator')}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -516,13 +515,13 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
           {/* What to make */}
           <div className="grid grid-cols-[1fr_1fr_auto_auto] gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-lg">
             {([
-              ['single', t('This map ({name})', { name: currentMapEntry?.baseName || '—' })],
-              ['batch', tp(batchCount, '{n} map ({source})', '{n} maps ({source})', {
+              ['single', t('this_map_name', { name: currentMapEntry?.baseName || '—' })],
+              ['batch', tp(batchCount, 'maps_source', {
                 n: batchCount.toLocaleString(locale),
                 source: batchSourceLabel,
               })],
-              ['sheet', t('One sheet')],
-              ['film', t('Film')],
+              ['sheet', t('one_sheet')],
+              ['film', t('film')],
             ] as const).map(([kind, name]) => (
               <button
                 key={kind}
@@ -563,8 +562,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                 <span className="truncate">
                   {tp(
                     savedJob.job.total,
-                    'Interrupted: {done} of {n} map (started {date}). “Resume” goes on from map {next} with the same settings.',
-                    'Interrupted: {done} of {n} maps (started {date}). “Resume” goes on from map {next} with the same settings.',
+                    'interrupted_done_of_maps_started_date',
                     {
                       done: Math.max(0, Math.min(savedJob.progress.processed, savedJob.job.total) - savedJob.progress.failedIds.length).toLocaleString(locale),
                       n: savedJob.job.total.toLocaleString(locale),
@@ -577,7 +575,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                   )}
                   {savedJob.progress.failedIds.length > 0 &&
                     ' ' + tp(savedJob.progress.failedIds.length,
-                      '{n} map that failed is tried again first.', '{n} maps that failed are tried again first.')}
+                      'maps_that_failed_are_tried_again_first')}
                 </span>
               </div>
               <div className="flex gap-1.5 shrink-0">
@@ -586,7 +584,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                   onClick={() => handleGenerate(savedJob)}
                   className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer"
                 >
-                  {t('Resume')}
+                  {t('resume')}
                 </button>
                 <button
                   type="button"
@@ -596,37 +594,37 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                   }}
                   className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                 >
-                  {t('Discard')}
+                  {t('discard')}
                 </button>
               </div>
             </div>
           )}
 
           <fieldset disabled={running} className="min-w-0 space-y-3.5">
-            <Choices label={t('Size')} value={width ?? scale} onChange={change(chooseSize)}
-              options={[[1, '100%'], [2, '200%'], [WIDTHS[0], t('1920 px wide')], [WIDTHS[1], t('4K (3840 px wide)')]]} />
+            <Choices label={t('size')} value={width ?? scale} onChange={change(chooseSize)}
+              options={[[1, '100%'], [2, '200%'], [WIDTHS[0], t('1920_px_wide')], [WIDTHS[1], t('4k_3840_px_wide')]]} />
             <div className="grid grid-cols-[1.5fr_1fr] gap-4">
-              <Choices label={t('What to show')} value={look}
+              <Choices label={t('what_to_show')} value={look}
                 onChange={change((next) => {
                   setLook(next);
                   setExportLayers(next === 'preview' ? currentLayers : DEFAULT_RENDER_LAYERS);
                 })}
-                options={[['preview', t('As in the preview')], ['map', t('Map only')]]} />
-              <Choices label={t('File format')} value={format} onChange={change(setFormat)}
+                options={[['preview', t('as_in_the_preview')], ['map', t('map_only')]]} />
+              <Choices label={t('file_format')} value={format} onChange={change(setFormat)}
                 options={[['png', 'PNG'], ['jpeg', 'JPG']]} />
             </div>
             <label className="flex items-center gap-2 text-zinc-300 cursor-pointer"
-              title={t('Leaves out the background of the map, so the picture can be laid over another one. It is saved as PNG or WEBP.')}>
+              title={t('leaves_out_the_background_of_the_map_so')}>
               <input type="checkbox" checked={clearBackground} onChange={toggleClearBackground} className="rounded border-zinc-700 bg-zinc-900" />
-              {t('Transparent background')}
+              {t('transparent_background')}
             </label>
 
             {(seeThrough || exportLayers.pixelatedFilter) && (
               <p className="flex items-center gap-1.5 text-amber-200">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 {[
-                  seeThrough && t('The cover will be see-through (X-ray).'),
-                  exportLayers.pixelatedFilter && t('Pixels will have sharp edges.'),
+                  seeThrough && t('the_cover_will_be_see_through_x_ray'),
+                  exportLayers.pixelatedFilter && t('pixels_will_have_sharp_edges'),
                 ].filter(Boolean).join(' ')}
               </p>
             )}
@@ -634,130 +632,129 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
             <div className="bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2">
               {mode === 'single' ? picture && (
                 <div className={`font-mono text-sm font-bold ${picture.fits ? 'text-emerald-300' : 'text-red-300'}`}>
-                  {t('{w} × {h} px, about {size}', { w: picture.width, h: picture.height, size: formatBytes(picture.bytes) })}
+                  {t('w_h_px_about_size', { w: picture.width, h: picture.height, size: formatBytes(picture.bytes) })}
                 </div>
               ) : (
                 <div className="font-mono text-sm font-bold text-emerald-300">
                   {batchPlan
-                    ? tp(batchPlan.fitting.length, '{n} picture, about {size}', '{n} pictures, about {size}', {
+                    ? tp(batchPlan.fitting.length, 'pictures_about_size', {
                         n: batchPlan.fitting.length.toLocaleString(locale),
                         size: formatBytes(batchPlan.bytes),
                       })
-                    : t('Counting…')}
+                    : t('counting')}
                 </div>
               )}
               {mode === 'single' && picture && !picture.fits && (
                 <div className="text-red-200">
-                  {t('The {width}×{height} px picture is over the limit of {limit} px per side — make the scale smaller.',
+                  {t('the_width_height_px_picture_is_over',
                     { width: picture.width, height: picture.height, limit: picture.limit })}
                 </div>
               )}
               {mode === 'batch' && tooLarge > 0 && (
                 <div className="text-amber-200">
-                  {tp(tooLarge, '{n} map is too large for this file type and is left out.',
-                    '{n} maps are too large for this file type and are left out.', { n: tooLarge.toLocaleString(locale) })}
+                  {tp(tooLarge, 'maps_are_too_large_for_this_file_type', { n: tooLarge.toLocaleString(locale) })}
                 </div>
               )}
             </div>
 
             <details className="bg-zinc-950/40 border border-zinc-800 rounded-lg">
-              <summary className="px-3 py-2 font-semibold text-zinc-300 cursor-pointer">{t('More')}</summary>
+              <summary className="px-3 py-2 font-semibold text-zinc-300 cursor-pointer">{t('more')}</summary>
               <div className="px-3 pb-3 space-y-3.5">
                 <div className="grid grid-cols-2 gap-4">
-                  <Choices label={t('Smaller pictures')} value={width ?? scale} onChange={change(chooseSize)}
+                  <Choices label={t('smaller_pictures')} value={width ?? scale} onChange={change(chooseSize)}
                     options={[[0.25, '25%'], [0.5, '50%']]} />
-                  <Choices label={t('Other file format')} value={format} onChange={change(setFormat)} options={[['webp', 'WEBP']]} />
-                  <Choices label={t('Framing')} value={boundsMode} onChange={change(setBoundsMode)}
-                    options={[['poly', t('Up to the edges of the polygons')], ['full', t('Full (+Sceneries)')]]} />
-                  <Choices label={t('Padding around the map')} value={paddingPx} onChange={change(setPaddingPx)}
+                  <Choices label={t('other_file_format')} value={format} onChange={change(setFormat)} options={[['webp', 'WEBP']]} />
+                  <Choices label={t('framing')} value={boundsMode} onChange={change(setBoundsMode)}
+                    options={[['poly', t('up_to_the_edges_of_the_polygons')], ['full', t('full_sceneries')]]} />
+                  <Choices label={t('padding_around_the_map')} value={paddingPx} onChange={change(setPaddingPx)}
                     options={[0, 32, 64, 128, 256].map((p) => [p, `${p}`])} />
                 </div>
 
                 <div className="bg-zinc-950/75 border border-zinc-800 rounded-lg p-3 space-y-2">
                   <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-emerald-400" />
-                    {t('Layers visible in the generated screenshot')}
+                    {t('layers_visible_in_the_generated')}
                   </span>
                   <div className="grid grid-cols-3 gap-1.5">
                     <LayerToggleBox
                       checked={exportLayers.showBackground}
                       onChange={() => toggleExportLayer('showBackground')}
-                      label={t('Background (Gradient)')}
+                      label={t('background_gradient')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showPolygons}
                       onChange={() => toggleExportLayer('showPolygons')}
-                      label={t('Polygons and textures')}
+                      label={t('polygons_and_textures')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSmoothEdges}
                       onChange={() => toggleExportLayer('showSmoothEdges')}
-                      label={t('HD terrain edges')}
+                      label={t('hd_terrain_edges')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSceneryBack}
                       onChange={() => toggleExportLayer('showSceneryBack')}
-                      label={t('Back sceneries')}
+                      label={t('back_sceneries')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSceneryMid}
                       onChange={() => toggleExportLayer('showSceneryMid')}
-                      label={t('Middle sceneries')}
+                      label={t('middle_sceneries')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSceneryFront}
                       onChange={() => toggleExportLayer('showSceneryFront')}
-                      label={t('Front sceneries')}
+                      label={t('front_sceneries')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.preferClassicBmp}
                       onChange={() => toggleExportLayer('preferClassicBmp')}
-                      label={t('Soldat 1.6 textures (.bmp)')}
+                      label={t('soldat_1_6_textures_bmp')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showFlags}
                       onChange={() => toggleExportLayer('showFlags')}
-                      label={t('Flags (Alpha/Bravo)')}
+                      label={t('flags_alpha_bravo')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSpawns}
                       onChange={() => toggleExportLayer('showSpawns')}
-                      label={t('Player spawns')}
+                      label={t('player_spawns')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showBonuses}
                       onChange={() => toggleExportLayer('showBonuses')}
-                      label={t('Bonuses and weapons')}
+                      label={t('bonuses_and_weapons')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showColliders}
                       onChange={() => toggleExportLayer('showColliders')}
-                      label={t('Colliders')}
+                      label={t('colliders_2')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showPolyTypes}
                       onChange={() => toggleExportLayer('showPolyTypes')}
-                      label={t('Polygon types')}
+                      label={t('polygon_types')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showWaypoints}
                       onChange={() => toggleExportLayer('showWaypoints')}
-                      label={t('Bot paths')}
+                      label={t('bot_paths')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showWireframe}
                       onChange={() => toggleExportLayer('showWireframe')}
-                      label={t('Wireframe')}
+                      label={t('wireframe')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showOutline}
                       onChange={() => toggleExportLayer('showOutline')}
-                      label={t('Terrain outline')}
+                      label={t('terrain_outline')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showGrid}
                       onChange={() => toggleExportLayer('showGrid')}
-                      label={t('Sectors and axes')}
+                      label={t('sectors_and_axes')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.frontSceneryOpacity < 1}
@@ -765,15 +762,15 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                         setLook('own');
                         setExportLayers((prev) => ({ ...prev, frontSceneryOpacity: prev.frontSceneryOpacity < 1 ? 1 : 0.35 }));
                       }}
-                      label={t('See-through cover (X-ray)')}
+                      label={t('see_through_cover_x_ray')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.pixelatedFilter}
                       onChange={() => toggleExportLayer('pixelatedFilter')}
-                      label={t('Sharp pixels')}
+                      label={t('sharp_pixels')}
                     />
                   </div>
-                  {exportLayers.showOutline && <div className="flex items-center gap-2 text-zinc-300">{t('Colour of the outline')}: <OutlineColorChoice /></div>}
+                  {exportLayers.showOutline && <div className="flex items-center gap-2 text-zinc-300">{t('colour_of_the_outline')}: <OutlineColorChoice /></div>}
                 </div>
 
                 <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
@@ -783,13 +780,13 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     onChange={(e) => setIncludeWatermark(e.target.checked)}
                     className="rounded border-zinc-700 bg-zinc-900"
                   />
-                  {t('Add a label with the map name and size in the corner')}
+                  {t('add_a_label_with_the_map_name_and_size')}
                 </label>
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="screenshot-folder" className="block font-medium text-zinc-300 mb-1">
-                      {tr('Folder to save in (normally {path})', { path: <code>exports/screenshots</code> })}
+                      {tr('folder_to_save_in_normally_path', { path: <code>exports/screenshots</code> })}
                     </label>
                     <div className="flex gap-1.5">
                       <input
@@ -803,11 +800,11 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          const chosen = await pickSystemFolder(t('Choose the folder to save 100% screenshots in'));
+                          const chosen = await pickSystemFolder(t('choose_the_folder_to_save_100'));
                           if (chosen) change(setCustomFolder)(chosen);
                         }}
-                        title={t('Choose a folder...')}
-                        aria-label={t('Choose a folder...')}
+                        title={t('choose_a_folder')}
+                        aria-label={t('choose_a_folder')}
                         className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 shrink-0 cursor-pointer"
                       >
                         <FolderOpen className="w-3.5 h-3.5" />
@@ -817,7 +814,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
 
                   <div>
                     <label htmlFor="screenshot-grouping" className="block font-medium text-zinc-300 mb-1">
-                      {t('Subfolder grouping')}
+                      {t('subfolder_grouping')}
                     </label>
                     <select
                       id="screenshot-grouping"
@@ -825,9 +822,9 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                       onChange={(e) => change(setSubfolderMode)(e.target.value as 'none' | 'mode' | 'prefix')}
                       className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-emerald-500"
                     >
-                      <option value="none">{t('None (all in one folder)')}</option>
-                      <option value="mode">{t('By game mode (RSCS, Trenchwars, CTF...)')}</option>
-                      <option value="prefix">{t('By prefix (ctf_cs, tw, kz...)')}</option>
+                      <option value="none">{t('none_all_in_one_folder')}</option>
+                      <option value="mode">{t('by_game_mode_rscs_trenchwars_ctf')}</option>
+                      <option value="prefix">{t('by_prefix_ctf_cs_tw_kz')}</option>
                     </select>
                   </div>
                 </div>
@@ -839,7 +836,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                       onChange={(e) => change(setSkipExisting)(e.target.checked)}
                       className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
                     />
-                    {t('Skip pictures that exist already')}
+                    {t('skip_pictures_that_exist_already')}
                   </label>
                 )}
               </div>
@@ -847,42 +844,42 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
           </fieldset>
 
           {question && !running && (
-            <div ref={intoView} role="alertdialog" aria-label={t('Before it starts')} className="bg-amber-950/50 border border-amber-500/40 rounded-lg p-3 space-y-2 text-amber-100">
+            <div ref={intoView} role="alertdialog" aria-label={t('before_it_starts')} className="bg-amber-950/50 border border-amber-500/40 rounded-lg p-3 space-y-2 text-amber-100">
               <div className="font-semibold">
-                {tp(question.count, 'This will make {n} picture, about {size}.', 'This will make {n} pictures, about {size}.', {
+                {tp(question.count, 'this_will_make_pictures_about_size', {
                   n: question.count.toLocaleString(locale),
                   size: formatBytes(question.bytes),
                 })}
               </div>
               {question.existing > 0 && (
                 <div>
-                  {tp(question.existing, '{n} picture exists already and stays as it is.', '{n} pictures exist already and stay as they are.', {
+                  {tp(question.existing, 'pictures_exist_already_and_stay_as_they', {
                     n: question.existing.toLocaleString(locale),
                   })}
                 </div>
               )}
               {question.freeBytes !== null && (
-                <div>{t('Free space on that disk: {size}.', { size: formatBytes(question.freeBytes) })}</div>
+                <div>{t('free_space_on_that_disk_size', { size: formatBytes(question.freeBytes) })}</div>
               )}
               {!hasRoom(question.bytes) && (
                 <div className="text-red-200 font-semibold">
-                  {t('They do not fit there. Choose a smaller size or a folder on another disk.')}
+                  {t('they_do_not_fit_there_choose_a_smaller')}
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={!hasRoom(question.bytes)} onClick={() => handleGenerate(undefined, { scale, width })}
                   className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold cursor-pointer">
-                  {t('Make them')}
+                  {t('make_them')}
                 </button>
                 {question.smaller.map((s) => (
                   <button key={s.scale} type="button" disabled={!hasRoom(s.bytes)} onClick={() => handleGenerate(undefined, { scale: s.scale })}
                     className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-100 font-semibold cursor-pointer">
-                    {t('Make them at {scale}% (about {size})', { scale: s.scale * 100, size: formatBytes(s.bytes) })}
+                    {t('make_them_at_scale_about_size', { scale: s.scale * 100, size: formatBytes(s.bytes) })}
                   </button>
                 ))}
                 <button type="button" onClick={() => setQuestion(null)}
                   className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">
-                  {t('Cancel')}
+                  {t('cancel')}
                 </button>
               </div>
             </div>
@@ -900,12 +897,11 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
               stopped={batchStats.done < batchStats.total}
               title={tp(
                 batchStats.total,
-                'Processed {done} / {n} map (skipped: {skipped}, errors: {failed})',
-                'Processed {done} / {n} maps (skipped: {skipped}, errors: {failed})',
+                'processed_done_maps_skipped_skipped',
                 { done: batchStats.done, skipped: batchStats.skipped, failed: batchStats.failed }
               )}
             >
-              {batchStats.stoppedEarly && <div>{t('Stopped after 10 errors in a row.')}</div>}
+              {batchStats.stoppedEarly && <div>{t('stopped_after_10_errors_in_a_row')}</div>}
               {batchStats.firstError && <div className="font-mono break-words text-red-200">{batchStats.firstError}</div>}
               <FolderButton path={lastResult?.outputPath ?? batchStats.folder} />
             </ResultBox>
@@ -918,7 +914,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950/60 flex items-center justify-between">
           <span className="text-[11px] text-zinc-500">
-            {tr('Screenshots are saved on disk in {path}', {
+            {tr('screenshots_are_saved_on_disk_in_path', {
               path: <code>{customFolder || 'exports/screenshots/'}</code>,
             })}
           </span>
@@ -930,7 +926,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                 className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5" />
-                {mode === 'batch' ? t('Stop') : t('Cancel')}
+                {mode === 'batch' ? t('stop') : t('cancel')}
               </button>
             )}
             {(mode === 'single' || mode === 'batch') && <button
@@ -941,12 +937,12 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
             >
               <Camera className="w-4 h-4" />
               {running
-                ? t('Drawing...')
+                ? t('drawing_2')
                 : mode === 'single'
                 ? width
-                  ? t('Make a screenshot {w} px wide', { w: width })
-                  : t('Make a screenshot at {scale}%', { scale: Math.round(scale * 100) })
-                : tp(batchPlan?.fitting.length ?? batchCount, 'Make {n} screenshot', 'Make {n} screenshots', {
+                  ? t('make_a_screenshot_w_px_wide', { w: width })
+                  : t('make_a_screenshot_at_scale', { scale: Math.round(scale * 100) })
+                : tp(batchPlan?.fitting.length ?? batchCount, 'make_screenshots_2', {
                     n: (batchPlan?.fitting.length ?? batchCount).toLocaleString(locale),
                   })}
             </button>}

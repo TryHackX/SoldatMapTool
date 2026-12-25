@@ -22,21 +22,21 @@ test('undo history: no entry for a no-op edit, and one gesture only merges while
   const selB = { ...emptySelection(), spawns: [1] };
 
   // A drag that snapped back to the start passes the same map: nothing to undo, selection still applied
-  doc.commit({ label: 'Move selection', nextMap: map, nextSelection: selA, transactionId: 'drag1' });
+  doc.commit({ label: 'move_selection', nextMap: map, nextSelection: selA, transactionId: 'drag1' });
   assert.equal(doc.getSnapshot().undoStack.length, 0);
   assert.deepEqual(doc.getSnapshot().selection.spawns, [0]);
 
   // Nudge A twice (same key transaction) = one step
   const a1 = translateSelection(doc.getSnapshot().map, selA, 1, 0);
-  doc.commit({ label: 'Nudge selection', nextMap: a1, transactionId: 'arrow_nudge' });
+  doc.commit({ label: 'nudge_selection', nextMap: a1, transactionId: 'arrow_nudge' });
   const a2 = translateSelection(doc.getSnapshot().map, selA, 1, 0);
-  doc.commit({ label: 'Nudge selection', nextMap: a2, transactionId: 'arrow_nudge' });
+  doc.commit({ label: 'nudge_selection', nextMap: a2, transactionId: 'arrow_nudge' });
   assert.equal(doc.getSnapshot().undoStack.length, 1);
 
   // Select B and nudge it with the same transaction id: a separate step, so one undo only reverts B
   doc.setSelection(selB);
   const b1 = translateSelection(doc.getSnapshot().map, selB, 0, 5);
-  doc.commit({ label: 'Nudge selection', nextMap: b1, transactionId: 'arrow_nudge' });
+  doc.commit({ label: 'nudge_selection', nextMap: b1, transactionId: 'arrow_nudge' });
   assert.equal(doc.getSnapshot().undoStack.length, 2);
   doc.undo();
   assert.equal(doc.getSnapshot().map.spawnpoints[0].x, map.spawnpoints[0].x + 2, 'A keeps both nudges');
@@ -61,7 +61,7 @@ test('what changes nothing leaves no step and no unsaved map', () => {
   ];
   for (const [name, from, to] of edits) {
     const doc = new EditorDocument({ map: from });
-    doc.commit({ label: name, nextMap: to, nextSelection: props });
+    doc.commit({ label: 'move_selection', nextMap: to, nextSelection: props });
     assert.equal(doc.isDirty(), false, name);
     assert.equal(doc.canUndo(), false, name);
     assert.deepEqual(doc.getSnapshot().selection.props, [2], `${name}: the selection still changes`);
@@ -72,7 +72,7 @@ test('a drag that comes back to where it began leaves nothing, and one that goes
   const map = parsePmsFull(buildSyntheticPms({ spawns: 1 }));
   const sel = { ...emptySelection(), spawns: [0] };
   const drag = (doc: EditorDocument, from: typeof map, dx: number, id = 'move_1797000000000') =>
-    doc.commit({ label: 'Move selection', nextMap: translateSelection(from, sel, dx, 0), nextSelection: sel, transactionId: id });
+    doc.commit({ label: 'move_selection', nextMap: translateSelection(from, sel, dx, 0), nextSelection: sel, transactionId: id });
   const doc = new EditorDocument({ map });
   for (const dx of [16, 32, 0]) drag(doc, map, dx);
   assert.equal(doc.getSnapshot().map, map);
@@ -95,10 +95,10 @@ test('a cancelled drag is gone, with its selection and without anything to redo'
   const map = parsePmsFull(buildSyntheticPms({ spawns: 2 }));
   const sel = { ...emptySelection(), spawns: [0] };
   const doc = new EditorDocument({ map });
-  doc.commit({ label: 'Move selection', nextMap: translateSelection(map, sel, 5, 5), nextSelection: sel });
+  doc.commit({ label: 'move_selection', nextMap: translateSelection(map, sel, 5, 5), nextSelection: sel });
   const start = doc.getSnapshot().map;
   for (const dx of [10, 20, 30]) {
-    doc.commit({ label: 'Move selection', nextMap: translateSelection(start, sel, dx, 0), nextSelection: sel, transactionId: 'move_1797000000001' });
+    doc.commit({ label: 'move_selection', nextMap: translateSelection(start, sel, dx, 0), nextSelection: sel, transactionId: 'move_1797000000001' });
   }
   assert.equal(doc.cancelTransaction('move_1797000000000').undoStack.length, 2, 'another gesture is not touched');
   const after = doc.cancelTransaction('move_1797000000001');
@@ -116,11 +116,11 @@ test('a recovered draft opens as unsaved, and a save that raced with an edit kee
   const doc = new EditorDocument({ map });
   const sel = { ...emptySelection(), spawns: [0] };
   const edited = translateSelection(map, sel, 10, 0);
-  doc.commit({ label: 'Move selection', nextMap: edited, nextSelection: sel });
+  doc.commit({ label: 'move_selection', nextMap: edited, nextSelection: sel });
   const savedFrom = doc.getSnapshot().map;
   // The user keeps editing while the save request is on its way
   const later = translateSelection(savedFrom, sel, 10, 0);
-  doc.commit({ label: 'Move selection', nextMap: later, nextSelection: sel });
+  doc.commit({ label: 'move_selection', nextMap: later, nextSelection: sel });
   doc.markSaved(savedFrom, 'x_e', null, savedFrom);
   assert.equal(doc.getSnapshot().map, later, 'the newer edit survives');
   assert.equal(doc.isDirty(), true, 'and is still unsaved');
@@ -243,10 +243,10 @@ test('two gestures within one millisecond are two undo steps, and one gesture st
   t.mock.timers.enable({ apis: ['Date'], now: 1_797_000_000_000 });
   const start = parsePmsFull(buildSyntheticPms({ spawns: 2 })), doc = new EditorDocument({ map: start });
   const [first, second] = [gestureId('move'), gestureId('move')];
-  doc.commit({ label: 'Move selection', nextMap: { ...start, mapName: 'a' }, transactionId: first });
+  doc.commit({ label: 'move_selection', nextMap: { ...start, mapName: 'a' }, transactionId: first });
   t.mock.timers.setTime(1_797_000_009_000);
-  doc.commit({ label: 'Move selection', nextMap: { ...start, mapName: 'b' }, transactionId: first });
+  doc.commit({ label: 'move_selection', nextMap: { ...start, mapName: 'b' }, transactionId: first });
   assert.equal(doc.getSnapshot().undoStack.length, 1);
-  doc.commit({ label: 'Move selection', nextMap: { ...start, mapName: 'c' }, transactionId: second });
+  doc.commit({ label: 'move_selection', nextMap: { ...start, mapName: 'c' }, transactionId: second });
   assert.equal(doc.getSnapshot().undoStack.length, 2);
 });

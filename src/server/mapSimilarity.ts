@@ -4,6 +4,8 @@ import { isDraftName, matchesDraftFilter, similarityCriteria, type DraftFilter, 
 import { popcount32 } from './copySignature';
 import { compareSprite, compareTerrain, spriteSignature, terrainMask, type SpriteSignature, type TerrainMask } from './mapVisualSignature';
 import { ngrams, intersection, insertCandidate, nearby, type Posting } from './similarityCandidates';
+import { markPattern } from '../shared/nameMarks';
+import { currentLanguage } from './i18n';
 
 interface Options {
   criteria:Partial<Record<SimilarityCriterion,boolean>>;
@@ -22,7 +24,7 @@ const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
 const normal=(s:string)=>s.normalize('NFKC').toLowerCase();
 function nameKey(s:string){
   return normal(s).replace(/^(?:(?:ctf|dm|inf|htf|kz|tw|rce|climb)[-_ ])+/,'')
-    .replace(/[_. -](?:(?:rev|ver|v|rc)[_. -]?\d+(?:\.\d+)*|alpha|beta|draft|test|wip|backup|copy|kopia)(?:[_. -]?\d+)?(?=$|[_. -])/g,'')
+    .replace(markPattern(String.raw`[_. -](?:(?:rev|ver|v|rc)[_. -]?\d+(?:\.\d+)*|alpha|beta|draft|test|wip|backup|copy<copy>)(?:[_. -]?\d+)?(?=$|[_. -])`,'g',currentLanguage().marks),'')
     .replace(/\s*\(\d+\)$/,'').replace(/[^\p{L}\p{N}]+/gu,'');
 }
 const similarity=(a:number,b:number)=>Math.min(a,b)/Math.max(1,a,b);
@@ -127,7 +129,7 @@ function compare(a:Features,b:Features,enabled:Set<SimilarityCriterion>,opts:Opt
         let matches=0;
         for(const [name,left] of a.names){
           const right=b.names.get(name);if(right===undefined)continue;
-          matches++;draft||=isDraftName(left)||isDraftName(right);
+          matches++;draft||=isDraftName(left,currentLanguage().marks)||isDraftName(right,currentLanguage().marks);
           if(!enabled.has('sceneryImages')&&pairs.length<8)pairs.push({left,right});
         }
         s=matches/Math.max(1,a.names.size+b.names.size-matches);break;
@@ -168,7 +170,7 @@ export async function searchSimilarMaps(entries:readonly MapIndexEntry[],opts:Op
     const assets=map.sceneryAssets.filter(a=>a.usedCount>0).sort((a,b)=>b.usedCount-a.usedCount||cmp(a.referencedName,b.referencedName));
     const names=new Map<string,string>();for(const s of assets)names.set(normal(s.referencedName),s.referencedName);
     const f:Features={map,key,grams:ngrams(key),texture:normal(map.texture||''),names,shape:null,pictures:new Map(),
-      counts:[map.polygonCount,map.activePropCount,map.activeColliderCount,map.activeSpawnCount,map.activeWaypointCount],draft:isDraftName(map.baseName),keys:[]};
+      counts:[map.polygonCount,map.activePropCount,map.activeColliderCount,map.activeSpawnCount,map.activeWaypointCount],draft:isDraftName(map.baseName,currentLanguage().marks),keys:[]};
     if(enabled.has('shape'))f.shape=await terrainMask(map);
     if(enabled.has('sceneryImages')){
       const seen=new Set<string>();
@@ -184,7 +186,7 @@ export async function searchSimilarMaps(entries:readonly MapIndexEntry[],opts:Op
         }
         if(visual){
           const group=f.pictures.get(visual.group)??[];
-          group.push({...visual,name:s.referencedName,draft:isDraftName(s.referencedName)});
+          group.push({...visual,name:s.referencedName,draft:isDraftName(s.referencedName,currentLanguage().marks)});
           f.pictures.set(visual.group,group);
         }
       }

@@ -7,12 +7,13 @@ import type { MapDecoration } from './decorate';
 import type { RasterFrame } from './raster';
 import type { DrawnPart, DrawnWindow } from './redraw';
 import type { CheckedDrawing, DrawingCheck } from './drawingCheck';
+import type { TextKey } from '../i18n';
 
 /** Game modes the Map AI can be asked for, in the order of the training categories. */
 export const MAP_AI_MODES=RECOGNITION_MODES;
 export type MapAiMode=typeof MAP_AI_MODES[number];
-export const MAP_AI_MODE_NAMES:Record<MapAiMode,string>={
-  ...MODE_NAMES,ctf:'CTF · Capture the Flag',symmetric:'DM · Deathmatch',rscs:'RSCS · Counter-Strike',
+export const MAP_AI_MODE_NAMES:Record<MapAiMode,TextKey>={
+  ...MODE_NAMES,ctf:'ctf_capture_the_flag',symmetric:'dm_deathmatch',rscs:'rscs_counter_strike',
 };
 /** File name prefix suggested for a new map of each mode. */
 export const MAP_AI_PREFIX:Record<MapAiMode,string>={
@@ -32,6 +33,11 @@ export const MAP_AI_TASTE_MIN=20;
  * are kept when the loss on those is at most this share of the shared network's. */
 export const MAP_AI_LESSON_MAPS=25;
 export const MAP_AI_LESSON_BETTER=.98;
+/** From so many drawings the owner corrected a little on, a lesson can be made of them. A quarter only tests it. */
+export const MAP_AI_PAIRS=40;
+/** What extra lessons can be about: one game mode, or what the owner corrected in drawings. */
+export const MAP_AI_LESSONS=[...MAP_AI_MODES,'corrections'] as const;
+export type MapAiLessonOf=typeof MAP_AI_LESSONS[number];
 /** With fewer test maps than this a number says little. */
 export const MAP_AI_FEW_TESTED=15;
 
@@ -106,7 +112,7 @@ export interface MapAiMap {
 /** Below this distance a drawing counts as a copy of a library map (worker.py, NEAR_COPY). */
 export const MAP_AI_NEAR_COPY=.035;
 export interface MapAiResult { maps:MapAiMap[]; seconds:number; device:string }
-export interface MapAiProgress { stage:string; done:number; total:number }
+export interface MapAiProgress { stage:TextKey|''; done:number; total:number }
 
 export const DECORATE_AMOUNTS=['little','normal','much'] as const;
 export type DecorateAmount=typeof DECORATE_AMOUNTS[number];
@@ -142,9 +148,17 @@ export interface Redrawn extends Pick<DrawnPart,'props'|'colliders'|'spawns'>,Pi
   window:DrawnWindow['window']; planes:string;
   /** The size of each picture that is on this computer, by the name in `props`, and the pictures that stay out of generated maps. */
   sizes:Record<string,{width:number;height:number}>; barred:string[];
-  /** The ground of the map is a drawing already, so with this part it is still one: POST /redraw/taken says so when the part
-   * is taken, and no training learns from it. */
+  /** The ground of the map is a drawing already, so with this part it is still one, and no training learns from it. */
   drawing?:true;
+}
+/** POST /api/editor/map-ai/redraw/taken: a drawn part is on the map. */
+export interface PartTaken extends Pick<DecorateRequest,'pmsBase64'> {
+  /** The outline of the part, and its image when both halves are edited. */
+  outlines:{x:number;y:number}[][];
+  /** The drawing the map was opened as, or the library map it was opened from. */
+  drawing?:string; sourceMapId?:string|null;
+  /** `Redrawn.drawing`. */
+  drawn?:boolean;
 }
 
 /** The server keeps this many drawings, and no more of them than fit this many bytes. */
@@ -164,8 +178,10 @@ export interface MapAiDrawing extends Pick<MapAiMap,'seed'|'nearest'|'layoutOf'|
   opened?:boolean; savedAs?:string;
   /** Can its map be played through? It holds for the level of polygons it names. */
   check?:DrawingCheck;
-  /** Of a drawing of the gallery: when the model was trained that drew it, and when it was thrown out. */
-  model?:string; deleted?:string;
+  /** When the model was trained that drew it. */
+  model?:string;
+  /** When a drawing of the gallery was thrown out. */
+  deleted?:string;
 }
 /** GET /api/editor/map-ai/drawings, oldest first. */
 export interface MapAiDrawings { drawings:MapAiDrawing[] }
@@ -228,13 +244,14 @@ export interface MapAiModelInfo {
   curves?:Partial<Record<'terrain'|'scenery',LearningCurve>>;
   /** This model beside the one it replaced. */
   compared?:MapAiCompared;
-  /** The extra lessons the map network had in single modes, and the last ones of a mode that brought nothing. */
-  lessons?:Partial<Record<MapAiMode,MapAiLesson>>;
-  tried?:Partial<Record<MapAiMode,MapAiLesson>>;
+  /** The extra lessons the map network had, and the last ones that brought nothing. */
+  lessons?:Partial<Record<MapAiLessonOf,MapAiLesson>>;
+  tried?:Partial<Record<MapAiLessonOf,MapAiLesson>>;
 }
 /** Looks at a network during its training: seconds, loss on maps it never learned from, loss on as many it learns from. */
 export type LearningCurve=[number,number,number][];
-/** Extra lessons in one mode: the loss on `maps` test maps of the mode with the shared network and after the lessons. */
+/** Extra lessons: the loss on `maps` test maps of the mode with the shared network and after the lessons. For those from corrections,
+ * the loss in the corrected places of so many held-out drawings. */
 export interface MapAiLesson { at:string; maps:number; shared:number; now:number }
 /** A new network and the installed one, scored on the same maps that neither learned from. `outlines`
  * is a share of pixels that are right; for all others lower is better. */
@@ -266,8 +283,8 @@ export interface MapAiUnfinished {
   /** When its maps and ratings were read. */
   at:string;
   run:MapAiRun;
-  /** The mode, when it gives extra lessons. */
-  lesson?:MapAiMode;
+  /** What extra lessons are about, when it gives them. */
+  lesson?:MapAiLessonOf;
   /** The stage it goes on with, how much of it is saved and how long it is in all, in seconds (0 when
    * unknown). Without it everything is trained, and only the drawings to compare are missing. */
   step?:{name:'autoencoder'|'encode'|'flow'|'objects'|'lesson';done:number;total:number};
@@ -305,6 +322,12 @@ export function validRedrawRequest(value:unknown):value is RedrawRequest {
   return validMapAiRequest(r&&{requestId:r.requestId,mode:r.mode,seed:r.seed})&&typeof r.pmsBase64==='string'&&!!r.pmsBase64&&REDRAW_KEEPS.includes(r.keep)&&
     Array.isArray(r.part)&&r.part.length>=3&&r.part.length<=REDRAW_CORNERS&&r.part.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))&&
     places(r.stay?.props)&&places(r.stay?.spawns);
+}
+export function validPartTaken(value:unknown):value is PartTaken {
+  const r=value as PartTaken;
+  return typeof r?.pmsBase64==='string'&&!!r.pmsBase64&&(r.sourceMapId===undefined||r.sourceMapId===null||typeof r.sourceMapId==='string')&&
+    Array.isArray(r.outlines)&&r.outlines.length>0&&r.outlines.length<=2&&r.outlines.every(ring=>Array.isArray(ring)&&ring.length>=3&&ring.length<=2*REDRAW_CORNERS&&
+      ring.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)));
 }
 export const validMapAiDetail=(detail:unknown):detail is MapAiDetail=>typeof detail==='string'&&Object.hasOwn(MAP_AI_POLYGONS,detail);
 

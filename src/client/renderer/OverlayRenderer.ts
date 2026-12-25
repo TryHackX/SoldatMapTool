@@ -1,3 +1,4 @@
+import { groundShades } from '@shared/groundShades';
 import { PmsMapData, PmsPolygon } from '@shared/pmsParser';
 import { POLY_TYPES, SPAWN_TYPES } from '@shared/soldatConstants';
 import { t } from '../i18n';
@@ -199,7 +200,7 @@ export function renderMapOverlays(
     for (const poly of map.polygons) {
       const meta = POLY_TYPES[poly.polyType];
       if (opts.solidMesh && (meta?.isBackground || meta?.key === 'DOESNT_COLLIDE')) continue;
-      const color = meta?.isSpecial ? hexToRgba(meta.color, 0.6) : plain;
+      const color = meta?.isSpecial && !groundShades(map.polygons).has(poly) ? hexToRgba(meta.color, 0.6) : plain;
       const mesh = meshes.get(color);
       if (mesh) mesh.push(poly);
       else meshes.set(color, [poly]);
@@ -224,7 +225,7 @@ export function renderMapOverlays(
     ctx.save();
     for (const poly of map.polygons) {
       const meta = POLY_TYPES[poly.polyType];
-      if (!meta || !meta.isSpecial) continue;
+      if (!meta || !meta.isSpecial || groundShades(map.polygons).has(poly)) continue;
 
       const [v1, v2, v3] = poly.vertices;
       const sx1 = toScreenX(v1.x);
@@ -605,7 +606,7 @@ export function renderMapOverlays(
       }
 
       // Badge label above pole
-      const badgeText = sp.team === 5 ? 'ALPHA' : sp.team === 6 ? 'BRAVO' : t('FLAG');
+      const badgeText = sp.team === 5 ? 'ALPHA' : sp.team === 6 ? 'BRAVO' : t('flag');
       ctx.font = `700 ${Math.max(9, Math.round(9.5 * markerScale))}px "Inter", sans-serif`;
       const tw = ctx.measureText(badgeText).width + 10 * markerScale;
       const th = 15 * markerScale;
@@ -701,7 +702,7 @@ export function renderMapOverlays(
     const dx = Math.round(ruler.x2 - ruler.x1);
     const dy = Math.round(ruler.y2 - ruler.y1);
     const dist = Math.round(Math.hypot(dx, dy));
-    const label = `${t('{n} units', { n: dist })}  (ΔX: ${dx}, ΔY: ${dy})`;
+    const label = `${t('units', { n: dist })}  (ΔX: ${dx}, ΔY: ${dy})`;
 
     const mx = (sx1 + sx2) * 0.5;
     const my = (sy1 + sy2) * 0.5 - 14;

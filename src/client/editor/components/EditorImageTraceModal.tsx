@@ -3,8 +3,8 @@ import { EditorAssetCatalogResponse } from '@shared/apiTypes';
 import { ImageTraceMode, suggestTraceMode } from '@shared/imageTracer';
 import { PmsMapData } from '@shared/pmsParser';
 import { POLY_TYPES } from '@shared/soldatConstants';
-import { FileImage, Layers, Sparkles, Upload, X } from 'lucide-react';
-import { polyTypeName, t } from '../../i18n';
+import { Eraser, FileImage, Layers, Sparkles, Upload, X } from 'lucide-react';
+import { polyTypeName, t, type TextKey } from '../../i18n';
 import { useModalDismiss } from '../../utils/useModalDismiss';
 import { loadSoldatAssetImage } from '../../renderer/assetLoader';
 import { mapAssetSource } from '../../renderer/mapAssetSource';
@@ -22,6 +22,8 @@ interface EditorImageTraceModalProps {
   preferClassicBmp: boolean;
   /** The picture on the map: the window chooses one, and has the settings that are not in the bar over the map */
   tool: PlacedPictureTool;
+  /** Opens the window that takes the paper out of the picture */
+  onClean: (picture: HTMLCanvasElement, name: string) => void;
 }
 
 export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
@@ -31,6 +33,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
   assetCatalog,
   preferClassicBmp,
   tool: { picture, settings, traced, show, change, place, putIn },
+  onClean,
 }) => {
   const [sourceTab, setSourceTab] = useState<'upload' | 'scenery'>('upload');
   const [sceneryFilter, setSceneryFilter] = useState('');
@@ -119,7 +122,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
     const turn = ++loadTurn.current;
     setLoadError('');
     const failed = () => {
-      if (turn === loadTurn.current) setLoadError(t('This file could not be opened as a picture. Choose another one.'));
+      if (turn === loadTurn.current) setLoadError(t('this_file_could_not_be_opened'));
     };
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -149,7 +152,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
     if (turn !== loadTurn.current) return;
     const built = loaded?.canvas && pictureSource(loaded.canvas, loaded.width, loaded.height, name);
     if (!built) {
-      setLoadError(t('This scenery picture could not be loaded: {name}', { name }));
+      setLoadError(t('this_scenery_picture_could_not_be_loaded', { name }));
       return;
     }
     choose(built, 'alpha');
@@ -160,18 +163,18 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
     .slice(0, 60);
 
   return (
-    <div {...backdropProps} aria-label={t('Image to polygons')} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div {...backdropProps} aria-label={t('image_to_polygons')} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-4xl bg-zinc-900 border border-zinc-700/80 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="h-11 px-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-950/70 shrink-0">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-100">
             <Sparkles className="w-4 h-4 text-emerald-400" />
-            {t('Image to polygons')}
+            {t('image_to_polygons')}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('Close')}
+            aria-label={t('close')}
             className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -194,7 +197,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                 }`}
               >
                 <Upload className="w-3.5 h-3.5" />
-                {t('Choose a picture from the disk')}
+                {t('choose_a_picture_from_the_disk')}
               </button>
               <button
                 type="button"
@@ -207,7 +210,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                 }`}
               >
                 <FileImage className="w-3.5 h-3.5" />
-                {t('Pick a scenery')}
+                {t('pick_a_scenery')}
               </button>
             </div>
 
@@ -215,14 +218,14 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
               <label className="relative focus-within:ring-1 focus-within:ring-emerald-400 border border-dashed border-zinc-700 hover:border-emerald-500/60 bg-zinc-950/60 rounded-lg p-3 flex items-center justify-between gap-3 cursor-pointer transition">
                 <div className="space-y-0.5">
                   <div className="text-zinc-200 font-semibold">
-                    {source ? source.name : t('Choose a PNG, BMP, JPG or SVG picture...')}
+                    {source ? source.name : t('choose_a_png_bmp_jpg_or_svg_picture')}
                   </div>
                   <div className="text-[11px] text-zinc-500">
-                    {t('Transparent PNGs, Soldat pictures with the green #00FF00, or black-and-white sketches')}
+                    {t('transparent_pngs_soldat_pictures')}
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded bg-zinc-800 text-zinc-200 text-[11px] font-semibold shrink-0">
-                  {t('Browse...')}
+                  {t('browse')}
                 </span>
                 <input
                   type="file"
@@ -241,7 +244,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                   type="text"
                   value={sceneryFilter}
                   onChange={(e) => setSceneryFilter(e.target.value)}
-                  placeholder={t('Search in scenery-gfx...')}
+                  placeholder={t('search_in_scenery_gfx')}
                   className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-100"
                 />
                 <div className="max-h-24 overflow-y-auto flex flex-wrap gap-1">
@@ -264,6 +267,13 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
               </div>
             )}
 
+            {source && (
+              <button type="button" onClick={() => onClean(source.canvas, source.name)} title={t('a_cleaned_picture_gives_better_polygons')}
+                className="flex cursor-pointer items-center gap-1.5 self-start rounded border border-zinc-700 px-2.5 py-1 text-zinc-200 hover:bg-zinc-800">
+                <Eraser className="h-3.5 w-3.5" />{t('remove_the_paper_turn_or_cut_the_picture')}
+              </button>
+            )}
+
             {loadError && <p role="alert" className="text-amber-200">{loadError}</p>}
 
             <div className="relative rounded-lg overflow-hidden border border-zinc-800 bg-zinc-950">
@@ -275,8 +285,8 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                   </span>
                   <span role="status" className={traced?.tooMany ? 'text-amber-200' : 'text-emerald-300 font-semibold shrink-0'}>
                     {traced && t(traced.tooMany ? TOO_MANY : traced.islandsFound > traced.islandCount
-                      ? '{tris} triangles • {islands} of {found} shapes, the smallest are left out'
-                      : '{tris} triangles • {islands} shapes', {
+                      ? 'tris_triangles_islands_of_found_shapes'
+                      : 'tris_triangles_islands_shapes', {
                       tris: traced.polygons.length,
                       islands: traced.islandCount,
                       found: traced.islandsFound,
@@ -285,7 +295,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                 </div>
               ) : (
                 <div className="absolute inset-0 flex items-center justify-center text-zinc-500 text-xs pointer-events-none">
-                  {t('Choose a picture or a scenery above to see the polygons')}
+                  {t('choose_a_picture_or_a_scenery_above')}
                 </div>
               )}
             </div>
@@ -294,22 +304,22 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
           {/* Right: Vectorizer Parameters */}
           <div className="md:col-span-5 space-y-3">
             <label className="space-y-1 block">
-              <span className="text-zinc-400 text-[11px] font-semibold">{t('Detection mode')}</span>
+              <span className="text-zinc-400 text-[11px] font-semibold">{t('detection_mode')}</span>
               <select
                 value={settings.mode}
                 onChange={(e) => change({ mode: e.target.value as ImageTraceMode })}
                 className="w-full bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 text-zinc-100"
               >
-                <option value="alpha">{t('Transparency / silhouette (PNG and #00FF00)')}</option>
-                <option value="luminance_dark">{t('Dark ink or sketch on a light background')}</option>
-                <option value="luminance_light">{t('Bright shape on a dark background')}</option>
+                <option value="alpha">{t('transparency_silhouette_png_and_00ff00')}</option>
+                <option value="luminance_dark">{t('dark_ink_or_sketch_on_a_light_background')}</option>
+                <option value="luminance_light">{t('bright_shape_on_a_dark_background')}</option>
               </select>
             </label>
 
             <div className="grid grid-cols-2 gap-2.5">
               <label className="space-y-1 block">
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">{t('Threshold')}</span>
+                  <span className="text-zinc-400">{t('threshold')}</span>
                   <span className="font-mono text-zinc-200">{settings.threshold}</span>
                 </div>
                 <input
@@ -324,7 +334,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
 
               <label className="space-y-1 block">
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">{t('Simplification')}</span>
+                  <span className="text-zinc-400">{t('simplification')}</span>
                   <span className="font-mono text-zinc-200">{settings.coarseness.toFixed(1)}</span>
                 </div>
                 <input
@@ -340,7 +350,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
 
               <label className="space-y-1 block">
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">{t('Corner smoothing')}</span>
+                  <span className="text-zinc-400">{t('corner_smoothing')}</span>
                   <span className="font-mono text-zinc-200">{settings.smoothPasses}</span>
                 </div>
                 <input
@@ -356,7 +366,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
 
               <label className="space-y-1 block">
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">{t('Ignore small spots')}</span>
+                  <span className="text-zinc-400">{t('ignore_small_spots')}</span>
                   <span className="font-mono text-zinc-200">{settings.minIslandPixels}</span>
                 </div>
                 <input
@@ -373,7 +383,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
 
             {picture && (
               <div className="grid grid-cols-4 gap-2 pt-1 border-t border-zinc-800">
-                {([['Width', 'width'], ['Height', 'height'], ['Centre X', 'x'], ['Centre Y', 'y']] as const).map(([label, side]) => (
+                {([['width_2', 'width'], ['height_2', 'height'], ['centre_x', 'x'], ['centre_y', 'y']] as const satisfies ReadonlyArray<readonly [TextKey, string]>).map(([label, side]) => (
                   <label key={side} className="space-y-0.5 block">
                     <span className="text-[10px] text-zinc-400">{t(label)}</span>
                     <NumberInput
@@ -388,7 +398,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
             )}
 
             <label className="space-y-1 block">
-              <span className="text-zinc-400 text-[11px]">{t('Polygon type')}</span>
+              <span className="text-zinc-400 text-[11px]">{t('polygon_type_2')}</span>
               <select
                 value={settings.polyType}
                 onChange={(e) => change({ polyType: Number(e.target.value) })}
@@ -410,12 +420,12 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                   onChange={(e) => change({ pictureColors: e.target.checked })}
                   className="accent-emerald-500"
                 />
-                <span>{t('Colours of the picture')}</span>
+                <span>{t('colours_of_the_picture')}</span>
               </label>
               {!settings.pictureColors && (
                 <input
                   type="color"
-                  title={t('Colour')}
+                  title={t('colour')}
                   value={rgbToHex(settings.color)}
                   onChange={(e) => change({ color: hexToRgbOr(e.target.value, settings.color) })}
                   className="w-7 h-6 rounded bg-transparent cursor-pointer"
@@ -432,7 +442,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
             onClick={onClose}
             className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs cursor-pointer"
           >
-            {picture ? t('Back to the map') : t('Cancel')}
+            {picture ? t('back_to_the_map') : t('cancel')}
           </button>
           {picture && (
             <button
@@ -442,7 +452,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
               className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5" />
-              {t('Insert polygons ({count})', { count: traced?.polygons.length ?? 0 })}
+              {t('insert_polygons', { count: traced?.polygons.length ?? 0 })}
             </button>
           )}
         </div>

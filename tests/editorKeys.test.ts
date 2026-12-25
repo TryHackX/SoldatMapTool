@@ -23,7 +23,7 @@ function press(keys: string, state: Partial<EditorKeyState> = {}, target: Editor
 test('what every key does', () => {
   const selected = { selected: true };
   const table: Array<[string, Partial<EditorKeyState>, string | null]> = [
-    ['Ctrl+k', {}, 'palette'], ['Ctrl+s', {}, 'save'], ['Ctrl+Shift+S', {}, 'save-as'], ['F4', {}, 'panels'], ['Ctrl+F4', {}, null],
+    ['Ctrl+k', {}, 'palette'], ['Ctrl+s', {}, 'save'], ['Ctrl+Shift+S', {}, 'save-as'], ['F4', {}, 'panels'], ['F2', {}, 'overlay'], ['F2', { drag: 'move' }, 'overlay'], ['F2', { part: true }, 'overlay'], ['F2', { modal: true }, null], ['Ctrl+F4', {}, null],
     ['Ctrl+z', {}, 'undo'], ['Ctrl+Shift+Z', {}, 'redo'], ['Ctrl+y', {}, 'redo'], ['Ctrl+d', {}, 'duplicate'], ['Ctrl+c', {}, 'copy'],
     ['Ctrl+g', {}, 'group'], ['Ctrl+Shift+G', {}, 'ungroup'], ['Ctrl+g', { tool: 'playtest' }, 'ignore'], ['Ctrl+g', { drag: 'move' }, 'ignore'],
     ['Ctrl+v', {}, 'paste'], ['Ctrl+a', {}, 'select-all'], ['Ctrl+Shift+A', {}, 'select-similar'], ['Ctrl+i', {}, 'invert'], ['Ctrl+p', {}, null],

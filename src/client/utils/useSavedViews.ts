@@ -27,7 +27,7 @@ export function useSavedViews({ filters, sort, setSort, meta, say }: {
       setViews((await request).views);
       return true;
     } catch (err) {
-      say(t('The saved views could not be changed: {reason}', { reason: reasonOf(err) }));
+      say(t('the_saved_views_could_not_be_changed', { reason: reasonOf(err) }));
       return false;
     }
   };
@@ -44,7 +44,7 @@ export function useSavedViews({ filters, sort, setSort, meta, say }: {
     show: (view: SavedView) => {
       const gone = filters.openView(view);
       setSort({ sortField: view.sortField, sortDir: view.sortDir });
-      if (gone.length) say(t('“{view}” is open without what is no longer there: {names}.', { view: view.name, names: gone.join(', ') }));
+      if (gone.length) say(t('view_is_open_without_what_is_no_longer', { view: view.name, names: gone.join(', ') }));
     },
     save: (name: string) => {
       const { selectedModeGroupIds, selectedSourceIds } = filters;

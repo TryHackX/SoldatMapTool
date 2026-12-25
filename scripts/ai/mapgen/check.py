@@ -14,13 +14,14 @@ import torch  # noqa: F401
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from gpu_budget import resolve_device  # noqa: E402
+from texts import in_english  # noqa: E402
 
 if __name__ == '__main__':
     device, *files = sys.argv[1:] or ['auto']
     try:
         resolve_device(device)
     except RuntimeError:
-        sys.exit('PyTorch finds no graphics card it can use. Choose another device, or install PyTorch with CUDA.')
+        sys.exit(in_english('pytorch_finds_no_graphics_card_it_can'))
     if files:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import train_flow

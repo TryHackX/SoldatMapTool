@@ -1,5 +1,6 @@
 import { polygonSignedArea2 } from './polygonGeometry';
 import { RgbaColor } from './soldatConstants';
+import { inEnglish, type TextKey } from './i18n';
 
 export interface PmsBounds {
   left: number;
@@ -106,6 +107,7 @@ export interface PmsMapData {
   editorTunnels?: import('./tunnelProject').TunnelProject[];
   editorSketch?: import('./tunnelSketch').TunnelSketch;
   editorGroups?: import('./objectGroups').ObjectGroup[];
+  editorOverlay?: import('./mapOverlay').MapOverlay;
   version: number;
   mapName: string;
   texture: string;
@@ -188,13 +190,13 @@ export function checkSoldatMapLimits(counts: MapLimitCounts): MapLimitViolation[
     if (value > limit) out.push({ key, value, limit, label });
   };
   // English labels; the UI and the server translate them
-  push('maxPolys', counts.polygonCount, 'Polygons');
-  push('maxSectorsNum', counts.sectorsNum, 'Sector grid');
-  push('maxProps', counts.propCount, 'Sceneries placed');
-  push('maxScenery', counts.sceneryCount, 'Scenery entries');
-  push('maxColliders', counts.colliderCount, 'Colliders');
-  push('maxSpawnpoints', counts.spawnCount, 'Spawn points');
-  push('maxWaypoints', counts.waypointCount, 'Bot waypoints');
+  push('maxPolys', counts.polygonCount, inEnglish('polygons_2'));
+  push('maxSectorsNum', counts.sectorsNum, inEnglish('sector_grid'));
+  push('maxProps', counts.propCount, inEnglish('sceneries_placed'));
+  push('maxScenery', counts.sceneryCount, inEnglish('scenery_entries'));
+  push('maxColliders', counts.colliderCount, inEnglish('colliders_2'));
+  push('maxSpawnpoints', counts.spawnCount, inEnglish('spawn_points'));
+  push('maxWaypoints', counts.waypointCount, inEnglish('bot_waypoints'));
   return out;
 }
 
@@ -919,7 +921,7 @@ export class MapBounds {
 }
 
 function readHeader(br: BinaryReader) {
-  if (br.length < HEADER_SIZE) throw new Error(`Truncated PMS file: the header needs ${HEADER_SIZE} bytes`);
+  if (br.length < HEADER_SIZE) throw new Error(inEnglish('truncated_pms_file_the_header_needs', { n: HEADER_SIZE }));
   br.skip(HEADER_SIZE);
   return decodeHeaderRecord(br.rawBytes);
 }
@@ -934,10 +936,10 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
 
   const polyCount = br.readInt32();
   if (polyCount < 0 || polyCount > 100000) {
-    throw new Error(`Invalid polygon count: ${polyCount}`);
+    throw new Error(inEnglish('invalid_polygon_count', { n: polyCount }));
   }
   if (br.pos + polyCount * POLYGON_RECORD_SIZE > br.length) {
-    throw new Error(`Truncated PMS file: polygon table needs ${polyCount * POLYGON_RECORD_SIZE} bytes`);
+    throw new Error(inEnglish('truncated_pms_file_polygon_table_needs', { n: polyCount * POLYGON_RECORD_SIZE }));
   }
 
   const bounds = new MapBounds();
@@ -957,7 +959,7 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
   const sectorsDivision = br.readInt32();
   const sectorsNum = br.readInt32();
   if (sectorsNum < 0 || sectorsNum > 200) {
-    throw new Error(`Invalid sectorsNum: ${sectorsNum}`);
+    throw new Error(inEnglish('invalid_sectorsnum', { n: sectorsNum }));
   }
   const totalSectors = (2 * sectorsNum + 1) * (2 * sectorsNum + 1);
   const sectorsPolys: Uint16Array[] = new Array(totalSectors);
@@ -970,16 +972,16 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
     sectorsPolys[i] = arr;
   }
   if (br.pos + 4 > br.length) {
-    throw new Error('Truncated PMS file: sector table runs past end of file');
+    throw new Error(inEnglish('truncated_pms_file_sector_table_runs'));
   }
 
   // Props
   const propCount = br.readInt32();
   if (propCount < 0 || propCount > 50000) {
-    throw new Error(`Invalid prop count: ${propCount}`);
+    throw new Error(inEnglish('invalid_prop_count', { n: propCount }));
   }
   if (br.pos + propCount * PROP_RECORD_SIZE + 4 > br.length) {
-    throw new Error(`Truncated PMS file: prop table needs ${propCount * PROP_RECORD_SIZE} bytes`);
+    throw new Error(inEnglish('truncated_pms_file_prop_table_needs', { n: propCount * PROP_RECORD_SIZE }));
   }
   const props: PmsProp[] = new Array(propCount);
   for (let i = 0; i < propCount; i++) {
@@ -995,10 +997,10 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
   // Scenery definitions
   const sceneryCount = br.readInt32();
   if (sceneryCount < 0 || sceneryCount > 50000) {
-    throw new Error(`Invalid scenery count: ${sceneryCount}`);
+    throw new Error(inEnglish('invalid_scenery_count', { n: sceneryCount }));
   }
   if (br.pos + sceneryCount * SCENERY_RECORD_SIZE > br.length) {
-    throw new Error(`Truncated PMS file: scenery table needs ${sceneryCount * SCENERY_RECORD_SIZE} bytes`);
+    throw new Error(inEnglish('truncated_pms_file_scenery_table_needs', { n: sceneryCount * SCENERY_RECORD_SIZE }));
   }
   const scenery: PmsSceneryDef[] = new Array(sceneryCount);
   for (let i = 0; i < sceneryCount; i++) {
@@ -1036,7 +1038,7 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
 
   // Spawnpoints
   const spawnCount =
-    colliderCount < 0 ? -1 : readTailSectionCount(br, SPAWN_RECORD_SIZE, 10000, 'spawn points', parseWarnings);
+    colliderCount < 0 ? -1 : readTailSectionCount(br, SPAWN_RECORD_SIZE, 10000, 'spawns', parseWarnings);
   const spawnpoints: PmsSpawnpoint[] = [];
   for (let i = 0; i < spawnCount; i++) {
     const spawn = decodeSpawnRecord(br.dataView, br.pos);
@@ -1047,7 +1049,7 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
 
   // Waypoints
   const waypointCount =
-    spawnCount < 0 ? -1 : readTailSectionCount(br, WAYPOINT_RECORD_SIZE, 20000, 'bot waypoints', parseWarnings);
+    spawnCount < 0 ? -1 : readTailSectionCount(br, WAYPOINT_RECORD_SIZE, 20000, 'waypoints', parseWarnings);
   const waypoints: PmsWaypoint[] = [];
   for (let i = 0; i < waypointCount; i++) {
     waypoints.push({
@@ -1102,6 +1104,14 @@ export function isPropRenderable(p: PmsProp, sceneryCount: number): boolean {
   return p.active && p.level <= 2 && p.style > 0 && p.style <= sceneryCount;
 }
 
+/** What is said of the sections at the end of the file */
+const SECTIONS = {
+  colliders: { missing: 'missing_section_colliders_the_file_ends', damaged: 'damaged_section_colliders_record_count' },
+  spawns: { missing: 'missing_section_spawn_points_the_file', damaged: 'damaged_section_spawn_points_record' },
+  waypoints: { missing: 'missing_section_bot_waypoints_the_file', damaged: 'damaged_section_bot_waypoints_record' },
+} satisfies Record<string, Record<'missing' | 'damaged', TextKey>>;
+const DAMAGED = Object.values(SECTIONS).map(({ damaged }) => inEnglish(damaged).split('{n}')[0]);
+
 /**
  * Reads the record count of an optional trailing section (colliders / spawns / waypoints).
  * Returns -1 (and records a warning) when the section is missing or corrupted, which tells the
@@ -1111,23 +1121,23 @@ function readTailSectionCount(
   br: BinaryReader,
   recordSize: number,
   sanityLimit: number,
-  label: string,
+  section: keyof typeof SECTIONS,
   warnings: string[]
 ): number {
   if (br.pos + 4 > br.length) {
-    warnings.push(`Missing section: ${label} (the file ends early)`);
+    warnings.push(inEnglish(SECTIONS[section].missing));
     return -1;
   }
   const n = br.readInt32();
   if (n < 0 || n > sanityLimit || br.pos + n * recordSize > br.length) {
-    warnings.push(`Damaged section: ${label} (record count ${n})`);
+    warnings.push(inEnglish(SECTIONS[section].damaged, { n }));
     return -1;
   }
   return n;
 }
 
 /** Whether a warning of the parser is about a table it could not read, which a save would leave out. */
-export const isDamagedSection = (warning: string): boolean => warning.startsWith('Damaged section: ');
+export const isDamagedSection = (warning: string): boolean => DAMAGED.some((start) => warning.startsWith(start));
 
 /**
  * Fast, low-allocation summary parser for indexing hundreds of PMS maps in milliseconds.
@@ -1139,10 +1149,10 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
 
   const polygonCount = br.readInt32();
   if (polygonCount < 0 || polygonCount > 100000) {
-    throw new Error(`Invalid polygon count: ${polygonCount}`);
+    throw new Error(inEnglish('invalid_polygon_count', { n: polygonCount }));
   }
   if (br.pos + polygonCount * POLYGON_RECORD_SIZE > br.length) {
-    throw new Error(`Truncated PMS file: polygon table needs ${polygonCount * POLYGON_RECORD_SIZE} bytes`);
+    throw new Error(inEnglish('truncated_pms_file_polygon_table_needs', { n: polygonCount * POLYGON_RECORD_SIZE }));
   }
 
   const bounds = new MapBounds();
@@ -1169,14 +1179,14 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
   const sectorsDivision = br.readInt32();
   const sectorsNum = br.readInt32();
   if (sectorsNum < 0 || sectorsNum > 200) {
-    throw new Error(`Invalid sectorsNum: ${sectorsNum}`);
+    throw new Error(inEnglish('invalid_sectorsnum', { n: sectorsNum }));
   }
   const totalSectors = (2 * sectorsNum + 1) * (2 * sectorsNum + 1);
   let invalidSectorReferences = 0;
   for (let i = 0; i < totalSectors; i++) {
     const m = br.readUint16();
     if (options?.inspectSectorReferences) {
-      if (br.pos + m * 2 > br.length) throw new Error('Truncated PMS sector polygon list');
+      if (br.pos + m * 2 > br.length) throw new Error(inEnglish('truncated_pms_sector_polygon_list'));
       for (let k = 0; k < m; k++) {
         const ref = br.readUint16();
         if (ref === 0 || ref > polygonCount) invalidSectorReferences++;
@@ -1186,15 +1196,15 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
     }
   }
   if (br.pos + 4 > br.length) {
-    throw new Error('Truncated PMS file: sector table runs past end of file');
+    throw new Error(inEnglish('truncated_pms_file_sector_table_runs'));
   }
 
   const propCount = br.readInt32();
   if (propCount < 0 || propCount > 50000) {
-    throw new Error(`Invalid prop count: ${propCount}`);
+    throw new Error(inEnglish('invalid_prop_count', { n: propCount }));
   }
   if (br.pos + propCount * PROP_RECORD_SIZE + 4 > br.length) {
-    throw new Error(`Truncated PMS file: prop table needs ${propCount * PROP_RECORD_SIZE} bytes`);
+    throw new Error(inEnglish('truncated_pms_file_prop_table_needs', { n: propCount * PROP_RECORD_SIZE }));
   }
   // Store lightweight prop tuples temporarily to validate against sceneryCount
   const propsOffset = br.pos;
@@ -1230,10 +1240,10 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
 
   const sceneryCount = br.readInt32();
   if (sceneryCount < 0 || sceneryCount > 50000) {
-    throw new Error(`Invalid scenery count: ${sceneryCount}`);
+    throw new Error(inEnglish('invalid_scenery_count', { n: sceneryCount }));
   }
   if (br.pos + sceneryCount * SCENERY_RECORD_SIZE > br.length) {
-    throw new Error(`Truncated PMS file: scenery table needs ${sceneryCount * SCENERY_RECORD_SIZE} bytes`);
+    throw new Error(inEnglish('truncated_pms_file_scenery_table_needs', { n: sceneryCount * SCENERY_RECORD_SIZE }));
   }
   const scenery: PmsSceneryDef[] = new Array(sceneryCount);
   for (let i = 0; i < sceneryCount; i++) {
@@ -1270,7 +1280,7 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
   }
 
   const spawnSection =
-    colliderSection < 0 ? -1 : readTailSectionCount(br, SPAWN_RECORD_SIZE, 10000, 'spawn points', parseWarnings);
+    colliderSection < 0 ? -1 : readTailSectionCount(br, SPAWN_RECORD_SIZE, 10000, 'spawns', parseWarnings);
   const spawnCount = Math.max(0, spawnSection);
   let activeSpawnCount = 0;
   const spawnTeamCounts: Record<number, number> = {};
@@ -1294,7 +1304,7 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
   const waypointSection =
     spawnSection < 0
       ? -1
-      : readTailSectionCount(br, WAYPOINT_RECORD_SIZE, 20000, 'bot waypoints', parseWarnings);
+      : readTailSectionCount(br, WAYPOINT_RECORD_SIZE, 20000, 'waypoints', parseWarnings);
   const waypointCount = Math.max(0, waypointSection);
   const waypointsOffset = br.pos;
   let activeWaypointCount = 0;
@@ -1515,7 +1525,7 @@ export function patchPmsPropsAndScenery(
   br.skip(4 + 39 + 25 + 4 + 4 + 4 + 4 + 4);
   const polyCount = br.readInt32();
   if (polyCount < 0 || polyCount > 100000) {
-    throw new Error(`Invalid polygon count: ${polyCount}`);
+    throw new Error(inEnglish('invalid_polygon_count', { n: polyCount }));
   }
   br.skip(polyCount * 121);
 
@@ -1523,7 +1533,7 @@ export function patchPmsPropsAndScenery(
   br.skip(4); // sectorsDivision
   const sectorsNum = br.readInt32();
   if (sectorsNum < 0 || sectorsNum > 200) {
-    throw new Error(`Invalid sectorsNum: ${sectorsNum}`);
+    throw new Error(inEnglish('invalid_sectorsnum', { n: sectorsNum }));
   }
   const totalSectors = (2 * sectorsNum + 1) * (2 * sectorsNum + 1);
   for (let i = 0; i < totalSectors; i++) {
@@ -1535,13 +1545,13 @@ export function patchPmsPropsAndScenery(
 
   const origPropCount = br.readInt32();
   if (origPropCount < 0 || origPropCount > 50000) {
-    throw new Error(`Invalid prop count: ${origPropCount}`);
+    throw new Error(inEnglish('invalid_prop_count', { n: origPropCount }));
   }
   br.skip(origPropCount * 44);
 
   const origSceneryCount = br.readInt32();
   if (origSceneryCount < 0 || origSceneryCount > 50000) {
-    throw new Error(`Invalid scenery count: ${origSceneryCount}`);
+    throw new Error(inEnglish('invalid_scenery_count', { n: origSceneryCount }));
   }
   br.skip(origSceneryCount * 55);
 
@@ -1815,7 +1825,7 @@ const PMS_TEXTURE_OFFSET = 4 + 39;
  * Copy of a PMS file with another polygon texture name (ShortString[24] in the header); nothing else changes.
  */
 export function patchPmsTexture(input: Uint8Array, texture: string): Uint8Array {
-  if (texture.length > 24) throw new Error(`Texture name longer than 24 characters: ${texture}`);
+  if (texture.length > 24) throw new Error(inEnglish('texture_name_longer_than_24_characters', { name: texture }));
   const out = new Uint8Array(input);
   out.set(encodePascalShortString(texture, 24), PMS_TEXTURE_OFFSET);
   return out;

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { parsePmsFull } from '../../../src/shared/pmsParser';
 import { mapObjects, rasterFrame, textureScales, type MapObjects } from '../../../src/shared/mapgen/raster';
-import { opacityOf, type Opacity } from '../../../src/server/mapAiExample';
+import { dropShades, opacityOf, type Opacity } from '../../../src/server/mapAiExample';
 import { datasetPlanes } from '../../../src/shared/mapgen/datasetPlanes';
 import { propSupport, supportFinder } from '../scenery-observe';
 import { artworkStem } from '../../../src/server/sceneryLabels';
@@ -15,6 +15,8 @@ export interface ExportJob {
   mode:string; stars:number; weight:number; family:number; holdout:boolean;
   /** Families with one number are on one side of the split (climbCollections.ts: groupFamilies). */
   kin:number;
+  /** Made of a drawing of the Map AI whose ground somebody changed much (correctedDrawings.ts). */
+  corrected?:true;
 }
 /** How a prop sits against the ground, measured on the map's own raster with the opaque part of its
  * picture (propPose.ts, surface.ts). The objects network learns from these, not from the corner
@@ -91,6 +93,7 @@ export function exportMap(job:ExportJob,opacity:Opacity={},barred:ReadonlySet<st
   const made=datasetPlanes(map,frame,opacityOf(opacity),scales);
   if(!made)return {skipped:'too large or empty'};
   const {planes,uvOffset}=made;
+  if(job.corrected)dropShades(planes,frame.width*frame.height);
   const {path:_path,...rest}=job;
   void _path;
   const objects=mapObjects(map,scales);

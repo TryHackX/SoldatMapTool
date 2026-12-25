@@ -1,8 +1,8 @@
 import { createElement, Fragment, useSyncExternalStore, type ReactNode } from 'react';
 import type { PolyTypeMeta, SpawnTypeMeta } from '@shared/soldatConstants';
-import { ENGLISH, Translator, type Language, type Vars } from '@shared/i18n';
+import { ENGLISH, Translator, type CountedKey, type Language, type TextKey, type Vars } from '@shared/i18n';
 
-// Texts are written in English in the code; the words of the chosen language come from its language file.
+export type { TextKey };
 
 const STORAGE_KEY = 'sms.lang';
 let active = new Translator(ENGLISH);
@@ -12,8 +12,8 @@ export let lang = ENGLISH.id;
 /** For numbers and dates (`toLocaleString(locale)`) */
 export let locale = ENGLISH.locale;
 
-/** The texts the page has asked for since it was opened, to find the one behind a click */
-export const usedTexts = { plain: new Set<string>(), counted: new Set<string>() };
+/** The keys the page has asked for since it was opened, to find the text behind a click */
+export const usedTexts = new Set<string>();
 
 const redraws = new Set<() => void>();
 export function speak(language: Language): void {
@@ -29,9 +29,9 @@ const onNewWords = (redraw: () => void) => {
   redraws.add(redraw);
   return () => { redraws.delete(redraw); };
 };
-const used = (en: string): string => {
-  usedTexts.plain.add(en);
-  return en;
+const used = (key: string): string => {
+  usedTexts.add(key);
+  return key;
 };
 
 function chosen(): string {
@@ -49,7 +49,7 @@ const writeCookie = (id: string) => {
 
 /**
  * Loads the chosen language. It has to be there before any other module of the interface is read, because many of
- * them keep translated constants. Without an answer the interface speaks the English of the code.
+ * them keep translated constants. Without an answer the interface speaks the English it was built with.
  */
 export async function loadLanguage(): Promise<void> {
   const id = chosen();
@@ -74,27 +74,30 @@ export function setLanguage(next: string): void {
   window.location.reload();
 }
 
-/** UI text: `t('Moved {count} files', { count })` */
-export const t = (en: string, vars?: Vars): string => active.t(used(en), vars);
+/** UI text, by its key in the language files */
+export const t = (key: TextKey, vars?: Vars): string => active.t(used(key), vars);
 
-/** Counted text: `tp(n, '{n} map', '{n} maps')`; the language file has the forms under "{n} map|{n} maps" */
-export const tp = (n: number, one: string, other: string, vars?: Vars): string => {
-  usedTexts.counted.add(`${one}|${other}`);
-  return active.tp(n, one, other, vars);
-};
+/** Counted text: the language file has a form for each plural group */
+export const tp = (n: number, key: CountedKey, vars?: Vars): string => active.tp(n, used(key), vars);
 
 /** English words with the words of the chosen language for them, to search English descriptions by */
 export const searchWords = (): Readonly<Record<string, string>> => active.language.search ?? {};
+
+/** What the filters of the map search are called in the chosen language, for parseSearchQuery */
+export const searchFilters = (): Record<string, string> | undefined => active.language.filters;
 
 /** A finished English sentence that was not built here, such as a warning saved during a scan */
 export const tText = (text: string): string => active.finished(text);
 
 /** A name that is translated when the application gave it and left alone when the owner did */
-export const tName = (name: string): string => active.words(used(name));
+export function tName(name: string): string {
+  const key = active.keyOf(name);
+  return key === undefined ? name : active.words(used(key));
+}
 
-/** Like t(), with React nodes as placeholder values: `tr('Saved to {path}', { path: <code>{p}</code> })` */
-export function tr(en: string, nodes: Record<string, ReactNode>): ReactNode {
-  const parts = active.words(used(en)).split(/(\{\w+\})/g).filter(part => part !== '');
+/** Like t(), with React nodes as placeholder values, such as `{ path: <code>{p}</code> }` */
+export function tr(key: TextKey, nodes: Record<string, ReactNode>): ReactNode {
+  const parts = active.words(used(key)).split(/(\{\w+\})/g).filter(part => part !== '');
   return createElement(Fragment, null, ...parts.map(part => {
     const name = /^\{(\w+)\}$/.exec(part)?.[1];
     return name && name in nodes ? nodes[name] : part;
@@ -102,6 +105,6 @@ export function tr(en: string, nodes: Record<string, ReactNode>): ReactNode {
 }
 
 /** Name of a polygon type in the chosen language */
-export const polyTypeName = (meta: PolyTypeMeta): string => tName(meta.nameEn);
+export const polyTypeName = (meta: PolyTypeMeta): string => t(meta.nameKey);
 /** Name of a start, flag or bonus in the chosen language */
-export const spawnTypeName = (meta: SpawnTypeMeta): string => tName(meta.nameEn);
+export const spawnTypeName = (meta: SpawnTypeMeta): string => t(meta.nameKey);

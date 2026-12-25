@@ -75,10 +75,10 @@ test('an edit of a panel does not reach a locked layer', async t => {
   await lock(editor, { sceneryMid: true });
   const before = editor.map;
   const faded = (index: number) => ({ ...editor.map, props: editor.map.props.map((p, i) => (i === index ? { ...p, alpha: 40 } : p)) });
-  await editor.act(() => { editor.now.commitMutation('Set scenery opacity', faded(0)); });
+  await editor.act(() => { editor.now.commitMutation('set_scenery_opacity', faded(0)); });
   assert.equal(editor.map, before);
   assert.match(editor.said.at(-1)!, /Unlock.*Middle scenery/);
-  await editor.act(() => { editor.now.commitMutation('Set scenery opacity', faded(1)); });
+  await editor.act(() => { editor.now.commitMutation('set_scenery_opacity', faded(1)); });
   assert.equal(editor.map.props[1].alpha, 40, 'the front scenery is free');
 });
 
@@ -89,13 +89,13 @@ test('scenery and markers are put in another order or removed beside a locked la
   }));
   await lock(editor, { sceneryMid: true, flags: true });
   const inOrder = (...order: number[]) => ({ ...editor.map, props: order.map((i, index) => ({ ...editor.map.props[i], index })) });
-  await editor.act(() => { editor.now.commitMutation('Bring to front', inOrder(1, 2, 0)); });
+  await editor.act(() => { editor.now.commitMutation('bring_to_front', inOrder(1, 2, 0)); });
   assert.deepEqual(editor.map.props.map((p) => p.level), [1, 1, 2]);
   const before = editor.map;
-  await editor.act(() => { editor.now.commitMutation('Bring to front', inOrder(1, 0, 2)); });
+  await editor.act(() => { editor.now.commitMutation('bring_to_front', inOrder(1, 0, 2)); });
   assert.equal(editor.map, before, 'the order inside the locked layer');
   assert.match(editor.said.at(-1)!, /Unlock.*Middle scenery/);
-  await editor.act(() => { editor.now.commitMutation('Delete', { ...editor.map, spawnpoints: [{ ...editor.map.spawnpoints[1], index: 0 }] }); });
+  await editor.act(() => { editor.now.commitMutation('delete', { ...editor.map, spawnpoints: [{ ...editor.map.spawnpoints[1], index: 0 }] }); });
   assert.deepEqual(editor.map.spawnpoints.map((s) => s.team), [5]);
 });
 
@@ -165,7 +165,7 @@ test('a paste and generated terrain keep off a locked layer', async (t: TestCont
   assert.equal(editor.map, before);
   assert.match(editor.said.at(-1)!, /Unlock.*Polygons/);
   let inserted: boolean | undefined;
-  await editor.act(() => { inserted = editor.now.insertGeneratedPolygons([triangle([0, 300], [50, 300], [50, 350])], 'Trace'); });
+  await editor.act(() => { inserted = editor.now.insertGeneratedPolygons([triangle([0, 300], [50, 300], [50, 350])], 'create_polygon'); });
   assert.equal(inserted, false);
   assert.equal(editor.map, before);
 });

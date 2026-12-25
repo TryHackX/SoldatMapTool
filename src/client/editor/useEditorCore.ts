@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { groupsAmong } from '@shared/objectGroups';
 import { limitsPassedBy } from '@shared/pmsCompiler';
 import type { PmsMapData } from '@shared/pmsParser';
-import { t } from '../i18n';
+import { t, tText } from '../i18n';
 import type { RenderLayerVisibility } from '../renderer/types';
 import type { EditorToast } from './components/EditorToasts';
-import { isSelectionEmpty, lockedGroupsHit, type EditorDocument, type EditorDocumentSnapshot } from './EditorDocument';
+import { isSelectionEmpty, lockedGroupsHit, type EditorDocument, type EditorDocumentSnapshot, type StepName } from './EditorDocument';
 import { changedLayers, isLayerShown, LAYER_NAMES, layerOf, layersOfSelection, openPart, showLayer, type EditorLayer } from './layerLocks';
 import { DEFAULT_EDITOR_LOCKS, type EditorLayerLocks, type EditorSelection } from './types';
 
@@ -40,8 +40,8 @@ export function useEditorCore(layers: RenderLayerVisibility, onChangeLayers: (ne
     const doc = docRef.current;
     const over = doc ? limitsPassedBy(doc.getSnapshot().map, next) : [];
     if (!over.length) return true;
-    notify('error', t('Nothing was changed, because the game would refuse this map. {limits}', {
-      limits: over.map((v) => t('{label}: {value}, at most {limit}.', { label: t(v.label), value: v.value, limit: v.limit })).join(' '),
+    notify('error', t('nothing_was_changed_because_the_game', {
+      limits: over.map((v) => t('label_value_at_most_limit', { label: tText(v.label), value: v.value, limit: v.limit })).join(' '),
     }));
     return false;
   }, [notify]);
@@ -49,7 +49,7 @@ export function useEditorCore(layers: RenderLayerVisibility, onChangeLayers: (ne
   /** Asked before an edit is taken: false, and a message, when it would change a locked group. */
   const keepsLockedGroups = useCallback((next: PmsMapData) => {
     const now = docRef.current?.getSnapshot().map, hit = now ? lockedGroupsHit(now, next) : [];
-    if (hit.length) notify('info', t('Unlock the group first: {groups}.', { groups: hit.map(({ name }) => name).join(', ') }));
+    if (hit.length) notify('info', t('unlock_the_group_first_groups', { groups: hit.map(({ name }) => name).join(', ') }));
     return !hit.length;
   }, [notify]);
 
@@ -57,7 +57,7 @@ export function useEditorCore(layers: RenderLayerVisibility, onChangeLayers: (ne
   const unlocked = useCallback(
     (wanted: EditorLayer[]): boolean => {
       const locked = wanted.filter((layer) => locks[layer]);
-      if (locked.length) notify('info', t('Unlock the layer first: {layers}.', { layers: locked.map((layer) => t(LAYER_NAMES[layer])).join(', ') }));
+      if (locked.length) notify('info', t('unlock_the_layer_first_layers', { layers: locked.map((layer) => t(LAYER_NAMES[layer])).join(', ') }));
       return !locked.length;
     },
     [locks, notify]
@@ -81,12 +81,12 @@ export function useEditorCore(layers: RenderLayerVisibility, onChangeLayers: (ne
       const all = current ? layersOfSelection(current, selection) : [];
       const hidden = all.filter((layer) => !isLayerShown(layer, layers));
       if (unlocked(all) && hidden.length) {
-        notify('info', t('Show the layer first: {layers}.', { layers: hidden.map((layer) => t(LAYER_NAMES[layer])).join(', ') }));
+        notify('info', t('show_the_layer_first_layers', { layers: hidden.map((layer) => t(LAYER_NAMES[layer])).join(', ') }));
       }
       const groups = current ? groupsAmong(current, selection) : [];
       const names = (state: 'locked' | 'hidden') => groups.filter((group) => group[state]).map(({ name }) => name).join(', ');
-      if (names('locked')) notify('info', t('Unlock the group first: {groups}.', { groups: names('locked') }));
-      else if (names('hidden')) notify('info', t('Show the group first: {groups}.', { groups: names('hidden') }));
+      if (names('locked')) notify('info', t('unlock_the_group_first_groups', { groups: names('locked') }));
+      else if (names('hidden')) notify('info', t('show_the_group_first_groups', { groups: names('hidden') }));
     },
     [layers, unlocked, notify]
   );
@@ -115,7 +115,7 @@ export function useEditorCore(layers: RenderLayerVisibility, onChangeLayers: (ne
 
   /** The new snapshot, or undefined when the map would become too large for the game or a locked group would change. */
   const commitMutation = useCallback(
-    (label: string, nextMap: PmsMapData, nextSelection?: EditorSelection, transactionId?: string, halves?: BothHalvesHint) => {
+    (label: StepName, nextMap: PmsMapData, nextSelection?: EditorSelection, transactionId?: string, halves?: BothHalvesHint) => {
       const doc = docRef.current;
       if (!doc) return undefined;
       let taken = true;
@@ -131,7 +131,7 @@ export function useEditorCore(layers: RenderLayerVisibility, onChangeLayers: (ne
       });
       setSnapshot(next);
       // Once for a whole drag
-      if (kept.size && next.undoStack.length > before.undoStack.length) notify('info', t('The other half lies on a locked layer and stays as it is: {layers}.', {
+      if (kept.size && next.undoStack.length > before.undoStack.length) notify('info', t('the_other_half_lies_on_a_locked_layer', {
         layers: [...kept].map((layer) => t(LAYER_NAMES[layer])).join(', ') }));
       return taken ? next : undefined;
     },

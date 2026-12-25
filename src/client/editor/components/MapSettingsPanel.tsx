@@ -15,10 +15,10 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
 }) => {
   return (
     <div className="space-y-3">
-      <PanelCard title={t('Map settings')}>
+      <PanelCard title={t('map_settings')}>
         <label className="space-y-1 block">
           <div className="flex justify-between text-[11px]">
-            <span className="text-zinc-400">{t('Map description')}</span>
+            <span className="text-zinc-400">{t('map_description')}</span>
             <span className="font-mono text-zinc-500">{map.mapName.length}/38</span>
           </div>
           <CommitTextInput
@@ -31,7 +31,7 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
 
         <label className="space-y-1 block">
           <div className="flex justify-between text-[11px]">
-            <span className="text-zinc-400">{t('Main texture')}</span>
+            <span className="text-zinc-400">{t('main_texture')}</span>
             <span className="font-mono text-zinc-500">{map.texture.length}/24</span>
           </div>
           <CommitTextInput
@@ -50,7 +50,7 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
 
         {/* Background Gradient */}
         <div className="space-y-1.5">
-          <span className="text-zinc-400 text-[11px] block">{t('Sky background gradient')}</span>
+          <span className="text-zinc-400 text-[11px] block">{t('sky_background_gradient')}</span>
           <div className="flex items-center gap-2">
             <label className="flex-1 flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded p-1.5">
               <EditorColorInput
@@ -60,14 +60,14 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
                 }
                 className="w-6 h-6 rounded bg-transparent cursor-pointer"
               />
-              <span className="text-[11px] text-zinc-300">{t('Top')}</span>
+              <span className="text-[11px] text-zinc-300">{t('top')}</span>
             </label>
             <button
               type="button"
               onClick={() =>
                 onUpdateHeader({ bgColorTop: map.bgColorBtm, bgColorBtm: map.bgColorTop })
               }
-              title={t('Swap the top and bottom colours')}
+              title={t('swap_the_top_and_bottom_colours')}
               className="px-2 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
             >
               ⇄
@@ -80,7 +80,7 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
                 }
                 className="w-6 h-6 rounded bg-transparent cursor-pointer"
               />
-              <span className="text-[11px] text-zinc-300">{t('Bottom')}</span>
+              <span className="text-[11px] text-zinc-300">{t('bottom')}</span>
             </label>
           </div>
         </div>
@@ -88,26 +88,26 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
         {/* Jet Fuel */}
         <div className="space-y-1.5">
           <div className="flex justify-between text-[11px]">
-            <span className="text-zinc-400">{t('Jetpack fuel')}</span>
+            <span className="text-zinc-400">{t('jetpack_fuel')}</span>
             <span className="font-mono text-emerald-300">
-              {t('{jet} ({ticks} ticks)', { jet: map.startJet, ticks: map.startJetGame })}
+              {t('jet_ticks_ticks', { jet: map.startJet, ticks: map.startJetGame })}
             </span>
           </div>
           <NumberInput
             min={0}
             max={10000}
-            aria-label={t('Jetpack fuel')}
+            aria-label={t('jetpack_fuel')}
             value={map.startJet}
             onChange={(e) => onUpdateHeader({ startJet: Number(e.target.value) }, 'header_jet')}
             className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100"
           />
           <div className="flex flex-wrap gap-1">
             {[
-              [0, t('None')],
-              [50, t('Low')],
-              [100, t('Standard')],
-              [200, t('High')],
-              [800, t('Max')],
+              [0, t('none')],
+              [50, t('low')],
+              [100, t('standard')],
+              [200, t('high')],
+              [800, t('max')],
             ].map(([val, lbl]) => (
               <button
                 key={val}
@@ -124,7 +124,7 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
         {/* Kits & Weather & Steps */}
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1 block">
-            <span className="text-zinc-400 text-[11px]">{t('Grenade packs (0–12)')}</span>
+            <span className="text-zinc-400 text-[11px]">{t('grenade_packs_0_12')}</span>
             <NumberInput
               min={0}
               max={12}
@@ -134,7 +134,7 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
             />
           </label>
           <label className="space-y-1 block">
-            <span className="text-zinc-400 text-[11px]">{t('Medikit packs (0–12)')}</span>
+            <span className="text-zinc-400 text-[11px]">{t('medikit_packs_0_12')}</span>
             <NumberInput
               min={0}
               max={12}
@@ -144,33 +144,33 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
             />
           </label>
           <label className="space-y-1 block">
-            <span className="text-zinc-400 text-[11px]">{t('Weather')}</span>
+            <span className="text-zinc-400 text-[11px]">{t('weather_2')}</span>
             <select
               value={map.weather}
               onChange={(e) => onUpdateHeader({ weather: Number(e.target.value) })}
               className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-zinc-100"
             >
-              <option value={0}>0: {t('No weather')}</option>
-              <option value={1}>1: {t('Rain')}</option>
-              <option value={2}>2: {t('Sandstorm')}</option>
-              <option value={3}>3: {t('Snow')}</option>
+              <option value={0}>0: {t('no_weather')}</option>
+              <option value={1}>1: {t('rain_2')}</option>
+              <option value={2}>2: {t('sandstorm_2')}</option>
+              <option value={3}>3: {t('snow_2')}</option>
             </select>
           </label>
           <label className="space-y-1 block">
-            <span className="text-zinc-400 text-[11px]">{t('Footsteps')}</span>
+            <span className="text-zinc-400 text-[11px]">{t('footsteps')}</span>
             <select
               value={map.steps}
               onChange={(e) => onUpdateHeader({ steps: Number(e.target.value) })}
               className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-zinc-100"
             >
-              <option value={0}>0: {t('Hard ground')}</option>
-              <option value={1}>1: {t('Soft ground')}</option>
-              <option value={2}>2: {t('No footsteps')}</option>
+              <option value={0}>0: {t('hard_ground')}</option>
+              <option value={1}>1: {t('soft_ground')}</option>
+              <option value={2}>2: {t('no_footsteps')}</option>
             </select>
           </label>
         </div>
       </PanelCard>
-      <FoldSection card title={t('Atmosphere')}>
+      <FoldSection card title={t('atmosphere')}>
         <SceneryHazeTools map={map} onCommit={onCommitMutation} />
       </FoldSection>
     </div>

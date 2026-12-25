@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import fs from 'fs';
 import path from 'path';
 import { version } from './package.json';
 
@@ -9,6 +10,8 @@ const versionFile = {
   name: 'version-file',
   generateBundle(this: { emitFile(file: { type: 'asset'; fileName: string; source: string }): void }) {
     this.emitFile({ type: 'asset', fileName: 'version.txt', source: version });
+    // scripts/english.mjs puts them back when they are damaged or gone
+    for (const name of ['en.json', 'earlier-keys.json']) this.emitFile({ type: 'asset', fileName: `languages/${name}`, source: fs.readFileSync(`languages/${name}`, 'utf8') });
   },
 };
 

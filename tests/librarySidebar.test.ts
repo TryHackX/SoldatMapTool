@@ -3,8 +3,10 @@ import { test, type TestContext } from 'node:test';
 import { all, click, get, press, render, serve, settle, type } from './dom';
 import { act, createElement, useState } from 'react';
 import type { IndexMetaResponse, MapQueryRequest, ModeGroupCountItem, StatusFilterMode } from '../src/shared/apiTypes';
+import { noOwnWords, type OwnWordFilter } from '../src/shared/ownWord';
 import { savedSidebar, useLibraryFilters, type ExtraFilterState } from '../src/client/utils/useLibraryFilters';
 import { PrefixSidebar } from '../src/client/components/PrefixSidebar';
+import { OwnWordFields } from '../src/client/components/OwnWordChoice';
 import { RateButton } from '../src/client/components/LearningTools';
 
 const prefix = (name: string, count: number) => ({ prefix: name, label: name, modeGroupId: '', modeName: '', badgeColor: '#fff', count });
@@ -43,7 +45,7 @@ test('a saved view opens without the category and the folder that are gone, and 
   let gone: string[] = [];
   await act(() => {
     gone = filters.openView({ id: 'v', name: 'Old', sortField: 'name', sortDir: 'asc', names: { custom_1: 'My arenas', src9: 'Old disk' },
-      filters: { selectedModeGroupIds: ['custom_1', 'trenchwars'], selectedSourceIds: ['src9'], aiMinStars: 4, ownWord: 'nonsense' as 'rated', statusFilter: 'custom' } });
+      filters: { selectedModeGroupIds: ['custom_1', 'trenchwars'], selectedSourceIds: ['src9'], aiMinStars: 4, ownWord: 'nonsense' as 'excluded', statusFilter: 'custom' } });
   });
   assert.deepEqual(gone, ['My arenas', 'Old disk']);
   const { modeGroupIds, sourceIds, aiMinStars, ownWord, statusFilter, searchQuery } = filters.query;
@@ -71,7 +73,7 @@ test('a problem that filters the list stays in sight when its group is folded, a
 
 test('the rarely used filters are folded and their number says how many are on', async () => {
   await sidebar({ favoriteMapsCount: 2, extraFilters: { weather: 'any', requireColliders: false, requireWaypoints: true, requireCaseMismatch: false } });
-  assert.equal(all('checkbox').length, 0);
+  assert.deepEqual(all('checkbox', /Favourites|colliders|waypoints/), []);
   await click(get('button', 'More filters1'));
   assert.equal(all('checkbox', /Letter case/).length, 0, 'no map has the fault');
   await click(get('checkbox', /^Favourites/));
@@ -116,7 +118,7 @@ test('the search of the categories finds a prefix inside a folded group', async 
 });
 
 test('the rating filter works in both tabs, and a category of the AI tab can be selected as a whole', async (t: TestContext) => {
-  const server = serve({ '/api/library/ai-categories': { available: true, total: 3, categories: [{ id: 'uncertain', count: 1, own: 0 }, { id: 'climb', count: 2, own: 1 }] } });
+  const server = serve({ '/api/library/training/own-words': noOwnWords(), '/api/library/ai-categories': { available: true, total: 3, categories: [{ id: 'uncertain', count: 1, own: 0 }, { id: 'climb', count: 2, own: 1 }] } });
   t.after(server.restore);
   const { selected } = await sidebar();
   const stars = () => all('field')[0] as HTMLSelectElement;
@@ -124,9 +126,35 @@ test('the rating filter works in both tabs, and a category of the AI tab can be 
   await click(get('button', 'AI'));
   await settle();
   assert.equal(stars().value, '4');
-  assert.equal(server.calls[0].query.get('minStars'), '4');
+  assert.equal(server.calls.find(({ path }) => path === '/api/library/ai-categories')!.query.get('minStars'), '4');
   await click(get('button', 'Select all maps of Climb (2)'));
   assert.deepEqual(selected, [{ aiCategories: ['climb'] }]);
+});
+
+test('his stars and his category are two questions with the number of maps behind each answer, and the excluded maps a choice of their own', async (t: TestContext) => {
+  const server = serve({ '/api/library/training/own-words': { excluded: 1089, both: 2457, stars: 3, category: 731, neither: 12020 } });
+  t.after(server.restore);
+  let now: OwnWordFilter | undefined;
+  const Whole = () => {
+    const [value, onChange] = useState<OwnWordFilter>();
+    now = value;
+    return createElement(OwnWordFields, { value, onChange, refreshKey: 0 });
+  };
+  await render(createElement(Whole));
+  await settle();
+  const stars = () => get('field', 'My stars') as HTMLSelectElement, category = () => get('field', 'My category') as HTMLSelectElement;
+  const texts = (field: HTMLSelectElement) => [...field.options].map((option) => option.textContent), excluded = () => get('checkbox', /^Excluded maps/) as HTMLInputElement;
+  assert.deepEqual([texts(stars()), texts(category())], [['Every map', 'Given · 2,460', 'No stars · 12,751'], ['Every map', 'Chosen · 3,188', 'No category · 12,023']]);
+  await type(stars(), 'without');
+  assert.deepEqual(texts(category()), ['Every map', 'Chosen · 731', 'No category · 12,020'], 'the numbers follow the other answer');
+  await type(category(), 'without');
+  assert.deepEqual(now, { stars: 'without', category: 'without' });
+  await click(excluded());
+  assert.deepEqual([now, stars().value, category().value], ['excluded', '', '']);
+  await type(category(), 'with');
+  assert.deepEqual([now, excluded().checked], [{ category: 'with' }, false]);
+  await type(category(), '');
+  assert.equal(now, undefined);
 });
 
 test('a finished training puts a dot on the button of the ratings window until it is opened', async (t: TestContext) => {

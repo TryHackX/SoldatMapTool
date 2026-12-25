@@ -8,7 +8,7 @@ export const starNumber = (n:number) => n.toLocaleString(locale,{maximumFraction
 
 /** The owner's stars where they are only shown. Pointing at them says what he gave. */
 export function StarsShown({value,size}:{value?:number;size:number}) {
-  const says=value?t('Your rating: {n} ★',{n:starNumber(value)}):t('You have not rated this map yet.');
+  const says=value?t('your_rating',{n:starNumber(value)}):t('you_have_not_rated_this_map_yet');
   return <span role="img" aria-label={says} title={says} className="flex items-center">
     {starValues.map(n=><span key={n} aria-hidden className="relative">
       <Star size={size} className={(value??0)>=n-.5?'text-amber-300':'text-zinc-700'}/>
@@ -25,7 +25,7 @@ export function RecordShown({record:{rating,category,excluded}={},size,always}:{
   return <>
     {(always||!!rating)&&<StarsShown value={rating} size={size}/>}
     {category&&<span className="truncate text-emerald-300">{tName(category)}</span>}
-    {excluded&&<span className="truncate text-rose-300">{t('Excluded from training')}</span>}
+    {excluded&&<span className="truncate text-rose-300">{t('excluded_from_training')}</span>}
   </>;
 }
 
@@ -44,14 +44,14 @@ export function StarPicker({value,size,label,onPick,tight}:{value:number;size:nu
     e.currentTarget.querySelectorAll('button')[Math.min(5,Math.max(.5,stop+step))*2-1].focus();
   };
   // Pointing at the stars says what he gave, and what a click there gives instead
-  const says=(n:number)=>!value?t('Rate {n} out of 5',{n:starNumber(n)}):t('Your rating: {n} ★',{n:starNumber(value)})+(n===value?'':' · '+t('a click here gives {n} ★',{n:starNumber(n)}));
+  const says=(n:number)=>!value?t('rate_out_of_5',{n:starNumber(n)}):t('your_rating',{n:starNumber(value)})+(n===value?'':' · '+t('a_click_here_gives',{n:starNumber(n)}));
   return <div role="group" aria-label={label} className="flex items-center" onMouseLeave={()=>setHover(0)} onKeyDown={walk}>
     {starValues.map(n=><span key={n} className={'relative inline-flex '+(tight?'px-px py-0.5':'p-1')}>
       <Star size={size} aria-hidden className={shown>=n-.5?'text-amber-300':'text-zinc-500'}/>
       {shown>=n-.5&&<span aria-hidden className={'pointer-events-none absolute overflow-hidden text-amber-300 '+(tight?'left-px top-0.5':'left-1 top-1')}
         style={{width:shown>=n?size:size/2,height:size}}><Star size={size} fill="currentColor"/></span>}
       {[n-.5,n].map((v,i)=><button key={v} type="button" title={says(v)}
-        aria-label={t('Rate {n} out of 5',{n:starNumber(v)})} aria-pressed={value===v} tabIndex={v===stop?0:-1}
+        aria-label={t('rate_out_of_5',{n:starNumber(v)})} aria-pressed={value===v} tabIndex={v===stop?0:-1}
         className={'absolute inset-y-0 w-1/2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-200 '+(i?'right-0':'left-0')}
         onMouseEnter={()=>setHover(v)} onFocus={()=>{setHover(v);setFocused(v);}} onBlur={()=>{setHover(0);setFocused(0);}}
         onClick={()=>{setHover(0);onPick(v);}}/>)}

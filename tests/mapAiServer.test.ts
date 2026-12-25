@@ -291,11 +291,14 @@ test('the last drawings are kept: another number of polygons, a barred picture a
     assert.equal((await post(base+'/drawings/request-1-1/picture',{picture:'data:image/jpeg;base64,'+jpeg.toString('base64')})).status,204);
     assert.equal((await post(base+'/drawings/request-1-1/picture',{picture:'data:text/html;base64,'+jpeg.toString('base64')})).status,400);
     assert.ok(Buffer.from(await (await fetch(base+'/drawings/request-1-1/picture')).arrayBuffer()).equals(jpeg));
-    assert.equal((await fetch(base+'/drawings/request-1-1/opened',{method:'POST'})).status,204);
+    assert.equal((await post(base+'/drawings/request-1-1/opened',{pmsBase64:(await again('normal')).pmsBase64})).status,204);
+    assert.ok(fs.existsSync(path.join(dir,'corrected-drawings','request-1-1.planes.gz')),'what was drawn is kept beside what becomes of it');
+    assert.equal((await post(base+'/drawings/request-1-0/opened',{})).status,204);
+    assert.deepEqual(fs.readdirSync(path.join(dir,'corrected-drawings')).filter(name=>name.startsWith('request-1-0')),[],'an overlay: the map over it is somebody\'s own');
     // A new start of the program finds them all.
     const later=new KeptDrawings(path.join(dir,'last-drawings'));
     later.change('request-1-0',{savedAs:'ctf_ai_7'});
-    assert.deepEqual(later.list().map(d=>[d.id,d.picture,d.opened,d.savedAs]),[['request-1-0',undefined,undefined,'ctf_ai_7'],['request-1-1',true,true,undefined]]);
+    assert.deepEqual(later.list().map(d=>[d.id,d.picture,d.opened,d.savedAs]),[['request-1-0',undefined,true,'ctf_ai_7'],['request-1-1',true,true,undefined]]);
 
     for(const [id,body,status] of [['request-1-9',{},404],['..%2Fconfig',{},404],['request-1-1',{detail:'huge'},400]] as const)
       assert.equal((await post(base+'/drawings/'+id+'/map',body)).status,status,id);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Languages, X } from 'lucide-react';
-import { ENGLISH, pluralGroups, type Forms } from '@shared/i18n';
+import { englishText, pluralGroups, type Forms } from '@shared/i18n';
 import { lang, locale, speaker, t } from '../i18n';
 import { CORRECTING, hasText, isCounted, takeCorrection, textsBehind } from '../i18n/shownTexts';
 import { useModalDismiss } from '../utils/useModalDismiss';
@@ -22,7 +22,7 @@ export function CorrectText() {
       if (!e.altKey || !e.shiftKey || e.button !== 0 || !(target instanceof Element) || target.closest(`[${CORRECTING}]`) || !hasText(target)) return;
       taken = true;
       swallow(e);
-      setFound((now) => ({ keys: lang === ENGLISH.id ? [] : textsBehind(target), x: e.clientX, y: e.clientY, round: (now?.round ?? 0) + 1 }));
+      setFound((now) => ({ keys: textsBehind(target), x: e.clientX, y: e.clientY, round: (now?.round ?? 0) + 1 }));
     };
     const swallow = (e: Event) => {
       if (!taken) return;
@@ -52,7 +52,7 @@ function CorrectWindow({ keys, x, y, onClose }: { keys: string[]; x: number; y: 
   }, [key]);
   const groups = useMemo(() => (key && isCounted(key) ? pluralGroups(locale) : undefined), [key]);
   const words = key ? speaker().language.texts[key] : undefined;
-  const now: Words = typed ?? (groups ? { ...(typeof words === 'object' ? words : {}) } : typeof words === 'string' ? words : key ?? '');
+  const now: Words = typed ?? (groups ? { ...(typeof words === 'object' ? words : {}) } : typeof words === 'string' ? words : key ? englishText(key) : '');
 
   const save = async (next: Words | null) => {
     setBusy(true);
@@ -75,34 +75,33 @@ function CorrectWindow({ keys, x, y, onClose }: { keys: string[]; x: number; y: 
   const place = { left: Math.max(8, Math.min(x, window.innerWidth - WIDTH - 8)), top: Math.max(8, Math.min(y + 12, window.innerHeight - HEIGHT - 8)), width: WIDTH };
 
   return (
-    <div {...dismiss} {...{ [CORRECTING]: '' }} aria-label={t('Correct a text')} className="fixed inset-0 z-[90]">
+    <div {...dismiss} {...{ [CORRECTING]: '' }} aria-label={t('correct_a_text')} className="fixed inset-0 z-[90]">
       <form onSubmit={submit} style={place} className="fixed max-h-[calc(100vh-1rem)] space-y-2.5 overflow-y-auto rounded-xl border border-emerald-500/40 bg-zinc-900 p-3 text-xs text-zinc-200 shadow-2xl">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 font-bold text-zinc-100"><Languages className="h-4 w-4 text-emerald-400" />{t('Correct a text')}</h2>
-          <button type="button" onClick={onClose} aria-label={t('Close')} title={t('Close')} className="text-zinc-400 hover:text-zinc-100 cursor-pointer"><X className="h-4 w-4" /></button>
+          <h2 className="flex items-center gap-1.5 font-bold text-zinc-100"><Languages className="h-4 w-4 text-emerald-400" />{t('correct_a_text')}</h2>
+          <button type="button" onClick={onClose} aria-label={t('close')} title={t('close')} className="text-zinc-400 hover:text-zinc-100 cursor-pointer"><X className="h-4 w-4" /></button>
         </div>
-        {lang === ENGLISH.id ? <p>{t('The English texts are part of the program. Choose another language in Settings, then Alt, Shift and a click correct a text where it stands.')}</p>
-          : !key ? <p>{t('This is not a text of the program. It is a name, or something that was read from a file.')}</p>
-            : <>
-              {keys.length > 1 ? (
-                <label className="block text-zinc-400">{t('Which text')}
-                  <select value={key} className={field} onChange={(e) => { setKey(e.target.value); setTyped(undefined); setError(''); }}>
-                    {keys.map((one) => <option key={one} value={one}>{one.split('|').at(-1)}</option>)}
-                  </select>
-                </label>
-              ) : <p lang="en" className="break-words text-zinc-400">{groups ? key.split('|')[1] : key}</p>}
-              {groups ? groups.map(({ group, numbers }, i) => (
-                <label key={group} className="flex items-start gap-2">
-                  <span className="w-16 shrink-0 pt-1.5 text-zinc-500">{numbers.join(', ')}</span>
-                  {box((now as Forms)[group] ?? '', t('Words for {numbers}', { numbers: numbers.join(', ') }), (value) => setTyped({ ...(now as Forms), [group]: value }), i === 0)}
-                </label>
-              )) : box(now as string, t('Better words'), setTyped, true)}
-              {/\{\w+\}/.test(key) && <p className="text-[11px] text-zinc-500">{t('What stands in curly brackets is filled in by the program and has to stay.')}</p>}
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {state && key in state.own && <button type="button" disabled={busy} className={button + ' mr-auto'} onClick={() => void save(null)}>{t('Back to the text of the program')}</button>}
-                <button type="submit" disabled={busy || typed === undefined} className="rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500 cursor-pointer disabled:opacity-50">{t('Save')}</button>
-              </div>
-            </>}
+        {!key ? <p>{t('this_is_not_a_text_of_the_program')}</p>
+          : <>
+            {keys.length > 1 ? (
+              <label className="block text-zinc-400">{t('which_text')}
+                <select value={key} className={field} onChange={(e) => { setKey(e.target.value); setTyped(undefined); setError(''); }}>
+                  {keys.map((one) => <option key={one} value={one}>{englishText(one)}</option>)}
+                </select>
+              </label>
+            ) : <p lang="en" className="break-words text-zinc-400">{englishText(key)}</p>}
+            {groups ? groups.map(({ group, numbers }, i) => (
+              <label key={group} className="flex items-start gap-2">
+                <span className="w-16 shrink-0 pt-1.5 text-zinc-500">{numbers.join(', ')}</span>
+                {box((now as Forms)[group] ?? '', t('words_for_numbers', { numbers: numbers.join(', ') }), (value) => setTyped({ ...(now as Forms), [group]: value }), i === 0)}
+              </label>
+            )) : box(now as string, t('better_words'), setTyped, true)}
+            {/\{\w+\}/.test(englishText(key)) && <p className="text-[11px] text-zinc-500">{t('what_stands_in_curly_brackets_is_filled')}</p>}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {state && key in state.own && <button type="button" disabled={busy} className={button + ' mr-auto'} onClick={() => void save(null)}>{t('back_to_the_text_of_the_program')}</button>}
+              <button type="submit" disabled={busy || typed === undefined} className="rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500 cursor-pointer disabled:opacity-50">{t('save')}</button>
+            </div>
+          </>}
         {error && <p role="alert" className="text-amber-200">{error}</p>}
       </form>
     </div>

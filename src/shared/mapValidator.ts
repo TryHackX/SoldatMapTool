@@ -20,6 +20,7 @@ import {
   unusableRawRecords,
 } from './pmsParser';
 import { SOLDIER_COLLISION, SOLID_FOR_EVERY_PLAYER } from './soldatConstants';
+import type { TextKey } from './i18n';
 
 const TEAM_WALL_FOR_TEAM: Record<number, number> = { 1: 11, 2: 13, 3: 15, 4: 17 };
 // What a flag (an item) rests on: normal ground plus the "only flags collide" type
@@ -41,7 +42,7 @@ export type ValidationFixKind = 'repair_normals' | 'delete_polygons';
 export interface MapValidationIssue {
   id: string;
   severity: ValidationSeverity;
-  messageKey: string;
+  messageKey: TextKey;
   messageParams?: Record<string, string | number>;
   selection?: ValidationSelectionTarget;
   focusBounds?: PmsBounds;
@@ -185,7 +186,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'damaged_source_section',
       severity: 'error',
-      messageKey: 'The opened file is damaged ({warning}). Saving writes the map without the records that could not be read.',
+      messageKey: 'the_opened_file_is_damaged_warning',
       messageParams: { warning },
     });
   }
@@ -193,7 +194,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'limit_title',
       severity: 'error',
-      messageKey: 'Map title "{name}" is longer than 38 characters or uses characters the map format cannot store.',
+      messageKey: 'map_title_name_is_longer_than_38',
       messageParams: { name: map.mapName },
     });
   }
@@ -201,7 +202,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'limit_texture_len',
       severity: 'error',
-      messageKey: 'Main texture name "{name}" is longer than 24 characters or uses characters the map format cannot store.',
+      messageKey: 'main_texture_name_name_is_longer_than_24',
       messageParams: { name: map.texture },
     });
   }
@@ -210,7 +211,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'limit_scenery_name_' + i,
       severity: 'error',
-      messageKey: 'Scenery file name "{name}" is longer than 50 characters or uses characters the map format cannot store.',
+      messageKey: 'scenery_file_name_name_is_longer_than_50',
       messageParams: { name: sc.filename },
     });
   });
@@ -220,7 +221,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'coord_spawns',
       severity: 'error',
-      messageKey: 'Spawn point #{num} is at a position the game cannot use (beyond ±2,000,000). Move it back onto the map.',
+      messageKey: 'spawn_point_num_is_at_a_position',
       messageParams: { num: farSpawns[0] + 1, count: farSpawns.length },
       selection: { ...emptyTarget(), spawns: farSpawns },
     });
@@ -230,7 +231,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'coord_waypoints',
       severity: 'error',
-      messageKey: 'Bot waypoint #{num} is at a position the game cannot use (beyond ±2,000,000). Move it back onto the map.',
+      messageKey: 'bot_waypoint_num_is_at_a_position',
       messageParams: { num: farWaypoints[0] + 1, count: farWaypoints.length },
       selection: { ...emptyTarget(), waypoints: farWaypoints },
     });
@@ -240,7 +241,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_polygon',
       severity: 'error',
-      messageKey: 'Polygon #{num} has a faulty corner or collision edge in the opened file. Move or delete it before saving.',
+      messageKey: 'polygon_num_has_a_faulty_corner',
       messageParams: { num: raw.polygons[0] + 1, count: raw.polygons.length },
       selection: { ...emptyTarget(), polygons: raw.polygons },
     });
@@ -249,7 +250,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_collider',
       severity: 'error',
-      messageKey: 'Collider #{num} has a faulty place or size in the opened file. Move or delete it before saving.',
+      messageKey: 'collider_num_has_a_faulty_place_or_size',
       messageParams: { num: raw.colliders[0] + 1, count: raw.colliders.length },
       selection: { ...emptyTarget(), colliders: raw.colliders },
     });
@@ -258,7 +259,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_prop_transform',
       severity: 'error',
-      messageKey: 'Scenery #{num} has a faulty place, turn or scale in the opened file. Move or delete it before saving.',
+      messageKey: 'scenery_num_has_a_faulty_place_turn',
       messageParams: { num: raw.props[0] + 1, count: raw.props.length },
       selection: { ...emptyTarget(), props: raw.props },
     });
@@ -267,7 +268,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_waypoint_count',
       severity: 'error',
-      messageKey: 'Bot waypoint #{num} has a wrong number of links in the opened file. Change its links or delete it before saving.',
+      messageKey: 'bot_waypoint_num_has_a_wrong_number',
       messageParams: { num: raw.waypointCounts[0] + 1, count: raw.waypointCounts.length },
       selection: { ...emptyTarget(), waypoints: raw.waypointCounts },
     });
@@ -278,7 +279,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'waypoint_missing_target',
       severity: 'error',
-      messageKey: 'Bot waypoint #{num} links to a waypoint that does not exist. Change its links or delete it before saving.',
+      messageKey: 'bot_waypoint_num_links_to_a_waypoint',
       messageParams: { num: badLinks[0] + 1, count: badLinks.length },
       selection: { ...emptyTarget(), waypoints: badLinks },
     });
@@ -316,7 +317,7 @@ export function validateMapDocument(
     issues.push({
       id: `limit_${v.key}`,
       severity: 'error',
-      messageKey: 'Over the limit of the game — {label}: {value} / {limit}',
+      messageKey: 'over_the_limit_of_the_game_label_value',
       messageParams: { label: v.label, value: v.value, limit: v.limit },
     });
   }
@@ -325,14 +326,14 @@ export function validateMapDocument(
     issues.push({
       id: 'sector_refs',
       severity: 'warning',
-      messageKey: 'The collision grid of this map is damaged. Saving rebuilds it.',
+      messageKey: 'the_collision_grid_of_this_map',
     });
   // The ground drawn since the map was opened gets its cells with the save, so only that of the file counts
   } else if (isBottomless({ polygons: sectorTablePolygons(map.sectorsPolys) ?? [], sectorsPolys: map.sectorsPolys })) {
     issues.push({
       id: 'bottomless',
       severity: 'warning',
-      messageKey: 'Nothing on this map is solid in the game: it was saved without its collision grid, and players fall through. Saving makes the grid.',
+      messageKey: 'nothing_on_this_map_is_solid_in_the_game',
     });
   }
 
@@ -364,8 +365,8 @@ export function validateMapDocument(
         severity: 'warning',
         messageKey:
           outwardNormals.length === 1
-            ? 'The collision edges of polygon #{num} point outward: players pass through it in the game. "Fix" works them out again.'
-            : 'The collision edges of {count} polygons point outward: players pass through them in the game. "Fix" works them out again.',
+            ? 'the_collision_edges_of_polygon_num_point'
+            : 'the_collision_edges_of_polygons_point',
         messageParams: { num: outwardNormals[0] + 1, count: outwardNormals.length },
         fix: { kind: 'repair_normals', polygons: outwardNormals },
       })
@@ -378,8 +379,8 @@ export function validateMapDocument(
         severity: 'hint',
         messageKey:
           oneWayWalls.length === 1
-            ? 'Polygon #{num} is a one-way wall: all its edges stop players from the same side, so they can pass in one direction.'
-            : '{count} polygons are one-way walls: all edges of such a polygon stop players from the same side, so they can pass in one direction.',
+            ? 'polygon_num_is_a_one_way_wall_all'
+            : 'polygons_are_one_way_walls_all_edges',
         messageParams: { num: oneWayWalls[0] + 1, count: oneWayWalls.length },
       })
     );
@@ -391,8 +392,8 @@ export function validateMapDocument(
         severity: 'hint',
         messageKey:
           degenerate.length === 1
-            ? 'Polygon #{num} has almost no area. It is invisible and stops nobody.'
-            : '{count} polygons have almost no area. They are invisible and stop nobody.',
+            ? 'polygon_num_has_almost_no_area'
+            : 'polygons_have_almost_no_area_they',
         messageParams: { num: degenerate[0] + 1, count: degenerate.length },
         fix: { kind: 'delete_polygons', polygons: degenerate },
       })
@@ -405,8 +406,8 @@ export function validateMapDocument(
         severity: 'hint',
         messageKey:
           duplicates.length === 1
-            ? 'Polygon #{num} is an exact copy of another triangle (same place, type and colours).'
-            : '{count} polygons are exact copies of other triangles (same place, type and colours).',
+            ? 'polygon_num_is_an_exact_copy_of_another'
+            : 'polygons_are_exact_copies_of_other',
         messageParams: { num: duplicates[0] + 1, count: duplicates.length },
         fix: { kind: 'delete_polygons', polygons: duplicates },
       })
@@ -419,8 +420,8 @@ export function validateMapDocument(
         severity: 'hint',
         messageKey:
           giant.length === 1
-            ? 'Polygon #{num} is very large. Splitting it can make the game run more smoothly.'
-            : '{count} polygons are very large. Splitting them can make the game run more smoothly.',
+            ? 'polygon_num_is_very_large_splitting'
+            : 'polygons_are_very_large_splitting_them',
         messageParams: { num: giant[0] + 1, count: giant.length },
       })
     );
@@ -432,7 +433,7 @@ export function validateMapDocument(
       issues.push({
         id: 'missing_main_texture',
         severity: 'warning',
-        messageKey: 'Main texture "{name}" was not found in textures/.',
+        messageKey: 'main_texture_name_was_not_found',
         messageParams: { name: map.texture },
       });
     }
@@ -458,7 +459,7 @@ export function validateMapDocument(
       issues.push({
         id: `missing_scenery_${propIndices[0]}`,
         severity: 'warning',
-        messageKey: 'Missing scenery "{name}" (objects: {count}).',
+        messageKey: 'missing_scenery_name_objects',
         messageParams: { name, count: propIndices.length },
         selection: { ...emptyTarget(), props: propIndices },
         focusBounds: {
@@ -494,7 +495,7 @@ export function validateMapDocument(
     issues.push({
       id: 'gameplay_no_spawns',
       severity: 'warning',
-      messageKey: 'Map has no player spawn points (types 0–4).',
+      messageKey: 'map_has_no_player_spawn_points_types_0_4',
     });
   }
 
@@ -503,21 +504,21 @@ export function validateMapDocument(
       issues.push({
         id: 'ctf_missing_alpha_flag',
         severity: 'error',
-        messageKey: 'CTF map is missing the Alpha (Red) Flag (spawn type 5).',
+        messageKey: 'ctf_map_is_missing_the_alpha_red_flag',
       });
     }
     if (!hasBravoFlag) {
       issues.push({
         id: 'ctf_missing_bravo_flag',
         severity: 'error',
-        messageKey: 'CTF map is missing the Bravo (Blue) Flag (spawn type 6).',
+        messageKey: 'ctf_map_is_missing_the_bravo_blue_flag',
       });
     }
     if (!hasAlphaSpawn) {
       issues.push({
         id: 'ctf_missing_alpha_spawn',
         severity: 'warning',
-        messageKey: 'CTF map has no Alpha team spawn points (type 1).',
+        messageKey: 'ctf_map_has_no_alpha_team_spawn_points',
       });
     }
     // On a climb map one team runs to the flag
@@ -525,7 +526,7 @@ export function validateMapDocument(
       issues.push({
         id: 'ctf_missing_bravo_spawn',
         severity: 'warning',
-        messageKey: 'CTF map has no Bravo team spawn points (type 2).',
+        messageKey: 'ctf_map_has_no_bravo_team_spawn_points',
       });
     }
   }
@@ -577,7 +578,7 @@ export function validateMapDocument(
     issues.push({
       id: `spawn_inside_poly_${si}`,
       severity: 'warning',
-      messageKey: 'Spawn #{num} is buried inside solid polygon #{poly}.',
+      messageKey: 'spawn_num_is_buried_inside_solid_polygon',
       messageParams: { num: si + 1, poly: hit + 1 },
       selection: { ...emptyTarget(), spawns: [si], polygons: [hit] },
       focusBounds: boundsAroundPoint(sp.x, sp.y, 100),
@@ -590,7 +591,7 @@ export function validateMapDocument(
   if (includeHints) {
     for (const { x, y, polygons } of findPolyJunctions(map.polygons).slice(0, 20)) {
       issues.push({ id: 'junction_' + x + '_' + y, severity: 'hint',
-        messageKey: 'Poly Fixer · {n} triangles meet at ({x}, {y}).',
+        messageKey: 'poly_fixer_triangles_meet_at_x_y',
         messageParams: { n: polygons.length, x: Math.round(x), y: Math.round(y) },
         focusBounds: boundsAroundPoint(x, y), focusPoint: {x, y, radius: 10},
         selection: {...emptyTarget(), polygons}, fix: {kind: 'seal_junction', polygons, x, y} });
@@ -716,7 +717,7 @@ function findNarrowGaps(map: PmsMapData): MapValidationIssue[] {
           id: `narrow_passage_${p1}_${p2}_${out.length}`,
           severity: 'hint',
           messageKey:
-            'The passage between polygons #{p1} and #{p2} is {gap} u wide. A soldier needs {req} u and does not fit through.',
+            'the_passage_between_polygons_p1_and_p2',
           messageParams: { gap: gap.toFixed(1), p1: p1 + 1, p2: p2 + 1, req: minClearance },
           selection: { ...emptyTarget(), polygons: [p1, p2] },
           focusBounds: boundsAroundPoint(gapMidX, gapMidY, 90),

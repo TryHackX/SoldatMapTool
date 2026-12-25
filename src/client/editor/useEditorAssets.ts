@@ -114,11 +114,11 @@ export function useEditorAssets({ docRef, snapshot, setSnapshot, layers, notify,
     if(!doc)return;
     try {
       const {snapshot:next,removedCount}=doc.removeUnusedScenery();
-      if(!removedCount){notify('info',t('Every scenery entry is in use.'));return;}
+      if(!removedCount){notify('info',t('every_scenery_entry_is_in_use'));return;}
       setSnapshot(next);
-      notify('success',t('Unused scenery entries removed: {n}. Undo with Ctrl+Z.',{n:removedCount}));
+      notify('success',t('unused_scenery_entries_removed_undo',{n:removedCount}));
     } catch {
-      notify('error',t('One scenery on the map has a wrong picture number. Choose its picture again first.'));
+      notify('error',t('one_scenery_on_the_map_has_a_wrong'));
     }
   },[notify]);
 
@@ -132,8 +132,8 @@ export function useEditorAssets({ docRef, snapshot, setSnapshot, layers, notify,
       if (!chosen) return;
       const next = replacePropsScenery(st.map, chosen.props, filename);
       if (next === st.map) return;
-      if (!commitMutation('Change scenery image', next)) return;
-      notify('success', tp(chosen.props.length, 'Changed the image of {count} scenery', 'Changed the image of {count} sceneries'));
+      if (!commitMutation('change_scenery_image', next)) return;
+      notify('success', tp(chosen.props.length, 'changed_the_image_of_sceneries'));
     },
     [notify, changeable, commitMutation]
   );

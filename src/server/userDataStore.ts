@@ -39,15 +39,15 @@ export class UserDataStore {
   /** Keeps the view; one of the same name is replaced */
   public saveView(value: Record<string, unknown>): void {
     const same = this.views.find((view) => sameName(view.name, value.name)), view = cleanView(value, same?.id ?? randomUUID());
-    if (!view) throw new WorkshopError(t('Give the view a name.'), 400);
-    if (!same && this.views.length >= MAX_VIEWS) throw new WorkshopError(t('There are {n} saved views already. Remove one first.', { n: MAX_VIEWS }), 400);
+    if (!view) throw new WorkshopError(t('give_the_view_a_name'), 400);
+    if (!same && this.views.length >= MAX_VIEWS) throw new WorkshopError(t('there_are_saved_views_already_remove_one', { n: MAX_VIEWS }), 400);
     this.keepViews(same ? this.views.map((one) => (one === same ? view : one)) : [...this.views, view]);
   }
 
   public renameView(id: string, next: unknown): void {
     const name = viewName(next);
-    if (!name) throw new WorkshopError(t('Give the view a name.'), 400);
-    if (this.views.some((view) => view.id !== id && sameName(view.name, name))) throw new WorkshopError(t('Another view has this name.'), 409);
+    if (!name) throw new WorkshopError(t('give_the_view_a_name'), 400);
+    if (this.views.some((view) => view.id !== id && sameName(view.name, name))) throw new WorkshopError(t('another_view_has_this_name'), 409);
     this.keepViews(this.views.map((view) => (view.id === id ? { ...view, name } : view)));
   }
 

@@ -8,14 +8,14 @@ import { sealPolyJunction } from '@shared/polyJunctions';
 import type { RgbaColor } from '@shared/soldatConstants';
 import { applyDirectionalReliefShading, generateProceduralIsland, generateSurfaceCrust, subdividePolygons } from '@shared/terrainGenerator';
 import { t, tp } from '../i18n';
-import { deleteSelection, emptySelection, makePolygonsClockwise, repairPolygonNormals } from './EditorDocument';
+import { deleteSelection, emptySelection, makePolygonsClockwise, repairPolygonNormals, type StepName } from './EditorDocument';
 import { safeRepairs } from './safeRepairs';
 import type { EditorPlacementDefaults } from './types';
 import type { EditorCore } from './useEditorCore';
 
 function confirmWholeMap(action: string): boolean {
   return window.confirm(
-    t('Nothing is selected. Apply "{action}" to every polygon of the map? (Undo can revert it.)', { action })
+    t('nothing_is_selected_apply_action', { action })
   );
 }
 
@@ -28,7 +28,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
   assetCatalog: EditorAssetCatalogResponse | null;
   placement: EditorPlacementDefaults;
   getViewCenter: () => { x: number; y: number } | null;
-  insertGeneratedPolygons: (added: PmsPolygon[], label: string) => boolean;
+  insertGeneratedPolygons: (added: PmsPolygon[], label: StepName) => boolean;
 }) {
   // World-aligned UV reset helper for selected polygons
   const resetSelectedPolygonsUvWorldAligned = useCallback(() => {
@@ -48,7 +48,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
       // Colour / texture-only edit: keeping `raw` keeps the file's collision normals (see prepareMapForSave)
       nextPolygons[pi] = { ...poly, vertices: nextVerts };
     }
-    commitMutation('Align the textures of polygons to the map', { ...st.map, polygons: nextPolygons });
+    commitMutation('align_the_textures_of_polygons', { ...st.map, polygons: nextPolygons });
   }, [texDims, changeable, commitMutation]);
 
   const flipSelectedPolygonsWinding = useCallback(() => {
@@ -59,10 +59,10 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
     const targets =
       st.selection.polygons.length > 0 ? st.selection.polygons : st.map.polygons.map((_, i) => i);
     const { nextMap, fixed } = makePolygonsClockwise(st.map, targets);
-    if (fixed === 0) return notify('info', t('All polygons are clockwise already'));
-    if (st.selection.polygons.length === 0 && !confirmWholeMap(t('Make polygons clockwise'))) return;
-    if (!commitMutation('Make polygons clockwise', nextMap)) return;
-    notify('success', tp(fixed, 'Made {count} polygon clockwise', 'Made {count} polygons clockwise'));
+    if (fixed === 0) return notify('info', t('all_polygons_are_clockwise_already'));
+    if (st.selection.polygons.length === 0 && !confirmWholeMap(t('make_polygons_clockwise'))) return;
+    if (!commitMutation('make_polygons_clockwise', nextMap)) return;
+    notify('success', tp(fixed, 'made_polygons_clockwise'));
   }, [unlocked, notify, commitMutation]);
 
   // "Fix" buttons of the validation panel
@@ -75,20 +75,20 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
       if (valid.length === 0 || !unlocked(['polygons'])) return;
       if (fix.kind === 'seal_junction') {
         const nextMap = sealPolyJunction(st.map, fix.x, fix.y);
-        if (nextMap !== st.map) commitMutation('Seal polygon junction', nextMap);
+        if (nextMap !== st.map) commitMutation('seal_polygon_junction', nextMap);
         return;
       }
       if (fix.kind === 'repair_normals') {
         const { nextMap, fixed } = repairPolygonNormals(st.map, valid);
-        if (fixed > 0 && commitMutation('Work out the collision edges again', nextMap)) {
-          notify('success', tp(fixed, 'Fixed {count} polygon', 'Fixed {count} polygons'));
+        if (fixed > 0 && commitMutation('work_out_the_collision_edges_again', nextMap)) {
+          notify('success', tp(fixed, 'fixed_polygons'));
         }
         return;
       }
       // Alone: of two polygons lying on each other either may be the counterpart of one that is deleted on the other half
       const nextMap = deleteSelection(st.map, { ...emptySelection(), polygons: valid });
-      if (commitMutation('Delete polygons', nextMap, emptySelection(), undefined, { alone: true })) {
-        notify('success', tp(valid.length, 'Deleted {count} polygon', 'Deleted {count} polygons'));
+      if (commitMutation('delete_polygons', nextMap, emptySelection(), undefined, { alone: true })) {
+        notify('success', tp(valid.length, 'deleted_polygons'));
       }
     },
     [notify, unlocked, commitMutation]
@@ -106,18 +106,18 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
     const doc = docRef.current;
     const found = findSafeRepairs();
     if (!doc || !found) return;
-    if (found.map === doc.getSnapshot().map) return notify('info', t('There is nothing to repair here without a trace in the picture.'));
+    if (found.map === doc.getSnapshot().map) return notify('info', t('there_is_nothing_to_repair_here_without'));
     const { normals, empty, copies, scenery } = found;
     if (normals + empty + copies > 0 && !unlocked(['polygons'])) return;
     // The rows behind a deleted polygon move up, so a selection by row number would point at others
-    if (!commitMutation('Repair everything safe', found.map, empty + copies > 0 ? emptySelection() : undefined, undefined, { alone: true })) return;
+    if (!commitMutation('repair_everything_safe', found.map, empty + copies > 0 ? emptySelection() : undefined, undefined, { alone: true })) return;
     const list = [
-      normals && tp(normals, '{n} polygon with wrong collision edges', '{n} polygons with wrong collision edges'),
-      empty && tp(empty, '{n} polygon without area', '{n} polygons without area'),
-      copies && tp(copies, '{n} double polygon', '{n} double polygons'),
-      scenery && tp(scenery, '{n} unused entry of a missing picture', '{n} unused entries of missing pictures'),
+      normals && tp(normals, 'polygons_with_wrong_collision_edges'),
+      empty && tp(empty, 'polygons_without_area'),
+      copies && tp(copies, 'double_polygons'),
+      scenery && tp(scenery, 'unused_entries_of_missing_pictures'),
     ].filter(Boolean).join(', ');
-    notify('success', t('Repaired: {list}. Undo with Ctrl+Z.', { list }));
+    notify('success', t('repaired_list_undo_with_ctrl_z', { list }));
   }, [findSafeRepairs, notify, unlocked, commitMutation]);
 
   // A crust of grass, snow or ice along the upper edges
@@ -126,7 +126,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
       const doc = docRef.current;
       if (!doc || !unlocked(['polygons'])) return;
       const st = doc.getSnapshot();
-      if (st.selection.polygons.length === 0 && !confirmWholeMap(t('Top layer'))) return;
+      if (st.selection.polygons.length === 0 && !confirmWholeMap(t('top_layer'))) return;
       const targetIndices =
         st.selection.polygons.length > 0
           ? st.selection.polygons
@@ -139,7 +139,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
         texWidth: texDims.w,
         texHeight: texDims.h,
       });
-      insertGeneratedPolygons(crust, 'Add a top layer');
+      insertGeneratedPolygons(crust, 'add_a_top_layer');
     },
     [texDims, insertGeneratedPolygons, unlocked]
   );
@@ -150,7 +150,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
       const doc = docRef.current;
       if (!doc || !unlocked(['polygons'])) return;
       const st = doc.getSnapshot();
-      if (st.selection.polygons.length === 0 && !confirmWholeMap(t('3D relief shading'))) return;
+      if (st.selection.polygons.length === 0 && !confirmWholeMap(t('3d_relief_shading'))) return;
       const targetIndices =
         st.selection.polygons.length > 0
           ? st.selection.polygons
@@ -160,7 +160,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
         sunAngleDeg: opts.lightAngleDeg,
         contrast: opts.contrast,
       });
-      commitMutation('3D shading', nextMap);
+      commitMutation('3d_shading', nextMap);
     },
     [unlocked, commitMutation]
   );
@@ -173,7 +173,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
     const chosen = changeable({ ...emptySelection(), polygons: st.selection.polygons });
     if (!chosen) return;
     const res = subdividePolygons(st.map, chosen.polygons);
-    commitMutation('Divide polygons', res.nextMap, { ...emptySelection(), polygons: res.newIndices });
+    commitMutation('divide_polygons', res.nextMap, { ...emptySelection(), polygons: res.newIndices });
   }, [changeable, commitMutation]);
 
   // Generate & insert a procedural jagged floating island / rock cluster
@@ -214,7 +214,7 @@ export function useTerrainCommands({ docRef, notify, unlocked, changeable, commi
         texWidth: texDims.w,
         texHeight: texDims.h,
       });
-      insertGeneratedPolygons(polys, 'Make an island');
+      insertGeneratedPolygons(polys, 'make_an_island');
     },
     [placement.polyType, placement.polyColor, texDims, insertGeneratedPolygons, getViewCenter]
   );

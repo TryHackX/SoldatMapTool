@@ -90,7 +90,7 @@ export const EditorDraftRecoveryBanner: React.FC<EditorDraftRecoveryBannerProps>
       });
       if (!controller.signal.aborted) onRecoverDraft(recovered);
     } catch {
-      if(!controller.signal.aborted) setError(t('Could not restore this draft. The saved copy is still available.'));
+      if(!controller.signal.aborted) setError(t('could_not_restore_this_draft_the_saved'));
     } finally {
       if(pending.current===controller){pending.current=null;setBusyId(null);}
     }
@@ -98,7 +98,7 @@ export const EditorDraftRecoveryBanner: React.FC<EditorDraftRecoveryBannerProps>
 
   const handleDiscard = async (draftId: string) => {
     if(await takenMeanwhile(draftId) || pending.current) return;
-    if(!window.confirm(t('Discard this unsaved map? You still find it for a week in the window for a new map, under "Discarded maps".'))) return;
+    if(!window.confirm(t('discard_this_unsaved_map_you_still_find'))) return;
     const controller=new AbortController();pending.current=controller;
     setBusyId(draftId);setError('');
     try {
@@ -106,7 +106,7 @@ export const EditorDraftRecoveryBanner: React.FC<EditorDraftRecoveryBannerProps>
       if(!response.ok || controller.signal.aborted) throw new Error();
       setDrafts((prev) => prev.filter((d) => d.draftId !== draftId));
     } catch {
-      if(!controller.signal.aborted) setError(t('Could not remove this draft.'));
+      if(!controller.signal.aborted) setError(t('could_not_remove_this_draft'));
     } finally {
       if(pending.current===controller){pending.current=null;setBusyId(null);}
     }
@@ -116,13 +116,13 @@ export const EditorDraftRecoveryBanner: React.FC<EditorDraftRecoveryBannerProps>
     <div className="shrink-0 bg-amber-950/50 border-b border-amber-500/35 px-4 py-1.5 flex items-center justify-between gap-3 text-xs text-amber-100">
       <div className="flex items-center gap-2 min-w-0 truncate">
         <History className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        {drafts.length>1 && <select aria-label={t('Choose a recovery draft')} value={selected.draftId} disabled={busyId!==null}
+        {drafts.length>1 && <select aria-label={t('choose_a_recovery_draft')} value={selected.draftId} disabled={busyId!==null}
           onChange={event=>{setChoice(event.target.value);setError('');}} className="min-w-0 max-w-60 rounded border border-amber-800 bg-zinc-950 px-1 py-0.5">
-          {drafts.map(draft=><option key={draft.draftId} value={draft.draftId}>{draft.baseName} · {new Date(draft.updatedAt).toLocaleString(locale)}{openElsewhere.has(draft.draftId) && ' · ' + t('open in another tab')}</option>)}
+          {drafts.map(draft=><option key={draft.draftId} value={draft.draftId}>{draft.baseName} · {new Date(draft.updatedAt).toLocaleString(locale)}{openElsewhere.has(draft.draftId) && ' · ' + t('open_in_another_tab')}</option>)}
         </select>}
         <span className="truncate">
-          {inUse ? t('{name} is being edited in another tab. Its recovery draft stays there.', { name: selected.baseName })
-          : t('There is an unsaved map from the editor: {name}.pms ({polys} polygons, {time})', {
+          {inUse ? t('name_is_being_edited_in_another_tab', { name: selected.baseName })
+          : t('there_is_an_unsaved_map_from_the_editor', {
             name: selected.baseName,
             polys: selected.polygonCount,
             time: new Date(selected.updatedAt).toLocaleString(locale, {
@@ -144,24 +144,24 @@ export const EditorDraftRecoveryBanner: React.FC<EditorDraftRecoveryBannerProps>
           className="px-2.5 py-0.5 rounded disabled:opacity-40 bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-100 font-semibold flex items-center gap-1 cursor-pointer"
         >
           <RotateCcw className="w-3 h-3" />
-          <span>{t('Restore draft')}</span>
+          <span>{t('restore_draft')}</span>
         </button>
         <button
           type="button"
           disabled={busyId !== null || inUse}
           onClick={() => handleDiscard(selected.draftId)}
-          title={t('Discard this unsaved map')}
+          title={t('discard_this_unsaved_map')}
           className="px-2 py-0.5 rounded disabled:opacity-40 bg-zinc-900/80 hover:bg-red-950/60 border border-zinc-700 text-zinc-300 hover:text-red-200 flex items-center gap-1 cursor-pointer"
         >
           <Trash2 className="w-3 h-3" />
-          <span>{t('Discard')}</span>
+          <span>{t('discard')}</span>
         </button>
         <button
           type="button"
           disabled={busyId!==null}
-          aria-label={t('Hide this bar for now')}
+          aria-label={t('hide_this_bar_for_now')}
           onClick={() => setDismissed(true)}
-          title={t('Hide this bar for now')}
+          title={t('hide_this_bar_for_now')}
           className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300/70 hover:text-amber-100 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />

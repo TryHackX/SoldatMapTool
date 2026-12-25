@@ -51,7 +51,7 @@ export function MapAiSourcePicker({mode,near,source,problem,picture,onChoose}:{m
         if(request.signal.aborted)return;
         setFound(items.map(map=>({map,facts:facts.find(f=>f.mapId===map.id)})));
         setError('');
-      } catch(failure) { if(!request.signal.aborted)setError(t('The maps could not be searched: {reason}',{reason:reasonOf(failure)})); }
+      } catch(failure) { if(!request.signal.aborted)setError(t('the_maps_could_not_be_searched_reason',{reason:reasonOf(failure)})); }
     },words?250:0);
     return ()=>{clearTimeout(timer);request.abort();};
   },[searching,text,mode,near]);
@@ -65,19 +65,19 @@ export function MapAiSourcePicker({mode,near,source,problem,picture,onChoose}:{m
       <div className="min-w-0 flex-1">
         <p className="truncate font-mono text-zinc-100" title={source.name}>{source.name}</p>
         <button type="button" aria-expanded={searching} onClick={()=>setSearching(!searching)} className="text-cyan-300 underline underline-offset-2 hover:text-cyan-200">
-          {searching?t('Keep this map'):t('Choose another map')}</button>
+          {searching?t('keep_this_map'):t('choose_another_map')}</button>
       </div>
     </div>}
-    {problem&&<p role="alert" className="text-[11px] leading-snug text-amber-200">{problem} {t('Choose another map.')}</p>}
+    {problem&&<p role="alert" className="text-[11px] leading-snug text-amber-200">{problem} {t('choose_another_map_2')}</p>}
     {searching&&<>
       <label className="relative block">
         <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-500"/>
-        <input type="search" value={text} onChange={e=>setText(e.target.value)} aria-label={t('Search for the map to follow')} placeholder={t('Name of a map…')}
+        <input type="search" value={text} onChange={e=>setText(e.target.value)} aria-label={t('search_for_the_map_to_follow')} placeholder={t('name_of_a_map')}
           className="w-full rounded-md border border-zinc-700 bg-zinc-950 py-1.5 pl-7 pr-2 text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none"/>
       </label>
       {error&&<p role="alert" className="text-[11px] text-red-300">{error}</p>}
-      {!error&&found?.length===0&&<p role="status" className="text-[11px] text-zinc-500">{t('No map found.')}</p>}
-      {!!found?.length&&<div role="group" aria-label={t('Maps found')} className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
+      {!error&&found?.length===0&&<p role="status" className="text-[11px] text-zinc-500">{t('no_map_found')}</p>}
+      {!!found?.length&&<div role="group" aria-label={t('maps_found')} className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
         {found.map(({map,facts})=><button key={map.id} type="button" disabled={!!facts?.problem} title={map.baseName}
           onClick={()=>{onChoose({...chosenMap(map),mode:facts?.mode});setSearching(false);}}
           className="min-w-0 overflow-hidden rounded-md border border-zinc-700 bg-zinc-950 text-left enabled:hover:border-cyan-400 disabled:cursor-default">

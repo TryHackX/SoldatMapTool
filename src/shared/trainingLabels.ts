@@ -1,15 +1,17 @@
 import type { MapCompactEntry, MapQueryRequest } from './apiTypes';
+import type { OwnWordCounts, OwnWordFilter } from './ownWord';
 import type { TrainingBrowse, TrainingBrowseStep } from './trainingBrowse';
+import type { TextKey } from './i18n';
 
 // Append only. The first six positions are the original category IDs.
 // Recognition classes are independent of the four playable generator modes.
 export const EXTRA_MODES = ['db','inf','htf','sniper','hns','zombie','rpg','weapon_arena','sports_fun','realistic','volleyball','kb'] as const;
 export type ExtraMode = typeof EXTRA_MODES[number];
-export const EXTRA_NAMES:Record<ExtraMode,string> = {
-  db:'DB · Dodgeball', inf:'INF · Infiltration', htf:'HTF · Hold the Flag',
-  sniper:'Longshot / Sniper', hns:'HNS · Hide & Seek', zombie:'Zombie', rpg:'RPG',
-  weapon_arena:'Weapon Arenas', sports_fun:'Sports / Fun', realistic:'Realistic / Tactical',
-  volleyball:'Volleyball', kb:'KB · Knife Basketball',
+export const EXTRA_NAMES:Record<ExtraMode,TextKey> = {
+  db:'db_dodgeball', inf:'inf_infiltration', htf:'htf_hold_the_flag',
+  sniper:'longshot_sniper', hns:'hns_hide_seek', zombie:'zombie', rpg:'rpg',
+  weapon_arena:'weapon_arenas', sports_fun:'sports_fun', realistic:'realistic_tactical',
+  volleyball:'volleyball', kb:'kb_knife_basketball',
 };
 export function extraMode(mode:unknown):mode is ExtraMode {
   return typeof mode==='string' && Object.hasOwn(EXTRA_NAMES,mode);
@@ -18,10 +20,9 @@ export function extraMode(mode:unknown):mode is ExtraMode {
 export function isStarRating(x:unknown):x is number {
   return typeof x==='number' && Number.isFinite(x) && x>=0.5 && x<=5 && Number.isInteger(x*2);
 }
-/** Rating filter: 0 means unrated, a whole star also matches the half above it (4 matches 4 and 4.5),
+/** A whole star also matches the half above it (4 matches 4 and 4.5),
  * and a half value matches exactly. */
 export function ratingMatches(rating:number,filter:number) {
-  if(!filter)return !rating;
   return Number.isInteger(filter) ? rating>=filter && rating<filter+1 : rating===filter;
 }
 export const TRAINING_MODES = ['ctf', 'symmetric', 'trenchwars', 'climb', 'other', 'exclude', 'rscs', ...EXTRA_MODES] as const;
@@ -30,8 +31,8 @@ export const RSCS_CATEGORY = 'RSCS (Counter-Strike)';
 export type TrainingMode = typeof TRAINING_MODES[number];
 export type SuggestedMode = Exclude<TrainingMode, 'exclude'>;
 /** What every window calls a mode. The Map AI (mapgen/api.ts) also says what the short ones stand for. */
-export const MODE_NAMES:Record<TrainingMode,string> = {
-  ctf:'CTF', symmetric:'DM', trenchwars:'Trenchwars', climb:'Climb', other:'Other modes', exclude:'Exclude from training', rscs:'RSCS',
+export const MODE_NAMES:Record<TrainingMode,TextKey> = {
+  ctf:'ctf', symmetric:'dm', trenchwars:'trenchwars', climb:'climb', other:'other_modes', exclude:'exclude_from_training', rscs:'rscs',
   ...EXTRA_NAMES,
 };
 export function generatorMode(mode:TrainingMode) {
@@ -106,9 +107,11 @@ export interface TrainingFilter {
   query?: MapQueryRequest;
   onlyId?: string;
   search?: string;
-  categoryId?: number; // 0 = automatic
-  rating?: number; // 0 = unrated
-  labelState?: 'labelled' | 'corrected' | 'unrated' | 'rated' | 'excluded';
+  ownWord?: OwnWordFilter;
+  categoryId?: number;
+  rating?: number;
+  /** Maps whose category of the owner differs from the original suggestion */
+  corrected?: boolean;
   mode?: TrainingMode;
   suggested?: SuggestedMode;
   aiMode?: SuggestedMode;
@@ -188,6 +191,8 @@ export interface TrainingPage {
   /** Maps of the whole selection that have a category of the owner, by its id */
   labelled?: Record<number, number>;
   total: number;
+  /** What the owner said of the maps that pass every other filter */
+  ownWords?: OwnWordCounts;
   offset: number;
   items: TrainingMap[];
   categories: TrainingCategory[];

@@ -4,7 +4,7 @@ import { defaultMapAiFileName, MAP_AI_MODE_NAMES, type MapAiDetail, type MapAiMo
 import type { MapCompactEntry } from '@shared/apiTypes';
 import { drawingChecked, finishDrawing } from '@shared/mapgen/drawingCheck';
 import type { PmsMapData } from '@shared/pmsParser';
-import { locale, t, tp, tText } from '../../i18n';
+import { locale, t, tp } from '../../i18n';
 import {
   assembleMapAiDrawing, buildMapAiRequest, checkMapAiDrawing, decodeMapAiPms, defaultMapAiMode, fetchMapAiDrawings,
   MAP_AI_CUSTOM_RANGE, MAP_AI_MAX_SEED, MAP_AI_TASTE_MIN, mapAiBasis, mapAiCustomSizeProblem, mapAiModeChoices,
@@ -101,7 +101,7 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
       tried.current.delete(id);
       setDrawings(list=>list.map(d=>d.id===id?{...d,pms:pmsBase64,report,detail:level,checked:undefined}:d));
     } catch(failure) {
-      setError(failure instanceof TypeError?t('Could not reach the Map AI. Check that the program is still running.'):(failure as Error).message);
+      setError(failure instanceof TypeError?t('could_not_reach_the_map_ai_check'):(failure as Error).message);
       void readKept();
     } finally { setMaking(ids=>{const left=new Set(ids);left.delete(id);return left;}); }
   }
@@ -162,18 +162,18 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
         } catch { unreadable++; }
       }
       if(drawn.length){setDrawings(list=>[...list,...drawn]);setSelected(drawn[0].id);void readKept();}
-      if(unreadable)setError(tp(unreadable,'{n} map from the Map AI could not be read.','{n} maps from the Map AI could not be read.'));
-      else if(!drawn.length)setError(t('The Map AI returned no map.'));
+      if(unreadable)setError(tp(unreadable,'maps_from_the_map_ai_could_not_be_read'));
+      else if(!drawn.length)setError(t('the_map_ai_returned_no_map'));
       // The next press draws new maps unless the seed is kept to try other settings on the same layout.
       if(!keepSeed)setControls(c=>c.seed===request.seed?{...c,seed:randomMapAiSeed()}:c);
     });
   }
 
-  const sizeOptions:[MapAiSizeChoice,string][]=[['auto',t('Auto · like maps of this mode')],['small',t('Small map')],
-    ['medium',t('Medium map')],['large',t('Large map')],['custom',t('Custom size')]];
+  const sizeOptions:[MapAiSizeChoice,string][]=[['auto',t('auto_like_maps_of_this_mode')],['small',t('small_map')],
+    ['medium',t('medium_map')],['large',t('large_map')],['custom',t('custom_size')]];
   const [low,high]=MAP_AI_CUSTOM_RANGE;
   const layoutStep=LAYOUT_DETAILS.indexOf(controls.layout);
-  const closeness=near?t('{n}% may change',{n:controls.strength}):[t('loosely'),t('moderately'),t('closely')][layoutStep];
+  const closeness=near?t('may_change',{n:controls.strength}):[t('loosely'),t('moderately'),t('closely')][layoutStep];
   return <div className="grid gap-4 text-zinc-300 lg:grid-cols-[300px_minmax(0,1fr)]"
     // Enter in a control must not create the map that happens to be selected.
     onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault();}}>
@@ -183,73 +183,73 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
         'border-amber-500/35 bg-amber-500/10 text-amber-100':'border-zinc-700 bg-zinc-950/40')}>
         <p role="status">{note}</p>
         {!checking&&(unreachable||status?.state!=='ready')&&<div className="flex flex-wrap items-center gap-3">
-          {status?.state==='no-model'&&<a href="/admin" target="_blank" rel="noopener noreferrer" className="text-cyan-300 underline">{t('Open the AI training')} ↗</a>}
-          <button type="button" className="rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800" onClick={job.look}>{t('Retry')}</button>
+          {status?.state==='no-model'&&<a href="/admin" target="_blank" rel="noopener noreferrer" className="text-cyan-300 underline">{t('open_the_ai_training')} ↗</a>}
+          <button type="button" className="rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800" onClick={job.look}>{t('retry')}</button>
         </div>}
-        {status?.state==='no-model'&&<p>{t('A training needs Python with PyTorch, a strong graphics card, a large library of your own maps and about ten and a half hours.')}</p>}
-        {status?.state==='no-model'&&status.noPython&&<p className="text-amber-200">{t('Python with PyTorch and NumPy is not on this computer yet.')}</p>}
-        {!checking&&status?.state!=='ready'&&<p className="text-[11px] text-zinc-400">{t('A blank map can still be created in the Blank map tab.')}</p>}
+        {status?.state==='no-model'&&<p>{t('a_training_needs_python_with_pytorch')}</p>}
+        {status?.state==='no-model'&&status.noPython&&<p className="text-amber-200">{t('python_with_pytorch_and_numpy_is_not')}</p>}
+        {!checking&&status?.state!=='ready'&&<p className="text-[11px] text-zinc-400">{t('a_blank_map_can_still_be_created')}</p>}
       </section>}
       {status&&status.state!=='no-model'&&!choices.length&&<p role="status" className="text-amber-200">
-        {t('The installed model has too few training maps for any game mode.')}</p>}
+        {t('the_installed_model_has_too_few_training')}</p>}
       {current&&<fieldset disabled={running} className="min-w-0 space-y-3">
-        <Field label={t('Game mode')} hint={<>
-          {t('Learned from {n} maps of this mode, {k} of them rated four stars or more.',{n:current.maps.toLocaleString(locale),k:current.liked.toLocaleString(locale)})}
-          {' '}{t('The library holds a few more: some are set aside to check the training.')}
-          {current.few&&<span className="mt-0.5 block text-amber-200">{t('Few examples of this mode, so the maps come out rougher.')}</span>}
+        <Field label={t('game_mode')} hint={<>
+          {t('learned_from_maps_of_this_mode_k_of_them',{n:current.maps.toLocaleString(locale),k:current.liked.toLocaleString(locale)})}
+          {' '}{t('the_library_holds_a_few_more_some')}
+          {current.few&&<span className="mt-0.5 block text-amber-200">{t('few_examples_of_this_mode_so_the_maps')}</span>}
         </>}>
           <select className={SELECT} value={controls.mode} onChange={e=>set({mode:e.target.value as MapAiMode})}>
             {choices.map(c=><option key={c.mode} value={c.mode}>
-              {tText(MAP_AI_MODE_NAMES[c.mode])}
-              {c.few?' · '+t('few examples'):''}
+              {t(MAP_AI_MODE_NAMES[c.mode])}
+              {c.few?' · '+t('few_examples'):''}
             </option>)}
           </select>
         </Field>
-        <Field label={t('Size')}>
+        <Field label={t('size')}>
           <select className={SELECT} value={controls.size} disabled={basis==='map'} onChange={e=>set({size:e.target.value as MapAiSizeChoice})}>
             {sizeOptions.map(([id,label])=><option key={id} value={id}>{label}</option>)}
           </select>
         </Field>
         {controls.size==='custom'&&basis!=='map'&&<div className="grid grid-cols-2 gap-2">
-          <Field label={t('Width')}>
+          <Field label={t('width_2')}>
             <input type="number" className={NUMBER} min={low} max={high} step={16} value={controls.width}
               onChange={e=>{if(Number.isFinite(e.target.valueAsNumber))set({width:e.target.valueAsNumber});}}/>
           </Field>
-          <Field label={t('Height')}>
+          <Field label={t('height_2')}>
             <input type="number" className={NUMBER} min={low} max={high} step={16} value={controls.height}
               onChange={e=>{if(Number.isFinite(e.target.valueAsNumber))set({height:e.target.valueAsNumber});}}/>
           </Field>
           <p className={'col-span-2 text-[11px] '+(sizeProblem==='range'?'text-amber-200':'text-zinc-500')} role={sizeProblem==='range'?'alert':undefined}>
-            {t('Playable area in world units, {low}–{high}.',{low,high})}
-            {sizeProblem==='range'&&' '+t('Change the size to a value in this range before generating.')}</p>
-          {tooLarge&&<p role="alert" className="col-span-2 text-[11px] text-amber-200">{t('This size is too large in total. The wider a map is, the lower it has to be: 16,000 units wide allows about 3,900 high, and 8,000 allows 8,000.')}</p>}
+            {t('playable_area_in_world_units_low_high',{low,high})}
+            {sizeProblem==='range'&&' '+t('change_the_size_to_a_value_in_this_range')}</p>
+          {tooLarge&&<p role="alert" className="col-span-2 text-[11px] text-amber-200">{t('this_size_is_too_large_in_total')}</p>}
         </div>}
-        <Field label={t('Base the layout on')} hint={<>
-          {basis==='map'?controls.use==='plan'?t('Its broad layout, its size and the places of its starts and flags stay. Every shape is drawn anew.'):
-            t('The map stays recognisable, and some of it is drawn anew.'):basis==='free'?t('Drawn from nothing: the look of the mode, but seldom a plan that makes sense.'):
-            t('The broad layout and the symmetry come from one of your maps of this mode rated four stars or more. Every shape is drawn anew.')}
-          {controls.size==='custom'&&basis==='free'&&' '+t('A size of your own cannot follow a rated map.')}
+        <Field label={t('base_the_layout_on')} hint={<>
+          {basis==='map'?controls.use==='plan'?t('its_broad_layout_its_size_and_the_places'):
+            t('the_map_stays_recognisable_and_some'):basis==='free'?t('drawn_from_nothing_the_look_of_the_mode'):
+            t('the_broad_layout_and_the_symmetry_come')}
+          {controls.size==='custom'&&basis==='free'&&' '+t('a_size_of_your_own_cannot_follow_a_rated')}
         </>}>
           <select className={SELECT} value={basis} onChange={e=>set({basis:e.target.value as MapAiBasis})}>
-            <option value="rated" disabled={controls.size==='custom'}>{t('A map you rated highly')}</option>
-            <option value="map">{t('A map of your choice')}</option>
-            <option value="free">{t('Nothing')}</option>
+            <option value="rated" disabled={controls.size==='custom'}>{t('a_map_you_rated_highly')}</option>
+            <option value="map">{t('a_map_of_your_choice')}</option>
+            <option value="free">{t('nothing')}</option>
           </select>
         </Field>
         {basis==='map'&&<>
           <MapAiSourcePicker mode={controls.mode} near={near} source={source} problem={facts?.problem} onChoose={follow}
             picture={drawings.filter(d=>d.id===source?.drawing).map(d=>pictureOf(d,pictures))[0]}/>
           <div className="space-y-1">
-            <span className="font-semibold text-zinc-300">{t('What to take from it')}</span>
-            <div className="flex gap-1" role="group" aria-label={t('What to take from it')}>
-              {([['plan',t('Only its plan')],['near',t('The whole map, changed a little')]] as const).map(([use,name])=>
+            <span className="font-semibold text-zinc-300">{t('what_to_take_from_it')}</span>
+            <div className="flex gap-1" role="group" aria-label={t('what_to_take_from_it')}>
+              {([['plan',t('only_its_plan')],['near',t('the_whole_map_changed_a_little')]] as const).map(([use,name])=>
                 <button key={use} type="button" aria-pressed={controls.use===use} onClick={()=>set({use})}
                   className={'flex-1 rounded-md px-2 py-1 '+(controls.use===use?'bg-cyan-500/15 font-semibold text-cyan-200 ring-1 ring-cyan-500/40':'text-zinc-300 hover:bg-zinc-800')}>{name}</button>)}
             </div>
           </div>
         </>}
         {basis!=='free'&&<label className="block space-y-1">
-          <span className="flex justify-between"><span className="font-semibold">{t('How closely to follow it')}</span><span>{closeness}</span></span>
+          <span className="flex justify-between"><span className="font-semibold">{t('how_closely_to_follow_it')}</span><span>{closeness}</span></span>
           {/* Further right is closer for both, although a map to stay close to is sent with how much may change. */}
           {near?
             <input type="range" min={5} max={90} step={5} value={100-controls.strength} aria-valuetext={closeness} className="w-full accent-cyan-400"
@@ -259,30 +259,30 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
         </label>}
         {basis==='map'&&!near&&<label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5 accent-emerald-500" checked={controls.style} onChange={e=>set({style:e.target.checked})}/>
-          <span>{t('Take its style and colours too')}</span>
+          <span>{t('take_its_style_and_colours_too')}</span>
         </label>}
         {drawingChecked(controls.mode)&&<BotPathsChoice/>}
         <details className="rounded-lg border border-zinc-700 bg-zinc-950/40 px-2.5 py-1.5">
-          <summary className="cursor-pointer select-none font-semibold text-zinc-300">{t('Advanced')}</summary>
+          <summary className="cursor-pointer select-none font-semibold text-zinc-300">{t('advanced')}</summary>
           <div className="space-y-2.5 pb-1 pt-2">
-            {basis==='free'&&<Field label={t('Symmetry')}>
+            {basis==='free'&&<Field label={t('symmetry')}>
               <select className={SELECT} value={controls.symmetric} onChange={e=>set({symmetric:e.target.value as MapAiControls['symmetric']})}>
-                <option value="auto">{t('Auto · like maps of this mode')}</option>
-                <option value="yes">{t('Symmetric')}</option>
-                <option value="no">{t('Not symmetric')}</option>
+                <option value="auto">{t('auto_like_maps_of_this_mode')}</option>
+                <option value="yes">{t('symmetric')}</option>
+                <option value="no">{t('not_symmetric')}</option>
               </select>
             </Field>}
             <div className="grid grid-cols-2 gap-2">
-              <Field label={t('Scenery')}>
+              <Field label={t('scenery_2')}>
                 <select className={SELECT} value={controls.scenery} onChange={e=>set({scenery:e.target.value as MapAiControls['scenery']})}>
-                  <option value="auto">{t('Auto · like maps of this mode')}</option>
-                  <option value="none">{t('No scenery')}</option>
-                  <option value="light">{t('Light scenery')}</option>
-                  <option value="medium">{t('Medium scenery')}</option>
-                  <option value="rich">{t('Lots of scenery')}</option>
+                  <option value="auto">{t('auto_like_maps_of_this_mode')}</option>
+                  <option value="none">{t('no_scenery')}</option>
+                  <option value="light">{t('light_scenery')}</option>
+                  <option value="medium">{t('medium_scenery')}</option>
+                  <option value="rich">{t('lots_of_scenery')}</option>
                 </select>
               </Field>
-              <Field label={t('Polygon detail')}>
+              <Field label={t('polygon_detail')}>
                 <select className={SELECT} value={controls.detail} onChange={e=>set({detail:e.target.value as MapAiControls['detail']})}>
                   {detailChoices().map(([detail,name])=><option key={detail} value={detail}>{name}</option>)}
                 </select>
@@ -291,28 +291,28 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
             <label className={'flex items-start gap-2 '+(likedOk?'':'text-zinc-500')}>
               <input type="checkbox" className="mt-0.5 accent-emerald-500" disabled={!likedOk} checked={likedOk&&controls.liked}
                 onChange={e=>set({liked:e.target.checked})}/>
-              <span>{t('In the style of my highest-rated maps')}
-                {!likedOk&&<span className="block text-[11px]">{t('Needs at least {n} maps of this mode rated four stars or more. There are {k} now.',
+              <span>{t('in_the_style_of_my_highest_rated_maps')}
+                {!likedOk&&<span className="block text-[11px]">{t('needs_at_least_maps_of_this_mode_rated',
                   {n:MAP_AI_TASTE_MIN,k:current.liked})}</span>}</span>
             </label>
             <label className="block space-y-1">
-              <span className="flex justify-between"><span>{t('How strictly to follow the mode')}</span>
+              <span className="flex justify-between"><span>{t('how_strictly_to_follow_the_mode')}</span>
                 <span className="font-mono">{controls.guidance.toLocaleString(locale,{minimumFractionDigits:1})}</span></span>
               <input type="range" min={1} max={6} step={0.5} value={controls.guidance} className="w-full accent-cyan-400"
                 onChange={e=>set({guidance:Number(e.target.value)})}/>
-              <span className="block text-[11px] text-zinc-500">{t('Higher values draw more typical maps, lower values more varied ones.')}</span>
+              <span className="block text-[11px] text-zinc-500">{t('higher_values_draw_more_typical_maps')}</span>
             </label>
             <div className="flex items-end gap-2">
-              <Field label={t('Seed')}>
+              <Field label={t('seed')}>
                 <input type="number" className={NUMBER} min={0} max={MAP_AI_MAX_SEED} step={1} value={controls.seed}
                   onChange={e=>{const v=e.target.valueAsNumber;if(Number.isFinite(v))set({seed:Math.min(MAP_AI_MAX_SEED,Math.max(0,Math.floor(v)))});}}/>
               </Field>
               <button type="button" className="flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 px-2 py-1 hover:bg-zinc-800"
-                onClick={()=>set({seed:randomMapAiSeed()})}><Dices size={13}/>{t('New seed')}</button>
+                onClick={()=>set({seed:randomMapAiSeed()})}><Dices size={13}/>{t('new_seed')}</button>
             </div>
             <label className="flex items-center gap-2">
               <input type="checkbox" className="accent-emerald-500" checked={keepSeed} onChange={e=>setKeepSeed(e.target.checked)}/>
-              {t('Keep the seed for the next run')}
+              {t('keep_the_seed_for_the_next_run')}
             </label>
           </div>
         </details>
@@ -321,8 +321,8 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
     {current&&<div className="sticky bottom-0 shrink-0 space-y-2 bg-zinc-900 pt-1 lg:static">
       {error&&<p role="alert" className="flex items-start gap-1.5 text-red-300"><AlertTriangle size={14} className="mt-0.5 shrink-0"/>{error}</p>}
       <div className="flex items-center gap-2">
-        <span className="font-semibold text-zinc-300">{t('Number of maps')}</span>
-        <div className="flex flex-1 gap-1" role="group" aria-label={t('Number of maps')}>
+        <span className="font-semibold text-zinc-300">{t('number_of_maps')}</span>
+        <div className="flex flex-1 gap-1" role="group" aria-label={t('number_of_maps')}>
           {([1,2,4] as const).map(n=><button key={n} type="button" disabled={running} aria-pressed={controls.count===n} onClick={()=>set({count:n})}
             className={'flex-1 rounded-md px-2 py-1 font-mono disabled:opacity-50 '+(controls.count===n?'bg-cyan-500/15 font-semibold text-cyan-200 ring-1 ring-cyan-500/40':'text-zinc-300 hover:bg-zinc-800')}>{n}</button>)}
         </div>
@@ -330,25 +330,25 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
       <button type="button" disabled={blocked} onClick={()=>generate()}
         className="flex w-full items-center justify-center gap-2 rounded-md bg-cyan-600 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-500 disabled:cursor-default disabled:opacity-55">
         {running?<Loader2 size={14} className="animate-spin"/>:<Sparkles size={14}/>}
-        {running?t('Generating…'):t('Generate')}
+        {running?t('generating'):t('generate')}
       </button>
     </div>}
     </div>
 
-    <section aria-label={t('Generated maps')} className="min-w-0 space-y-2">
+    <section aria-label={t('generated_maps')} className="min-w-0 space-y-2">
       {running?<div className="flex aspect-[16/9] flex-col items-center justify-center gap-3 rounded-lg border border-zinc-700 bg-zinc-950/40 p-6">
-        <div className="w-full max-w-sm text-center"><MapAiProgressBar job={job} about={t('a map takes from a few seconds to about a minute')}/></div>
+        <div className="w-full max-w-sm text-center"><MapAiProgressBar job={job} about={t('a_map_takes_from_a_few_seconds_to_about')}/></div>
       </div>:shown.length?<>
-        <p className="text-[11px] text-zinc-500">{t('Drawn in {s} s on {device}. Click a map to choose it.',
+        <p className="text-[11px] text-zinc-500">{t('drawn_in_s_s_on_device_click_a_map',
           {s:shown[0].seconds.toLocaleString(locale),device:shown[0].device||'?'})}</p>
         <div className={shown.length>1?'grid grid-cols-2 gap-3':''}>
-          {shown.map((d,i)=><DrawingCard key={d.id} drawing={d} map={d.map} label={t('Variant {n} · seed {seed}',{n:i+1,seed:d.seed})}
+          {shown.map((d,i)=><DrawingCard key={d.id} drawing={d} map={d.map} label={t('variant_seed_seed',{n:i+1,seed:d.seed})}
             picked={d.id===selected} small={shown.length>1} making={making.has(d.id)} onPick={()=>pick(d)} onDetail={detail=>void make(d.id,detail)}
             onMore={idle&&choices.some(c=>c.mode===d.request.mode)?use=>generate({drawing:d,use}):undefined}
             onPicture={(url,finished)=>takePicture(d,url,finished)}/>)}
         </div>
       </>:<div className="flex aspect-[16/9] items-center justify-center rounded-lg border border-dashed border-zinc-700 bg-zinc-950/40 p-6 text-center leading-relaxed text-zinc-500">
-        {t('Choose a game mode and press Generate. The maps appear here; click one to create it.')}
+        {t('choose_a_game_mode_and_press_generate')}
       </div>}
       {earlier.length>0&&<EarlierDrawings drawings={earlier} pictures={pictures} selected={selected} onPick={pick}/>}
     </section>

@@ -9,6 +9,7 @@ import type { OwnWorkCopy, OwnWorkNotice, OwnWorkStatus } from '../shared/apiTyp
 import type { RatingCount } from '../shared/trainingLabels';
 import { copyToDisk, createStampedDir } from './backupFolder';
 import { isDamaged } from './cacheFile';
+import { correctedFiles } from './correctedDrawings';
 import { diskPathKey, isInside } from './diskPath';
 import { t } from './i18n';
 import { flushFile, WorkshopError, writeFileAtomic } from './safeFileWriter';
@@ -225,6 +226,7 @@ export class OwnWork {
     // A generated map belongs to the owner once he corrected it.
     for (const name of this.filesIn('generator/corrections')) if (name.endsWith('.corrected.pms'))
       names.push(name, name.replace(/corrected\.pms$/, 'generated.pms'), name.replace(/corrected\.pms$/, 'json'));
+    names.push(...correctedFiles(path.join(this.dataDir, 'generator')).map(name => 'generator/' + name));
     const found = new Map<string, string>();
     for (const name of names) {
       const stamp = this.stampOf(name);
@@ -337,8 +339,8 @@ export class OwnWork {
   async useFolder(folder: string, save: (folder: string) => void): Promise<void> {
     if (folder) {
       const stat = path.isAbsolute(folder) ? fs.statSync(folder, { throwIfNoEntry: false }) : undefined;
-      if (!stat?.isDirectory()) throw new WorkshopError(t('Folder does not exist: {path}', { path: folder }), 400);
-      if (isInside(diskPathKey(this.dataDir), diskPathKey(folder))) throw new WorkshopError(t('Choose a folder outside the folder of the program, best on another disk.'), 400);
+      if (!stat?.isDirectory()) throw new WorkshopError(t('folder_does_not_exist_path', { path: folder }), 400);
+      if (isInside(diskPathKey(this.dataDir), diskPathKey(folder))) throw new WorkshopError(t('choose_a_folder_outside_the_folder'), 400);
     }
     save(folder);
     try { this.save(); } catch { /* Noted */ }
@@ -348,13 +350,13 @@ export class OwnWork {
   /** Puts a copy back. The work as it is now is copied first, so this can be taken back the same way. */
   restore(id: string): { before?: RatingCount; after: RatingCount } {
     const copies = [this.here, ...(this.second ? [this.second] : [])].flatMap(root => this.copies(root).filter(copy => copy.id === id));
-    if (!copies.length) throw new WorkshopError(t('This copy is not there any more.'), 404);
+    if (!copies.length) throw new WorkshopError(t('this_copy_is_not_there_any_more'), 404);
     let files: Map<string, Buffer> | undefined;
     for (const copy of copies) files ??= readCopy(copy);
-    if (!files) throw new WorkshopError(t('This copy is damaged. Nothing was changed. Choose another one.'), 409);
+    if (!files) throw new WorkshopError(t('this_copy_is_damaged_nothing_was_changed'), 409);
     const generator = path.join(this.dataDir, 'generator');
     fs.mkdirSync(generator, { recursive: true });
-    if (trainingLocked(generator)) throw new WorkshopError(t('A training or a drawing is running. Put the copy back when it has ended.'), 409);
+    if (trainingLocked(generator)) throw new WorkshopError(t('a_training_or_a_drawing_is_running_put'), 409);
     const lock = acquireTrainingLock(generator);
     try {
       const before = this.count(), present = this.save().manifest;

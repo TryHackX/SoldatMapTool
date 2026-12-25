@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Lightbulb, LocateFixed, Loader2, Wrench, XCircle } from 'lucide-react';
-import { t } from '../../i18n';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Footprints, Lightbulb, LocateFixed, Loader2, Wrench, XCircle } from 'lucide-react';
+import { t, tp } from '../../i18n';
 import type { SafeRepairs } from '../safeRepairs';
+import type { useSmoothFloors } from '../useSmoothFloors';
 import type { EditorValidationIssueUI } from './EditorRightDock';
 
 interface EditorChecksPanelProps {
@@ -12,6 +13,8 @@ interface EditorChecksPanelProps {
   /** The texture is loaded and nowhere see-through: more can be repaired without a trace */
   solidTexture: boolean;
   onRepairEverythingSafe: () => void;
+  /** Places where the ground holds a soldier and can be laid better */
+  floors: Pick<ReturnType<typeof useSmoothFloors>, 'places' | 'smoothing' | 'smooth'>;
   pending: boolean;
   hintsEnabled: boolean;
   onToggleHints: (enabled: boolean) => void;
@@ -40,7 +43,7 @@ const IssueRow: React.FC<{
         type="button"
         disabled={disabled}
         onClick={onOpen}
-        title={t('Select it and show it on the map')}
+        title={t('select_it_and_show_it_on_the_map')}
         className="min-w-0 flex-1 flex items-start gap-2 text-left cursor-pointer disabled:cursor-default"
       >
         <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${style.icon}`} />
@@ -52,11 +55,11 @@ const IssueRow: React.FC<{
           type="button"
           disabled={disabled}
           onClick={onFix}
-          title={issue.fix.kind === 'seal_junction' ? t('Overlap tips by up to 2 map units') : issue.fix.kind === 'repair_normals' ? t('Work out the collision edges of these polygons again') : t('Delete these polygons')}
+          title={issue.fix.kind === 'seal_junction' ? t('overlap_tips_by_up_to_2_map_units') : issue.fix.kind === 'repair_normals' ? t('work_out_the_collision_edges_of_these') : t('delete_these_polygons')}
           className="shrink-0 px-1.5 py-0.5 rounded border border-current/30 text-[10px] font-semibold flex items-center gap-1 hover:bg-white/10 cursor-pointer disabled:opacity-40 disabled:cursor-default"
         >
           <Wrench className="w-3 h-3" />
-          {t('Fix')}
+          {t('fix')}
         </button>
       )}
     </div>
@@ -76,6 +79,7 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
   findSafeRepairs,
   solidTexture,
   onRepairEverythingSafe,
+  floors,
   onMark,
 }) => {
   const [hintsOpen, setHintsOpen] = useState(false);
@@ -117,22 +121,37 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
             onMark(null);
             onRepairEverythingSafe();
           }}
-          title={t('Recomputes wrong collision edges and deletes polygons without area, double polygons and unused entries of missing pictures. The picture of the map stays the same: polygons whose loss would show at the edges of the ground stay under Hints.')}
+          title={t('recomputes_wrong_collision_edges')}
           className="w-full flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-left text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-default"
         >
-          <Wrench size={14}/>{t('Repair everything safe ({n})', { n: safe })}
+          <Wrench size={14}/>{t('repair_everything_safe_2', { n: safe })}
+        </button>
+      )}
+      {(floors.smoothing || floors.places.length > 0) && (
+        <button
+          type="button"
+          disabled={pending || floors.smoothing}
+          onClick={() => {
+            onMark(null);
+            floors.smooth();
+          }}
+          title={t('lays_the_ground_anew_where_a_soldier')}
+          className="w-full flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-left text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-default"
+        >
+          {floors.smoothing ? <Loader2 size={14} className="animate-spin"/> : <Footprints size={14}/>}
+          {floors.smoothing ? t('smoothing_the_floors') : tp(floors.places.length, 'smooth_the_floors_places')}
         </button>
       )}
       <button type="button" onClick={onOpenPolyFixer} className="w-full flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-xs font-semibold text-amber-200 hover:bg-amber-500/20">
-        <Wrench size={14}/>{t('Poly Fixer')}<ChevronRight size={14} className="ml-auto"/>
+        <Wrench size={14}/>{t('poly_fixer')}<ChevronRight size={14} className="ml-auto"/>
       </button>
       <button type="button" onClick={onRemoveUnusedScenery} className="w-full rounded border border-zinc-700 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-800">
-        {t('Remove unused scenery entries')}
+        {t('remove_unused_scenery_entries')}
       </button>
       <div className="flex items-center justify-between text-[11px] text-zinc-400 min-h-5">
         <span className="flex items-center gap-1.5">
           {pending && <Loader2 className="w-3 h-3 animate-spin text-cyan-300" />}
-          {pending ? t('Checking the map…') : t('Checked after every change')}
+          {pending ? t('checking_the_map') : t('checked_after_every_change')}
         </span>
       </div>
 
@@ -144,9 +163,9 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
       ) : pending ? null : (
         <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-4 text-center space-y-1.5 text-emerald-200">
           <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
-          <div className="font-semibold">{t('The check found nothing wrong')}</div>
+          <div className="font-semibold">{t('the_check_found_nothing_wrong')}</div>
           <div className="text-[11px] text-emerald-300/80">
-            {t('Limits of the game, collisions, files and objects are all right.')}
+            {t('limits_of_the_game_collisions_files')}
           </div>
         </div>
       )}
@@ -159,7 +178,7 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
         >
           {hintsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
           <Lightbulb className="w-3.5 h-3.5 text-sky-300" />
-          <span>{t('Hints ({count})', { count: hints.length })}</span>
+          <span>{t('hints', { count: hints.length })}</span>
         </button>
         {hintsOpen && (
           <div className="space-y-1.5">
@@ -170,10 +189,10 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
                 onChange={(e) => onToggleHints(e.target.checked)}
                 className="mt-0.5 accent-cyan-500"
               />
-              <span>{t('Look for polygons that touch only at a corner (Poly Fixer) and for gaps narrower than the soldier')}</span>
+              <span>{t('look_for_polygons_that_touch_only')}</span>
             </label>
             {hints.length === 0 ? (
-              <div className="text-[11px] text-zinc-500 px-1">{t('No hints.')}</div>
+              <div className="text-[11px] text-zinc-500 px-1">{t('no_hints')}</div>
             ) : (
               hints.map(row)
             )}

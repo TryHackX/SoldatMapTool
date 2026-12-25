@@ -1,3 +1,4 @@
+import { validDrawingId } from '@shared/mapgen/api';
 import { restoreGroups, storedGroups } from '@shared/objectGroups';
 import { parsePmsFull, serializePms, soldatCrc32, type PmsMapData } from '@shared/pmsParser';
 import { readStudioProjectData, type StudioProjectData } from '@shared/studioProjectData';
@@ -15,6 +16,8 @@ const utf8 = new TextEncoder();
 export interface OpenedStudioProject {
   baseName: string;
   map: PmsMapData;
+  /** The drawing of the Map AI it was made from. */
+  drawing?: string;
 }
 
 function validBaseName(value: unknown): value is string {
@@ -24,25 +27,26 @@ function validBaseName(value: unknown): value is string {
 
 function checkSize(total: number, manifestSize: number) {
   if (total > MAX_FILE_BYTES || manifestSize > MAX_MANIFEST_BYTES) {
-    throw new Error(t('The project file is too large.'));
+    throw new Error(t('the_project_file_is_too_large'));
   }
 }
 
 function projectMetadata(source: Parameters<typeof readStudioProjectData>[0]) {
   const data = readStudioProjectData(source);
-  if (!data) throw new Error(t('The tunnel stored in this project is damaged.'));
+  if (!data) throw new Error(t('the_tunnel_stored_in_this_project'));
   return data;
 }
 
 /** What the open map holds beside the .pms, the same in a project file and in a recovery draft. `map` is the one that is
  * written: the groups name the places of their objects in it. */
 export function projectDataOf(map: PmsMapData): StudioProjectData {
-  return { tunnels: map.editorTunnels, sketch: map.editorSketch, groups: storedGroups(map), assetMapId: mapAssetOriginId(map) };
+  return { tunnels: map.editorTunnels, sketch: map.editorSketch, groups: storedGroups(map), overlay: map.editorOverlay, assetMapId: mapAssetOriginId(map) };
 }
 
 function attachProjectMetadata(map:PmsMapData, data:StudioProjectData) {
   if (data.tunnels?.length) map.editorTunnels = data.tunnels;
   if (data.sketch) map.editorSketch = data.sketch;
+  if (data.overlay) map.editorOverlay = data.overlay;
   if (data.assetMapId) rememberAssetOrigin(map,data.assetMapId);
   return restoreGroups(map, data.groups);
 }
@@ -55,10 +59,11 @@ export function decodeDraftMap(bytes:Uint8Array, draft:StudioProjectData) {
 export function encodeProjectFile(
   baseName: string,
   preparedMap: PmsMapData,
+  drawing?: string,
 ): Uint8Array<ArrayBuffer> {
-  if (!validBaseName(baseName)) throw new Error(t('The project needs a valid map file name.'));
+  if (!validBaseName(baseName)) throw new Error(t('the_project_needs_a_valid_map_file_name'));
   const data = projectMetadata({ ...projectDataOf(preparedMap), tunnels: preparedMap.editorTunnels ?? [] });
-  const manifest = utf8.encode(JSON.stringify({ baseName, ...data }));
+  const manifest = utf8.encode(JSON.stringify({ baseName, ...data, drawing }));
   const pms = serializePms(preparedMap);
   const length = HEADER_SIZE + manifest.length + pms.length;
   checkSize(length, manifest.length);
@@ -75,26 +80,26 @@ export function encodeProjectFile(
 }
 
 export function decodeProjectFile(bytes: Uint8Array): OpenedStudioProject {
-  if (bytes.length < HEADER_SIZE) throw new Error(t('Choose a Soldat Map Studio project (.smaproj).'));
+  if (bytes.length < HEADER_SIZE) throw new Error(t('choose_a_soldat_map_studio_project'));
   const header = new DataView(bytes.buffer, bytes.byteOffset, HEADER_SIZE);
-  if (header.getUint32(0, true) !== MAGIC) throw new Error(t('Choose a Soldat Map Studio project (.smaproj).'));
-  if (header.getUint32(4, true) !== VERSION) throw new Error(t('This version of the program cannot open such a project file.'));
+  if (header.getUint32(0, true) !== MAGIC) throw new Error(t('choose_a_soldat_map_studio_project'));
+  if (header.getUint32(4, true) !== VERSION) throw new Error(t('this_version_of_the_program_cannot_open'));
   const manifestSize = header.getUint32(8, true);
   const pmsSize = header.getUint32(12, true);
   checkSize(bytes.length, manifestSize);
   if (!manifestSize || !pmsSize || bytes.length !== HEADER_SIZE + manifestSize + pmsSize ||
       header.getUint32(16, true) !== soldatCrc32(bytes.subarray(HEADER_SIZE))) {
-    throw new Error(t('The project is incomplete or damaged.'));
+    throw new Error(t('the_project_is_incomplete_or_damaged'));
   }
   let manifest: unknown;
   try {
     const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(HEADER_SIZE, HEADER_SIZE + manifestSize));
     manifest = JSON.parse(json);
   } catch {
-    throw new Error(t('The project is incomplete or damaged.'));
+    throw new Error(t('the_project_is_incomplete_or_damaged'));
   }
   if (!manifest || typeof manifest !== 'object' || !('baseName' in manifest) || !validBaseName(manifest.baseName)) {
-    throw new Error(t('The project needs a valid map file name.'));
+    throw new Error(t('the_project_needs_a_valid_map_file_name'));
   }
   const data = projectMetadata(manifest as Record<string, unknown>);
   let map: PmsMapData;
@@ -104,9 +109,10 @@ export function decodeProjectFile(bytes: Uint8Array): OpenedStudioProject {
     map = parsePmsFull(pms);
     if (map.parseWarnings.length) throw new Error();
   } catch {
-    throw new Error(t('The map stored inside the project is damaged.'));
+    throw new Error(t('the_map_stored_inside_the_project'));
   }
-  return { baseName: manifest.baseName, map: attachProjectMetadata(map,data) };
+  const { drawing } = manifest as { drawing?: unknown };
+  return { baseName: manifest.baseName, map: attachProjectMetadata(map,data), ...(validDrawingId(drawing) ? { drawing } : {}) };
 }
 
 export async function readProjectFile(file: File): Promise<OpenedStudioProject> {
@@ -149,8 +155,9 @@ export async function downloadProjectFile(
   baseName: string,
   preparedMap: PmsMapData,
   last?: WrittenProject | null,
+  drawing?: string,
 ): Promise<WrittenProject | 'download-started' | false> {
-  const content = (name: string) => new Blob([encodeProjectFile(name, preparedMap)], { type: 'application/octet-stream' });
+  const content = (name: string) => new Blob([encodeProjectFile(name, preparedMap, drawing)], { type: 'application/octet-stream' });
   const write = async (handle: ProjectSaveHandle, writable: Awaited<ReturnType<ProjectSaveHandle['createWritable']>>, name: string, data: Blob) => {
     try {
       await writable.write(data);

@@ -19,6 +19,7 @@ import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import type { PmsMapData } from '../src/shared/pmsParser';
 import { hasRandomEnding, nameInAdvance, namesInAdvance } from '../src/shared/mapNames';
 import { normalNames, suggestionReason, withNames, withoutMembers, withoutPair, type NearCopyGroup, type NearCopyMember, type NearCopyReport } from '../src/shared/nearCopyTypes';
+import { inEnglish } from '../src/shared/i18n';
 
 const member = (id: string, own: Partial<NearCopyMember> = {}): NearCopyMember => ({ id, name: id, file: 'C:\\maps\\' + id + '.pms', size: 2048, mtimeMs: 0, key: id + '/1', polygons: 10,
   props: 2, waypoints: 0, gameplay: 'same', suggested: false, ...own });
@@ -48,7 +49,7 @@ test('a first name that is free is chosen before all others, never one too long 
 });
 
 test('the suggestion says what decided: his word, then the name, then the age of the file', () => {
-  const why = (own: Record<string, Partial<NearCopyMember>>, names = ['ctf_a', 'ctf_b']) => suggestionReason(group(names, own).members);
+  const why = (own: Record<string, Partial<NearCopyMember>>, names = ['ctf_a', 'ctf_b']) => { const reason = suggestionReason(group(names, own).members); return reason && inEnglish(reason); };
   assert.equal(why({ ctf_a: { keep: 3 }, ctf_b: { keep: 2 } }), 'you rated it or gave it a category');
   assert.equal(why({ ctf_a: { keep: 2 } }), 'you excluded it from training');
   assert.equal(why({ ctf_a: { keep: 1 } }), 'it is a favourite or has your tags');

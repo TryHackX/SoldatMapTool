@@ -48,6 +48,8 @@ const AROUND=2*CELL_PIXELS;
 /** How far along the border an outline of the drawing may be led to the corner of the old ground it goes on from. One that
  * reaches the border at a flat angle and is three units off can miss it by this much. */
 const REACH=40;
+/** Levels of colour (of 255) by which the border may be off between two corners. */
+const BEND=6;
 /** New ground that touches nothing and covers less than this, in square units, about what the game draws of a soldier, is left out. */
 const CRUMB=300;
 /** Clipper counts in whole numbers: steps per world unit. The mesh works on sixteenths. */
@@ -279,7 +281,8 @@ function blend(map:PmsMapData,frame:RasterFrame,part:readonly Point[],drawn:Uint
     if(!share)continue;
     if(!kept){for(let p=0;p<PLANE.du;p++)planes[p*n+i]=fresh[p*n+i];continue;}
     const distance=kept*depth(oldGround,x,y)+share*depth(newGround,x,y),ground=distance<0,nearer=kept>.5?old:fresh;
-    const kind=!ground?0:nearer[i]||old[i]||fresh[i],decor=nearer[n+i],plane=ground?0:1;
+    // What was laid over ground goes with it where the outline moves on, and leaves no fringe in the air.
+    const kind=!ground?0:nearer[i]||old[i]||fresh[i],decor=nearer[i]?0:nearer[n+i],plane=ground?0:1;
     planes[i]=kind;planes[n+i]=decor;
     planes[PLANE.cover*n+i]=Math.max(ground?128:0,Math.min(ground?255:127,Math.round(127.5-distance*255/U)));
     const seenOld=old[plane*n+i],seenNew=fresh[plane*n+i];
@@ -332,6 +335,41 @@ function redrawGround(map:PmsMapData,frame:RasterFrame,part:readonly Point[],dra
     });
   });
   const old=onTop(border,rim.length),oldTurns=turnsOf(old),overlays=border.filter(s=>s.owner.polyType===3);
+  /** Whether something lies over a place of the rim. Two that meet there both count when they are opaque; of haze only one, or it would
+   * be mixed in twice. The ends of a stretch are rounded, each for itself. */
+  const covers=({from,to,owner}:Stretch<PmsPolygon>,t:number)=>t===from||rim.within(t,from,to)||
+    owner.vertices.every(v=>v.color.a===255)&&Math.min(Math.abs(rim.way(t,from)),Math.abs(rim.way(t,to)))<.1;
+  /** The colour of the old ground at a place of the rim as it shows: a drawing has one layer, so what the map lays over its ground is
+   * mixed into it. */
+  const shown=(from:PmsPolygon,t:number,p:Point)=>{
+    const {color,...rest}=valueAt(from,p),above=map.polygons.indexOf(from);
+    for(const s of visualType(from.polyType)?[]:overlays)if(map.polygons.indexOf(s.owner)>above&&covers(s,t)){
+      const over=valueAt(s.owner,p).color,k=over.a/255;
+      for(const c of ['r','g','b'] as const)color[c]+=(over[c]-color[c])*k;
+      color.a+=(255-color.a)*k;
+    }
+    return {color,...rest};
+  };
+  /** The places where what lies over the old ground has a corner and its colour bends. Every further corner on the rim would cut the
+   * new ground into one more splinter, and the ground below closes the hairline that is left without it. */
+  const bends=():number[]=>{
+    const out:number[]=[],places=[...new Set(overlays.flatMap(s=>[s.from,s.to]))].sort((a,b)=>a-b).flatMap(t=>{
+      const ground=old.find(s=>t>=s.from&&t<=s.to&&s.owner&&isSolid(s.label))?.owner,edge=rim.edges.find(e=>t>=e.start&&t<=e.end)!,k=(t-edge.start)/(edge.end-edge.start);
+      if(!ground){out.push(t);return [];}
+      const {r,g,b,a}=shown(ground,t,{x:edge.a.x+k*(edge.b.x-edge.a.x),y:edge.a.y+k*(edge.b.y-edge.a.y)}).color;
+      return [{t,colour:[r,g,b,a]}];
+    });
+    for(let from=0;from<places.length;){
+      let to=from+1;
+      const straight=(end:number)=>places.slice(from+1,end).every(({t,colour})=>{
+        const p=places[from],q=places[end],k=(t-p.t)/(q.t-p.t);
+        return colour.every((value,c)=>Math.abs(value-p.colour[c]-k*(q.colour[c]-p.colour[c]))<BEND);
+      });
+      while(to+1<places.length&&straight(to+1))to++;
+      out.push(places[from].t);from=to;
+    }
+    return out;
+  };
   // Corners of the new ground on the rim, by their place on the grid of the mesh: where they lie in the file and on the rim.
   let seams=new Map<string,{t:number;exact:Point}>();
 
@@ -347,7 +385,7 @@ function redrawGround(map:PmsMapData,frame:RasterFrame,part:readonly Point[],dra
       const along=rim.between(p,owner.outer[(i+1)%owner.outer.length]);
       return along?[{from:along[0],to:along[1],label:owner.label,rank:0,owner}]:[];
     })),rim.length),led=pairUp(turnsOf(reached),oldTurns,rim),
-      stops=[...new Set([...old.map(s=>s.from),...overlays.flatMap(s=>[s.from,s.to]),...rim.edges.map(e=>e.start)])];
+      stops=[...new Set([...old.map(s=>s.from),...bends(),...rim.edges.map(e=>e.start)])];
     // A place on the rim as a corner of the mesh.
     const corner=(t:number,own?:Point)=>{
       const exact=corners.get(t)??own??part[rim.edges.findIndex(e=>e.start===t)],p=share({x:snap(exact.x),y:snap(exact.y)});
@@ -380,36 +418,30 @@ function redrawGround(map:PmsMapData,frame:RasterFrame,part:readonly Point[],dra
   const stay=kept.length,{polygons,report}=vectorisePlanes(raster,{shift,byHand:options.byHand,outlines:join,
     maxPolygons:Math.max(0,Math.min(options.maxPolygons??Infinity,SOLDAT_MAP_LIMITS.maxPolys-stay-kept.reduce((sum,{outside})=>sum+(outside?facesOf(outside):0),0)))});
 
-  /** The old ground at a place of the rim. */
-  const oldAt=(t:number,like:PmsPolygon)=>old.filter(s=>s.owner&&(t>=s.from&&t<=s.to||!t&&s.to===rim.length))
-    .map(s=>s.owner!).find(p=>visualType(p.polyType)===visualType(like.polyType));
-  /** Its colour as it shows: a drawing has one layer, so what the map lays over its ground is mixed into it. */
-  const shown=(from:PmsPolygon,t:number,p:Point)=>{
-    const {color,...rest}=valueAt(from,p),above=map.polygons.indexOf(from);
-    for(const s of visualType(from.polyType)?[]:overlays)if(map.polygons.indexOf(s.owner)>above&&(t===s.from||rim.within(t,s.from,s.to))){
-      const over=valueAt(s.owner,p).color,k=over.a/255;
-      for(const c of ['r','g','b'] as const)color[c]+=(over[c]-color[c])*k;
-      color.a+=(255-color.a)*k;
-    }
-    return {color,...rest};
-  };
-  const made=polygons.map(polygon=>{
-    const seam=polygon.vertices.map(v=>seams.get(v.x+','+v.y));
+  /** The old ground at a place of the rim, for a polygon of the new one. A shade goes on from the opaque one laid there last. */
+  const oldAt=(t:number,like:PmsPolygon,shade:boolean)=>
+    shade&&overlays.filter(s=>covers(s,t)&&s.owner.vertices.every(v=>v.color.a===255)).at(-1)?.owner||
+    old.filter(s=>s.owner&&(t>=s.from&&t<=s.to||!t&&s.to===rim.length))
+      .map(s=>s.owner!).find(p=>visualType(p.polyType)===(!shade&&visualType(like.polyType)));
+  const made=polygons.map((polygon,index)=>{
+    const shade=index>=polygons.length-report.shades,seam=polygon.vertices.map(v=>seams.get(v.x+','+v.y));
     if(!seam.some(Boolean))return polygon;
-    let beside:PmsPolygon|undefined,middle:number|undefined;
+    // The old polygon at the side of the new one that lies on the rim. A third corner on another side of the part has its own.
+    let beside:PmsPolygon|undefined,middle:number|undefined,first=-1;
     for(let i=0;i<3&&!beside;i++){
       const a=polygon.vertices[i],b=polygon.vertices[(i+1)%3];
       if(!seam[i]||!seam[(i+1)%3]||!rim.between(a,b))continue;
       middle=rim.at({x:(a.x+b.x)/2,y:(a.y+b.y)/2})!;
-      beside=oldAt(middle,polygon);
+      beside=oldAt(middle,polygon,shade);first=i;
     }
+    const along=(i:number)=>!!beside&&(i===first||i===(first+1)%3);
     const values=polygon.vertices.map((v,i)=>{
-      const from=seam[i]&&(beside??oldAt(seam[i]!.t,polygon)),value=from&&shown(from,middle??seam[i]!.t,seam[i]!.exact);
+      const from=seam[i]&&(along(i)?beside:oldAt(seam[i]!.t,polygon,shade)),value=from&&shown(from,along(i)?middle!:seam[i]!.t,seam[i]!.exact);
       return value&&{...value,offU:v.u-value.u,offV:v.v-value.v};
     });
     // A whole repeat of the texture does not show. Along the border it is the same one at both ends, or the edge would show one more.
     const repeats=(axis:'offU'|'offV',i:number)=>{
-      const all=values.flatMap((value,k)=>value&&(beside||k===i)?[value[axis]]:[]);
+      const all=values.flatMap((value,k)=>value&&(k===i||along(i)&&along(k))?[value[axis]]:[]);
       return Math.round(all.reduce((sum,off)=>sum+off,0)/all.length);
     };
     return rebuildPolygonGeometry({...polygon,vertices:polygon.vertices.map((v,i)=>{

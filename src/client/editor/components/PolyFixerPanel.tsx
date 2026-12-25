@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Crosshair, Loader2, Wrench } from 'lucide-react';
 import type { PmsMapData } from '@shared/pmsParser';
 import { findPolyJunctions, MAX_JUNCTION_TOLERANCE, sealAllPolyJunctions, sealPolyJunction, type Junction } from '@shared/polyJunctions';
-import { emptySelection } from '../EditorDocument';
+import { emptySelection, type StepName } from '../EditorDocument';
 import type { EditorSelection } from '../types';
 import type { BothHalvesHint } from '../useEditorCore';
 import { t } from '../../i18n';
 
 interface Props {
   map: PmsMapData;
-  onCommit: (label: string, map: PmsMapData, selection?: undefined, transactionId?: undefined, halves?: BothHalvesHint) => void;
+  onCommit: (label: StepName, map: PmsMapData, selection?: undefined, transactionId?: undefined, halves?: BothHalvesHint) => void;
   onSelect: (selection: EditorSelection) => void;
   onFrame: (bounds: {left:number; top:number; right:number; bottom:number}) => void;
   onMark: (point: {x:number; y:number; radius?:number} | null) => void;
@@ -59,7 +59,7 @@ function ContactPreview({ map, junction }: { map:PmsMapData; junction:Junction }
     ctx.fillStyle = '#fbbf24';
     ctx.fill();
   },[map.polygons,junction]);
-  return <canvas ref={canvas} width={280} height={110} aria-label={t('Preview of the overlap at the selected contact')}
+  return <canvas ref={canvas} width={280} height={110} aria-label={t('preview_of_the_overlap_at_the_selected')}
     className="w-full rounded border border-zinc-700 bg-zinc-950"/>;
 }
 
@@ -101,51 +101,51 @@ export function PolyFixerPanel({ map, onCommit, onSelect, onFrame, onMark }: Pro
     if (!current) return;
     const next = all ? sealAllPolyJunctions(map,tolerance) : {map:sealPolyJunction(map,current.x,current.y,tolerance),count:1};
     if (next.map === map) return;
-    onCommit(all ? 'Seal all polygon contacts' : 'Seal polygon junction',next.map,undefined,undefined,{alone:all});
+    onCommit(all ? 'seal_all_polygon_contacts' : 'seal_polygon_junction',next.map,undefined,undefined,{alone:all});
     setRepaired({polygons:next.map.polygons,count:next.count});
     if (all) setCursor(0);
   }
 
-  return <section aria-label={t('Poly Fixer')} className="space-y-3">
+  return <section aria-label={t('poly_fixer')} className="space-y-3">
     <div className="flex items-center gap-2"><Wrench size={16} className="text-amber-300"/>
-      <h2 className="text-sm font-semibold text-zinc-100">{t('Poly Fixer')}</h2></div>
-    <p className="leading-relaxed text-zinc-400">{t('Find touching corners in normal terrain and extend them into the neighbouring ground by up to 2 map units.')}</p>
+      <h2 className="text-sm font-semibold text-zinc-100">{t('poly_fixer')}</h2></div>
+    <p className="leading-relaxed text-zinc-400">{t('find_touching_corners_in_normal_terrain')}</p>
     <label className="grid grid-cols-[1fr_auto] items-center gap-2 text-xs text-zinc-300">
-      {t('Maximum gap to repair')}<span className="font-mono">{tolerance ? tolerance + ' u' : t('Exact contacts')}</span>
+      {t('maximum_gap_to_repair')}<span className="font-mono">{tolerance ? tolerance + ' u' : t('exact_contacts')}</span>
       <input className="col-span-2 w-full accent-amber-400" type="range" min={0} max={MAX_JUNCTION_TOLERANCE} step={0.1}
-        value={tolerance} aria-label={t('Maximum gap to repair')} onChange={e => {
+        value={tolerance} aria-label={t('maximum_gap_to_repair')} onChange={e => {
           setTolerance(e.currentTarget.valueAsNumber); setCursor(0); setRepaired(null);
         }}/>
     </label>
     <div role="status" className="text-xs text-zinc-300">
-      {hits ? t('Polygons checked: {polygons}. Contacts that can be repaired: {contacts}.',{polygons:source.length,contacts:hits.length})
-        : <span className="flex gap-1.5 items-center"><Loader2 size={13} className="animate-spin"/>{t('Looking for polygons that touch…')}</span>}
+      {hits ? t('polygons_checked_polygons_contacts',{polygons:source.length,contacts:hits.length})
+        : <span className="flex gap-1.5 items-center"><Loader2 size={13} className="animate-spin"/>{t('looking_for_polygons_that_touch')}</span>}
     </div>
     {current && hits && <>
       <div className="flex items-center justify-between gap-2">
-        <button type="button" aria-label={t('Previous contact')} disabled={index===0} onClick={()=>setCursor(index-1)}
+        <button type="button" aria-label={t('previous_contact')} disabled={index===0} onClick={()=>setCursor(index-1)}
           className="rounded border border-zinc-700 p-1.5 hover:bg-zinc-800 disabled:opacity-35"><ArrowLeft size={14}/></button>
         <span className="font-mono text-zinc-300">{index+1} / {hits.length}</span>
-        <button type="button" aria-label={t('Next contact')} disabled={index===hits.length-1} onClick={()=>setCursor(index+1)}
+        <button type="button" aria-label={t('next_contact')} disabled={index===hits.length-1} onClick={()=>setCursor(index+1)}
           className="rounded border border-zinc-700 p-1.5 hover:bg-zinc-800 disabled:opacity-35"><ArrowRight size={14}/></button>
       </div>
       <div className="flex items-baseline justify-between gap-1 text-zinc-300">
-        <strong>{t(current.kind==='edge' ? 'Corner on edge' : 'Corner to corner')}</strong>
-        <button type="button" title={t('Show contact on map')} onClick={()=>locate(current)} className="flex items-center gap-1 font-mono text-cyan-300">
+        <strong>{t(current.kind==='edge' ? 'corner_on_edge' : 'corner_to_corner')}</strong>
+        <button type="button" title={t('show_contact_on_map')} onClick={()=>locate(current)} className="flex items-center gap-1 font-mono text-cyan-300">
           <Crosshair size={12}/>{Math.round(current.x)}, {Math.round(current.y)}</button>
       </div>
       <ContactPreview map={map} junction={current}/>
-      {current.gap !== undefined && <p className="text-xs text-amber-200">{t('Measured gap: {n} u',{n:Number(current.gap.toFixed(3))})}</p>}
+      {current.gap !== undefined && <p className="text-xs text-amber-200">{t('measured_gap_u',{n:Number(current.gap.toFixed(3))})}</p>}
       <div className="flex items-center gap-3 text-[10px] text-zinc-400">
-        <span className="flex gap-1.5 items-center"><i className="w-2 h-2 rounded-full bg-amber-400"/>{t('Original contact')}</span>
-        <span className="flex gap-1.5 items-center"><i className="w-2 h-2 bg-emerald-400"/>{t('Proposed overlap')}</span>
+        <span className="flex gap-1.5 items-center"><i className="w-2 h-2 rounded-full bg-amber-400"/>{t('original_contact')}</span>
+        <span className="flex gap-1.5 items-center"><i className="w-2 h-2 bg-emerald-400"/>{t('proposed_overlap')}</span>
       </div>
-      <button type="button" onClick={()=>fix(false)} className="w-full rounded border border-emerald-500/40 bg-emerald-500/15 py-2 text-emerald-200 hover:bg-emerald-500/25">{t('Repair this contact')}</button>
+      <button type="button" onClick={()=>fix(false)} className="w-full rounded border border-emerald-500/40 bg-emerald-500/15 py-2 text-emerald-200 hover:bg-emerald-500/25">{t('repair_this_contact')}</button>
       {hits.length>1 && <button type="button" onClick={()=>fix(true)} className="w-full rounded border border-zinc-700 py-2 text-zinc-300 hover:bg-zinc-800">
-        {t('Repair all contacts ({n})',{n:hits.length})}</button>}
+        {t('repair_all_contacts',{n:hits.length})}</button>}
     </>}
     {repaired?.polygons === source && <p role="status" className="text-xs text-emerald-300">
-      {t('Repaired contacts: {n}. Undo with Ctrl+Z.', {n:repaired.count})}
+      {t('repaired_contacts_undo_with_ctrl_z', {n:repaired.count})}
     </p>}
   </section>;
 }

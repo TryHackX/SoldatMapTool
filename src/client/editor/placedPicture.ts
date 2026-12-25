@@ -2,6 +2,7 @@ import { MAX_TRACE_DIM, traceWithin, type ImageTraceMode, type ImageTraceResult 
 import { createPolygonFromPoints, polygonSignedArea2 } from '@shared/pmsCompiler';
 import type { PmsPolygon, PmsVertex } from '@shared/pmsParser';
 import type { RgbaColor } from '@shared/soldatConstants';
+import { resized } from '../utils/pictureFile';
 
 type Point = { x: number; y: number };
 
@@ -54,18 +55,14 @@ const FINE = 4;
 
 export function pictureSource(picture: CanvasImageSource, width: number, height: number, name: string): PictureSource | null {
   if (width <= 0 || height <= 0) return null;
-  const drawn = (w: number, h: number, options?: CanvasRenderingContext2DSettings) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d', options);
-    ctx?.drawImage(picture, 0, 0, w, h);
-    return ctx && { canvas, ctx };
-  };
   const scale = Math.min(1, MAX_TRACE_DIM / Math.max(width, height));
   const traceWidth = Math.max(2, Math.round(width * scale)), traceHeight = Math.max(2, Math.round(height * scale));
-  const large = drawn(width, height), small = drawn(traceWidth, traceHeight, { willReadFrequently: true });
-  return large && small && { name, canvas: large.canvas, width, height, traceWidth, traceHeight, traceRgba: small.ctx.getImageData(0, 0, traceWidth, traceHeight).data };
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const large = canvas.getContext('2d'), small = resized(picture, width, height, traceWidth, traceHeight);
+  large?.drawImage(picture, 0, 0, width, height);
+  return large && small && { name, canvas, width, height, traceWidth, traceHeight, traceRgba: small.getImageData(0, 0, traceWidth, traceHeight).data };
 }
 
 /** The polygons of a picture around its middle, not on the map yet (see `cornerOnMap`) */
@@ -106,9 +103,11 @@ export function dragPlace<T extends PicturePlace>({ start, fromX, fromY, corner 
   const [cx, cy] = corner;
   let width = Math.max(MIN_SIZE, start.width + cx * (x - fromX)), height = Math.max(MIN_SIZE, start.height + cy * (y - fromY));
   if (!free) {
-    const larger = Math.max(width / start.width, height / start.height, MIN_SIZE / Math.min(start.width, start.height));
-    width = start.width * larger;
-    height = start.height * larger;
+    // The side that is pulled farther counts, outwards as inwards. One pulled out and one in take from each other
+    const a = width / start.width - 1, b = height / start.height - 1, farther = Math.abs(a) > Math.abs(b) ? a : b;
+    const k = Math.max(1 + (a * b > 0 ? farther : a + b), MIN_SIZE / Math.min(start.width, start.height));
+    width = start.width * k;
+    height = start.height * k;
   }
   return { ...start, width, height, x: start.x + cx * (width - start.width) / 2, y: start.y + cy * (height - start.height) / 2 };
 }

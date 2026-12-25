@@ -20,6 +20,7 @@ import { PackPresetStore } from '../src/server/packPresets';
 import { normalizeTags, UserDataStore } from '../src/server/userDataStore';
 import { buildSyntheticPms } from './helpers';
 import { openScanner, soldatFolder, tempDir } from './scratch';
+import { LanguageStore } from '../src/server/languages';
 
 function makeEnv() {
   const { base, root, cache, thumbs } = soldatFolder('sms-features-');
@@ -51,7 +52,7 @@ const OPT: OptimizeMapOptions = {
 // ------------------------------------------------------------------------------------------------
 
 test('search syntax: comparisons, fields, flags, weather, negation and quoting', () => {
-  const q = parseSearchQuery('ctf_cs props>300 tex:ananas title:"cs office" -is:dup pogoda:snieg polys<=1000 props:12');
+  const q = parseSearchQuery('ctf_cs props>300 tex:ananas title:"cs office" -is:dup pogoda:snieg polys<=1000 props:12', new LanguageStore().get('pl')!.filters);
   assert.equal(q.structured, true);
   assert.deepEqual(q.terms, [
     { kind: 'text', value: 'ctf_cs', negate: false },

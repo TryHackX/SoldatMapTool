@@ -8,7 +8,7 @@ import { logOnce } from './apiErrors';
 import { isZipSymlink, zipEntryProblem } from './zipSafety';
 import { t } from './i18n';
 import { GeneratorService } from './generatorService';
-import { MAP_AI_JOBS, MAP_AI_MODES } from '../shared/mapgen/api';
+import { MAP_AI_JOBS, MAP_AI_LESSONS } from '../shared/mapgen/api';
 import { questionDir } from '../../scripts/ai/mapgen/publish';
 import { writeFileAtomic } from './safeFileWriter';
 import { readTrainingCheckpoint, type TrainingKind } from './trainingCheckpoint';
@@ -74,7 +74,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
     if(!admin)delete status.automatic;
     return res.json(status);
   }
-  const modeOf=(req:express.Request)=>MAP_AI_MODES.find(mode=>mode===req.query.mode);
+  const modeOf=(req:express.Request)=>MAP_AI_LESSONS.find(of=>of===req.query.mode);
   router.get('/generator',generatorStatus);
   router.get('/generator/results',(req,res)=>{
     // Keep individual labels, paths, hashes and test answers on the local server.
@@ -94,15 +94,15 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
   router.post(['/setup', '/login'], express.json({limit: '4kb'}), async (req, res) => {
     const setup = req.path === '/setup';
     const configured = fs.existsSync(accountFile);
-    if (configured === setup) { res.status(409).json({error: t('Load this page again.')}); return; }
+    if (configured === setup) { res.status(409).json({error: t('load_this_page_again')}); return; }
     const now = Date.now();
     while (attempts.length && attempts[0] <= now - 60000) attempts.shift();
-    if (attempts.length >= 8) { res.status(429).json({error: t('Try again in a minute.')}); return; }
+    if (attempts.length >= 8) { res.status(429).json({error: t('try_again_in_a_minute')}); return; }
     attempts.push(now);
     const name = req.body?.login, password = req.body?.password;
     if (typeof name !== 'string' || !name.trim() || name.length > 64 || typeof password !== 'string' ||
         password.length > 256 || (setup && password.length < 12)) {
-      res.status(400).json({error: t('Enter a login and a password of 12 to 256 characters.')}); return;
+      res.status(400).json({error: t('enter_a_login_and_a_password_of_12')}); return;
     }
     if (setup) {
       const salt = randomBytes(24).toString('hex');
@@ -119,13 +119,13 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
         }
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-        res.status(409).json({error: t('Load this page again.')}); return;
+        res.status(409).json({error: t('load_this_page_again')}); return;
       } finally { fs.unlinkSync(temp); }
     } else {
       const account = JSON.parse(fs.readFileSync(accountFile, 'utf8'));
       const hash = await deriveKey(password, account.salt, 64) as Buffer;
       if (!timingSafeEqual(hash, Buffer.from(account.hash, 'hex')) || account.name !== name.trim()) {
-        res.status(401).json({error: t('Incorrect login or password.')}); return;
+        res.status(401).json({error: t('incorrect_login_or_password')}); return;
       }
     }
     for (const [key, expires] of sessions) if (expires <= now) sessions.delete(key);
@@ -136,7 +136,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
   });
   router.use((req, res, next) => {
     if (signedIn(req)) next();
-    else res.status(401).json({error: t('Sign in under Settings → AI training.')});
+    else res.status(401).json({error: t('sign_in_under_settings_ai_training')});
   });
   router.post('/generator', express.json({limit:'1kb'}), (req,res) => {
     if (!generator.configure(req.body)) { res.sendStatus(400); return; }
@@ -188,7 +188,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
   router.post('/font', express.raw({type: 'application/zip', limit: '96mb', inflate: false}), (req, res) => {
     let font: Buffer;
     try { if (!Buffer.isBuffer(req.body)) throw new Error(); font = fontFromZip(req.body); }
-    catch { res.status(400).json({error: t('Choose a Font Awesome web ZIP containing webfonts/fa-solid-900.woff2.')}); return; }
+    catch { res.status(400).json({error: t('choose_a_font_awesome_web_zip_containing')}); return; }
     const temp = path.join(dir, randomUUID() + '.tmp');
     try {
       fs.writeFileSync(temp, font, {mode: 0o600, flag: 'wx'});
@@ -198,7 +198,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
   });
   const onError: express.ErrorRequestHandler = (err, _req, res, _next) => {
     const status = Number(err.status);
-    res.status(status >= 400 && status <= 499 ? status : 500).json({ error: t('The request failed. Try again.') });
+    res.status(status >= 400 && status <= 499 ? status : 500).json({ error: t('the_request_failed_try_again') });
   };
   router.use(onError);
   return router;

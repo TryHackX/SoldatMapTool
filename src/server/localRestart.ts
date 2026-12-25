@@ -36,7 +36,7 @@ export function installLocalRestart(app: express.Express, dataDir: string, port:
   }
 
   function restart(req: express.Request, res: express.Response) {
-    if (!running) { res.status(409).json({error: t('The program cannot start itself again now. Close its window and start it as always.')}); return; }
+    if (!running) { res.status(409).json({error: t('the_program_cannot_start_itself_again')}); return; }
     const work = atWork();
     if (work.length && req.body?.force !== true) { res.status(409).json({running: work}); return; }
     if (work.length) console.warn('[Soldat Map Studio] The restart ends ' + work.join(', ') + '.');

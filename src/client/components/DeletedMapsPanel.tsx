@@ -3,7 +3,7 @@ import { ArrowLeftRight, Columns2, Loader2, Undo2 } from 'lucide-react';
 import type { DeletedMap, DeletedMapReview, DeletedReason, LibraryRestoreResult, LibrarySwapResult } from '@shared/apiTypes';
 import { namesInAdvance } from '@shared/mapNames';
 import type { NearCopyMember } from '@shared/nearCopyTypes';
-import { locale, t, tp } from '../i18n';
+import { locale, t, tp, type TextKey, tText } from '../i18n';
 import { renamedText, takenText } from '../utils/carriedRecords';
 import { decideCopies, deletedAt, fetchDeletedMaps, fetchDeletedReview, fetchMapManagement, purgeMaps, restoreMaps, swapMaps } from '../utils/mapManagement';
 import { BinList } from './BinList';
@@ -19,12 +19,12 @@ const number = (n: number) => n.toLocaleString(locale);
 export type DeletedRow = DeletedMap & { review?: DeletedMapReview };
 /** Which of those worth a look are listed: for one reason, or those the owner had deleted by himself */
 type Choice = DeletedReason | 'hand';
-const REASONS: Array<[Choice, name: string, says: string]> = [
-  ['scenery', 'New scenery', 'You deleted the map with the new, larger pictures of the sceneries. The copy that stayed has the small old ones.'],
-  ['types', 'Other polygon types', 'In the copy that stayed some polygons do something else, for example they are normal ground instead of deadly.'],
-  ['play', 'Plays differently', 'The copy that stayed has other spawn points, colliders, bot waypoints, jet fuel or kits.'],
-  ['gone', 'No copy left', 'No map of the library is a copy of these.'],
-  ['hand', 'Deleted by hand', 'You deleted these one by one or had excluded them before. Their copies in the library have the small old pictures of the sceneries.'],
+const REASONS: Array<[Choice, name: TextKey, says: TextKey]> = [
+  ['scenery', 'new_scenery', 'you_deleted_the_map_with_the_new_larger'],
+  ['types', 'other_polygon_types', 'in_the_copy_that_stayed_some_polygons_do'],
+  ['play', 'plays_differently', 'the_copy_that_stayed_has_other_spawn'],
+  ['gone', 'no_copy_left', 'no_map_of_the_library_is_a_copy_of_these'],
+  ['hand', 'deleted_by_hand', 'you_deleted_these_one_by_one_or_had'],
 ];
 const listed = (rows: DeletedRow[], choice: Choice) => rows.filter(({ review, bulk }) => review && (choice === 'hand' ? !bulk : bulk && review.reasons.includes(choice))).sort((a, b) => b.review!.newer - a.review!.newer);
 
@@ -41,8 +41,8 @@ function afterSwaps(rows: DeletedRow[], { restored }: LibrarySwapResult): Delete
 /** What differs between a deleted map and its copy, in a few words */
 function Differs({ review: { newer, play } }: { review: DeletedMapReview }) {
   return <span className="flex shrink-0 gap-1 text-[11px]">
-    {newer > 0 && <span className="rounded bg-cyan-500/15 px-1.5 text-cyan-200">{t('New scenery: {count}', { count: number(newer) })}</span>}
-    {play.length > 0 && <span className="rounded bg-amber-500/15 px-1.5 text-amber-200">{play.map((label) => t(label)).join(', ')}</span>}
+    {newer > 0 && <span className="rounded bg-cyan-500/15 px-1.5 text-cyan-200">{t('new_scenery_2', { count: number(newer) })}</span>}
+    {play.length > 0 && <span className="rounded bg-amber-500/15 px-1.5 text-amber-200">{play.map((label) => tText(label)).join(', ')}</span>}
   </span>;
 }
 
@@ -138,7 +138,7 @@ export function DeletedMapsPanel({ list: { rows, setRows, worth, setWorth, choic
     setRows(change(now.current.rows));
   }
   const failure = (failed: Array<{ name: string; error: string }>) => failed.slice(0, 3).map(({ name, error }) => (name ? name + ': ' : '') + error).join('\n') +
-    (failed.length > 3 ? '\n' + t('{n} failed', { n: number(failed.length) }) : '');
+    (failed.length > 3 ? '\n' + t('failed_2', { n: number(failed.length) }) : '');
 
   /** Puts a map back. With `copy` both stay for good: the search for near copies does not ask about them either. */
   async function restore(row: DeletedRow, copy?: NearCopyMember) {
@@ -183,7 +183,7 @@ export function DeletedMapsPanel({ list: { rows, setRows, worth, setWorth, choic
       // An undo must not list them again
       before.current = undefined;
       setRows((all) => all && all.filter(({ file }) => !gone.has(file)));
-      setNotice(purged.length ? tp(purged.length, '{n} map is gone for good.', '{n} maps are gone for good.', { n: number(purged.length) }) : '');
+      setNotice(purged.length ? tp(purged.length, 'maps_are_gone_for_good', { n: number(purged.length) }) : '');
       if (failed.length) setProblem(failure(failed));
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
@@ -205,7 +205,7 @@ export function DeletedMapsPanel({ list: { rows, setRows, worth, setWorth, choic
     await decideCopies('deleted', [keys], true);
     step(row.file, (all) => all.map((one) => one.file === row.file ? { ...one, review: undefined } : one));
     setNotice('');
-    onStep?.({ text: t('{name} stays deleted', { name: row.name }), undo: { decided: { kind: 'deleted', pairs: [keys] } } });
+    onStep?.({ text: t('name_stays_deleted', { name: row.name }), undo: { decided: { kind: 'deleted', pairs: [keys] } } });
   }
   async function swapAll() {
     setBulk('running');
@@ -215,7 +215,7 @@ export function DeletedMapsPanel({ list: { rows, setRows, worth, setWorth, choic
       const result = await swapMaps(swaps.map((row, i) => ({ file: row.file, id: row.review!.copy!.id, key: row.review!.copy!.key, name: naming ? names[i] : row.name })));
       if (result.restored.length) {
         step(last, (all) => afterSwaps(all, result));
-        setNotice([tp(result.restored.length, '{n} map is back with the new scenery.', '{n} maps are back with the new scenery.', { n: number(result.restored.length) }), takenText(result), renamedText(result)].filter(Boolean).join(' · '));
+        setNotice([tp(result.restored.length, 'maps_are_back_with_the_new_scenery', { n: number(result.restored.length) }), takenText(result), renamedText(result)].filter(Boolean).join(' · '));
         onSwapped?.(result);
       }
       if (result.failed.length) setProblem(failure(result.failed));
@@ -228,48 +228,46 @@ export function DeletedMapsPanel({ list: { rows, setRows, worth, setWorth, choic
 
   const chip = (on: boolean) => 'rounded-md border px-2.5 py-1 disabled:opacity-40 ' + (on ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-100' : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800');
   return <div className="space-y-3 text-sm text-zinc-300">
-    <div role="radiogroup" aria-label={t('What the bin shows')} className="flex flex-wrap items-center gap-2">
-      <button type="button" role="radio" aria-checked={!worth} onClick={() => { setWorth(false); choose(); }} className={chip(!worth)}>{t('Everything')}{rows && ` (${number(all.length)})`}</button>
+    <div role="radiogroup" aria-label={t('what_the_bin_shows')} className="flex flex-wrap items-center gap-2">
+      <button type="button" role="radio" aria-checked={!worth} onClick={() => { setWorth(false); choose(); }} className={chip(!worth)}>{t('everything')}{rows && ` (${number(all.length)})`}</button>
       <button type="button" role="radio" aria-checked={worth} onClick={() => { setWorth(true); choose(); }} className={chip(worth)}
-        title={t('Of the maps you deleted together with many others, those that had something their copies in the library do not have.')}>{t('Worth a look')}{lost > 0 && ` (${number(lost)})`}</button>
+        title={t('of_the_maps_you_deleted_together')}>{t('worth_a_look')}{lost > 0 && ` (${number(lost)})`}</button>
     </div>
-    {worth && !progress && rows && <p className="text-zinc-200">{lost ? tp(lost, '{n} of the maps you deleted together with many others had something its copy in the library does not have.',
-      '{n} of the maps you deleted together with many others had something their copies in the library do not have.', { n: number(lost) }) : t('No map deleted together with many others is a loss: the copies in the library have all of it.')}</p>}
+    {worth && !progress && rows && <p className="text-zinc-200">{lost ? tp(lost, 'of_the_maps_you_deleted_together_2', { n: number(lost) }) : t('no_map_deleted_together_with_many_others')}</p>}
     {progress && !problem && <p role="status" className="flex items-center gap-2 text-zinc-400"><Loader2 className="h-4 w-4 animate-spin"/>
-      {progress.total ? t('Comparing the deleted maps with the library: {done} of {total}…', { done: number(progress.done), total: number(progress.total) }) : t('Looking for the copies of the deleted maps. The first time takes about a minute.')}</p>}
-    {!canRestore && <p className="text-amber-300">{t('Turn on Map management in Settings to put maps back here.')}</p>}
+      {progress.total ? t('comparing_the_deleted_maps', { done: number(progress.done), total: number(progress.total) }) : t('looking_for_the_copies_of_the_deleted')}</p>}
+    {!canRestore && <p className="text-amber-300">{t('turn_on_map_management_in_settings_2')}</p>}
     {problem && <p role="alert" className="whitespace-pre-line text-rose-300">{problem}</p>}
     {notice && <p className="text-emerald-300">{notice}</p>}
-    {worth && <div role="radiogroup" aria-label={t('Which deleted maps')} className="flex flex-wrap gap-2">
+    {worth && <div role="radiogroup" aria-label={t('which_deleted_maps')} className="flex flex-wrap gap-2">
       {REASONS.map(([reason, name]) => <button key={reason} type="button" role="radio" aria-checked={choice === reason} disabled={!!progress && !count(reason)} onClick={() => choose(reason)}
         className={chip(choice === reason)}>{t(name)} ({number(count(reason))})</button>)}
     </div>}
-    <p className="text-zinc-400">{worth ? t(REASONS.find(([reason]) => reason === choice)![2]) : t('Maps you deleted here. A map you put back goes to its old folder and has your stars, category and tags again.')}</p>
-    {!rows ? !problem && <p className="text-zinc-500">{t('Loading the list…')}</p> : !worth ?
+    <p className="text-zinc-400">{worth ? t(REASONS.find(([reason]) => reason === choice)![2]) : t('maps_you_deleted_here_a_map_you_put_back')}</p>
+    {!rows ? !problem && <p className="text-zinc-500">{t('loading_the_list')}</p> : !worth ?
       <BinList maps={found} all={rows} search={search} onSearch={setSearch} canChange={canRestore} busy={!!busy} onOpen={setCompare} onRestore={putAllBack} onPurge={purge}/> : <>
       <div className="flex flex-wrap items-center gap-2">
         {lastRow > 0 && <button type="button" onClick={() => setCompare(last)} className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-3 py-1.5 text-white hover:bg-cyan-600">
-          <Columns2 className="h-4 w-4"/>{t('Go on from map {n}', { n: number(lastRow + 1) })}</button>}
+          <Columns2 className="h-4 w-4"/>{t('go_on_from_map', { n: number(lastRow + 1) })}</button>}
         {found.length > 0 && <button type="button" onClick={() => setCompare(found[0].file)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 px-3 py-1.5 text-cyan-200 hover:bg-cyan-500/10"><Columns2 className="h-4 w-4"/>{t('Compare from the first map')}</button>}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 px-3 py-1.5 text-cyan-200 hover:bg-cyan-500/10"><Columns2 className="h-4 w-4"/>{t('compare_from_the_first_map')}</button>}
         {canRestore && swaps.length > 0 && (bulk === 'confirm' ? <span className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-amber-100">
-          {tp(swaps.length, '{n} map comes back with the new scenery and its older copy goes to the backups. Stars and categories stay.',
-            '{n} maps come back with the new scenery and their older copies go to the backups. Stars and categories stay.', { n: number(swaps.length) })}
+          {tp(swaps.length, 'maps_come_back_with_the_new_scenery', { n: number(swaps.length) })}
           {renamed.length > 0 && <NormalNames names={renamed} on={naming} onChange={setNaming}/>}
-          <button type="button" className="rounded bg-amber-500 px-2 py-0.5 font-semibold text-zinc-950" onClick={() => void swapAll()}>{tp(swaps.length, 'Swap {n} map', 'Swap {n} maps', { n: number(swaps.length) })}</button>
-          <button type="button" className="px-2 py-0.5 text-zinc-300 underline" onClick={() => setBulk('idle')}>{t('Cancel')}</button>
+          <button type="button" className="rounded bg-amber-500 px-2 py-0.5 font-semibold text-zinc-950" onClick={() => void swapAll()}>{tp(swaps.length, 'swap_maps', { n: number(swaps.length) })}</button>
+          <button type="button" className="px-2 py-0.5 text-zinc-300 underline" onClick={() => setBulk('idle')}>{t('cancel')}</button>
         </span> : <button type="button" disabled={bulk === 'running'} onClick={() => setBulk('confirm')}
-          title={t('Only maps that differ from their copy in nothing but the pictures. The others stay in the list, to be looked at.')}
+          title={t('only_maps_that_differ_from_their_copy')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-1.5 text-amber-200 hover:bg-amber-500/10 disabled:opacity-40">
           {bulk === 'running' ? <Loader2 className="h-4 w-4 animate-spin"/> : <ArrowLeftRight className="h-4 w-4"/>}
-          {bulk === 'running' ? t('Swapping… This can take half a minute.') : t('Swap all ({n})', { n: number(swaps.length) })}</button>)}
+          {bulk === 'running' ? t('swapping_this_can_take_half_a_minute') : t('swap_all', { n: number(swaps.length) })}</button>)}
       </div>
-      {!found.length && !progress && <p className="text-zinc-500">{t('No map is left here.')}</p>}
+      {!found.length && !progress && <p className="text-zinc-500">{t('no_map_is_left_here')}</p>}
       <ul className={'divide-y divide-zinc-800/70 rounded-lg border-zinc-800 text-xs ' + (found.length ? 'border' : '')}>
         {found.slice(0, at).map((row) => {
           const { file, name, record, deleted, review } = row, copy = review?.copy;
           return <li key={file} className="flex min-w-0 items-center gap-3 px-3 hover:bg-zinc-800/40">
-            <button type="button" onClick={() => setCompare(file)} title={t('Shows it beside the map of the library that is most like it.')} className="flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left">
+            <button type="button" onClick={() => setCompare(file)} title={t('shows_it_beside_the_map_of_the_library')} className="flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left">
               <span className="min-w-0 truncate"><span className="font-semibold text-zinc-100">{name}</span>{copy && <span className="text-zinc-400"> → {copy.name}</span>}</span>
               {review && <Differs review={review}/>}
               {(copy?.record ?? record) && <span className="flex shrink-0 items-center gap-1.5"><RecordShown record={copy ? copy.record : record} size={11}/></span>}
@@ -277,13 +275,13 @@ export function DeletedMapsPanel({ list: { rows, setRows, worth, setWorth, choic
             </button>
             {!copy && <button type="button" disabled={!canRestore || !!busy} onClick={() => void putBack(row)}
               className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-500/40 px-2 py-0.5 text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-40">
-              {busy === file ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <Undo2 className="h-3.5 w-3.5"/>}{t('Put back')}</button>}
+              {busy === file ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <Undo2 className="h-3.5 w-3.5"/>}{t('put_back')}</button>}
           </li>;
         })}
       </ul>
       {at < found.length && <button type="button" onClick={() => setShown((n) => n + PAGE)}
         className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800">
-        {t('Show more ({n} left)', { n: number(found.length - at) })}
+        {t('show_more_left', { n: number(found.length - at) })}
       </button>}
     </>}
     {compare && found.length > 0 && <DeletedMapCompare maps={found} open={compare} onOpen={setCompare} canRestore={canRestore} notice={notice}

@@ -126,7 +126,7 @@ test('unused scenery is listed but cannot be moved while a folder of maps is awa
 
 /** The settings with one folder, and what the server says to a saved one */
 async function openSettings(refuse?: string) {
-  const server = serve({ '/api/languages': [], '/api/own-work': status });
+  const server = serve({ '/api/languages': { languages: [{ id: 'en', name: 'English' }, { id: 'pl', name: 'Polski' }] }, '/api/own-work': status });
   restore = server.restore;
   const saved: string[][] = [];
   let closed = 0;

@@ -33,7 +33,7 @@ async function mergeLayers(id: string, folder: string, signal: AbortSignal): Pro
   };
   try {
     const plan = await fetchOptimizePlan(id, options, signal);
-    if (plan.mergedFrom) return { notMerged: t('they are merged already') };
+    if (plan.mergedFrom) return { notMerged: t('they_are_merged_already') };
     if (!plan.groups.length) return {};
     await executeSceneryOptimization(id, await fetchAndParseMap(id), { ...options, supersample: resolveSupersample('auto', plan) }, undefined, signal, undefined, { skipRescan: true });
     return { merged: true };

@@ -6,7 +6,7 @@ import {
   DEFAULT_AUTOMATIC_TRAINING, validAutomaticTraining, validateCourseModel, validTrainingStep,
   type GeneratorConfig, type GeneratorStatus, type TrainingStep,
 } from '../shared/courseModel';
-import { fill } from '../shared/i18n';
+import { inEnglish, type TextKey } from '../shared/i18n';
 import { logOnce } from './apiErrors';
 import { nextTraining, TrainingSchedule } from './trainingSchedule';
 import { sceneryTrainingKeys } from './sceneryLabels';
@@ -24,10 +24,10 @@ import { readVisual } from './visualService';
 import { readMapAiModel, releaseMapAiWorkers } from './mapAi';
 import { discardRun, readOther, readRefused, readUnfinished, readWaiting, runBytes } from './mapAiRun';
 import { changeLesson, declineWaiting, learnedKeys, manifestOf } from '../../scripts/ai/mapgen/publish';
-import type { MapAiJob, MapAiMode } from '../shared/mapgen/api';
+import type { MapAiJob, MapAiLessonOf } from '../shared/mapgen/api';
 
 /** Written when a Map AI training starts and taken back when it ends, however it ends: it is still there only when nothing could end it. */
-export const CUT_SHORT='The program was closed or restarted, or the computer was switched off, while it trained.';
+export const CUT_SHORT=inEnglish('the_program_was_closed_or_restarted');
 
 function validConfig(value: unknown): value is GeneratorConfig {
   const cfg = value as GeneratorConfig;
@@ -87,7 +87,9 @@ export class GeneratorService {
   private cancelled = false;
 
   constructor(private readonly dir: string, sceneryKeys:(dir:string)=>TrainingKeys=sceneryTrainingKeys, private readonly launch=fork,
-    private readonly python?:Pick<PythonCheck,'missing'|'allowsTraining'>) {
+    private readonly python?:Pick<PythonCheck,'missing'|'allowsTraining'>,
+    /** How many corrected drawings a lesson could be made of; nothing while the map list loads. */
+    private readonly corrected?:()=>number|undefined) {
     this.schedule=new TrainingSchedule(dir,sceneryKeys);
   }
 
@@ -119,6 +121,11 @@ export class GeneratorService {
       const seen=JSON.parse(fs.readFileSync(path.join(this.dir,'trained-mapai.json'),'utf8'));
       if(seen?.keys&&typeof seen.keys==='object')return changedTrainingKeys(mapTrainingKeys(this.dir),seen.keys,'maps');
     } catch(error) { logUnread('The changes since the last Map AI training cannot be counted',error); }
+  }
+
+  private correctedDrawings() {
+    try { return this.corrected?.(); }
+    catch(error) { logUnread('The corrected drawings cannot be counted',error); }
   }
 
   private refusedMapAi():GeneratorStatus['mapAiRefused'] {
@@ -186,6 +193,7 @@ export class GeneratorService {
       step:this.running?this.step:undefined,cancellable:this.cancellable(),cancelled:this.cancelled,
       noPython:this.python?.missing||undefined,trainingMapAi:this.trainingMapAi,paused:this.paused(queue?.external),
       mapAi,mapAiPending:queue&&!queue.missing&&mapAi?this.mapAiPending():undefined,
+      mapAiCorrections:queue&&!queue.missing&&mapAi?this.correctedDrawings():undefined,
       remembered:queue&&!queue.missing?this.remembered():undefined,
       mapAiRefused:busy?undefined:this.refusedMapAi(),
       mapAiUnfinished:busy||!queue?undefined:this.unfinishedMapAi(),
@@ -230,9 +238,9 @@ export class GeneratorService {
   /** The training that ends when the server does, for the question before a restart. */
   atWork():string|undefined {
     if(!this.running)return;
-    const text=this.trainingMapAi?'the training of the Map AI, {percent}% through its present stage. It can go on afterwards from what it has saved (Settings, AI training)':
-      this.trainingVisual?'the training of the pictures, {percent}% through its present stage':'the training of the map recognition, {percent}% through its present stage';
-    return fill(text,{percent:this.step?Math.round(100*this.step.done/this.step.total):0});
+    const text:TextKey=this.trainingMapAi?'the_training_of_the_map_ai_percent':
+      this.trainingVisual?'the_training_of_the_pictures_percent':'the_training_of_the_map_recognition';
+    return inEnglish(text,{percent:this.step?Math.round(100*this.step.done/this.step.total):0});
   }
 
   /** Trainings whose last run ended without a result, for the page with the troubles */
@@ -285,8 +293,8 @@ export class GeneratorService {
   /** The owner keeps the installed Map AI. The finished one stays beside it. */
   declineMapAi() { return this.changeModels(readWaiting,declineWaiting); }
 
-  /** The Map AI draws this mode with the shared network again. */
-  dropLesson(mode:MapAiMode) {
+  /** The Map AI draws without these extra lessons again. */
+  dropLesson(mode:MapAiLessonOf) {
     return this.changeModels(models=>manifestOf(models)?.lessons?.[mode],models=>{
       releaseMapAiWorkers();
       changeLesson(models,mode);
@@ -295,7 +303,7 @@ export class GeneratorService {
 
   /** What becomes of the Map AI: how a new one starts, or the answer about one that waits. While a training waits to
    * go on, nothing else starts. While a finished model waits, another training needs the owner's word (`beside`). */
-  private mapAiAllows(job:MapAiJob,mode:MapAiMode|undefined,beside:boolean) {
+  private mapAiAllows(job:MapAiJob,mode:MapAiLessonOf|undefined,beside:boolean) {
     const models=path.join(this.dir,'mapgen'),answer=readRefused(models)?'accept':readUnfinished(models)?'resume':undefined;
     if(answer||job==='accept'||job==='resume')return job===answer;
     const waits=!!readWaiting(models);
@@ -305,7 +313,7 @@ export class GeneratorService {
     return !waits||beside;
   }
 
-  start(visual=false,automatic=false,mapAi=false,mapAiJob:MapAiJob='full',{mode,beside=false}:{mode?:MapAiMode;beside?:boolean}={}) {
+  start(visual=false,automatic=false,mapAi=false,mapAiJob:MapAiJob='full',{mode,beside=false}:{mode?:MapAiLessonOf;beside?:boolean}={}) {
     if (this.running||trainingLocked(this.dir)||this.schedule.missing()) return false;
     if (mapAi&&!this.mapAiAllows(mapAiJob,mode,beside)) return false;
     const models=path.join(this.dir,'mapgen');
@@ -373,7 +381,7 @@ export class GeneratorService {
         if(!this.cancelRequested&&!readTrainingFailure(this.dir,note,started-1)){
           const lines=tail.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
           const reason=lines.findLast(line=>/^[A-Za-z]*Error\b/.test(line))?.replace(/^Error: /,'')??lines.at(-1)??
-            'The trainer stopped with exit code '+code+' and printed no error.';
+            inEnglish('the_trainer_stopped_with_exit_code_code',{code:String(code)});
           saveTrainingFailure(this.dir,note,reason);
         }
       }

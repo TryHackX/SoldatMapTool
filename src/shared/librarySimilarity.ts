@@ -1,7 +1,10 @@
+import type { LanguageFile } from './i18n';
+import { markPattern } from './nameMarks';
+
 /** Mark authored draft/version labels without matching ordinary names such as "Contest". */
-export function isDraftName(name:string) {
+export function isDraftName(name:string,marks?:LanguageFile['marks']) {
   const stem=name.split(/[\\/]/).at(-1)!.replace(/\.(?:pms|png|bmp|jpg|jpeg|gif|tga)$/i,'');
-  return /(?:^|[^a-z0-9])(?:wip|alpha|beta|draft|rough|prototyp(?:e)?|test|tmp|temp|backup|bak|robocz[ay]|szkic|wersja[_ -]?robocza)(?:[ _.-]?\d+)?(?:$|[^a-z0-9])/i.test(stem)
+  return markPattern(String.raw`(?:^|[^a-z0-9])(?:wip|alpha|beta|draft|rough|prototype|test|tmp|temp|backup|bak<draft>)(?:[ _.-]?\d+)?(?:$|[^a-z0-9])`,'i',marks).test(stem)
     || /(?:^|[ _.-])(?:rc|rev|v)\d+(?:[._-]\d+)*(?:$|[^a-z0-9])/i.test(stem);
 }
 

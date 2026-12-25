@@ -46,11 +46,11 @@ export function overwriteDecision(
 }
 
 function whatIsThere(check: EditorSaveCheckResponse): string {
-  if (check.isOwnSave) return t('You saved this file from this editor before. Saving replaces it.');
-  if (check.isSameAsSource) return t('This is the map you opened. Saving replaces it.');
+  if (check.isOwnSave) return t('you_saved_this_file_from_this_editor');
+  if (check.isSameAsSource) return t('this_is_the_map_you_opened_saving');
   return check.existingMapTitle
-    ? t('A map with this name is already there. Its title: {title}', { title: check.existingMapTitle })
-    : t('A map with this name is already there.');
+    ? t('a_map_with_this_name_is_already_there_2', { title: check.existingMapTitle })
+    : t('a_map_with_this_name_is_already_there');
 }
 
 export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
@@ -132,8 +132,8 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   const nameProblem = mapFileNameProblem(stem, checkResult ? checkResult.exists : true);
   const editedName = snapshot.sourceBaseName && makeEditedMapName(snapshot.sourceBaseName, 24);
   const suggestions = [
-    ...(editedName ? [[editedName, t('Use the name {name}', { name: editedName })]] : []),
-    ...(snapshot.sourceBaseName ? [[snapshot.sourceBaseName, t('Original ({name})', { name: snapshot.sourceBaseName })]] : []),
+    ...(editedName ? [[editedName, t('use_the_name_name', { name: editedName })]] : []),
+    ...(snapshot.sourceBaseName ? [[snapshot.sourceBaseName, t('original_name', { name: snapshot.sourceBaseName })]] : []),
   ].filter(([name]) => name !== stem);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -163,7 +163,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   return (
     <div
       {...backdropProps}
-      aria-label={t('Save map (.pms)')}
+      aria-label={t('save_map_pms')}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <form
@@ -173,13 +173,13 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
         <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Save className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-bold text-zinc-100">{t('Save map (.pms)')}</h2>
+            <h2 className="text-sm font-bold text-zinc-100">{t('save_map_pms')}</h2>
           </div>
           <button
             type="button"
             onClick={close}
             disabled={saving}
-            aria-label={t('Close')}
+            aria-label={t('close')}
             className="text-zinc-400 hover:text-zinc-100 cursor-pointer disabled:opacity-40"
           >
             <X className="w-4 h-4" />
@@ -190,20 +190,20 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
           {hasTunnelDraft(snapshot.map) && !savedResult && (
             <p className="flex items-start gap-2 bg-amber-500/15 border border-amber-500/40 rounded-lg p-3 text-amber-100">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-              {t('The drawn tunnel is not part of the map yet. Insert it first.')}
+              {t('the_drawn_tunnel_is_not_part_of_the_map')}
             </p>
           )}
           {!!snapshot.map.editorGroups?.length && (
             <p className="flex items-start gap-2 bg-zinc-950/70 border border-zinc-800 rounded-lg p-3 text-zinc-300">
               <Boxes className="w-4 h-4 text-amber-300 shrink-0" />
-              {t('The groups stay in the project: a .pms has no place for them. All their objects are in the map, also those of hidden groups.')}
+              {t('the_groups_stay_in_the_project_a_pms')}
             </p>
           )}
           {/* File Name + Safe _e Suggestion */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <label htmlFor="editor-save-name" className="font-semibold text-zinc-300">
-                {t('Name of the map (without .pms)')}
+                {t('name_of_the_map_without_pms')}
               </label>
               <div className="flex items-center gap-1.5 text-[11px]">
                 {suggestions.map(([name, label], i) => (
@@ -233,23 +233,23 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
             />
             {nameProblem && baseName && !savedResult && <p role="alert" className="text-amber-300">{t(nameProblem[0], nameProblem[1])}</p>}
             {stem.length > 16 && !savedResult && <p className="text-zinc-500">
-              {t('Older server tools show only 16 characters of the map name.')}
+              {t('older_server_tools_show_only_16')}
               {' '}<button type="button" className="underline" onClick={() => {
                 const ascii = fileNameFrom(stem);
                 setBaseName(snapshot.sourceBaseName ? makeEditedMapName(ascii, 16) : ascii.slice(0, 16).replace(/_+$/, ''));
-              }}>{t('Suggest a short filename')}</button>
+              }}>{t('suggest_a_short_filename')}</button>
             </p>}
           </div>
 
           {/* Destination Selector */}
           <div className="space-y-1.5">
-            <span className="block font-semibold text-zinc-300">{t('Destination folder')}</span>
+            <span className="block font-semibold text-zinc-300">{t('destination_folder')}</span>
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  ['soldat_maps', t('Soldat maps/'), t('In the game and on the map list at once')],
-                  ['exports_editor', t('exports/edited_maps/'), t('Exports folder of the program')],
-                  ['custom', t('Custom folder'), t('Any folder on the disk')],
+                  ['soldat_maps', t('soldat_maps'), t('in_the_game_and_on_the_map_list_at_once')],
+                  ['exports_editor', t('exports_edited_maps'), t('exports_folder_of_the_program')],
+                  ['custom', t('custom_folder'), t('any_folder_on_the_disk')],
                 ] as const
               ).map(([id, title, desc]) => (
                 <button
@@ -272,7 +272,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
 
           {destination === 'custom' && (
             <label className="space-y-1 block">
-              <span className="font-semibold text-zinc-300">{t('Path of your own folder')}</span>
+              <span className="font-semibold text-zinc-300">{t('path_of_your_own_folder')}</span>
               <input
                 type="text"
                 value={customFolder}
@@ -288,7 +288,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
           {checkResult && (
             <div className="bg-zinc-950/80 border border-zinc-800 rounded-lg p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-400">{t('Target file:')}</span>
+                <span className="text-zinc-400">{t('target_file')}</span>
                 <span className="font-mono text-[11px] text-zinc-200 truncate" title={checkResult.outputPath}>
                   {checkResult.outputPath}
                 </span>
@@ -297,7 +297,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {t(
-                    'The limits of the game are checked before the map is written.'
+                    'the_limits_of_the_game_are_checked'
                   )}
                 </span>
               </div>
@@ -314,7 +314,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                     {checkResult && whatIsThere(checkResult)}
                   </div>
                   <div className="text-[11px] text-amber-200/90">
-                    {t('A copy of the file as it is now goes to data/backups first.')}
+                    {t('a_copy_of_the_file_as_it_is_now_goes')}
                   </div>
                 </div>
               </div>
@@ -325,7 +325,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                   onChange={(e) => setApprovedKey(e.target.checked ? targetKey : null)}
                   className="rounded border-amber-500/60 bg-zinc-950"
                 />
-                <span>{t('Replace {name}.pms (with a backup)', { name: checkResult?.baseName ?? '' })}</span>
+                <span>{t('replace_name_pms_with_a_backup', { name: checkResult?.baseName ?? '' })}</span>
               </label>
             </div>
           )}
@@ -341,7 +341,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 font-semibold">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  {t('Saved {name}.pms', { name: savedResult.baseName })}
+                  {t('saved_name_pms', { name: savedResult.baseName })}
                 </span>
                 <button
                   type="button"
@@ -349,18 +349,18 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                   className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-[11px] flex items-center gap-1 cursor-pointer"
                 >
                   <FolderOpen className="w-3 h-3" />
-                  {t('Show in folder')}
+                  {t('show_in_folder')}
                 </button>
               </div>
               {savedResult.records && (
                 <div className={savedResult.records.error ? 'text-amber-200' : undefined}>{carriedText(savedResult.records)}</div>
               )}
               {savedResult.correctionsFull && (
-                <div className="text-amber-200">{t('Map saved. The Map AI cannot learn from your changes to its scenery: the place for such corrections is full.')}</div>
+                <div className="text-amber-200">{t('map_saved_the_map_ai_cannot_learn')}</div>
               )}
               {savedResult.backupDir && (
                 <div className="text-[11px] text-emerald-200/80 font-mono truncate">
-                  {t('Backup saved in: {dir}', { dir: savedResult.backupDir })}
+                  {t('backup_saved_in_dir', { dir: savedResult.backupDir })}
                 </div>
               )}
             </div>
@@ -374,7 +374,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
             disabled={saving}
             className="px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer disabled:opacity-40"
           >
-            {savedResult ? t('Close') : t('Cancel')}
+            {savedResult ? t('close') : t('cancel')}
           </button>
           {!savedResult && (
             <button
@@ -382,7 +382,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
               disabled={saving || !!nameProblem || (needsOverwriteConfirm && !confirmOverwrite)}
               className="px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
             >
-              {saving ? t('Saving...') : needsOverwriteConfirm ? t('Make a backup and replace the .pms') : leaveAfterSave ? t('Save and leave') : t('Save .pms')}
+              {saving ? t('saving') : needsOverwriteConfirm ? t('make_a_backup_and_replace_the_pms') : leaveAfterSave ? t('save_and_leave') : t('save_pms')}
             </button>
           )}
         </div>

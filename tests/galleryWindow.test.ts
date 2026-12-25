@@ -52,10 +52,16 @@ async function open(t: TestContext, { state = {}, unsaved = false, names = [] as
   t.after(restore);
   galleryWanted.now = true;
   let closed = 0;
-  await render(createElement(EditorNewMapModal, { open: true, onClose: () => { closed++; }, availableTextures: [], hasUnsavedChanges: unsaved, onSaveFirst() {},
+  const laid: unknown[][] = [];
+  await render(createElement(EditorNewMapModal, { open: true, onClose: () => { closed++; }, availableTextures: [], hasUnsavedChanges: unsaved, onSaveFirst() {}, mapOpen: unsaved,
+    onUseAsOverlay: async ({ map, initialBaseName, mapAiMode, drawing }, wish) => {
+      laid.push([initialBaseName, mapAiMode, drawing, map.polygons.length, wish]);
+      if (laid.length === 1) throw new Error('No room on the card');
+      return laid.length > 2;
+    },
     onCreateMap: ({ initialBaseName, drawing }) => { opened.push({ initialBaseName, drawing }); } }));
   await settle(20);
-  return { said, opened, saved, points, closed: () => closed, names: () => [...document.querySelectorAll('[role=group][aria-label*="· Seed"]')].filter((tile) => !tile.getAttribute('aria-label')!.startsWith('Stars')).map((tile) => tile.getAttribute('aria-label')) };
+  return { said, opened, saved, points, laid, closed: () => closed, names: () => [...document.querySelectorAll('[role=group][aria-label*="· Seed"]')].filter((tile) => !tile.getAttribute('aria-label')!.startsWith('Stars')).map((tile) => tile.getAttribute('aria-label')) };
 }
 
 test('an order names modes, number and settings, and the work can be paused and dropped', async (t) => {
@@ -178,4 +184,26 @@ test('the bar on top shows the gallery at work, with why it waits and a button t
   assert.equal(calls.at(-1)?.path, '/api/editor/map-ai/gallery/pause');
   assert.ok(get('button', 'Go on with the gallery'));
   assert.match(get('button', /^Gallery of drawings/).title, /Paused/);
+});
+
+test('a drawing becomes an overlay over the open map without a question, and over a new one after it', async (t) => {
+  const page = await open(t, { unsaved: true });
+  await click(get('button', 'Rate 2 drawings'));
+  await press(' ');
+  await settle(20);
+  const choose = async (group: string) => {
+    await click(get('button', 'Use as an overlay', get('dialog', 'Drawing of the gallery')));
+    await click(get('menuitem', 'Only the picture', document.querySelector(`[role=group][aria-label^="${group}"]`)!));
+    await settle(20);
+  };
+  await choose('Over the open map');
+  assert.deepEqual(page.laid, [['ctf_ai_1', 'ctf', undefined, 1, { marks: false, here: true }]]);
+  assert.match(get('dialog', 'Drawing of the gallery').textContent!, /No room on the card/);
+  await choose('Over the open map');
+  assert.equal(page.closed(), 0, 'he did not want the other overlay replaced');
+  await choose('A new empty map');
+  assert.equal(page.laid.length, 2, 'the map in the editor has changes nobody saved');
+  await click(get('button', 'Discard changes and open'));
+  await settle(20);
+  assert.deepEqual([page.laid.length, page.laid[2][4], page.closed(), page.opened], [3, { marks: false, here: false }, 1, []]);
 });

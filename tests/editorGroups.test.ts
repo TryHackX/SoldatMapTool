@@ -221,13 +221,13 @@ test('a locked group is passed over by clicks, brush and welded corners, and edi
   assert.notDeepEqual(editor.map.polygons[2].vertices[0].color, map.polygons[2].vertices[0].color);
 
   const before = editor.map;
-  await editor.act(() => { editor.now.commitMutation('Move everything', { ...before, polygons: before.polygons.map(p => ({ ...p, bounciness: 9 })) }); });
+  await editor.act(() => { editor.now.commitMutation('move_selection', { ...before, polygons: before.polygons.map(p => ({ ...p, bounciness: 9 })) }); });
   assert.equal(editor.map, before);
   assert.equal(editor.said.at(-1), 'Unlock the group first: Group.');
   await editor.act(() => assert.equal(editor.now.matchHalves({ kind: 'upright', x: 0, y: 0, swapTeams: true }, 'right', false), 'refused'));
   // Another place in the list is no change of the group
   await editor.tool('select');
-  await editor.act(() => { editor.now.commitMutation('Order', { ...before, props: [...before.props].reverse().map((p, index) => ({ ...p, index })) }); });
+  await editor.act(() => { editor.now.commitMutation('order', { ...before, props: [...before.props].reverse().map((p, index) => ({ ...p, index })) }); });
   assert.deepEqual(objectsOfGroup(editor.map, 1).props, [1]);
   await editor.act(() => editor.now.groups.close(1, { locked: false }));
   await editor.click(0, -40);
@@ -357,7 +357,7 @@ test('a map with groups is a project: the draft keeps them, and the window for t
   await editor.select({ ...TREE, props: [1] });
   await editor.key('g', CTRL_G);
   await editor.act(() => editor.now.groups.rename(1, 'Tree'));
-  await editor.act(() => { const { map: now } = editor; editor.now.commitMutation('Fade', { ...now, props: now.props.map((p, i) => (i === 2 ? { ...p, alpha: 9 } : p)) }); });
+  await editor.act(() => { const { map: now } = editor; editor.now.commitMutation('set_scenery_opacity', { ...now, props: now.props.map((p, i) => (i === 2 ? { ...p, alpha: 9 } : p)) }); });
 
   const previous = globalThis.fetch, id = editor.now.snapshot!.draftId;
   t.after(() => { globalThis.fetch = previous; });

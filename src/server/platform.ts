@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { t } from './i18n';
+import { inEnglish } from '../shared/i18n';
 
 // Windows, Linux and macOS differences: the default game folder, the file manager and the native file pickers
 
@@ -93,7 +94,7 @@ export function endChild(child: ChildProcess | undefined): void {
 /** The windows for choosing a folder or a file that are open now */
 const pickers = new Set<ChildProcess>();
 export const pickerOpen = (): string | undefined =>
-  pickers.size ? 'the choice in an open window for a folder or a file, which would be closed' : undefined;
+  pickers.size ? inEnglish('the_choice_in_an_open_window') : undefined;
 /** Closes them as if nothing was chosen */
 export function closePickers(): void { for (const picker of pickers) endChild(picker); }
 
@@ -151,7 +152,7 @@ if ($f.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) {
 $top.Dispose()
 `;
 
-/** "Archiwa (*.zip;*.smap)|*.zip;*.smap|..." (Windows filter syntax) as label / pattern pairs */
+/** "Archives (*.zip;*.smap)|*.zip;*.smap|..." (Windows filter syntax) as label / pattern pairs */
 function parseFilter(filter: string): Array<{ label: string; patterns: string[] }> {
   const parts = filter.split('|');
   const out: Array<{ label: string; patterns: string[] }> = [];
@@ -207,7 +208,7 @@ export async function pickPathDialog(kind: 'folder' | 'file', text: string): Pro
   } catch (err) {
     if (err instanceof DialogUnavailableError) {
       throw new DialogUnavailableError(
-        t('Choosing in a window needs zenity or kdialog (e.g. sudo apt install zenity). You can also type the path.')
+        t('choosing_in_a_window_needs_zenity')
       );
     }
     throw err;

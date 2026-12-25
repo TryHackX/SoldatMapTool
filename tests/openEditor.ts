@@ -43,9 +43,9 @@ export async function openEditor(t: TestContext, map: PmsMapData, zoom = 1, snap
   };
   const page = await render(createElement(Host));
   draw = () => page.rerender(createElement(Host));
-  const run = async (work: () => void) => {
+  const run = async (work: () => unknown) => {
     const before = layers;
-    await act(async () => { work(); });
+    await act(async () => { await work(); });
     if (layers !== before) await draw();
   };
   await run(() => editor.openMapInEditor({ map }));
@@ -75,7 +75,11 @@ export async function openEditor(t: TestContext, map: PmsMapData, zoom = 1, snap
       await up(...to);
     },
     key: (key: string, more: KeyboardEventInit = {}, on: EventTarget = window) =>
-      run(() => { on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })); }),
+      run(() => {
+        // Ctrl+V that the page leaves to the browser is followed by what the clipboard holds
+        const free = on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+        if (free && key === 'v' && more.ctrlKey) on.dispatchEvent(new Event('paste', { bubbles: true, cancelable: true }));
+      }),
     tool: (tool: Parameters<typeof editor.setActiveTool>[0]) => run(() => editor.setActiveTool(tool)),
     select: (part: Partial<ReturnType<typeof emptySelection>>) => run(() => editor.updateSelection({ ...emptySelection(), ...part })),
   };

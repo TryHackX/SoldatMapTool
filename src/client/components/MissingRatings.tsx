@@ -19,7 +19,7 @@ export function useMissingRatings(key:unknown):[Missing|undefined,()=>void] {
   return [missing,read];
 }
 
-export const counted=(count:RatingCount)=>t('rated or in a category: {n} · excluded: {x}',{
+export const counted=(count:RatingCount)=>t('rated_or_in_a_category_excluded_x',{
   n:count.records.toLocaleString(locale),x:count.excluded.toLocaleString(locale)});
 
 /** An older or an empty file took the place of the owner's ratings. Every training waits for his choice here.
@@ -50,33 +50,33 @@ export function MissingRatings({missing,onDone}:{missing:Missing;onDone:(count:n
   }
   const option=(action:Action,label:string,after:RatingCount,hint?:string)=><div className="flex flex-wrap items-center gap-x-3 gap-y-1">
     <button type="button" className={action==='replace'||onlyFreed||!missing.changed?primary:button} disabled={busy} onClick={()=>void decide(action)}>{label}</button>
-    <span className="min-w-0 tabular-nums text-zinc-300">{t('After')} · {counted(after)}{hint&&<span className="block text-zinc-400">{hint}</span>}</span>
+    <span className="min-w-0 tabular-nums text-zinc-300">{t('after_2')} · {counted(after)}{hint&&<span className="block text-zinc-400">{hint}</span>}</span>
   </div>;
   return <section role="alert" className="space-y-2 rounded-lg border border-amber-600/70 bg-amber-950/30 p-3 text-xs leading-relaxed text-zinc-200">
-    <h3 className="flex items-center gap-2 text-sm font-bold text-amber-200"><TriangleAlert size={16}/>{missing.damaged?t('The file with your ratings is damaged'):
-      onlyFreed?t('Excluded maps are not excluded any more'):t('Ratings and categories are missing')}</h3>
-    {missing.damaged&&<p>{t('It cannot be read, and no training starts until you decide. Whatever you choose, the damaged file is kept under another name.')}</p>}
-    {!!missing.freed&&<p>{tp(missing.freed,'{n} map you had excluded would be learned from again.','{n} maps you had excluded would be learned from again.',{n:missing.freed.toLocaleString(locale)})}{' '}
-      {onlyFreed&&t('Either an older file took the place of your ratings, or you lifted these exclusions yourself. No training starts until you decide.')}</p>}
-    {!onlyFreed&&!missing.damaged&&<p>{tp(missing.lost,'At the last training ({time}) {n} more map had a rating or a category.','At the last training ({time}) {n} more maps had a rating or a category.',
+    <h3 className="flex items-center gap-2 text-sm font-bold text-amber-200"><TriangleAlert size={16}/>{missing.damaged?t('the_file_with_your_ratings_is_damaged'):
+      onlyFreed?t('excluded_maps_are_not_excluded_any_more'):t('ratings_and_categories_are_missing')}</h3>
+    {missing.damaged&&<p>{t('it_cannot_be_read_and_no_training_starts')}</p>}
+    {!!missing.freed&&<p>{tp(missing.freed,'maps_you_had_excluded_would_be_learned_2',{n:missing.freed.toLocaleString(locale)})}{' '}
+      {onlyFreed&&t('either_an_older_file_took_the_place')}</p>}
+    {!onlyFreed&&!missing.damaged&&<p>{tp(missing.lost,'at_the_last_training_time_more_maps_had',
       {n:missing.lost.toLocaleString(locale),time:new Date(missing.trainedAt).toLocaleString(locale,{dateStyle:'short',timeStyle:'short'})})}{' '}
-      {t('Either an older or an empty file took the place of your ratings, or you removed them yourself. No training starts until you decide.')}</p>}
-    <p className="tabular-nums text-zinc-300">{t('Now')} · {counted(missing.now)}</p>
-    {onlyFreed?option('add',t('Exclude them again'),missing.added,t('Your other ratings and categories stay as they are.')):missing.changed?<>
-      {option('replace',t('Put everything back as at the last training'),missing.full,
-        tp(missing.changed,'Also changes {n} map that has another rating or category now.','Also changes {n} maps that have another rating or category now.',
+      {t('either_an_older_or_an_empty_file_took')}</p>}
+    <p className="tabular-nums text-zinc-300">{t('now_2')} · {counted(missing.now)}</p>
+    {onlyFreed?option('add',t('exclude_them_again'),missing.added,t('your_other_ratings_and_categories_stay')):missing.changed?<>
+      {option('replace',t('put_everything_back_as_at_the_last'),missing.full,
+        tp(missing.changed,'also_changes_maps_that_have_another',
           {n:missing.changed.toLocaleString(locale)}))}
-      {option('add',t('Only add the missing ones'),missing.added,t('Keeps the ratings and categories you have changed since.'))}
-    </>:option('add',missing.damaged?t('Put back what the last training knew'):t('Add the missing ones'),missing.added)}
-    {copy&&<p>{t('There is also a copy of your work from {time} ({count}). You can put it back in Settings.',{
+      {option('add',t('only_add_the_missing_ones'),missing.added,t('keeps_the_ratings_and_categories'))}
+    </>:option('add',missing.damaged?t('put_back_what_the_last_training_knew'):t('add_the_missing_ones'),missing.added)}
+    {copy&&<p>{t('there_is_also_a_copy_of_your_work',{
       time:new Date(copy.at).toLocaleString(locale,{dateStyle:'short',timeStyle:'short'}),count:counted(copy.count)})}</p>}
-    {!missing.damaged&&<p className="text-zinc-400">{t('The file with your ratings is copied first.')}</p>}
+    {!missing.damaged&&<p className="text-zinc-400">{t('the_file_with_your_ratings_is_copied')}</p>}
     {sure?<div className="flex flex-wrap items-center gap-2">
-      <span className="text-amber-200">{t('Sure? The models will then also learn from maps you had excluded.')}</span>
-      <button type="button" className={button} disabled={busy} onClick={()=>void decide('accept')}>{t('Yes, train without them')}</button>
-      <button type="button" className={button} disabled={busy} onClick={()=>setSure(false)}>{t('Cancel')}</button>
+      <span className="text-amber-200">{t('sure_the_models_will_then_also_learn')}</span>
+      <button type="button" className={button} disabled={busy} onClick={()=>void decide('accept')}>{t('yes_train_without_them')}</button>
+      <button type="button" className={button} disabled={busy} onClick={()=>setSure(false)}>{t('cancel')}</button>
     </div>:<button type="button" className="text-zinc-300 underline disabled:opacity-50" disabled={busy} onClick={()=>setSure(true)}>
-      {t('They are meant to be gone')}</button>}
-    {problem&&<p className="text-rose-300">{t('This did not work and nothing was changed. Try again.')}</p>}
+      {t('they_are_meant_to_be_gone')}</button>}
+    {problem&&<p className="text-rose-300">{t('this_did_not_work_and_nothing')}</p>}
   </section>;
 }

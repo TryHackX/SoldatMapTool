@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { PmsMapData } from '../shared/pmsParser';
 import { datasetPlanes } from '../shared/mapgen/datasetPlanes';
-import { mapObjects, rasterFrame, type RasterFrame } from '../shared/mapgen/raster';
+import { DECOR_FRONT, mapObjects, PLANE, rasterFrame, type RasterFrame } from '../shared/mapgen/raster';
 import { drawnAgain, partOutline, type PartLocks } from '../shared/mapgen/redraw';
 
 /** Share of each scenery picture that is not transparent, by lower-case file name. */
@@ -41,11 +41,18 @@ export function writePartToRedraw(map:PmsMapData,points:readonly {x:number;y:num
     map:{...item,inside:spawns.map(i=>map.spawnpoints[i]).map(({team,x,y})=>[team,x,y]),props:mapObjects(map).props.map(({file,colour})=>({file,colour}))}}};
 }
 
+/** Polygons without collision over solid ground are its shading. In a map that was made of a drawing the networks would take them
+ * for a layer of their own and draw a fringe of it around new ground. */
+export function dropShades(planes:Uint8Array,area:number) {
+  for(let i=0;i<area;i++)if(planes[i])planes[PLANE.decor*area+i]&=~DECOR_FRONT;
+}
+
 /** Write the planes of a map to `target` and describe them as the worker expects it. Undefined when
  * the map is too large for the networks. */
 export function writeExample(map:PmsMapData,opacity:Opacity,target:string) {
   const frame=rasterFrame(map.polyBounds),made=frame&&datasetPlanes(map,frame,opacityOf(opacity));
   if(!frame||!made)return;
+  dropShades(made.planes,frame.width*frame.height);
   fs.writeFileSync(target,made.planes);
   return {planes:target,left:frame.left,top:frame.top,width:frame.width,height:frame.height,uvOffset:made.uvOffset,
     spawns:map.spawnpoints.filter(s=>s.active).map(s=>[s.team,s.x,s.y])};

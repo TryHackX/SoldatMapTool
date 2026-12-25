@@ -35,14 +35,14 @@ function Row({ map, ticked, rival, estimate, busy, onTick, onCompare }: {
       <span className="h-10 w-16 shrink-0 overflow-hidden rounded bg-zinc-950">{url && <img src={url} alt="" loading="lazy" decoding="async" className={'h-full w-full object-cover ' + (holder ? 'opacity-50' : '')}/>}</span>
       <span className="min-w-0">
         <span className="block truncate">{name} → <strong className={holder ? 'font-semibold' : 'text-zinc-100'}>{firstName}</strong></span>
-        {firstName.length > LONGEST_SERVER_NAME && !holder && <span className="block text-amber-200">{t('{n} characters: servers take at most {most}.', { n: firstName.length, most: LONGEST_SERVER_NAME })}</span>}
-        {rival && <span className="block truncate text-amber-200">{t('{name} gets this name.', { name: rival })}</span>}
+        {firstName.length > LONGEST_SERVER_NAME && !holder && <span className="block text-amber-200">{t('characters_servers_take_at_most_most', { n: firstName.length, most: LONGEST_SERVER_NAME })}</span>}
+        {rival && <span className="block truncate text-amber-200">{t('name_gets_this_name', { name: rival })}</span>}
       </span>
     </label>
     {holder && <span className="flex min-w-0 items-center gap-2">
-      <span className="truncate">{t('{name} has this name', { name: holder.name })}</span>
+      <span className="truncate">{t('name_has_this_name', { name: holder.name })}</span>
       <button type="button" disabled={busy} onClick={() => onCompare(map)} className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">
-        <Columns2 className="h-3.5 w-3.5"/>{t('Compare')}</button>
+        <Columns2 className="h-3.5 w-3.5"/>{t('compare')}</button>
     </span>}
     <span className="flex w-20 shrink-0 flex-col items-end">
       <span className="min-h-3.5 leading-3.5"><QualityBadge hint={estimate} rated={!!map.record?.rating} narrow/></span>
@@ -135,29 +135,29 @@ export function RandomNamesPanel({ undone, onRenamed, onMetaUpdated, onMapsRemov
     onMetaUpdated(result.meta);
     if (result.failed.length) throw new Error(result.failed[0].error);
     onMapsRemoved?.([member.id], false, result);
-    decided([t('Moved {name} to {folder}', { name: member.name, folder: result.backupDir ?? '' }), takenText(result, kept.name), renamedText(result)].filter(Boolean).join(' · '));
+    decided([t('moved_name_to_folder', { name: member.name, folder: result.backupDir ?? '' }), takenText(result, kept.name), renamedText(result)].filter(Boolean).join(' · '));
   }
   async function keepBoth(left: NearCopyMember, right: NearCopyMember): Promise<undefined> {
     const keys: [string, string] = [left.key!, right.key!];
     await decideCopies('both', [keys], true);
-    onStep?.({ text: t('You keep both: {left} and {right}', { left: left.name, right: right.name }), undo: { decided: { kind: 'both', pairs: [keys] } } });
+    onStep?.({ text: t('you_keep_both_left_and_right', { left: left.name, right: right.name }), undo: { decided: { kind: 'both', pairs: [keys] } } });
     decided('');
   }
 
   return <div className="space-y-3 text-sm text-zinc-300">
-    <p className="text-zinc-400">{t('A clean archive had cut the names of these maps and put random characters behind them. Here they get back the names they had before. Your stars, categories, tags and saved lists stay with them.')}</p>
-    {!canRename && <p className="text-amber-300">{t('Turn on Map management in Settings to rename maps here.')}</p>}
+    <p className="text-zinc-400">{t('a_clean_archive_had_cut_the_names')}</p>
+    {!canRename && <p className="text-amber-300">{t('turn_on_map_management_in_settings_3')}</p>}
     {problem && <p role="alert" className="text-rose-300">{problem}</p>}
     {notice && <p role="status" className="break-words text-emerald-300">{notice}</p>}
-    {!maps ? !problem && <p className="text-zinc-500">{t('Loading the list…')}</p> : !all.length ? <p className="text-zinc-500">{t('There is no map with a random ending whose name from before is known.')}</p> : <>
+    {!maps ? !problem && <p className="text-zinc-500">{t('loading_the_list')}</p> : !all.length ? <p className="text-zinc-500">{t('there_is_no_map_with_a_random_ending')}</p> : <>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={!canRename || !!busy || !chosen.length} onClick={() => void rename()}
           className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-40">
           {busy === 'rename' ? <Loader2 className="h-4 w-4 animate-spin"/> : <PencilLine className="h-4 w-4"/>}
-          {busy === 'rename' ? t('Renaming...') : tp(chosen.length, 'Rename {n} map', 'Rename {n} maps', { n: number(chosen.length) })}
+          {busy === 'rename' ? t('renaming') : tp(chosen.length, 'rename_maps', { n: number(chosen.length) })}
         </button>
-        <span className="text-zinc-400">{tp(free, 'The name of {n} map is free.', 'The names of {n} maps are free.', { n: number(free) })}{' '}
-          {free < all.length && tp(all.length - free, 'That of {n} map belongs to another map now.', 'Those of {n} maps belong to other maps now.', { n: number(all.length - free) })}</span>
+        <span className="text-zinc-400">{tp(free, 'the_names_of_maps_are_free', { n: number(free) })}{' '}
+          {free < all.length && tp(all.length - free, 'those_of_maps_belong_to_other_maps_now', { n: number(all.length - free) })}</span>
       </div>
       <ul className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 text-xs">
         {page.map((map) => {
@@ -166,7 +166,7 @@ export function RandomNamesPanel({ undone, onRenamed, onMetaUpdated, onMapsRemov
         })}
       </ul>
       {shown < all.length && <button type="button" onClick={() => setShown((n) => n + PAGE)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800">
-        {t('Show more ({n} left)', { n: number(all.length - shown) })}</button>}
+        {t('show_more_left', { n: number(all.length - shown) })}</button>}
     </>}
     {pair && (pair.group ? <NearCopyCompare groups={[pair.group]} start={0} canDelete={canRename} undone={undone} onDelete={keepOne} onBoth={keepBoth} onUndo={onUndo} onClose={() => setPair(null)}/>
       : <SelectedPairs maps={pair.maps} onClose={() => setPair(null)}/>)}

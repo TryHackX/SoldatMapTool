@@ -1,4 +1,4 @@
-import { fill, type Language, type Translator } from '@shared/i18n';
+import { ENGLISH, fill, type Language, type Translator } from '@shared/i18n';
 import { speaker, speak, usedTexts } from './index';
 
 /** Marks the window for correcting: its own words are left alone */
@@ -9,13 +9,11 @@ const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
 const letters = (text: string) => text.replace(/\{\w+\}/g, '').replace(/[^\p{L}]/gu, '').length;
 
-export const isCounted = (key: string, { language }: Translator = speaker()) => typeof language.texts[key] === 'object' || usedTexts.counted.has(key);
+export const isCounted = (key: string) => typeof ENGLISH.texts[key] === 'object';
 
 /** The ways a text can stand on the screen: one, or one for each plural group */
 function wordings(key: string, by: Translator): Array<[group: string, words: string]> {
-  if (!isCounted(key, by)) return [['', by.words(key)]];
-  const forms = by.language.texts[key];
-  return typeof forms === 'object' ? Object.entries(forms) as Array<[string, string]> : key.split('|').map((words, i) => [i ? 'other' : 'one', words]);
+  return isCounted(key) ? Object.entries(by.language.texts[key] ?? ENGLISH.texts[key]) as Array<[string, string]> : [['', by.words(key)]];
 }
 
 /** Finds the words in a text of the page, with what stands in the places of their placeholders */
@@ -71,8 +69,8 @@ export function textsBehind(element: Element, by = speaker()): string[] {
   for (let step = 0; at && step < 5; step++, at = at.parentElement) {
     const texts = [...new Set(said(at))];
     if (!texts.length) continue;
-    const used = keysIn(texts, [...usedTexts.plain, ...usedTexts.counted], by);
-    const found = used.length ? used : keysIn(texts, Object.keys(by.language.texts), by);
+    const used = keysIn(texts, usedTexts, by);
+    const found = used.length ? used : keysIn(texts, Object.keys(ENGLISH.texts), by);
     if (found.length) return found;
   }
   return [];

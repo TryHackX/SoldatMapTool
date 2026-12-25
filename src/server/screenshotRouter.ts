@@ -56,12 +56,12 @@ export function createScreenshotRouter({ screensDir, cacheDir, downloadLink }: S
       try {
         const fileName = String(req.query.fileName || 'map_100pct.png');
         if (!/\.(png|jpe?g|webp|webm)$/i.test(fileName)) {
-          res.status(400).json({ error: t('Only .png, .jpg, .webp and .webm files are allowed.') });
+          res.status(400).json({ error: t('only_png_jpg_webp_and_webm_files') });
           return;
         }
         const buf = req.body as Buffer;
         if (!Buffer.isBuffer(buf) || buf.length === 0) {
-          res.status(400).json({ error: t('Empty image file.') });
+          res.status(400).json({ error: t('empty_image_file') });
           return;
         }
         const target = screenshotPath(folderOf(req.query.customFolder), req.query.subfolder ? String(req.query.subfolder) : undefined, fileName);

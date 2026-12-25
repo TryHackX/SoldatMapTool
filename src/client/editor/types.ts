@@ -179,18 +179,6 @@ export const DEFAULT_PLACEMENT_SETTINGS: EditorPlacementDefaults = {
   waypointAction: 0,
 };
 
-export interface EditorBlueprintOverlay {
-  image: HTMLImageElement | HTMLCanvasElement;
-  width: number;
-  height: number;
-  name: string;
-  x: number;
-  y: number;
-  scale: number;
-  opacity: number; // 0..1
-  visible: boolean;
-}
-
 export type GizmoHandleKind =
   | 'move'
   | 'rotate'

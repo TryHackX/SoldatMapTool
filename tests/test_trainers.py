@@ -23,6 +23,7 @@ sys.path[:0] = [os.path.join(ROOT, 'scripts', 'ai'), os.path.join(ROOT, 'scripts
 import data  # noqa: E402
 import flow  # noqa: E402
 import latents  # noqa: E402
+import preference  # noqa: E402
 import steps  # noqa: E402
 import tiny_library  # noqa: E402
 import train_autoencoder  # noqa: E402
@@ -380,6 +381,77 @@ class TrainersTest(unittest.TestCase):
         # A run that finds nothing better ends with what it started from.
         nothing, _, _ = self.run_trainer(train_flow, 'nothing', 2, *self.FLOW, *lessons, every=1000)
         self.assertAlmostEqual(nothing['lesson']['now'], nothing['lesson']['shared'], places=3)
+
+    def lesson_from(self, name, correction, *args, count=21):
+        """The report of a lesson from 40 corrected drawings, given to the network `ready`."""
+        shared = os.path.join(self.temp.name, 'ready.pt')
+        if not os.path.exists(shared):
+            self.run_trainer(train_flow, 'ready', 20, *self.FLOW, '--lr', '.01', every=20)
+        pairs = [os.path.join(self.temp.name, name + part) for part in ('-pairs', '-latents')]
+        tiny_library.write_pairs(*pairs, 40, correction)
+        return self.run_trainer(train_flow, name, count, *self.FLOW, '--init', shared, '--pairs', *pairs, '--lr', '.01', *args, every=10)
+
+    def test_a_lesson_from_corrected_drawings_teaches_what_the_corrections_have_in_common(self):
+        def alike(rng, k):
+            return 2. * np.where(np.arange(16) % 3, 1, -1)
+        with mock.patch.object(train_flow, 'FORGETS', 1.05):
+            report, saved, text = self.lesson_from('alike', alike)
+            judged = report['lesson']
+            self.assertIn('Corrected drawings: 30 to learn from, 10 held out', text)
+            self.assertEqual((judged['mode'], judged['maps'], judged['better']), ('corrections', 10, 10))
+            self.assertLess(judged['now'], .97 * judged['shared'])
+            self.assertEqual(set(saved), {'config', 'model', 'report'})
+            self.assertEqual({v.dtype for v in saved['model'].values()}, {torch.float16})
+            again, _, _ = self.lesson_from('again', alike, '--lesson', os.path.join(self.temp.name, 'alike.pt'), count=2)
+            self.assertAlmostEqual(again['lesson']['earlier'], judged['now'], places=5)
+            # A pair whose map was excluded while the training was interrupted is not learned from any more (forget.ts, leaveOut).
+            folder, latents_of = (os.path.join(self.temp.name, 'alike' + part) for part in ('-pairs', '-latents'))
+            with open(os.path.join(folder, 'maps.jsonl'), encoding='utf-8') as f:
+                rows = [json.loads(line) for line in f]
+            with open(os.path.join(folder, 'maps.jsonl'), 'w', encoding='utf-8', newline='\n') as f:
+                f.writelines(json.dumps(dict(row, weight=0) if i // 2 in (20, 39) else row) + '\n' for i, row in enumerate(rows))
+            left = preference.Pairs(folder, latents_of, 10 ** 6)
+            self.assertEqual((left.count(False), left.count(True)), (28, 10))
+            self.assertFalse({20, 39} & {int(k) for ids, _ in left.groups[False].values() for k in ids})
+            # Corrections with nothing in common teach nothing about the next one: nine of ten would have to be better.
+            other, _, _ = self.lesson_from('no-rule', lambda rng, k: 2 * np.sign(rng.normal(size=16)))
+            self.assertLess(other['lesson']['better'], 9)
+        # A lesson that costs the other maps something ends, and what is taken is from before that.
+        with mock.patch.object(train_flow, 'FORGETS', .5):
+            report, _, _ = self.lesson_from('dear', alike, count=20)
+        self.assertEqual((report['steps'], report['bestStep']), (10, 0))
+        self.assertAlmostEqual(report['lesson']['now'], report['lesson']['shared'], places=3)
+
+    def test_the_preference_counts_the_corrected_cells_alone_and_is_content_once_the_difference_is_clear(self):
+        torch.manual_seed(1)
+        drawn, noise, t = torch.randn(2, 16, 4, 4), torch.randn(2, 16, 4, 4), torch.tensor([.3, .7])
+        mask = torch.zeros(2, 1, 4, 4)
+        mask[:, :, 1:3, 1:3] = 1
+        corrected = drawn + mask
+
+        def net(answer):
+            return lambda x, *_: answer + 0 * x
+        zero = net(torch.zeros(1))
+        there = preference.both_errors(zero, drawn, corrected, mask, t, noise, (), drawn, drawn)
+        elsewhere = preference.both_errors(zero, drawn + 5 * (1 - mask), corrected - 3 * (1 - mask), mask, t, noise, (), drawn, drawn)
+        for a, b in zip(there, elsewhere):
+            self.assertTrue(torch.allclose(a, b))
+        self.assertAlmostEqual(there[0][0].item(), (drawn - noise)[0, :, 1:3, 1:3].square().mean().item(), places=5)
+
+        before = (torch.tensor([1.]), torch.tensor([1.2]))
+
+        def slope(a, b):
+            now = [torch.tensor([v], requires_grad=True) for v in (a, b)]
+            loss = preference.preference_loss(now, before)
+            loss.sum().backward()
+            return loss.item(), now[0].grad.item(), now[1].grad.item()
+        start, up, down = slope(1., 1.2)
+        self.assertAlmostEqual(start, .055 * np.log(2), places=5)
+        self.assertAlmostEqual(down, .5, places=5)
+        self.assertAlmostEqual(up, -.5, places=5)
+        # Both errors falling alike prefers nothing, and a clear difference is not driven further.
+        self.assertAlmostEqual(slope(.9, 1.1)[0], start, places=5)
+        self.assertLess(slope(1., .9)[2], .01)
 
     def test_an_interrupted_map_network_goes_on_from_its_checkpoint(self):
         ckpt = os.path.join(self.temp.name, 'stop.ckpt')

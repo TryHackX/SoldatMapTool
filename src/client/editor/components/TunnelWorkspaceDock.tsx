@@ -53,18 +53,18 @@ export function TunnelWorkspaceDock({workspace:w,map,locked,onFinish,focus,child
   }
   return <div className="space-y-3">
     <label className="block space-y-1 text-xs font-medium text-zinc-300">
-      <span>{t('Tunnel on this map')}</span>
+      <span>{t('tunnel_on_this_map')}</span>
       <select className="w-full rounded-md border border-zinc-700 bg-zinc-950 p-2" disabled={w.modified}
         value={w.index ?? 'new'} onChange={e=>w.choose(e.target.value==='new' ? null : Number(e.target.value))}>
-        {tunnels.map((v,i)=><option key={v.id} value={i}>{t('Tunnel {n} · seed {seed}',{n:i+1,seed:v.settings.seed})}</option>)}
-        <option value="new">{t('Draw another tunnel')}</option>
+        {tunnels.map((v,i)=><option key={v.id} value={i}>{t('tunnel_seed_seed',{n:i+1,seed:v.settings.seed})}</option>)}
+        <option value="new">{t('draw_another_tunnel')}</option>
       </select>
     </label>
     {project && point ? <>
       <button type="button" disabled={w.modified || w.comparing} onClick={onFinish}
-        title={t('Leaves the terrain as it is. The map is then saved like any other.')}
+        title={t('leaves_the_terrain_as_it_is_the_map')}
         className="flex w-full items-center justify-center gap-1.5 rounded-md border border-cyan-800/70 bg-cyan-950/50 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-950 disabled:opacity-40">
-        <Check size={15} aria-hidden="true"/>{t('Finish tunnel')}
+        <Check size={15} aria-hidden="true"/>{t('finish_tunnel')}
       </button>
       {!w.comparing && (!w.modified || w.preview?.ok) && <div ref={reportPane} tabIndex={-1}>
         <ProjectRouteTrial knotIndex={knotIndex} pending={w.modified} full={w.fullRun}
@@ -81,7 +81,7 @@ export function TunnelWorkspaceDock({workspace:w,map,locked,onFinish,focus,child
             focus({left:Math.min(...xs)-80,right:Math.max(...xs)+80,top:Math.min(...ys)-80,bottom:Math.max(...ys)+80});
           }}/>}
       </div>}
-      <FoldSection title={t('More')} needed={w.modified || w.comparing}><div ref={editPane} tabIndex={-1}><TunnelProjectPanel project={project} knotIndex={knotIndex} point={point}
+      <FoldSection title={t('more')} needed={w.modified || w.comparing}><div ref={editPane} tabIndex={-1}><TunnelProjectPanel project={project} knotIndex={knotIndex} point={point}
       landingHeight={w.landingHeight} landingReach={w.landingReach} repairing={!!w.repair} bounce={w.bounce} widthOffset={w.widthOffset} preview={w.preview} locked={locked}
       onSelectKnot={w.selectKnot} onChange={patch=>w.setSection(knotIndex,patch)} onApply={()=>{
         if (!locked) { if(w.repair) scrollTo.current='report'; w.apply(); }

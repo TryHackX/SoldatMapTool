@@ -56,7 +56,7 @@ export function useDecoration(core: EditorCore, visible: boolean) {
     if (!made) return;
     setSeed((now) => (now === seed ? randomMapAiSeed() : now));
     if (!piecesIn(made.bundle)) {
-      setError(t('Nothing fits on this map now. Beside scenery that is there the Map AI leaves room. Try a larger amount or another mode.'));
+      setError(t('nothing_fits_on_this_map_now_beside'));
       return;
     }
     const { core: { layers, onChangeLayers, notify }, visible } = latest.current;
@@ -64,7 +64,7 @@ export function useDecoration(core: EditorCore, visible: boolean) {
     if (shown !== layers) onChangeLayers(shown);
     setProposals((list) => [...list, { ...made, seed, mirror, terrain: terrainKey(map), out: new Set<string>() }]);
     setAt(proposals.length);
-    if (!visible) notify('info', t('The Map AI has a proposal for the scenery. It lies in the Scenery assistant.'));
+    if (!visible) notify('info', t('the_map_ai_has_a_proposal'));
   }, [mode, seed, amount, proposals.length, run, setError]);
 
   const take = useCallback(() => {
@@ -76,7 +76,7 @@ export function useDecoration(core: EditorCore, visible: boolean) {
     if (doc.getSnapshot().openGroup !== null) core.setSnapshot(doc.setOpenGroup(null, emptySelection()));
     const now = doc.getSnapshot(), { nextMap, nextSelection } = putOnMap(now.map, bundle);
     if (!core.commitMutation(DECORATED, nextMap, nextSelection, undefined, { alone: !makesBothHalves(proposal, now.mirror) })) return;
-    core.notify('success', t('What you took is on the map and selected. Ctrl+Z takes it back.'));
+    core.notify('success', t('what_you_took_is_on_the_map_and_selected'));
     drop();
   }, [proposal, drop]);
 

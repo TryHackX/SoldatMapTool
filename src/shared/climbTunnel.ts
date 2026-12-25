@@ -6,6 +6,7 @@ import { createPolygonFromPoints, prepareMapForSave } from './pmsCompiler';
 import { pointInTriInclusive, polygonSignedArea2, segmentsIntersect, simplifyPolylineRdp } from './polygonGeometry';
 import { serializePms, soldatCrc32, SOLDAT_MAP_LIMITS, type PmsPolygon, type PmsSpawnpoint } from './pmsParser';
 import type { RgbaColor } from './soldatConstants';
+import type { TextKey } from './i18n';
 
 export interface TunnelPoint { x: number; y: number }
 export type TunnelDirection = 'winding' | 'up' | 'down' | 'across';
@@ -13,12 +14,12 @@ type Point = TunnelPoint;
 const rgb = (r: number, g: number, b: number): RgbaColor => ({ r, g, b, a: 255 });
 
 export const TUNNEL_PALETTES = {
-  slate: { label: 'Slate', rock: rgb(65, 87, 106), rim: rgb(174, 194, 190), crystal: rgb(225, 172, 94), skyTop: rgb(16, 34, 53), skyBottom: rgb(79, 107, 126) },
-  ember: { label: 'Ember', rock: rgb(102, 52, 61), rim: rgb(208, 137, 108), crystal: rgb(250, 183, 94), skyTop: rgb(38, 20, 34), skyBottom: rgb(119, 68, 65) },
-  glacier: { label: 'Glacier', rock: rgb(50, 92, 129), rim: rgb(171, 226, 229), crystal: rgb(114, 237, 242), skyTop: rgb(17, 40, 70), skyBottom: rgb(65, 118, 146) },
-  moss: { label: 'Moss', rock: rgb(72, 82, 63), rim: rgb(179, 191, 123), crystal: rgb(221, 191, 115), skyTop: rgb(21, 39, 40), skyBottom: rgb(85, 111, 96) },
-  amethyst: { label: 'Amethyst', rock: rgb(83, 62, 111), rim: rgb(201, 165, 211), crystal: rgb(239, 157, 207), skyTop: rgb(35, 26, 56), skyBottom: rgb(101, 80, 118) },
-} as const;
+  slate: { label: 'slate', rock: rgb(65, 87, 106), rim: rgb(174, 194, 190), crystal: rgb(225, 172, 94), skyTop: rgb(16, 34, 53), skyBottom: rgb(79, 107, 126) },
+  ember: { label: 'ember', rock: rgb(102, 52, 61), rim: rgb(208, 137, 108), crystal: rgb(250, 183, 94), skyTop: rgb(38, 20, 34), skyBottom: rgb(119, 68, 65) },
+  glacier: { label: 'glacier', rock: rgb(50, 92, 129), rim: rgb(171, 226, 229), crystal: rgb(114, 237, 242), skyTop: rgb(17, 40, 70), skyBottom: rgb(65, 118, 146) },
+  moss: { label: 'moss', rock: rgb(72, 82, 63), rim: rgb(179, 191, 123), crystal: rgb(221, 191, 115), skyTop: rgb(21, 39, 40), skyBottom: rgb(85, 111, 96) },
+  amethyst: { label: 'amethyst', rock: rgb(83, 62, 111), rim: rgb(201, 165, 211), crystal: rgb(239, 157, 207), skyTop: rgb(35, 26, 56), skyBottom: rgb(101, 80, 118) },
+} satisfies Record<string, { label: TextKey } & Record<'rock' | 'rim' | 'crystal' | 'skyTop' | 'skyBottom', RgbaColor>>;
 
 export interface TunnelSettings {
   seed: number;

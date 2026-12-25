@@ -20,13 +20,15 @@ import { findSimilarPairs } from '../../../src/server/copySignature';
 import { NearCopyStore } from '../../../src/server/nearCopies';
 import { modeReader, sourceSuggestion } from '../../../src/server/trainingModes';
 import { normalizeConfig } from '../../../src/server/appConfig';
-import { trainingLibrary } from '../../../src/server/trainingStore';
+import { labelledLibrary, trainingLibrary } from '../../../src/server/trainingStore';
+import { corrections, type CorrectedDrawing } from '../../../src/server/correctedDrawings';
 import { CopyDecisions } from '../../../src/server/copyDecisions';
 import { endChild, TSX_ARGS } from '../../../src/server/platform';
 import { lockForTraining } from '../pipeline';
 import { pictureOpacity } from '../../../src/server/mapAiExample';
 import { barredArtwork } from '../../../src/server/sceneryLabels';
 import { trainingWeight } from '../../../src/shared/spatialSamples';
+import { MAP_AI_PAIRS } from '../../../src/shared/mapgen/api';
 import { RECOGNITION_MODES } from '../../../src/shared/trainingLabels';
 import { CELL_PIXELS, KIND_COUNT, UNITS_PER_PIXEL } from '../../../src/shared/mapgen/raster';
 import { DATASET_PLANES } from '../../../src/shared/mapgen/datasetPlanes';
@@ -36,6 +38,9 @@ import type { MapIndexEntry } from '../../../src/shared/apiTypes';
 import type { Boxes, ExportJob, MapRecord } from './export-map';
 
 export const DATASET_VERSION=4;
+/** A drawing whose ground the owner changed much is a map he made, and he finished it: it weighs as much as one with these stars. */
+const CORRECTED_STARS=4;
+export type CorrectedPair=Omit<CorrectedDrawing<MapIndexEntry>,'mode'>&{mode:string};
 export interface DatasetMeta {
   version:number; created:string; unitsPerPixel:number; cellPixels:number; planes:readonly string[]; kinds:number;
   modes:readonly string[]; maps:number; shards:number; skipped:Record<string,number>;
@@ -91,6 +96,7 @@ export async function libraryJobs(home=path.resolve('data/generator')) {
   const entries=scanner.getAllEntries().map(e=>({...e,...users.get(e.id)}));
   const {labels:manual,keys,excluded,drawn}=trainingLibrary(home,entries);
   const usable=(entry:MapIndexEntry)=>!excluded(entry)&&loadable(entry);
+  const {own,pairs}=corrections(home,entries.filter(loadable),labelledLibrary(home).excluded);
   const families=groupFamilies(entries,await similarMaps(entries,usable,cache));
   const modeOf=modeReader(home);
   const notes:string[]=[];
@@ -113,6 +119,7 @@ export async function libraryJobs(home=path.resolve('data/generator')) {
     // His stars are for the ground: a copy he did not rate weighs as much as the one he did.
     const stars=new Map<string|undefined,number>();
     for(const {id,ground} of members)if(ground)stars.set(ground,Math.max(stars.get(ground)??0,manual.get(id)?.rating??0));
+    for(const ground of stars.keys())if(own.has(ground!)&&!stars.get(ground))stars.set(ground,CORRECTED_STARS);
     for(const entry of members){
       const label=manual.get(entry.id);
       const mode=modeOf(entry,label);
@@ -120,12 +127,20 @@ export async function libraryJobs(home=path.resolve('data/generator')) {
       jobs.push({path:entry.fullPath,key:auditKey(entry),name:entry.baseName,crc32:entry.crc32,fileSize:entry.fileSize,
         mode,stars:label?.rating??0,
         // Copies and remixes of one map share its weight.
-        weight:trainingWeight(label?.rating??stars.get(entry.ground))/members.length,family:index,kin:family.kin,holdout:family.holdout});
+        weight:trainingWeight(label?.rating??stars.get(entry.ground))/members.length,family:index,kin:family.kin,holdout:family.holdout,
+        ...(entry.ground&&own.has(entry.ground)?{corrected:true as const}:{})});
     }
   });
   notes.push(jobs.length+' maps to learn from in '+new Set(jobs.map(job=>job.family)).size+' families, '+new Set(jobs.map(job=>job.kin)).size+' with the similar ones joined. '+
     recognised+' maps without your category are called something else but look like Climb to the map recognition: they count as Climb, or as no mode when it is unsure.');
+  if(own.size)notes.push(own.size+' drawings of the Map AI whose ground you changed much are among them. Without stars from you each weighs as much as a map with '+CORRECTED_STARS+'.');
+  if(pairs.length)notes.push(pairs.length+' drawings that you corrected a little are not learned from as maps of their own. They are kept for a lesson from corrections, which takes '+MAP_AI_PAIRS+'.');
   return {jobs,skipped,labelKeys:keys,scanned:entries.length,resolver:scanner.getResolver(),
+    /** Drawings of the Map AI somebody corrected a little, with the mode of the map. */
+    corrected:pairs.map((pair):CorrectedPair=>{
+      const label=manual.get(pair.map.id);
+      return {...pair,mode:label?.mode||!pair.mode?modeOf(pair.map,label):pair.mode};
+    }),
     /** Lines for the log of a training. */
     notes};
 }

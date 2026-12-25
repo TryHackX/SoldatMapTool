@@ -6,7 +6,7 @@ To draw and check maps as the game does, some functions follow the source code o
 [OpenSoldat](https://github.com/opensoldat/opensoldat) step by step, translated from Pascal: the point and sector tests,
 the rounding and the drawing order in `src/client/renderer/` (`PolyMap.pas`, `GameRendering.pas`, `Gfx.pas`,
 `MapGraphics.pas`), the map records and limits in `src/shared/pmsParser.ts` (`MapFile.pas`), and the movement of the
-soldier in `src/shared/` (`Control.pas`, `Sprites.pas`). OpenSoldat is published under this licence:
+soldier in `src/shared/` (`Control.pas`, `Sprites.pas`, `PolyMap.pas`). OpenSoldat is published under this licence:
 
 > The MIT License (MIT)
 >

@@ -15,10 +15,11 @@ import { copyPicture } from '../src/client/utils/copyPicture';
 import { setOutlineColor } from '../src/client/utils/outlineColor';
 import type { MapCompactEntry } from '../src/shared/apiTypes';
 import { folderName } from '../src/shared/folderNames';
+import { LanguageStore } from '../src/server/languages';
 import { ENGLISH } from '../src/shared/i18n';
 import { parsePmsFull } from '../src/shared/pmsParser';
 import { BUILTIN_MODE_GROUPS } from '../src/shared/prefixUtils';
-import { buildSyntheticPms, POLISH } from './helpers';
+import { buildSyntheticPms } from './helpers';
 
 const bytes = buildSyntheticPms({ props: 1 });
 const map = parsePmsFull(bytes);
@@ -64,6 +65,7 @@ async function finished() {
 }
 
 test('the folders of the categories keep their names whatever the texts say, and an own category keeps its own', () => {
+  const polish = new LanguageStore().get('pl')!;
   const folders = () => Object.fromEntries(BUILTIN_MODE_GROUPS.map((group) =>
     [group.id, resolveScreenshotSubfolder({ subfolderMode: 'mode' }, { prefix: 'ctf_', modeGroupId: group.id, modeGroupName: group.name })]));
   const same = { ctf: 'Capture the Flag (CTF)', rscs: 'RSCS (Counter-Strike)', trenchwars: 'Trenchwars (TW  TTW)', climb: 'Climb  Kreedz  Race',
@@ -74,12 +76,15 @@ test('the folders of the categories keep their names whatever the texts say, and
     realistic: 'Realistic  Tactical', other: 'Other  Custom Prefixes' });
   assert.deepEqual([byPrefix('__none__'), byPrefix('_'), byPrefix('ctf_cs_'), own()], ['no_prefix', 'other', 'ctf_cs', 'Realistic  Tactical']);
   try {
-    speak({ id: 'pl', name: 'Polski', locale: 'pl-PL', texts: { ...POLISH, 'Weapon Arenas (Knife / M79 / Saw)': 'Reworded', 'Realistic / Tactical?': 'Reworded' } });
+    speak({ ...polish, texts: Object.fromEntries(Object.entries(polish.texts).map(([key, words]) => [key, typeof words === 'string' ? 'Reworded' : words])) });
     assert.deepEqual(folders(), { ...same, sniper: 'Longshot  Snajperskie', weapon_arena: 'Areny Broni (Knife  M79  Saw)', sports_fun: 'Dodgeball  Sportowe  Fun',
       realistic: 'Realistic  Taktyczne', other: 'Inne  Niestandardowe Prefixy' });
     assert.deepEqual([byPrefix('__none__'), byPrefix('_'), own()], ['bez_prefixu', 'inne', 'Realistic  Tactical']);
   } finally { speak(ENGLISH); }
-  assert.deepEqual(['en', 'pl'].flatMap((id) => [folderName('packsByMode', id), folderName('packsByPrefix', id)]), ['by_mode', 'by_prefix', 'wg_trybu', 'wg_prefixu']);
+  assert.deepEqual([ENGLISH, polish].flatMap((language) => [folderName('packs_by_mode', language), folderName('packs_by_prefix', language)]), ['by_mode', 'by_prefix', 'wg_trybu', 'wg_prefixu']);
+  // A language file cannot send the pictures into another folder
+  const names = (packs_by_mode: string) => folderName('packs_by_mode', { folders: { packs_by_mode } });
+  assert.deepEqual(['nach_Modus', '../..', '..', ' ', 'a/b'].map(names), ['nach_Modus', 'by_mode', 'by_mode', 'by_mode', 'ab']);
 });
 
 test('one picture: the window names the size of the file, and a taken name is never replaced', async (t) => {

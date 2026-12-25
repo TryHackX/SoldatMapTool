@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { dragShapeOutline, type DragShapeMode, type ShapeOrientation } from './dragShapes';
 import { laserStroke, polygonOutline, triangleClick } from './polygonDrawing';
 import type { EditorPlacementDefaults, EditorToolId } from './types';
+import type { StepName } from './EditorDocument';
 
 type Point = { x: number; y: number };
 type Pointer = { worldX: number; worldY: number; zoom: number };
@@ -20,7 +21,7 @@ interface GestureContext {
   readonly placement: EditorPlacementDefaults;
   texture: { w: number; h: number };
   hasDocument: () => boolean;
-  insert: (polygons: PmsPolygon[], label: string) => boolean;
+  insert: (polygons: PmsPolygon[], label: StepName) => boolean;
   inform: (message: string) => void;
   startDrag: (drag: PolygonDrag) => void;
   setDraft: (points: Point[]) => void;
@@ -43,16 +44,16 @@ export function createPolygonGestures(context: GestureContext) {
     }
     const polygons = polygonOutline(points, context.placement, texture);
     if (!polygons.length) {
-      inform(t('Check the outline for crossings or collinear points.'));
+      inform(t('check_the_outline_for_crossings'));
       return;
     }
-    if (insert(polygons, 'Create a shape of triangles')) setDraft([]);
+    if (insert(polygons, 'create_a_shape_of_triangles')) setDraft([]);
   }
 
   function begin(tool: EditorToolId, pointer: Pointer, snapped: Point, draft: Point[], locked: boolean) {
     const { placement } = context;
     if (locked && tool.startsWith('poly_')) {
-      inform(t('Unlock polygons to draw terrain.'));
+      inform(t('unlock_polygons_to_draw_terrain'));
       return true;
     }
     switch (tool) {
@@ -67,8 +68,8 @@ export function createPolygonGestures(context: GestureContext) {
       case 'poly_fan': {
         const point = { x: snapped.x, y: snapped.y };
         const next = triangleClick(tool, draft, point, placement, texture);
-        if (next.collinear) inform(t('Move the third point off the line.'));
-        else if (!next.polygon || insert([next.polygon], 'Create polygon')) setDraft(next.draft);
+        if (next.collinear) inform(t('move_the_third_point_off_the_line'));
+        else if (!next.polygon || insert([next.polygon], 'create_polygon')) setDraft(next.draft);
         return true;
       }
       case 'poly_shape': {
@@ -127,8 +128,8 @@ export function createPolygonGestures(context: GestureContext) {
     if (locked || drag.points.length < 2) return;
     const polygons = laserStroke(drag.points, context.placement, texture);
     const course = context.placement.strokeMode === 'course';
-    if (polygons.length) insert(polygons, course ? 'Draw platform route' : 'Draw laser polygons');
-    else inform(course ? t('Route too short or longer than the 5000 polygon budget.') : t('The stroke is too short, or its outline crosses itself.'));
+    if (polygons.length) insert(polygons, course ? 'draw_platform_route' : 'draw_laser_polygons');
+    else inform(course ? t('route_too_short_or_longer_than_the_5000') : t('the_stroke_is_too_short_or_its_outline'));
   }
 
   return { begin, move, end, finishOutline };

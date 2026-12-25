@@ -31,6 +31,8 @@ import { compareNumber, parseSearchQuery, SearchNumericField, SearchTerm } from 
 import { lookAhead, SoldatAssetResolver } from './assetResolver';
 import { MapSqliteCache, type CachedSummary } from './mapDatabase';
 import { UserDataStore } from './userDataStore';
+import { inEnglish } from '../shared/i18n';
+import { currentLanguage } from './i18n';
 
 interface InternalIndexedMap {
   compact: MapCompactEntry;
@@ -105,7 +107,7 @@ function unreadableSummary(message: string, crc32: number): PmsSummaryData {
     polyBounds: bounds,
     fullBounds: bounds,
     crc32,
-    parseWarnings: [`Cannot read the PMS file: ${message}`],
+    parseWarnings: [inEnglish('cannot_read_the_pms_file_message', { message })],
   };
 }
 
@@ -645,7 +647,7 @@ export class SoldatMapScanner {
   /** The folders with the maps of the library, in the order a scan walks them; with `missing` also those that should be there and are not */
   private mapFolders(missing = false): Array<{ id: string; label: string; dir: string; recursive: boolean }> {
     return [
-      { id: 'soldat', label: 'Soldat (main)', dir: path.join(this.soldatPath, 'maps'), recursive: false },
+      { id: 'soldat', label: inEnglish('soldat_main'), dir: path.join(this.soldatPath, 'maps'), recursive: false },
       { id: 'soldat_dl', label: 'Soldat (Downloads)', dir: path.join(this.soldatPath, 'downloads', 'maps'), recursive: true },
       // A source that points into a folder of deleted maps itself is not scanned either: the walk
       // only passes over such folders on its way down.
@@ -1275,7 +1277,7 @@ export class SoldatMapScanner {
     const packSet =
       statusFilter === 'in_pack' && req.packMapIds ? new Set(req.packMapIds) : null;
 
-    const searchTerms = parseSearchQuery(req.searchQuery || '').terms;
+    const searchTerms = parseSearchQuery(req.searchQuery || '', currentLanguage().filters).terms;
 
     const weather = req.weather !== undefined && req.weather !== 'any' ? Number(req.weather) : null;
     const reqCol = Boolean(req.requireColliders);
@@ -1467,10 +1469,10 @@ export class SoldatMapScanner {
             hit = m.limitViolationCount > 0 || m.parseWarningCount > 0;
             break;
           case 'draft':
-            hit=isDraftName(m.baseName);
+            hit=isDraftName(m.baseName, currentLanguage().marks);
             break;
           case 'draft-scenery':
-            hit=item.full.sceneryAssets.some(s=>s.usedCount>0 && isDraftName(s.referencedName));
+            hit=item.full.sceneryAssets.some(s=>s.usedCount>0 && isDraftName(s.referencedName, currentLanguage().marks));
             break;
           default:
             hit = m.caseMismatchCount > 0;
@@ -1524,7 +1526,7 @@ export class SoldatMapScanner {
     const offset = Math.max(0, Math.floor(req.offset ?? 0));
     const limit = Math.max(1, Math.min(2000, Math.floor(req.limit ?? 300)));
 
-    const words = parseSearchQuery(req.searchQuery || '').terms.filter(isWord);
+    const words = parseSearchQuery(req.searchQuery || '', currentLanguage().filters).terms.filter(isWord);
     const items = matched.slice(offset, offset + limit).map((x) => this.withFoundIn(x, words));
 
     return {

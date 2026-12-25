@@ -10,8 +10,10 @@ import {
   scaleSelection,
   stretchSinglePropLocal,
   translateSelection,
+  type StepName,
 } from './EditorDocument';
 import { MeetingCorners } from './meetingCorners';
+import type { OverlayCatch } from './overlayCatch';
 import { SNAP_PX, type EditorSpatialIndex } from './spatialIndex';
 import { ANGLE_STEP, type EditorSelection, type EditorSnapSettings, type GizmoHandleKind, type SmartGuideLine, type SnapIndicator } from './types';
 
@@ -138,7 +140,7 @@ export function beginHandleDrag(
 }
 
 export interface DragStep {
-  label: string;
+  label: StepName;
   map: PmsMapData;
   indicator: SnapIndicator | null;
   guides: SmartGuideLine[];
@@ -148,7 +150,7 @@ export interface DragStep {
 export function dragSelection(
   drag: SelectionDrag,
   pointer: Pointer,
-  context: { spatialIndex: EditorSpatialIndex; snap: EditorSnapSettings; texture: { w: number; h: number } }
+  context: { spatialIndex: EditorSpatialIndex; snap: EditorSnapSettings; texture: { w: number; h: number }; overlay?: OverlayCatch | null }
 ): DragStep | null {
   const { snap } = context;
   const { baseMap, selection } = drag;
@@ -158,7 +160,7 @@ export function dragSelection(
   if (!drag.moved && Math.hypot(rawDx, rawDy) * pointer.zoom < slackPx) return null;
   drag.moved = true;
   const weld = { weldSharedVertices: snap.weldSharedVertices };
-  const step = (label: string, map: PmsMapData): DragStep => ({ label, map, indicator: null, guides: [] });
+  const step = (label: StepName, map: PmsMapData): DragStep => ({ label, map, indicator: null, guides: [] });
 
   if (drag.kind === 'move') {
     // A picture or a marker has no corner that could meet the terrain: only the grid may move it from where it is put
@@ -166,6 +168,7 @@ export function dragSelection(
     let snapped = drag.grab && context.spatialIndex.snapPoint(drag.grab.x + rawDx, drag.grab.y + rawDy, pointer.zoom, rules, {
       excludePolys: new Set(selection.polygons),
       excludeVertices: new Set(selection.vertices.map((ref) => `${ref.polyIndex}:${ref.vertexIndex}`)),
+      overlay: drag.grab.corner ? context.overlay : null,
     });
     let dx = snapped && drag.grab ? snapped.x - drag.grab.x : rawDx;
     let dy = snapped && drag.grab ? snapped.y - drag.grab.y : rawDy;
@@ -180,7 +183,7 @@ export function dragSelection(
     }
     let map = translateSelection(baseMap, selection, dx, dy, { ...weld, texWidth: context.texture.w, texHeight: context.texture.h });
     if (corners && snap.weldSharedVertices && snapped?.indicator?.kind === 'vertex') map = corners.weld(map, dx, dy, context.texture);
-    return { label: 'Move selection', map, indicator: snapped?.indicator ?? null, guides: snapped?.guides ?? [] };
+    return { label: 'move_selection', map, indicator: snapped?.indicator ?? null, guides: snapped?.guides ?? [] };
   }
 
   if (drag.kind === 'rotate') {
@@ -188,7 +191,7 @@ export function dragSelection(
     if (snap.angleSnap || pointer.shiftKey) {
       delta = Math.round(delta / ANGLE_STEP) * ANGLE_STEP;
     }
-    return step('Rotate selection', rotateSelection(baseMap, selection, delta, drag.pivotX, drag.pivotY, weld));
+    return step('rotate_selection', rotateSelection(baseMap, selection, delta, drag.pivotX, drag.pivotY, weld));
   }
 
   if (drag.kind === 'collider_rim') {
@@ -200,7 +203,7 @@ export function dragSelection(
       ...rest,
       radius: Math.max(4, Math.round(Math.hypot(pointer.worldX - collider.x, pointer.worldY - collider.y) * 2)),
     };
-    return step('Resize collider', { ...baseMap, colliders });
+    return step('resize_collider', { ...baseMap, colliders });
   }
 
   // A single scenery is stretched along its own turned sides
@@ -210,7 +213,7 @@ export function dragSelection(
     const props = [...baseMap.props];
     const grip = propHandlePoint(prop, drag.handle);
     props[selection.props[0]] = stretchSinglePropLocal(prop, drag.handle, grip.x + rawDx, grip.y + rawDy, pointer.shiftKey);
-    return step('Stretch scenery', { ...baseMap, props });
+    return step('stretch_scenery', { ...baseMap, props });
   }
 
   const origDx = drag.gripX - drag.pivotX;
@@ -221,5 +224,5 @@ export function dragSelection(
     sx = Math.abs(sx) >= Math.abs(sy) ? sx : sy;
     sy = sx;
   }
-  return step('Scale selection', scaleSelection(baseMap, selection, sx, sy, drag.pivotX, drag.pivotY, weld));
+  return step('scale_selection', scaleSelection(baseMap, selection, sx, sy, drag.pivotX, drag.pivotY, weld));
 }

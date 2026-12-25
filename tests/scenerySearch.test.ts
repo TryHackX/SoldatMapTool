@@ -70,20 +70,20 @@ test('the words for searching belong to the language file, an own translation ca
   const store = new LanguageStore(own);
   assert.ok(Object.keys(POLISH.search!).length > 500);
   const before = store.list().find(language => language.id === 'pl')!;
-  store.change('pl', {}, undefined, { crate: 'kuferek', bridge: POLISH.search!.bridge, tree: 7, 'sofa bed': 'x'.repeat(400) });
+  store.change('pl', {}, undefined, { search: { crate: 'kuferek', bridge: POLISH.search!.bridge, tree: 7, 'sofa bed': 'x'.repeat(400) } });
   assert.equal(store.get('pl')!.search!.crate, 'kuferek');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(own, 'pl.json'), 'utf8')).search, { crate: 'kuferek' }, 'what the program has already is no correction, and what is no list of words is left out');
   assert.deepEqual(store.list().find(language => language.id === 'pl'), before);
-  store.change('pl', { Cancel: 'Zostaw' });
+  store.change('pl', { cancel: 'Zostaw' });
   assert.equal(store.get('pl')!.search!.crate, 'kuferek', 'a change of the texts keeps them');
-  store.change('pl', {}, undefined, { crate: 'x'.repeat(400) });
+  store.change('pl', {}, undefined, { search: { crate: 'x'.repeat(400) } });
   assert.equal(store.get('pl')!.search!.crate, 'kuferek', 'words that cannot be used take nothing away');
-  store.change('pl', {}, undefined, { crate: '' });
+  store.change('pl', {}, undefined, { search: { crate: '' } });
   assert.equal(store.get('pl')!.search!.crate, POLISH.search!.crate);
   store.add('de', 'Deutsch');
   const file = store.file('de')!;
   assert.equal(file.search!.crate, '', 'a translator sees which words are asked for');
-  store.change('de', {}, undefined, { ...file.search, crate: 'Kiste' });
+  store.change('de', {}, undefined, { search: { ...file.search, crate: 'Kiste' } });
   assert.deepEqual(store.get('de')!.search, { crate: 'Kiste' });
   // A damaged section is as if it were not there
   fs.writeFileSync(path.join(own, 'fr.json'), JSON.stringify({ name: 'Français', locale: 'fr', texts: {}, search: ['x'] }));
@@ -140,7 +140,7 @@ test('the Assets tab searches by content, filters by kind and tells the caption'
   const catalog = () => ({ textures: [], sceneries: FILES.map(name => ({ name, category: 'scenery-gfx', isVanilla: name === 'e5.bmp', sizeBytes: 1 })) });
   const dock = (activeTab: string, assetCatalog: unknown) => createElement(EditorLeftDock as unknown as FC<Record<string, unknown>>, {
     documentState: snapshot, activeTab, map: snapshot.map, selection: snapshot.selection, layers: DEFAULT_RENDER_LAYERS, locks: DEFAULT_EDITOR_LOCKS,
-    snap: DEFAULT_EDITOR_SNAP, blueprint: null, assetCatalog, assetsFailed: false, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: [], onChangeTab() {},
+    snap: DEFAULT_EDITOR_SNAP, overlayShown: true, onShowOverlay() {}, onChangeOverlay() {}, onOverlayHome() {}, onRemoveOverlay() {}, onChooseDrawing() {}, onDrawOverlay() {}, assetCatalog, assetsFailed: false, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: [], onChangeTab() {},
   });
   const shown = () => [...document.querySelectorAll('img')].map(picture => picture.alt).join(' ');
   const first = catalog();

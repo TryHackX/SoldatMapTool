@@ -14,6 +14,10 @@ import { terrainMask } from '../src/server/mapVisualSignature';
 import type { MapIndexEntry, ResolvedAssetInfo } from '../src/shared/apiTypes';
 import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { serializePms } from '../src/shared/pmsParser';
+import { LanguageStore } from '../src/server/languages';
+import { markPattern, markWords } from '../src/shared/nameMarks';
+import { normalizePrefixToken } from '../src/shared/prefixUtils';
+import { isDraftName } from '../src/shared/librarySimilarity';
 
 const opts={threshold:80,draftFilter:'all' as const,signal:new AbortController().signal,onProgress:()=>{}};
 function entry(id:string,name:string,extras:Partial<MapIndexEntry>={}):MapIndexEntry{
@@ -148,4 +152,13 @@ test('a second search over a large library reads no file again',async t=>{
   await fs.rm(file);
   for(const [i,map] of maps.entries())assert.equal(await terrainMask(map),first[i]);
   assert.ok(first[0]);
+});
+
+test('a name is marked as a draft or a copy by the words of every language, whichever one is chosen', () => {
+  for (const id of ['en', 'pl']) {
+    const { marks } = new LanguageStore().get(id)!;
+    assert.deepEqual(['ctf_a_draft', 'ctf_a_szkic 2', 'dm-robocza', 'a_wersja_robocza', 'prototype_a', 'Contest', 'ctf_szkice'].map(name => isDraftName(name, marks)), [true, true, true, true, true, false, false], id);
+    assert.deepEqual(['ctf_a (copy)', 'ctf_a_kopia', 'ctf_a'].map(name => markPattern('copy<copy>', 'i', marks).test(name)), [true, true, false], id);
+    assert.deepEqual(['none', 'brak', 'ctf'].map(token => normalizePrefixToken(token, markWords(marks, 'none'))), ['__none__', '__none__', 'ctf_'], id);
+  }
 });

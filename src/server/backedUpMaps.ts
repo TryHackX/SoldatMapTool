@@ -122,12 +122,12 @@ export class BackedUpMaps {
     for (const id of new Set(ids)) {
       const file = this.fileOf(id), name = path.posix.basename(id);
       try {
-        if (!file || !fs.existsSync(file)) throw new LibraryError(t('The file is no longer in the backups.'));
+        if (!file || !fs.existsSync(file)) throw new LibraryError(t('the_file_is_no_longer_in_the_backups'));
         const first = places.get(id) ?? this.placeByFolder(id), place = first && freeName ? freePlace(first) : first;
-        if (!place) throw new LibraryError(t('Nothing says where this map came from. Copy it from {folder} yourself.', { folder: path.dirname(file) }));
+        if (!place) throw new LibraryError(t('nothing_says_where_this_map_came', { folder: path.dirname(file) }));
         const mapId = this.scanner.mapIdAt(place), was = this.scanner.mapIdAt(first!);
-        if (!mapId || !was) throw new LibraryError(t('It came from {folder}, which is not one of your map folders any more.', { folder: path.dirname(place) }));
-        if (fs.existsSync(place)) throw new LibraryError(t('A file named {name} already exists in this folder.', { name: path.basename(place) }));
+        if (!mapId || !was) throw new LibraryError(t('it_came_from_folder_which_is_not_one', { folder: path.dirname(place) }));
+        if (fs.existsSync(place)) throw new LibraryError(t('a_file_named_name_already_exists', { name: path.basename(place) }));
         await moveFile(file, place);
         // A folder on the way may have other letter case by now than in the list
         restored.push({ id: this.scanner.mapIdOf(place) ?? mapId, name: path.basename(place, path.extname(place)), was, file: id });
@@ -144,8 +144,8 @@ export class BackedUpMaps {
   /** The opposite: a map file goes back to its place `id` in the backups, from where it had come back as the map `was` */
   public async putAway(file: string, id: string, was: string): Promise<void> {
     const copy = this.fileOf(id), from = this.scanner.placeOf(was, path.extname(id)), [folder] = id.split('/');
-    if (!copy || !from) throw new LibraryError(t('The file is no longer in the backups.'));
-    if (fs.existsSync(copy)) throw new LibraryError(t('A file named {name} already exists in this folder.', { name: path.basename(copy) }));
+    if (!copy || !from) throw new LibraryError(t('the_file_is_no_longer_in_the_backups'));
+    if (fs.existsSync(copy)) throw new LibraryError(t('a_file_named_name_already_exists', { name: path.basename(copy) }));
     fs.mkdirSync(path.dirname(copy), { recursive: true });
     if (!this.placesIn(folder).has(id)) listInBackup(path.join(this.backupsDir, folder), from, copy);
     await moveFile(file, copy);
@@ -159,7 +159,7 @@ export class BackedUpMaps {
       try {
         // A folder on the way that is a link would lead elsewhere
         if (!file || path.relative(fs.realpathSync.native(this.backupsDir), fs.realpathSync.native(file)).split(path.sep)[0].toLowerCase() !== folder.toLowerCase()) {
-          throw new LibraryError(t('The file is no longer in the backups.'));
+          throw new LibraryError(t('the_file_is_no_longer_in_the_backups'));
         }
         await fs.promises.unlink(file);
         purged.push(id);

@@ -82,7 +82,7 @@ test('a project written without per-section widths round-trips a local chamber, 
   assert.ok(change.ok, change.ok ? '' : change.reason);
   assert.ok(change.changedPolygons > 1 && change.changedPolygons < opened.map.polygons.length / 2);
   const applied = { ...change.map, editorTunnels: [change.project] };
-  doc.commit({ label: 'Local width', nextMap: applied });
+  doc.commit({ label: 'rebuild_tunnel_section', nextMap: applied });
   assert.equal(doc.undo().map, opened.map);
   assert.equal(doc.redo().map, applied);
   const saved = decodeProjectFile(encodeProjectFile(opened.baseName, prepareMapForSave(applied, { geometryDirty: true })));

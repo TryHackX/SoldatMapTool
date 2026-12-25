@@ -3,7 +3,7 @@
 import {
   MAP_AI_FEW_MAPS, MAP_AI_MIN_MAPS, MAP_AI_MODES, MAP_AI_NEAR_COPY, MAP_AI_TASTE_MIN, mapAiSizeFits,
   type MapAiAssembled, type MapAiChecked, type MapAiDetail, type MapAiDrawings, type MapAiLayoutDetail, type MapAiMode, type MapAiModelInfo, type MapAiProgress,
-  type MapAiDrawing, type MapAiRequest, type MapAiResult, type MapAiScenery, type MapAiSourceFacts, type MapAiStatus,
+  type MapAiDrawing, type MapAiRequest, type MapAiResult, type MapAiScenery, type MapAiSourceFacts, type MapAiStatus, type PartTaken,
 } from '@shared/mapgen/api';
 import type { AssembleReport } from '@shared/mapgen/assemble';
 import { drawingChecked, type CheckedDrawing, type DrawingCheck } from '@shared/mapgen/drawingCheck';
@@ -107,12 +107,12 @@ export function mapAiCustomSizeProblem(c:Pick<MapAiControls,'size'|'width'|'heig
  * few four-star maps of the mode) or with none at all; both are said, never left to guess. */
 export function mapAiLayoutNote(asked:Pick<MapAiRequest,'layout'|'plan'>,layoutOf?:string,layoutStars?:number):{text:string;warn:boolean}|undefined {
   if(layoutOf){
-    if(layoutStars!==undefined&&layoutStars<4)return {warn:true,text:t('Layout after {name}, rated {stars} ★: this mode has fewer than five maps rated four stars or more.',
+    if(layoutStars!==undefined&&layoutStars<4)return {warn:true,text:t('layout_after_name_rated_stars_this_mode',
       {name:layoutOf,stars:layoutStars.toLocaleString(locale)})};
-    return {warn:false,text:t('Layout after {name}',{name:layoutOf})};
+    return {warn:false,text:t('layout_after_name',{name:layoutOf})};
   }
-  if(asked.plan)return {warn:true,text:t('Drawn from nothing: the chosen map is too large to be followed.')};
-  if(asked.layout==='library')return {warn:true,text:t('Drawn from nothing: no rated map of this mode could give the layout.')};
+  if(asked.plan)return {warn:true,text:t('drawn_from_nothing_the_chosen_map_is_too')};
+  if(asked.layout==='library')return {warn:true,text:t('drawn_from_nothing_no_rated_map')};
 }
 
 
@@ -128,16 +128,14 @@ const COARSE_OUTLINE=7;
 /** Plain-word advice about a drawn map. Never a reason to refuse it: the owner judges maps by eye. */
 export function mapAiWarnings(report:AssembleReport,mode:MapAiMode,nearest?:number,detail:MapAiDetail='normal'):string[] {
   const out:string[]=[];
-  if(nearest!==undefined&&nearest<MAP_AI_NEAR_COPY)out.push(t('The terrain is almost the same as a map in your library. Another seed gives a new one.'));
-  if(report.missingPictures>0)out.push(tp(report.missingPictures,'{n} scenery picture is not on this computer and was left out',
-    '{n} scenery pictures are not on this computer and were left out'));
-  if(report.droppedSpawns>0)out.push(tp(report.droppedSpawns,'{n} start point was inside rock and was left out',
-    '{n} start points were inside rock and were left out'));
-  if(report.tolerance>=COARSE_OUTLINE&&detail!=='hand')out.push(t('This map is too large or too busy for the chosen polygon detail, so its outlines were simplified. High polygon detail or a smaller size keeps more of its shapes.'));
-  if(!report.starts)out.push(t('No start points. Add them in the editor.'));
-  if(TWO_FLAG_MODES.has(mode)&&report.flags<2)out.push(t('This mode needs an Alpha and a Bravo flag. Add the missing ones in the editor.'));
-  if(mode==='climb'&&report.flags<1)out.push(t('A climb map needs a flag at the finish. Add one in the editor.'));
-  if(mode==='htf'&&!report.yellowFlags)out.push(t('Hold the Flag needs the yellow flag. Add it in the editor.'));
+  if(nearest!==undefined&&nearest<MAP_AI_NEAR_COPY)out.push(t('the_terrain_is_almost_the_same_as_a_map'));
+  if(report.missingPictures>0)out.push(tp(report.missingPictures,'scenery_pictures_are_not'));
+  if(report.droppedSpawns>0)out.push(tp(report.droppedSpawns,'start_points_were_inside_rock'));
+  if(report.tolerance>=COARSE_OUTLINE&&detail!=='hand')out.push(t('this_map_is_too_large_or_too_busy'));
+  if(!report.starts)out.push(t('no_start_points_add_them_in_the_editor'));
+  if(TWO_FLAG_MODES.has(mode)&&report.flags<2)out.push(t('this_mode_needs_an_alpha_and_a_bravo'));
+  if(mode==='climb'&&report.flags<1)out.push(t('a_climb_map_needs_a_flag_at_the_finish'));
+  if(mode==='htf'&&!report.yellowFlags)out.push(t('hold_the_flag_needs_the_yellow_flag_add'));
   return out;
 }
 
@@ -156,12 +154,12 @@ export const pmsBase64=(map:PmsMapData)=>uint8ToBase64(serializePms(map));
 
 /** Why the Map AI cannot draw now; empty when it can. */
 export function mapAiStatusText(status:MapAiStatus|null,failed:boolean):string {
-  if(failed)return t('Could not reach the Map AI. Check that the program is still running.');
-  if(!status)return t('Checking the Map AI…');
-  if(status.state==='no-model')return t('The Map AI has not been trained yet. Train it under Settings → AI training.');
-  if(status.state==='training')return t('A training run is using the graphics card. The Map AI can draw again when it has finished.');
-  if(status.state==='python'&&status.noPython)return t('Python with PyTorch and NumPy is not on this computer, and the Map AI needs them. Settings → Problems says what is there.');
-  if(status.state==='python')return t('The generator process did not start. Check that Python and PyTorch are installed, then try again.');
+  if(failed)return t('could_not_reach_the_map_ai_check');
+  if(!status)return t('checking_the_map_ai');
+  if(status.state==='no-model')return t('the_map_ai_has_not_been_trained_yet');
+  if(status.state==='training')return t('a_training_run_is_using_the_graphics');
+  if(status.state==='python'&&status.noPython)return t('python_with_pytorch_and_numpy_is_not_2');
+  if(status.state==='python')return t('the_generator_process_did_not_start');
   return '';
 }
 
@@ -169,7 +167,7 @@ const URL_BASE='/api/editor/map-ai';
 async function answer<T>(response:Response):Promise<T> {
   const body=await response.json().catch(()=>null);
   // The server translates its own errors, so they are shown as they come.
-  if(!response.ok)throw Error(typeof body?.error==='string'&&body.error?body.error:t('The Map AI did not answer ({status}).',{status:response.status}));
+  if(!response.ok)throw Error(typeof body?.error==='string'&&body.error?body.error:t('the_map_ai_did_not_answer_status',{status:response.status}));
   return body as T;
 }
 export async function fetchMapAiStatus(signal:AbortSignal) {
@@ -203,15 +201,16 @@ export const checkOf=(d:Pick<MapAiDrawing,'check'|'detail'>)=>d.check?.detail===
 export const allFlagsReached=(d:Pick<MapAiDrawing,'check'|'detail'>)=>checkOf(d)?.problems?.length===0;
 /** What the check found, in sentences. */
 export function checkSentences({problems=[]}:DrawingCheck):string[] {
-  return problems.map(({what,team,flag})=>what==='home'?t('{team} cannot bring the flag of {owner} home',{team:teamName(team),owner:teamName(flag)}):missingFlag(team,false,flag));
+  return problems.map(({what,team,flag})=>what==='home'?t('team_cannot_bring_the_flag_of_owner_home',{team:teamName(team),owner:teamName(flag)}):missingFlag(team,false,flag));
 }
 export const mapAiPictureUrl=(id:string)=>drawingUrl(id,'picture');
 /** What is told on the side: a failure costs a picture or a mark. */
 const tell=(url:string,body?:unknown)=>void fetch(url,{method:'POST',...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}).catch(()=>undefined);
 export const sendMapAiPicture=(id:string,picture:string)=>tell(drawingUrl(id,'picture'),{picture});
-/** The ground of this map is a drawing still, although a part of it was drawn again. */
-export const noteDrawnGround=(map:PmsMapData)=>tell(URL_BASE+'/redraw/taken',{pmsBase64:pmsBase64(map)});
-export const markMapAiOpened=(id:string)=>tell(drawingUrl(id,'opened'));
+/** The server keeps what the Map AI had drawn, to tell it from what is corrected afterwards. */
+export const tellPartTaken=(map:PmsMapData,taken:Omit<PartTaken,'pmsBase64'>)=>tell(URL_BASE+'/redraw/taken',{pmsBase64:pmsBase64(map),...taken} satisfies PartTaken);
+/** Without `map` the drawing only lies under a map somebody builds himself: that map is no correction of it. */
+export const markMapAiOpened=(id:string,map?:PmsMapData)=>tell(drawingUrl(id,'opened'),map&&{pmsBase64:pmsBase64(map)});
 /** What library maps can be used for, and why one cannot be followed. */
 export const fetchSourceFacts=async (ids:string[],near:boolean,signal:AbortSignal)=>
   (await postJob<{sources:MapAiSourceFacts[]}>(URL_BASE+'/sources',{ids,near},signal)).sources;

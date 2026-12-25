@@ -19,17 +19,17 @@ export interface BackedUpFile { from: string; to: string }
 const listText = (files: readonly BackedUpFile[], heading: readonly string[] = []) =>
   [...heading.map((line) => `# ${line}`), ...files.map(({ from, to }) => `${from}\t${to}`), ''].join('\r\n');
 const movedHeading = () =>
-  [t('Files Soldat Map Studio moved or replaced. To restore a file, copy it back to its original path.'), t('original_path<TAB>copy')];
+  [t('files_soldat_map_studio_moved'), t('original_path_tab_copy')];
 
 /** Adds a file to the list in a backup folder that says where every file in it came from */
 export function listInBackup(dir: string, from: string, copy: string): void {
-  const list = path.join(dir, t('RESTORE.txt'));
+  const list = path.join(dir, t('restore_txt'));
   fs.appendFileSync(list, listText([{ from, to: copy }], fs.existsSync(list) ? [] : movedHeading()), 'utf-8');
 }
 
 /** Writes the whole list of a backup folder. It is certainly on the disk when this returns, so the files can be moved. */
 export function writeBackupList(dir: string, files: readonly BackedUpFile[], heading = movedHeading()): void {
-  const list = path.join(dir, t('RESTORE.txt'));
+  const list = path.join(dir, t('restore_txt'));
   fs.writeFileSync(list + '.tmp', listText(files, heading), { encoding: 'utf-8', flush: true });
   fs.renameSync(list + '.tmp', list);
 }
@@ -42,7 +42,7 @@ export async function copyToDisk(from: string, to: string): Promise<void> {
   await fs.promises.chmod(to, mode | 0o200);
   const copy = await fs.promises.open(to, 'r+');
   try {
-    if ((await copy.stat()).size !== size) throw new Error(t('the copy has a different size than the original'));
+    if ((await copy.stat()).size !== size) throw new Error(t('the_copy_has_a_different_size_than'));
     await copy.sync();
   } finally {
     await copy.close();

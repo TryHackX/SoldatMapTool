@@ -23,20 +23,20 @@ export function webglCard(): string | undefined {
 }
 
 const pythonText = ({ state, python, torch }: PythonState): string =>
-  state === 'ready' ? t('Python {python} with PyTorch {torch}. The Map AI and the trainings can work.', { python: python ?? '', torch: torch ?? '' })
-    : state === 'no-python' ? t('Python was not found. The Map AI and the trainings need it, everything else works without.')
-      : state === 'no-torch' ? t('Python {python} is there, but without PyTorch and NumPy. The Map AI and the trainings need them, everything else works without.', { python: python ?? '' })
-        : t('Python did not answer. Check again in a moment.');
+  state === 'ready' ? t('python_python_with_pytorch_torch_the_map', { python: python ?? '', torch: torch ?? '' })
+    : state === 'no-python' ? t('python_was_not_found_the_map_ai')
+      : state === 'no-torch' ? t('python_python_is_there_but_without', { python: python ?? '' })
+        : t('python_did_not_answer_check_again');
 const cardText = ({ state, card }: PythonState): string =>
-  card ? t('{name} with {size}. The Map AI draws with it.', { name: card.name, size: formatBytes(card.bytes) })
-    : state === 'ready' ? t('PyTorch finds no graphics card it can use. The Map AI draws on the processor, which takes many minutes, and a training takes days.')
-      : t('Only with PyTorch can the program tell whether the Map AI can use it.');
+  card ? t('name_with_size_the_map_ai_draws_with_it', { name: card.name, size: formatBytes(card.bytes) })
+    : state === 'ready' ? t('pytorch_finds_no_graphics_card_it_can_2')
+      : t('only_with_pytorch_can_the_program_tell');
 
 function Works({ ok, name, children }: { ok: boolean | undefined; name: string; children: ReactNode }) {
   const Icon = ok ? CheckCircle2 : ok === false ? AlertTriangle : CircleHelp;
   return (
     <li className="flex items-start gap-2">
-      <Icon role="img" aria-label={ok ? t('Works') : ok === false ? t('Does not work') : t('Not known')} className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${ok ? 'text-emerald-400' : ok === false ? 'text-amber-400' : 'text-zinc-500'}`} />
+      <Icon role="img" aria-label={ok ? t('works') : ok === false ? t('does_not_work') : t('not_known')} className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${ok ? 'text-emerald-400' : ok === false ? 'text-amber-400' : 'text-zinc-500'}`} />
       <span className="min-w-0 break-words"><strong className="text-zinc-200">{name}</strong> · {children}</span>
     </li>
   );
@@ -63,13 +63,13 @@ export function TroublesPanel({ onRestart, onShowMaps }: {
   useEffect(() => { void load(); check(false); }, []);
 
   const works: Array<[name: string, ok: boolean | undefined, text: string]> = [
-    [t('Soldat folder'), computer?.game.found, !computer ? t('Checking…') : computer.game.found ? computer.game.path : t('Not found: {path}', { path: computer.game.path })],
-    [t('Pictures of the maps'), !!webgl, webgl ? t('This browser draws them with {name}.', { name: webgl }) : t('This browser cannot draw maps (WebGL2 is missing). Try Chrome, Edge or Firefox.')],
-    ['Python', computer && computer.python.state !== 'unknown' ? computer.python.state === 'ready' : undefined, computer ? pythonText(computer.python) : t('Checking…')],
-    [t('Graphics card for the Map AI'), computer?.python.state === 'ready' ? !!computer.python.card : undefined, computer ? cardText(computer.python) : t('Checking…')],
+    [t('soldat_folder'), computer?.game.found, !computer ? t('checking') : computer.game.found ? computer.game.path : t('not_found_path', { path: computer.game.path })],
+    [t('pictures_of_the_maps'), !!webgl, webgl ? t('this_browser_draws_them_with_name', { name: webgl }) : t('this_browser_cannot_draw_maps_webgl2')],
+    ['Python', computer && computer.python.state !== 'unknown' ? computer.python.state === 'ready' : undefined, computer ? pythonText(computer.python) : t('checking')],
+    [t('graphics_card_for_the_map_ai'), computer?.python.state === 'ready' ? !!computer.python.card : undefined, computer ? cardText(computer.python) : t('checking')],
   ];
-  const helps = (wrong: WrongNow) => wrong.kind === 'maps' ? <button type="button" className={button} onClick={onShowMaps}>{t('Show these maps')}</button>
-    : wrong.kind === 'training' ? <a href="/admin" target="_blank" rel="noopener" className={button}>{t('Open the AI training')} ↗</a> : null;
+  const helps = (wrong: WrongNow) => wrong.kind === 'maps' ? <button type="button" className={button} onClick={onShowMaps}>{t('show_these_maps')}</button>
+    : wrong.kind === 'training' ? <a href="/admin" target="_blank" rel="noopener" className={button}>{t('open_the_ai_training')} ↗</a> : null;
   const copyAll = async () => {
     const lines = [`Soldat Map Studio ${APP_VERSION} · ${timeOf(Date.now())}`, '', ...found!.now.map(wrongText), '', ...works.map(([name, , text]) => `${name}: ${text}`), '',
       ...found!.log.map((one) => `${timeOf(one.at)}${one.times > 1 ? ` ×${one.times}` : ''} ${troubleText(one)}\n${one.detail}`)];
@@ -79,9 +79,9 @@ export function TroublesPanel({ onRestart, onShowMaps }: {
 
   return (
     <div className="space-y-4 text-zinc-300">
-      <section aria-label={t('Wrong now')} className="space-y-2">
-        <h3 className={heading}><AlertTriangle className="w-4 h-4 text-amber-400" />{t('Wrong now')}</h3>
-        {found && !found.now.length && <p className="flex items-center gap-1.5 text-emerald-300"><CheckCircle2 className="w-4 h-4" />{t('Nothing is wrong.')}</p>}
+      <section aria-label={t('wrong_now')} className="space-y-2">
+        <h3 className={heading}><AlertTriangle className="w-4 h-4 text-amber-400" />{t('wrong_now')}</h3>
+        {found && !found.now.length && <p className="flex items-center gap-1.5 text-emerald-300"><CheckCircle2 className="w-4 h-4" />{t('nothing_is_wrong')}</p>}
         <ul className="space-y-1.5">
           {found?.now.map((wrong, i) => (
             <li key={i} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-100">
@@ -91,18 +91,18 @@ export function TroublesPanel({ onRestart, onShowMaps }: {
         </ul>
       </section>
 
-      <section aria-label={t('What works on this computer')} className="space-y-2 border-t border-zinc-800 pt-3">
+      <section aria-label={t('what_works_on_this_computer')} className="space-y-2 border-t border-zinc-800 pt-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className={heading}><MonitorCheck className="w-4 h-4 text-emerald-400" />{t('What works on this computer')}</h3>
-          <button type="button" className={button} disabled={checking} onClick={() => check(true)}><RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />{t('Check again')}</button>
+          <h3 className={heading}><MonitorCheck className="w-4 h-4 text-emerald-400" />{t('what_works_on_this_computer')}</h3>
+          <button type="button" className={button} disabled={checking} onClick={() => check(true)}><RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />{t('check_again')}</button>
         </div>
         <ul className="space-y-1.5">{works.map(([name, ok, text]) => <Works key={name} ok={ok} name={name}>{text}</Works>)}</ul>
       </section>
 
-      <section aria-label={t('Last messages')} className="space-y-2 border-t border-zinc-800 pt-3">
-        <h3 className={heading}>{t('Last messages')}</h3>
-        <p className="text-[11px] text-zinc-400">{t('What went wrong since the program was started. The text for a programmer opens with a click.')}</p>
-        {found && !found.log.length && <p className="text-zinc-400">{t('No messages.')}</p>}
+      <section aria-label={t('last_messages')} className="space-y-2 border-t border-zinc-800 pt-3">
+        <h3 className={heading}>{t('last_messages')}</h3>
+        <p className="text-[11px] text-zinc-400">{t('what_went_wrong_since_the_program')}</p>
+        {found && !found.log.length && <p className="text-zinc-400">{t('no_messages')}</p>}
         <ul className="divide-y divide-zinc-800">
           {found?.log.map((one) => (
             <li key={one.detail}>
@@ -121,9 +121,9 @@ export function TroublesPanel({ onRestart, onShowMaps }: {
 
       {error && <p role="alert" className="text-red-300 break-words">{error}</p>}
       <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-3">
-        <button type="button" className={button} disabled={!found} onClick={() => void copyAll()}><Copy className="w-3.5 h-3.5" />{t('Copy all')}</button>
-        {onRestart && <button type="button" className={button} onClick={onRestart}><RotateCcw className="w-3.5 h-3.5" />{t('Restart the program')}</button>}
-        {copied && <span role="status" className="text-emerald-300">{t('Copied. You can paste it into a message to whoever helps you.')}</span>}
+        <button type="button" className={button} disabled={!found} onClick={() => void copyAll()}><Copy className="w-3.5 h-3.5" />{t('copy_all')}</button>
+        {onRestart && <button type="button" className={button} onClick={onRestart}><RotateCcw className="w-3.5 h-3.5" />{t('restart_the_program')}</button>}
+        {copied && <span role="status" className="text-emerald-300">{t('copied_you_can_paste_it_into_a_message')}</span>}
       </div>
     </div>
   );

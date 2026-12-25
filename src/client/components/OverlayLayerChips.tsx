@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Bot, ChevronDown, CircleDot, Flag, Gift, Grid, Hexagon, ImagePlay, ShieldAlert, Users } from 'lucide-react';
+import { groundShades } from '@shared/groundShades';
 import { isPropRenderable, type PmsMapData } from '@shared/pmsParser';
 import { POLY_TYPES, SPAWN_TYPES } from '@shared/soldatConstants';
 import { EditorColorInput } from '../editor/components/EditorFields';
@@ -75,7 +76,8 @@ export function overlayCounts(map: PmsMapData): OverlayCounts {
     else counts.bonuses++;
   }
   for (const collider of map.colliders) if (collider.active) counts.colliders++;
-  for (const polygon of map.polygons) if (POLY_TYPES[polygon.polyType]?.isSpecial) counts.specialPolys++;
+  const shades = groundShades(map.polygons);
+  for (const polygon of map.polygons) if (POLY_TYPES[polygon.polyType]?.isSpecial && !shades.has(polygon)) counts.specialPolys++;
   for (const waypoint of map.waypoints) if (waypoint.active) counts.waypoints++;
   for (const prop of map.props) {
     if (isPropRenderable(prop, map.scenery.length) && /\.gif$/i.test(map.scenery[prop.style - 1].filename)) counts.gifs++;
@@ -100,7 +102,7 @@ export function OverlayLayerChips({ layers, onToggle, counts, short }: {
       active={layers.showFlags}
       onClick={() => onToggle('showFlags')}
       icon={<Flag className="w-3.5 h-3.5 text-red-400" />}
-      label={t('Flags')}
+      label={t('flags')}
       badge={counts?.flags}
       accent="rose"
     />
@@ -108,7 +110,7 @@ export function OverlayLayerChips({ layers, onToggle, counts, short }: {
       active={layers.showSpawns}
       onClick={() => onToggle('showSpawns')}
       icon={<Users className="w-3.5 h-3.5 text-sky-400" />}
-      label={t('Spawn points')}
+      label={t('spawn_points')}
       badge={counts?.spawns}
       accent="sky"
     />
@@ -116,8 +118,8 @@ export function OverlayLayerChips({ layers, onToggle, counts, short }: {
       active={layers.showBonuses}
       onClick={() => onToggle('showBonuses')}
       icon={<Gift className="w-3.5 h-3.5 text-emerald-400" />}
-      label={t('Bonuses')}
-      title={t('Kits (grenades, medikits and the other bonuses), the bow and the stationary gun')}
+      label={t('bonuses')}
+      title={t('kits_grenades_medikits_and_the_other')}
       badge={counts?.bonuses}
       accent="emerald"
     />
@@ -125,8 +127,8 @@ export function OverlayLayerChips({ layers, onToggle, counts, short }: {
       active={layers.showColliders}
       onClick={() => onToggle('showColliders')}
       icon={<CircleDot className="w-3.5 h-3.5 text-cyan-400" />}
-      label={t('Colliders')}
-      title={t('The circles of the colliders: they stop bullets at the dashed ring, soldiers walk through')}
+      label={t('colliders_2')}
+      title={t('the_circles_of_the_colliders_they_stop')}
       badge={counts?.colliders}
       accent="cyan"
     />
@@ -134,22 +136,22 @@ export function OverlayLayerChips({ layers, onToggle, counts, short }: {
     {!short && <LayerChip
       active={layers.showWireframe}
       onClick={() => onToggle('showWireframe')}
-      label={t('Wireframe')}
-      title={t('Wireframe: the triangles of the polygons')}
+      label={t('wireframe')}
+      title={t('wireframe_the_triangles_of_the_polygons')}
     />}
     <OutlineChip active={layers.showOutline} onClick={() => onToggle('showOutline')} />
     <LayerChip
       active={layers.showWaypoints}
       onClick={() => onToggle('showWaypoints')}
       icon={<Bot className="w-3.5 h-3.5 text-yellow-400" />}
-      label={t('Bots')}
+      label={t('bots')}
       badge={counts?.waypoints}
     />
     {!short && <LayerChip
       active={layers.showGrid}
       onClick={() => onToggle('showGrid')}
       icon={<Grid className="w-3.5 h-3.5 text-zinc-400" />}
-      label={t('Sectors')}
+      label={t('sectors')}
     />}
   </>;
 }
@@ -160,8 +162,8 @@ export function PolyTypesChip({ active, onClick, count, iconOnly }: { active: bo
       active={active}
       onClick={onClick}
       icon={<ShieldAlert className="w-3.5 h-3.5 text-amber-400" />}
-      label={t('Polygon types')}
-      title={t('Colour the polygons of special types and name them')}
+      label={t('polygon_types')}
+      title={t('colour_the_polygons_of_special_types')}
       badge={count}
       accent="amber"
       iconOnly={iconOnly}
@@ -177,8 +179,8 @@ export function OutlineChip({ active, onClick }: { active: boolean; onClick: () 
         active={active}
         onClick={onClick}
         icon={<Hexagon className="w-3.5 h-3.5 text-cyan-200" />}
-        label={t('Outline')}
-        title={t('Outline terrain that can collide with a player')}
+        label={t('outline')}
+        title={t('outline_terrain_that_can_collide')}
         accent="cyan"
       />
       {active && <OutlineColorChoice />}
@@ -192,16 +194,16 @@ export function OutlineMenu({ active, onClick, iconOnly }: { active: boolean; on
   const choose = (next: { byType: boolean; color: string }) => { setOutlineColor(next); if (!active) onClick(); };
   return (
     <span className="inline-flex items-stretch">
-      <LayerChip active={active} onClick={onClick} icon={<Hexagon className="w-3.5 h-3.5 text-cyan-200" />} label={t('Outline')}
-        title={t('Outline terrain that can collide with a player')} accent="cyan" iconOnly={iconOnly} />
-      <MenuButton name={t('Colour of the outline')} title={t('Colour of the outline')} button={<ChevronDown className="w-3 h-3" />}
+      <LayerChip active={active} onClick={onClick} icon={<Hexagon className="w-3.5 h-3.5 text-cyan-200" />} label={t('outline')}
+        title={t('outline_terrain_that_can_collide')} accent="cyan" iconOnly={iconOnly} />
+      <MenuButton name={t('colour_of_the_outline')} title={t('colour_of_the_outline')} button={<ChevronDown className="w-3 h-3" />}
         className="px-1 rounded border border-zinc-800 bg-zinc-900/90 text-zinc-300 hover:text-zinc-100 flex items-center cursor-pointer">
         <MenuItem radio checked={byType} onSelect={() => choose({ byType: true, color })}
-          title={t('Every side of the outline has the colour of its polygon type, for example red for Deadly. Normal terrain is white.')}>{t('By type')}</MenuItem>
-        <MenuItem radio checked={!byType} onSelect={() => choose({ byType: false, color })} title={t('The whole outline has one colour that you choose.')}>{t('One colour')}</MenuItem>
+          title={t('every_side_of_the_outline_has_the_colour')}>{t('by_type')}</MenuItem>
+        <MenuItem radio checked={!byType} onSelect={() => choose({ byType: false, color })} title={t('the_whole_outline_has_one_colour')}>{t('one_colour')}</MenuItem>
         <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800">
-          <EditorColorInput value={color} onChange={(e) => choose({ byType: false, color: e.target.value })} aria-label={t('Choose the colour of the outline')} className="h-5 w-7 cursor-pointer bg-transparent" />
-          {t('Choose the colour of the outline')}
+          <EditorColorInput value={color} onChange={(e) => choose({ byType: false, color: e.target.value })} aria-label={t('choose_the_colour_of_the_outline')} className="h-5 w-7 cursor-pointer bg-transparent" />
+          {t('choose_the_colour_of_the_outline')}
         </label>
       </MenuButton>
     </span>
@@ -213,18 +215,18 @@ export function OutlineColorChoice() {
   const { byType, color } = useOutlineColor();
   const option = (on: boolean) => `px-2 py-1 font-medium transition-colors cursor-pointer ${on ? 'bg-cyan-500/15 text-cyan-200' : 'text-zinc-400 hover:text-zinc-200'}`;
   return (
-    <span className="inline-flex items-stretch overflow-hidden rounded border border-zinc-800 bg-zinc-900/90 text-xs" role="group" aria-label={t('Colour of the outline')}>
+    <span className="inline-flex items-stretch overflow-hidden rounded border border-zinc-800 bg-zinc-900/90 text-xs" role="group" aria-label={t('colour_of_the_outline')}>
       <button type="button" data-layer-chip="" aria-pressed={byType} className={option(byType)} onClick={() => setOutlineColor({ byType: true, color })}
-        title={t('Every side of the outline has the colour of its polygon type, for example red for Deadly. Normal terrain is white.')}>
-        {t('By type')}
+        title={t('every_side_of_the_outline_has_the_colour')}>
+        {t('by_type')}
       </button>
       <button type="button" data-layer-chip="" aria-pressed={!byType} className={option(!byType)} onClick={() => setOutlineColor({ byType: false, color })}
-        title={t('The whole outline has one colour that you choose.')}>
-        {t('One colour')}
+        title={t('the_whole_outline_has_one_colour')}>
+        {t('one_colour')}
       </button>
       {/* A click leaves the focus where it is, so the keys of a window work on once a colour is picked */}
       {!byType && <EditorColorInput value={color} onChange={(e) => setOutlineColor({ byType: false, color: e.target.value })} onMouseDown={(e) => e.preventDefault()}
-        aria-label={t('Colour of the outline')} title={t('Choose the colour of the outline')} className="h-6 w-7 cursor-pointer bg-transparent px-0.5" />}
+        aria-label={t('colour_of_the_outline')} title={t('choose_the_colour_of_the_outline')} className="h-6 w-7 cursor-pointer bg-transparent px-0.5" />}
     </span>
   );
 }
@@ -237,8 +239,8 @@ export function SceneryMotionChip({ count }: { count?: number }) {
       active={moving}
       onClick={() => setSceneryMotion(!moving)}
       icon={<ImagePlay className="w-3.5 h-3.5 text-emerald-400" />}
-      label={t('GIFs')}
-      title={t('Play the animated GIF scenery like the game does. Turned off, every GIF stands on its first picture, as in screenshots.')}
+      label={t('gifs')}
+      title={t('play_the_animated_gif_scenery_like')}
       badge={count}
     />
   );
@@ -257,9 +259,9 @@ export function AllObjectsButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       data-layer-chip=""
       className="ml-0.5 px-2 py-1 rounded text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
-      title={t('Show or hide all objects (flags, spawn points, bonuses, colliders)')}
+      title={t('show_or_hide_all_objects_flags_spawn')}
     >
-      {t('All objects')}
+      {t('all_objects')}
     </button>
   );
 }

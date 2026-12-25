@@ -1,6 +1,6 @@
 import type { SceneryContent } from '@shared/apiTypes';
 
-/** Small letters without marks, so that "zolw" finds "żółw" */
+/** Small letters without marks, so that a word is also found when it is typed without them */
 const fold = (text: string) => (/^[\x20-\x7e]*$/.test(text) ? text.toLowerCase() : text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l'));
 const wordsOf = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const stemOf = (file: string) => file.toLowerCase().replace(/\.[^.]+$/, '');
@@ -21,7 +21,7 @@ function closeness(typed: string, word: string): number {
   return typed.length > 2 && word.includes(typed) ? PART : 0;
 }
 
-/** Languages with cases and genders change the end of a word: "drewniana" is "drewniany", "skrzynie" is "skrzynia" */
+/** Languages with cases and genders change the end of a word */
 function sameWord(typed: string, word: string): boolean {
   const shorter = Math.min(typed.length, word.length), longer = Math.max(typed.length, word.length);
   let same = 0;
@@ -39,7 +39,7 @@ interface Row {
 
 /**
  * Finds scenery pictures by file name and by what they show. The descriptions are English; `ownWords` of the
- * language file gives the words of another language for an English one ("crate": "skrzynia, paczka").
+ * language file gives the words of another language for an English one.
  */
 export class SceneryIndex {
   private readonly vocabulary = new Map<string, number>();

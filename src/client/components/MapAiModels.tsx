@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import {
-  mapAiPairFile, MAP_AI_FEW_TESTED, MAP_AI_LESSON_MAPS, MAP_AI_MODE_NAMES, MAP_AI_MODES, type LearningCurve, type MapAiCompared, type MapAiMode,
+  mapAiPairFile, MAP_AI_FEW_TESTED, MAP_AI_LESSON_MAPS, MAP_AI_MODE_NAMES, MAP_AI_MODES, MAP_AI_PAIRS, type LearningCurve, type MapAiCompared, type MapAiLesson, type MapAiMode,
   type MapAiModelInfo, type MapAiOther, type MapAiPair, type MapAiWaiting,
 } from '@shared/mapgen/api';
 import { LEARNING_ADVICE, learningTrend } from '@shared/mapgen/learning';
@@ -14,10 +14,10 @@ import { useModalDismiss } from '../utils/useModalDismiss';
 const percent=(n:number,digits=0)=>n.toLocaleString(locale,{style:'percent',maximumFractionDigits:digits});
 const day=(time:string)=>new Date(time).toLocaleString(locale,{dateStyle:'long',timeStyle:'short'});
 const few=(maps:number)=>maps<MAP_AI_FEW_TESTED?' text-zinc-500':'';
-const FewTested=()=><p className="text-zinc-400">{t('Grey rows were tested on fewer than {n} maps, so their numbers say little.',{n:MAP_AI_FEW_TESTED})}</p>;
+const FewTested=()=><p className="text-zinc-400">{t('grey_rows_were_tested_on_fewer_than_maps',{n:MAP_AI_FEW_TESTED})}</p>;
 const change=({installed,now}:{installed:number;now:number})=>{
   const part=(installed-now)/installed,much=percent(Math.abs(part));
-  return Math.abs(part)<.005?t('the same'):part>0?t('{much} better',{much}):t('{much} worse',{much});
+  return Math.abs(part)<.005?t('the_same'):part>0?t('much_better',{much}):t('much_worse',{much});
 };
 
 /** A new Map AI beside the one before it, as a whole and for every mode. */
@@ -27,12 +27,12 @@ export function Compared({compared:{terrain,scenery,outlines,colours}}:{compared
     return row.terrain||row.scenery?[row]:[];
   });
   return <>
-    {outlines&&<p>{t('Collision types next to outlines are right on {now} of the pixels, with the earlier Map AI on {installed}.',{now:percent(outlines.now,2),installed:percent(outlines.installed,2)})}</p>}
-    {colours&&<p>{t('The colours are off by {now}, with the earlier Map AI by {installed}.',{now:percent(colours.now,2),installed:percent(colours.installed,2)})}</p>}
+    {outlines&&<p>{t('collision_types_next_to_outlines',{now:percent(outlines.now,2),installed:percent(outlines.installed,2)})}</p>}
+    {colours&&<p>{t('the_colours_are_off_by_now',{now:percent(colours.now,2),installed:percent(colours.installed,2)})}</p>}
     {(terrain||scenery)&&<>
       <table className="w-full text-right tabular-nums">
-        <thead className="text-zinc-400"><tr><th className="text-left">{t('Game mode')}</th><th>{t('Test maps')}</th><th>{t('Terrain')}</th><th>{t('Scenery')}</th></tr></thead>
-        <tbody>{[{name:t('All modes'),terrain,scenery},...rows].map(row=>{
+        <thead className="text-zinc-400"><tr><th className="text-left">{t('game_mode')}</th><th>{t('test_maps')}</th><th>{t('terrain')}</th><th>{t('scenery_2')}</th></tr></thead>
+        <tbody>{[{name:t('all_modes'),terrain,scenery},...rows].map(row=>{
           const {maps}=(row.terrain??row.scenery)!;
           return <tr key={row.name} className={'border-t border-zinc-800'+few(maps)}>
             <td className="py-0.5 text-left">{row.name}</td><td>{maps.toLocaleString(locale)}</td>
@@ -69,9 +69,9 @@ function Learning({name,curve}:{name:string;curve?:LearningCurve}) {
       <polyline points={line(2)} fill="none" stroke={knownColour} strokeWidth={2} strokeLinejoin="round"/>
     </svg>
     <p className="flex flex-wrap gap-x-3 tabular-nums text-zinc-400">
-      <span>{t('After {n} min',{n:Math.round(seconds/60).toLocaleString(locale)})}</span>
-      <span><i aria-hidden className="mr-1 inline-block size-2 rounded-full" style={{background:unknownColour}}/>{t('new maps {loss}',{loss:loss(unknown)})}</span>
-      <span><i aria-hidden className="mr-1 inline-block size-2 rounded-full" style={{background:knownColour}}/>{t('maps it learns from {loss}',{loss:loss(known)})}</span>
+      <span>{t('after_min',{n:Math.round(seconds/60).toLocaleString(locale)})}</span>
+      <span><i aria-hidden className="mr-1 inline-block size-2 rounded-full" style={{background:unknownColour}}/>{t('new_maps_loss',{loss:loss(unknown)})}</span>
+      <span><i aria-hidden className="mr-1 inline-block size-2 rounded-full" style={{background:knownColour}}/>{t('maps_it_learns_from_loss',{loss:loss(known)})}</span>
     </p>
   </figure>;
 }
@@ -79,11 +79,11 @@ function Learning({name,curve}:{name:string;curve?:LearningCurve}) {
 export function LearningCurves({curves}:Pick<MapAiModelInfo,'curves'>) {
   if(!curves?.terrain?.length&&!curves?.scenery?.length)return null;
   return <details>
-    <summary className="cursor-pointer text-cyan-300">{t('Would a longer training help?')}</summary>
+    <summary className="cursor-pointer text-cyan-300">{t('would_a_longer_training_help')}</summary>
     <div className="mt-1 space-y-2">
-      <Learning name={t('Terrain')} curve={curves.terrain}/>
-      <Learning name={t('Scenery')} curve={curves.scenery}/>
-      <p className="text-zinc-400">{t('Every few minutes the network was tested on maps it never learned from and, in the same way, on as many it learns from. The lower the line, the better.')}</p>
+      <Learning name={t('terrain')} curve={curves.terrain}/>
+      <Learning name={t('scenery_2')} curve={curves.scenery}/>
+      <p className="text-zinc-400">{t('every_few_minutes_the_network_was_tested')}</p>
     </div>
   </details>;
 }
@@ -95,7 +95,7 @@ export function TestedModes({tested}:Pick<MapAiModelInfo,'tested'>) {
   const loss=(n?:number)=>n===undefined?'–':n.toLocaleString(locale,{minimumFractionDigits:3,maximumFractionDigits:3});
   return <>
     <table className="w-full text-right tabular-nums">
-      <thead className="text-zinc-400"><tr><th className="text-left">{t('Game mode')}</th><th>{t('Test maps')}</th><th>{t('Terrain')}</th><th>{t('Scenery')}</th></tr></thead>
+      <thead className="text-zinc-400"><tr><th className="text-left">{t('game_mode')}</th><th>{t('test_maps')}</th><th>{t('terrain')}</th><th>{t('scenery_2')}</th></tr></thead>
       <tbody>{rows.map(({mode,maps,terrain,scenery})=><tr key={mode} className={'border-t border-zinc-800'+few(maps)}>
         <td className="py-0.5 text-left">{t(MAP_AI_MODE_NAMES[mode])}</td><td>{maps.toLocaleString(locale)}</td><td>{loss(terrain)}</td><td>{loss(scenery)}</td>
       </tr>)}</tbody>
@@ -109,14 +109,14 @@ function Measured({compared:{terrain,scenery},mode}:{compared:MapAiCompared;mode
   const [ground,things]=[terrain,scenery].map(part=>mode?part?.modes?.[mode]:part),maps=(ground??things)?.maps;
   if(maps===undefined)return null;
   return <p className={'tabular-nums'+(mode?few(maps):'')}>
-    {[ground&&t('Terrain {change}',{change:change(ground)}),things&&t('scenery {change}',{change:change(things)})].filter(Boolean).join(', ')}
-    {' · '+tp(maps,'measured on {n} map neither learned from','measured on {n} maps neither learned from')}</p>;
+    {[ground&&t('terrain_change',{change:change(ground)}),things&&t('scenery_change',{change:change(things)})].filter(Boolean).join(', ')}
+    {' · '+tp(maps,'measured_on_maps_neither_learned_from')}</p>;
 }
 
-const pairName=({mode,seed,layoutOf}:MapAiPair)=>t(MAP_AI_MODE_NAMES[mode])+' · '+t('seed {seed}',{seed})+(layoutOf?' · '+t('layout of {map}',{map:layoutOf}):'');
+const pairName=({mode,seed,layoutOf}:MapAiPair)=>t(MAP_AI_MODE_NAMES[mode])+' · '+t('seed_seed_2',{seed})+(layoutOf?' · '+t('layout_of_map',{map:layoutOf}):'');
 function Picture({pair,side,of,className}:{pair:MapAiPair;side:'old'|'new';of:string;className:string}) {
   return <img loading="lazy" className={className} src={'/api/admin/generator/pair/'+mapAiPairFile(pair,side)+'?of='+encodeURIComponent(of)}
-    alt={(side==='old'?t('Installed Map AI'):t('New Map AI'))+' · '+pairName(pair)}/>;
+    alt={(side==='old'?t('installed_map_ai'):t('new_map_ai'))+' · '+pairName(pair)}/>;
 }
 /** One pair as large as the window, with the arrow keys to the next one. */
 function LargePair({pairs,start,of,onClose}:{pairs:MapAiPair[];start:number;of:string;onClose:()=>void}) {
@@ -131,15 +131,15 @@ function LargePair({pairs,start,of,onClose}:{pairs:MapAiPair[];start:number;of:s
     return ()=>window.removeEventListener('keydown',key);
   },[pairs.length]);
   const button='rounded p-1 hover:bg-zinc-700';
-  return createPortal(<div {...backdrop} aria-label={t('The same map from both')} className="fixed inset-0 z-[160] flex flex-col bg-black/90 p-3 text-xs text-zinc-200">
+  return createPortal(<div {...backdrop} aria-label={t('the_same_map_from_both')} className="fixed inset-0 z-[160] flex flex-col bg-black/90 p-3 text-xs text-zinc-200">
     <header className="flex items-center gap-2 pb-2">
-      <button type="button" className={button} aria-label={t('Previous')} title={t('Previous')} onClick={()=>go(-1)}><ChevronLeft size={18}/></button>
-      <button type="button" className={button} aria-label={t('Next')} title={t('Next')} onClick={()=>go(1)}><ChevronRight size={18}/></button>
+      <button type="button" className={button} aria-label={t('previous')} title={t('previous')} onClick={()=>go(-1)}><ChevronLeft size={18}/></button>
+      <button type="button" className={button} aria-label={t('next')} title={t('next')} onClick={()=>go(1)}><ChevronRight size={18}/></button>
       <strong>{pairName(pair)}</strong><span className="tabular-nums text-zinc-400">{at+1} / {pairs.length}</span>
-      <button type="button" className={button+' ml-auto'} aria-label={t('Close')} title={t('Close')} onClick={onClose}><X size={18}/></button>
+      <button type="button" className={button+' ml-auto'} aria-label={t('close')} title={t('close')} onClick={onClose}><X size={18}/></button>
     </header>
     <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">{(['old','new'] as const).map(side=><figure key={side} className="flex min-h-0 flex-col">
-      <figcaption className="pb-1 text-center font-semibold">{side==='old'?t('Installed Map AI'):t('New Map AI')}</figcaption>
+      <figcaption className="pb-1 text-center font-semibold">{side==='old'?t('installed_map_ai'):t('new_map_ai')}</figcaption>
       <Picture pair={pair} side={side} of={of} className="min-h-0 w-full flex-1 object-contain"/>
     </figure>)}</div>
   </div>,document.body);
@@ -152,27 +152,27 @@ export function WaitingMapAi({waiting:{created,worse,compared,pairs,curves},disa
   const modes=MAP_AI_MODES.filter(mode=>pairs.some(pair=>pair.mode===mode));
   const [chosen,choose]=useState(modes[0]),[large,setLarge]=useState<number>();
   const mode=modes.includes(chosen)?chosen:modes[0];
-  return <section aria-label={t('New Map AI')} className="space-y-2 rounded-md border border-cyan-600 p-2 text-cyan-50">
-    <p><strong>{t('The new Map AI of {time} is ready.',{time:day(created)})}</strong> {t('You decide which one draws from now on. The other one stays beside it, so you can change your mind.')}</p>
-    {worse.length>0&&<p role="alert" className="text-amber-200">{t('In the test it came out clearly worse than the installed one.')}</p>}
+  return <section aria-label={t('new_map_ai')} className="space-y-2 rounded-md border border-cyan-600 p-2 text-cyan-50">
+    <p><strong>{t('the_new_map_ai_of_time_is_ready',{time:day(created)})}</strong> {t('you_decide_which_one_draws_from_now')}</p>
+    {worse.length>0&&<p role="alert" className="text-amber-200">{t('in_the_test_it_came_out_clearly_worse')}</p>}
     <Measured compared={compared}/>
     {pairs.length?<>
       <div className="flex flex-wrap gap-1">{modes.map(name=><button type="button" key={name} aria-pressed={name===mode} onClick={()=>choose(name)}
         className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-800 aria-pressed:border-cyan-500 aria-pressed:bg-cyan-950">{t(MAP_AI_MODE_NAMES[name])}</button>)}</div>
       <div className="text-zinc-300"><Measured compared={compared} mode={mode}/></div>
-      <div className="grid grid-cols-2 gap-2 text-center font-semibold"><span>{t('Installed Map AI')}</span><span>{t('New Map AI')}</span></div>
-      {pairs.map((pair,i)=>pair.mode===mode&&<button type="button" key={pair.seed} onClick={()=>setLarge(i)} title={t('Show it large')} aria-label={pairName(pair)}
+      <div className="grid grid-cols-2 gap-2 text-center font-semibold"><span>{t('installed_map_ai')}</span><span>{t('new_map_ai')}</span></div>
+      {pairs.map((pair,i)=>pair.mode===mode&&<button type="button" key={pair.seed} onClick={()=>setLarge(i)} title={t('show_it_large')} aria-label={pairName(pair)}
         className="grid w-full grid-cols-2 items-center gap-2 rounded bg-zinc-950 p-1 hover:outline hover:outline-cyan-600">
         {(['old','new'] as const).map(side=><Picture key={side} pair={pair} side={side} of={created} className="max-h-80 w-full object-contain"/>)}
       </button>)}
-      <p className="text-zinc-400">{t('Both drew the same seeds on the same layout maps. The dots are starts, flags and kits.')}</p>
-    </>:<p className="text-amber-200">{t('There are no drawings of both to compare this time. The log of the training says why.')}</p>}
-    <details><summary className="cursor-pointer text-cyan-300">{t('The numbers for every mode')}</summary><Compared compared={compared}/></details>
+      <p className="text-zinc-400">{t('both_drew_the_same_seeds_on_the_same')}</p>
+    </>:<p className="text-amber-200">{t('there_are_no_drawings_of_both_to_compare')}</p>}
+    <details><summary className="cursor-pointer text-cyan-300">{t('the_numbers_for_every_mode')}</summary><Compared compared={compared}/></details>
     <LearningCurves curves={curves}/>
-    {blocked&&<p className="text-amber-200">{t('Finish or discard the unfinished training first.')}</p>}
+    {blocked&&<p className="text-amber-200">{t('finish_or_discard_the_unfinished')}</p>}
     <div className="flex flex-wrap gap-2">
-      <button type="button" disabled={disabled||blocked} onClick={install} className="rounded-md bg-cyan-700 px-3 py-2 font-semibold text-white hover:bg-cyan-600 disabled:opacity-50">{t('Install the new one')}</button>
-      <button type="button" disabled={disabled||blocked} onClick={decline} className="rounded-md border border-zinc-600 px-3 py-2 hover:bg-zinc-800 disabled:opacity-50">{t('Keep the old one')}</button>
+      <button type="button" disabled={disabled||blocked} onClick={install} className="rounded-md bg-cyan-700 px-3 py-2 font-semibold text-white hover:bg-cyan-600 disabled:opacity-50">{t('install_the_new_one')}</button>
+      <button type="button" disabled={disabled||blocked} onClick={decline} className="rounded-md border border-zinc-600 px-3 py-2 hover:bg-zinc-800 disabled:opacity-50">{t('keep_the_old_one')}</button>
     </div>
     {large!==undefined&&<LargePair pairs={pairs} start={large} of={created} onClose={()=>setLarge(undefined)}/>}
   </section>;
@@ -181,10 +181,44 @@ export function WaitingMapAi({waiting:{created,worse,compared,pairs,curves},disa
 /** The model that can take the place of the installed one. */
 export function OtherMapAi({other:{created,newer},disabled,swap}:{other:MapAiOther;disabled:boolean;swap:()=>void}) {
   return <p className="flex flex-wrap items-center gap-2 text-zinc-300">
-    {newer?t('You kept the older Map AI. The newer one of {time} is still there.',{time:day(created)}):t('The Map AI before it, of {time}, is still there.',{time:day(created)})}
+    {newer?t('you_kept_the_older_map_ai_the_newer_one',{time:day(created)}):t('the_map_ai_before_it_of_time_is_still',{time:day(created)})}
     <button type="button" disabled={disabled} onClick={swap} className="rounded-md border border-zinc-600 px-2 py-1 hover:bg-zinc-800 disabled:opacity-50">
-      {newer?t('Install the newer one after all'):t('Put it back')}</button>
+      {newer?t('install_the_newer_one_after_all'):t('put_it_back')}</button>
   </p>;
+}
+
+/** What extra lessons brought, and the buttons to give them and to draw without them. */
+function LessonRow({name,label,lesson,last,disabled,teach,drop}:{name:string;label:string;lesson?:MapAiLesson;last?:MapAiLesson;disabled:boolean;teach?:()=>void;drop:()=>void}) {
+  const button='rounded-md border border-zinc-600 px-2 py-1 hover:bg-zinc-800 disabled:opacity-50',result=(of:MapAiLesson)=>change({installed:of.shared,now:of.now});
+  return <tr className="border-t border-zinc-800">
+    <td className="py-1">{name}</td>
+    <td className={lesson?'text-emerald-300':'text-zinc-400'}>
+      {lesson&&<span className="block">{t('taught_on_time_change',{time:day(lesson.at),change:result(lesson)})}</span>}
+      {last&&<span className="block text-amber-200">{t('the_lessons_of_time_brought_too_little',{time:day(last.at),change:result(last)})}</span>}
+    </td>
+    <td className="space-x-1 py-1 text-right">
+      {teach&&<button type="button" className={button} disabled={disabled} onClick={teach} aria-label={label}>{lesson||last?t('teach_again'):t('teach')}</button>}
+      {lesson&&<button type="button" className={button} disabled={disabled} onClick={drop}>{t('draw_without_the_lessons')}</button>}
+    </td>
+  </tr>;
+}
+
+/** How many drawings he corrected a little, and the lesson that can be made of them once there are enough. */
+export function Corrections({count,info:{lessons,tried},disabled,teach,drop}:{count?:number;info:MapAiModelInfo;disabled:boolean;teach:()=>void;drop:()=>void}) {
+  const lesson=lessons?.corrections,last=tried?.corrections,enough=(count??0)>=MAP_AI_PAIRS;
+  if(count===undefined&&!lesson)return null;
+  return <div>
+    {count!==undefined&&<p className="text-zinc-300" title={t('maps_the_map_ai_drew')}>
+      {enough?tp(count,'corrections_maps_a_lesson_of_its_own_can'):
+        tp(count,'corrections_maps_from_needed_on_a_lesson',{needed:MAP_AI_PAIRS})}</p>}
+    {(enough||lesson)&&<details>
+      <summary className="cursor-pointer text-cyan-300">{t('a_lesson_from_your_corrections')}</summary>
+      <p className="mt-1 text-zinc-400">{t('for_20_minutes_the_installed_map_ai_2')}</p>
+      <table className="mt-1 w-full"><tbody>
+        <LessonRow name={t('your_corrections')} label={t('teach_your_corrections')} lesson={lesson} last={last} disabled={disabled} teach={enough?teach:undefined} drop={drop}/>
+      </tbody></table>
+    </details>}
+  </div>;
 }
 
 /** Extra lessons of the installed map network, one row for every mode that has enough maps to judge them. */
@@ -193,25 +227,12 @@ export function Lessons({info:{modes,tested,lessons,tried},disabled,teach,drop}:
   const testMaps=(mode:MapAiMode)=>tested?.[mode]?.maps??Math.floor((modes[mode]?.maps??0)/19);
   const rows=MAP_AI_MODES.filter(mode=>testMaps(mode)>=MAP_AI_LESSON_MAPS||lessons?.[mode]);
   if(!rows.length)return null;
-  const button='rounded-md border border-zinc-600 px-2 py-1 hover:bg-zinc-800 disabled:opacity-50';
   return <details>
-    <summary className="cursor-pointer text-cyan-300">{t('Extra lessons in one mode')}</summary>
-    <p className="mt-1 text-zinc-400">{t('For 20 minutes the installed Map AI learns above all from maps of one mode. Reading the maps before that takes about as long again. The lessons stay only when it then does at least 2% better on maps of that mode it never learned from. The other modes stay as they are. The next training of the whole Map AI ends the lessons.')}</p>
+    <summary className="cursor-pointer text-cyan-300">{t('extra_lessons_in_one_mode')}</summary>
+    <p className="mt-1 text-zinc-400">{t('for_20_minutes_the_installed_map_ai')}</p>
     <table className="mt-1 w-full">
-      <tbody>{rows.map(mode=>{
-        const lesson=lessons?.[mode],last=tried?.[mode],result=(of:NonNullable<typeof lesson>)=>change({installed:of.shared,now:of.now});
-        return <tr key={mode} className="border-t border-zinc-800">
-          <td className="py-1">{t(MAP_AI_MODE_NAMES[mode])}</td>
-          <td className={lesson?'text-emerald-300':'text-zinc-400'}>
-            {lesson&&<span className="block">{t('taught on {time}: {change}',{time:day(lesson.at),change:result(lesson)})}</span>}
-            {last&&<span className="block text-amber-200">{t('The lessons of {time} brought too little: {change}.',{time:day(last.at),change:result(last)})}</span>}
-          </td>
-          <td className="space-x-1 py-1 text-right">
-            <button type="button" className={button} disabled={disabled} onClick={()=>teach(mode)} aria-label={t('Teach {mode}',{mode:t(MAP_AI_MODE_NAMES[mode])})}>{lesson||last?t('Teach again'):t('Teach')}</button>
-            {lesson&&<button type="button" className={button} disabled={disabled} onClick={()=>drop(mode)}>{t('Draw without the lessons')}</button>}
-          </td>
-        </tr>;
-      })}</tbody>
+      <tbody>{rows.map(mode=><LessonRow key={mode} name={t(MAP_AI_MODE_NAMES[mode])} label={t('teach_mode',{mode:t(MAP_AI_MODE_NAMES[mode])})} lesson={lessons?.[mode]} last={tried?.[mode]}
+        disabled={disabled} teach={()=>teach(mode)} drop={()=>drop(mode)}/>)}</tbody>
     </table>
   </details>;
 }

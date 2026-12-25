@@ -33,9 +33,9 @@ function outputNames(scanner: SoldatMapScanner, maxLength: number) {
 function inspect(entry: MapIndexEntry, resolver: SoldatAssetResolver, filename: string) {
   const bytes = fs.readFileSync(entry.fullPath);
   const map = parsePmsSummary(bytes, { inspectSectorReferences: true });
-  if (map.version !== 11) throw Error(t('This repair works only for PMS version 11, and this map has version {version}.', { version: map.version }));
+  if (map.version !== 11) throw Error(t('this_repair_works_only_for_pms_version', { version: map.version }));
   if (map.parseWarnings.length || map.invalidActivePropStyles || map.invalidSectorReferences) {
-    throw Error(t('Look at incomplete parts, scenery numbers and collision sectors before saving.'));
+    throw Error(t('look_at_incomplete_parts_scenery_numbers'));
   }
   const root = resolver.packageRootForMap(entry.fullPath, entry.sourceId);
   const texture = resolver.resolveMapAsset('textures', map.texture, map.polygonCount, root);
@@ -68,7 +68,7 @@ function inspect(entry: MapIndexEntry, resolver: SoldatAssetResolver, filename: 
         verify.propCount !== props.length || verify.scenery.length !== scenery.length ||
         verify.scenery.some((def, i) => def.filename !== scenery[i].filename || def.usedCount !== scenery[i].usedCount) ||
         checkSoldatMapLimits({ ...verify, sceneryCount: verify.scenery.length }).length) {
-      throw Error(t('The copy would be damaged or over a limit of the game.'));
+      throw Error(t('the_copy_would_be_damaged_or_over'));
     }
   }
   const missing = [...files.values()];
@@ -91,10 +91,10 @@ export async function reviewMissingScenery(
   if (!Array.isArray(request?.maps) || !request.maps.length || ![16, 20, 24, 32].includes(request.maxLength) ||
       request.maps.some(item => typeof item?.id !== 'string' || !item.id) ||
       new Set(request.maps.map(item => item.id)).size !== request.maps.length) {
-    throw Error(t('Choose a map list and a valid filename length.'));
+    throw Error(t('choose_a_map_list_and_a_valid_filename'));
   }
   if (exportRoot && (request.confirm !== true || request.maps.some(item => typeof item.review !== 'string' || !/^[a-f0-9]{64}$/.test(item.review)))) {
-    throw Error(t('Look at the missing scenery and confirm it before saving the copies.'));
+    throw Error(t('look_at_the_missing_scenery_and_confirm'));
   }
   const resolver = new SoldatAssetResolver(scanner.getSoldatPath(), scanner.getExtraSources(), 'dependency-check');
   const names = outputNames(scanner, request.maxLength);
@@ -106,11 +106,11 @@ export async function reviewMissingScenery(
     try {
       const entry = scanner.getMapEntry(id);
       const filename = names.get(id);
-      if (!entry || !filename) throw Error(t('Map file not found: {id}', { id }));
+      if (!entry || !filename) throw Error(t('map_file_not_found_id', { id }));
       const result = inspect(entry, resolver, filename);
       if (exportRoot) {
         if (!result?.output || result.row.review !== review) {
-          throw Error(t('The map or its missing files changed. Check it again before saving.'));
+          throw Error(t('the_map_or_its_missing_files_changed'));
         }
         if (!report.folder) {
           fs.mkdirSync(exportRoot, { recursive: true });

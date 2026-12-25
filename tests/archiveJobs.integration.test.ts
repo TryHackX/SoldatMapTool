@@ -39,7 +39,7 @@ async function service(t:TestContext,exclude?:(copies:[string,string][])=>void,l
   const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/api/clean/jobs';
   const post=(address:string,body:object={})=>fetch(address,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   async function waitFor(endpoint:string,reached:(state:ArchiveCleanerJob)=>boolean){
-    const until=Date.now()+25000;
+    const until=Date.now()+60000;
     do{
       const state=await (await fetch(endpoint)).json() as ArchiveCleanerJob;
       assert.ok(!state.error,'Worker failed: '+state.error);

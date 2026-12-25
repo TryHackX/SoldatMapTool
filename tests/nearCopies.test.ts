@@ -7,6 +7,7 @@ import { findSimilarPairs, gameplayKey, groupPairs, mapSignature, mapSimilarity,
 import { mapChanges, pairSceneryFiles, sceneryBaseName, sceneryCorners, type RecordChanges } from '../src/shared/mapChanges';
 import { mapMove } from '../src/shared/mapMove';
 import { mulberry32 } from '../src/shared/random';
+import { inEnglish } from '../src/shared/i18n';
 
 type MapInput = Parameters<typeof mapSignature>[0];
 const colour = (r: number, g: number, b: number) => ({ r, g, b, a: 255 });
@@ -110,7 +111,7 @@ test('near copies: comparing a re-saved copy ignores a sub-pixel shift and the o
   const save = (m: typeof original) => serializePms(prepareMapForSave(m, { geometryDirty: true }));
   const result = compareMaps(save(original), save(copy));
   assert.ok(!result.differences.some((d) => d.params?.label === 'Polygons'), JSON.stringify(result.differences));
-  assert.ok(result.differences.some((d) => d.message === 'Whole map moved by {dx}, {dy} px'), JSON.stringify(result.differences));
+  assert.ok(result.differences.some((d) => d.message === 'whole_map_moved_by_dx_dy_px'), JSON.stringify(result.differences));
   // A real change is still reported
   copy.polygons[3].vertices[1].y += 40;
   assert.ok(compareMaps(save(original), save(copy)).differences.some((d) => d.params?.label === 'Polygons'));
@@ -135,18 +136,18 @@ test('near copies: a moved copy with a room added is compared at the place its t
   const about = (bytes: Uint8Array, original = map(arena, spawns)) => compareMaps(original, bytes).differences;
   // The first room comes before the others, so no triangle has the number it has in the original
   const grown = about(map([[2300, 100, 2650, 180], ...arena], spawns, 80, -30));
-  assert.deepEqual(grown.find((d) => d.message === 'Whole map moved by {dx}, {dy} px')?.params, { dx: 80, dy: -30 });
+  assert.deepEqual(grown.find((d) => d.message === 'whole_map_moved_by_dx_dy_px')?.params, { dx: 80, dy: -30 });
   assert.equal(grown.find((d) => d.params?.label === 'Polygons')?.params?.right, (arena.length + 1) * 2);
   assert.ok(!grown.some((d) => d.params?.label === 'Spawn points'), 'the spawn points moved with the map: ' + JSON.stringify(grown));
   assert.match(String(grown.find((d) => d.params?.label === 'Map size')?.params?.right), /^2650 × /);
   // Only three of five boxes moved, as in a map widened in the middle: the list must not say that of the whole map
   const parted = about(map([...arena.slice(0, 3).map(([a, b, c, d]) => [a + 60, b, c + 60, d]), arena[3], [900, 300, 1230, 340]], spawns),
     map([...arena, [900, 300, 1230, 340]], spawns));
-  assert.deepEqual(parted.find((d) => d.message === 'Part of the map moved by {dx}, {dy} px')?.params, { dx: 60, dy: 0 });
-  assert.ok(!parted.some((d) => d.message.startsWith('Whole map moved')));
+  assert.deepEqual(parted.find((d) => d.message === 'part_of_the_map_moved_by_dx_dy_px')?.params, { dx: 60, dy: 0 });
+  assert.ok(!parted.some((d) => d.message === 'whole_map_moved_by_dx_dy_px'));
   // A copy at half the size shares no triangle: nothing is said of a move, and its size is listed
   const small = about(map(arena.map((b) => b.map((n) => n / 2)), spawns.map(([x, y]) => [x / 2, y / 2] as const)));
-  assert.ok(!small.some((d) => d.message.includes('moved by')), JSON.stringify(small));
+  assert.ok(!small.some((d) => /moved_by/.test(d.message)), JSON.stringify(small));
   assert.ok(small.some((d) => d.params?.label === 'Map size') && small.some((d) => d.params?.label === 'Spawn points'));
   assert.ok(!about(map(arena, spawns, 5, 5)).some((d) => d.params?.label === 'Map size'), 'a moved copy has its size');
 });
@@ -231,7 +232,7 @@ test('near copies: a moved flag is a difference and changes the gameplay digest'
   const moved = await savedMap([[310, 800, 5], [1800, 800, 6], [500, 800, 1]]);
   const otherTeam = await savedMap([[90, 800, 5], [1800, 800, 6], [500, 800, 2]]);
   const result = compareMaps(original, moved);
-  assert.ok(result.differences.some((d) => d.message === '{label}: {count} of {total} changed' &&
+  assert.ok(result.differences.some((d) => d.message === 'label_of_total_changed' &&
     d.params?.label === 'Spawn points' && d.params.count === 1), JSON.stringify(result.differences));
   assert.ok(compareMaps(original, otherTeam).differences.some((d) => d.params?.label === 'Spawn points'));
   assert.ok(!compareMaps(original, await savedMap([[90, 800, 5], [1800, 800, 6], [500, 800, 1]]))
@@ -341,7 +342,7 @@ const waypointAt = (id: number, x: number, connections: number[]) => ({ index: i
 /** The lines of the list as they read in English */
 async function differences(left: Uint8Array, right: Uint8Array) {
   const { compareMaps } = await import('../src/server/nearCopies');
-  return compareMaps(left, right).differences.map(({ message, params = {} }) => message.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name])));
+  return compareMaps(left, right).differences.map(({ message, params = {} }) => (message === '{file}' ? String(params.file) : inEnglish(message, params)));
 }
 
 test('versions of a map: one record more or less does not make all the others look changed', async () => {

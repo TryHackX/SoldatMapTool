@@ -20,14 +20,14 @@ function loadAgain() {
 export function NewVersionNotice({ onRestart, onClose, canRestart }: { onRestart: () => void; onClose: () => void; canRestart: boolean }) {
   return (
     <div role="status" className="bg-sky-950/90 border-b border-sky-700/60 px-4 py-2 text-xs text-sky-100 flex items-center justify-between gap-3">
-      <span>{canRestart ? t('A new version is ready.') : t('A new version is ready. Close the window with the text of the program and start it as always.')}</span>
+      <span>{canRestart ? t('a_new_version_is_ready') : t('a_new_version_is_ready_close_the_window')}</span>
       <div className="flex items-center gap-2 shrink-0">
         {canRestart && (
           <button type="button" onClick={onRestart} className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold flex items-center gap-1.5 cursor-pointer">
-            <RotateCcw className="w-3.5 h-3.5" />{t('Restart')}
+            <RotateCcw className="w-3.5 h-3.5" />{t('restart')}
           </button>
         )}
-        <button type="button" onClick={onClose} aria-label={t('Close')} title={t('Close')} className="text-sky-200 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
+        <button type="button" onClick={onClose} aria-label={t('close')} title={t('close')} className="text-sky-200 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
       </div>
     </div>
   );
@@ -85,7 +85,7 @@ export function RestartDialog({ state, pageOnly, unsaved, onClose }: {
     setStep('asking');
     if (await unsaved!.keep()) await ask(false);
     else {
-      setError(t('The map in the editor could not be put aside. Save it first.'));
+      setError(t('the_map_in_the_editor_could_not_be_put'));
       setStep('failed');
     }
   };
@@ -98,32 +98,32 @@ export function RestartDialog({ state, pageOnly, unsaved, onClose }: {
   }, []);
 
   return (
-    <div {...dismiss} aria-label={t('Restart')} className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div {...dismiss} aria-label={t('restart')} className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-md space-y-3 rounded-xl border border-zinc-700 bg-zinc-900 p-5 text-xs text-zinc-200 shadow-2xl">
-        <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-100"><RotateCcw className={`h-4 w-4 text-sky-400 ${step === 'waiting' ? 'animate-spin' : ''}`} />{t('Restart')}</h2>
+        <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-100"><RotateCcw className={`h-4 w-4 text-sky-400 ${step === 'waiting' ? 'animate-spin' : ''}`} />{t('restart')}</h2>
         {step === 'unsaved' && <>
-          <p role="alert" className="text-amber-200">{t('The map {name} in the editor has changes that are not saved. After the restart the program offers to open it again with them.', { name: unsaved!.name })}</p>
+          <p role="alert" className="text-amber-200">{t('the_map_name_in_the_editor_has_changes', { name: unsaved!.name })}</p>
           <div className="flex flex-wrap justify-end gap-2">
-            <button type="button" className={PLAIN} onClick={onClose}>{t('Go back')}</button>
-            <button type="button" className={PLAIN} onClick={() => { onClose(); unsaved!.saveFirst(); }}>{t('Save first')}</button>
-            <button type="button" className={GO} onClick={() => void goOnUnsaved()}>{t('Restart all the same')}</button>
+            <button type="button" className={PLAIN} onClick={onClose}>{t('go_back')}</button>
+            <button type="button" className={PLAIN} onClick={() => { onClose(); unsaved!.saveFirst(); }}>{t('save_first')}</button>
+            <button type="button" className={GO} onClick={() => void goOnUnsaved()}>{t('restart_all_the_same')}</button>
           </div>
         </>}
         {step === 'work' && <>
-          <p role="alert" className="text-amber-200">{t('A restart now would end:')}</p>
+          <p role="alert" className="text-amber-200">{t('a_restart_now_would_end')}</p>
           <ul className="list-disc space-y-1 pl-5">{work.map((one) => <li key={one}>{tText(one)}</li>)}</ul>
           <div className="flex flex-wrap justify-end gap-2">
-            <button type="button" className={PLAIN} onClick={onClose}>{t('Go back')}</button>
-            <button type="button" className={GO} onClick={() => void ask(true)}>{t('Restart all the same')}</button>
+            <button type="button" className={PLAIN} onClick={onClose}>{t('go_back')}</button>
+            <button type="button" className={GO} onClick={() => void ask(true)}>{t('restart_all_the_same')}</button>
           </div>
         </>}
         {(step === 'asking' || step === 'waiting') && <p role="status">
-          {writing ? t('The program first finishes writing files. Then it starts again, and this page loads by itself.') : t('The program starts again. This page loads by itself in a moment.')}
+          {writing ? t('the_program_first_finishes_writing_files') : t('the_program_starts_again_this_page_loads')}
         </p>}
-        {long && <p role="alert" className="text-amber-200">{t('It takes longer than usual. Look at the window with the text of the program: it says what is wrong. If the window is gone, start the program as always.')}</p>}
+        {long && <p role="alert" className="text-amber-200">{t('it_takes_longer_than_usual_look')}</p>}
         {step === 'failed' && <>
           <p role="alert" className="text-red-300">{error}</p>
-          <div className="flex justify-end"><button type="button" className={PLAIN} onClick={onClose}>{t('Go back')}</button></div>
+          <div className="flex justify-end"><button type="button" className={PLAIN} onClick={onClose}>{t('go_back')}</button></div>
         </>}
       </div>
     </div>

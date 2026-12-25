@@ -1,10 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { NextFunction, Request, Response } from 'express';
-import { ENGLISH, Translator, type Vars } from '../shared/i18n';
+import { ENGLISH, Translator, type CountedKey, type Language, type TextKey, type Vars } from '../shared/i18n';
 import { LanguageStore } from './languages';
 
-// Messages of the server (errors, warnings, generated files) are written in English; the words of the language
-// chosen in the interface (cookie `sms_lang`) come from its language file.
+// Messages of the server (errors, warnings, generated files) speak the language chosen in the interface (cookie `sms_lang`).
 
 let languages = new LanguageStore();
 const english = new Translator(ENGLISH);
@@ -17,7 +16,7 @@ export function useLanguages(store: LanguageStore): void {
 }
 
 function translator(id: string): Translator {
-  if (id === ENGLISH.id) return english;
+
   if (speaking?.version !== languages.version) speaking = { version: languages.version, translators: new Map() };
   let found = speaking.translators.get(id);
   if (!found) {
@@ -46,12 +45,12 @@ export function i18nMiddleware(req: Request, _res: Response, next: NextFunction)
 export function currentLang(): string {
   return requestLang.getStore() ?? lastLang;
 }
+export const currentLanguage = (): Language => translator(currentLang()).language;
 
-/** `t('Map file not found: {id}', { id })` */
-export const t = (en: string, vars?: Vars): string => translator(currentLang()).t(en, vars);
+export const t = (key: TextKey, vars?: Vars): string => translator(currentLang()).t(key, vars);
 
-/** `tp(n, '{n} file', '{n} files')`; the language file has the forms under "{n} file|{n} files" */
-export const tp = (n: number, one: string, other: string, vars?: Vars): string => translator(currentLang()).tp(n, one, other, vars);
+/** Counted text: the language file has a form for each plural group */
+export const tp = (n: number, key: CountedKey, vars?: Vars): string => translator(currentLang()).tp(n, key, vars);
 
-/** A finished English sentence of the code, for example the reason a map file cannot be read */
+/** A finished English sentence of the program, for example the reason a map file cannot be read */
 export const tText = (text: string): string => translator(currentLang()).finished(text);

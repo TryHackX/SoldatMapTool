@@ -13,7 +13,7 @@ import {
 import type { QualityHint } from '@shared/trainingLabels';
 import { MapStage, StageControls } from './MapStage';
 import { TerrainLegend } from './TerrainLegend';
-import { locale, t, tp } from '../i18n';
+import { locale, t, tp, tText } from '../i18n';
 import type { ChangeMarks } from '../renderer/changeMarks';
 import { STAGE_OVERLAYS, type OverlayLayers } from '../renderer/types';
 import { jobRequest } from '../utils/jobRequest';
@@ -72,19 +72,19 @@ export function PlayCaution({ labels }: {
   labels: string[];
 }) {
   return <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200"
-    title={t('These two maps do not play the same: their polygon types, spawn points, bonuses, bot waypoints, colliders or kit and fuel settings differ. The marked lines below say how.')}>
-    <AlertTriangle size={12}/>{labels.length ? t('Plays differently: {what}', { what: labels.map((label) => t(label)).join(', ') }) : t('Plays differently')}</span>;
+    title={t('these_two_maps_do_not_play_the_same')}>
+    <AlertTriangle size={12}/>{labels.length ? t('plays_differently_what', { what: labels.map((label) => tText(label)).join(', ') }) : t('plays_differently')}</span>;
 }
 
 /** Which map has the newer pictures of the sceneries, and which the older ones; in a mixed pair each map has both */
 export function SceneryAge({ newer, older }: Pick<PaneHeadProps, 'newer' | 'older'>) {
   return <>
     {newer > 0 && <span className="inline-flex items-center gap-1 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-cyan-200"
-      title={t('So many scenery files have a larger picture here than in the other map: the same things drawn anew.')}>
-      <Sparkles size={12}/>{t('New scenery: {count}', { count: newer.toLocaleString(locale) })}</span>}
+      title={t('so_many_scenery_files_have_a_larger')}>
+      <Sparkles size={12}/>{t('new_scenery_2', { count: newer.toLocaleString(locale) })}</span>}
     {older > 0 && <span className="inline-flex items-center gap-1 rounded bg-purple-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-purple-200"
-      title={t('So many scenery files have a smaller picture here than in the other map: the old drawings of the same things.')}>
-      <History size={12}/>{t('Old scenery: {count}', { count: older.toLocaleString(locale) })}</span>}
+      title={t('so_many_scenery_files_have_a_smaller')}>
+      <History size={12}/>{t('old_scenery', { count: older.toLocaleString(locale) })}</span>}
   </>;
 }
 
@@ -117,7 +117,7 @@ function useMap(map: ComparedMap): LoadedMap {
 
 const terrainOf = (map: PmsMapData): WorldFrame => map.polyBounds.width > 0 && map.polyBounds.height > 0 ? map.polyBounds : map.fullBounds;
 const noPicture = (failed: boolean) =>
-  <div className="grid h-full min-h-40 place-items-center bg-zinc-950 text-zinc-400" role="status">{failed ? t('No preview') : t('Loading…')}</div>;
+  <div className="grid h-full min-h-40 place-items-center bg-zinc-950 text-zinc-400" role="status">{failed ? t('no_preview') : t('loading')}</div>;
 
 interface PaneHeadProps {
   member: ComparedMap; members: NearCopyMember[]; side: PairSide; selectable: boolean; onPick: (id: string) => void;
@@ -134,13 +134,13 @@ function PaneHead({ member, members, side, selectable, onPick, caution, newer, o
   const why = member.suggested && suggestionReason(members);
   return <div className={'min-w-0 space-y-1.5' + (grow ? ' flex-1' : '')}>
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t(side === 'left' ? 'On the left' : 'On the right')}</span>
+      <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t(side === 'left' ? 'on_the_left' : 'on_the_right')}</span>
       {selectable ? <select className="min-w-40 max-w-full flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 font-semibold text-white"
-        aria-label={t(side === 'left' ? 'Map on the left' : 'Map on the right')} value={member.id} onChange={(e) => onPick(e.target.value)}>
+        aria-label={t(side === 'left' ? 'map_on_the_left' : 'map_on_the_right')} value={member.id} onChange={(e) => onPick(e.target.value)}>
         {members.map((m) => <option key={m.id} value={m.id}>{m.name}{m.suggested ? ' · ' + t('suggested') : ''}</option>)}
       </select> : <strong className="min-w-0 truncate text-base text-white" title={member.file}>{member.name}</strong>}
       {member.suggested && <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] text-emerald-300">
-        {why ? t('Suggested to keep: {why}', { why: t(why) }) : t('Suggested to keep')}</span>}
+        {why ? t('suggested_to_keep_why', { why: t(why) }) : t('suggested_to_keep')}</span>}
       <SceneryAge newer={newer} older={older}/>
       {caution && <PlayCaution labels={caution}/>}
     </div>
@@ -151,7 +151,7 @@ function PaneHead({ member, members, side, selectable, onPick, caution, newer, o
         <div className="flex items-center gap-2"><RecordShown record={member.record} size={15} always/></div>
       </div>}
       <p className="min-w-0 truncate text-zinc-400" title={member.file}>
-        {member.data ? t('not saved yet') : <>{size(member.size)} · {date(member.mtimeMs)}</>} · {t('{n} polygons', { n: member.polygons.toLocaleString(locale) })} · {t('{n} sceneries placed', { n: member.props.toLocaleString(locale) })}
+        {member.data ? t('not_saved_yet') : <>{size(member.size)} · {date(member.mtimeMs)}</>} · {t('polygons_5', { n: member.polygons.toLocaleString(locale) })} · {t('sceneries_placed_2', { n: member.props.toLocaleString(locale) })}
       </p>
     </div>
   </div>;
@@ -215,14 +215,14 @@ function SplitStage({ left, right, under, over, frames, mirrored, swapped, camer
       </div>
       {layers.showPolyTypes && <TerrainLegend polygons={terrain} counts={false}/>}
       <StageControls camera={cameras.left} onCamera={onCamera}/>
-      <span className={tag + ' left-2 top-2'}>{swapped ? right.name : <>{t('On the left')} · {left.name}</>}</span>
-      <span className={tag + ' right-2 top-11'}>{swapped ? left.name : <>{t('On the right')} · {right.name}</>}</span>
+      <span className={tag + ' left-2 top-2'}>{swapped ? right.name : <>{t('on_the_left')} · {left.name}</>}</span>
+      <span className={tag + ' right-2 top-11'}>{swapped ? left.name : <>{t('on_the_right')} · {right.name}</>}</span>
       <div className="absolute inset-y-0 z-10 w-0" style={{ left: split + '%' }}>
         <div className="pointer-events-none absolute inset-y-0 -left-px w-0.5 bg-white/85 shadow-[0_0_6px_rgba(0,0,0,0.8)]"/>
         {/* Not a focusable slider: in this window the arrow keys keep and delete maps */}
         <div role="separator" aria-orientation="vertical" aria-valuenow={Math.round(split)} aria-valuemin={0} aria-valuemax={100}
-          aria-label={t('Dividing line between the two maps')}
-          title={t('Drag the line to show more of one map. A double click puts it back in the middle.')}
+          aria-label={t('dividing_line_between_the_two_maps')}
+          title={t('drag_the_line_to_show_more_of_one_map')}
           className="absolute inset-y-0 -left-2 w-4 cursor-ew-resize touch-none"
           onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); drag(e); }}
           onPointerMove={drag} onDoubleClick={() => setSplit(50)}>
@@ -236,7 +236,7 @@ function SplitStage({ left, right, under, over, frames, mirrored, swapped, camer
 /** Parameters that are words of the application and not of the map: the label of a line and the names of polygon types */
 const WORDS = ['label', 'from', 'to'];
 const differenceText = (d: MapDifference) =>
-  t(d.message, d.params && Object.fromEntries(Object.entries(d.params).map(([name, value]) => [name, WORDS.includes(name) ? t(String(value)) : value])));
+  d.message === '{file}' ? String(d.params!.file) : t(d.message, d.params && Object.fromEntries(Object.entries(d.params).map(([name, value]) => [name, WORDS.includes(name) ? tText(String(value)) : value])));
 
 /**
  * What differs between the two maps. The server compares the left map with the right one, so in every line
@@ -244,7 +244,7 @@ const differenceText = (d: MapDifference) =>
  */
 export function PairDifferences({ comparison }: { comparison: PairComparison }) {
   if (comparison.differences.length === 0) return <span className="text-emerald-300">{comparison.identicalBytes
-    ? t('No differences in the map data.') : t('No differences in the compared map data; the files differ in other bytes.')}</span>;
+    ? t('no_differences_in_the_map_data') : t('no_differences_in_the_compared_map_data')}</span>;
   // As many columns as fit, so a longer list is seen at once
   return <div className="max-h-25 overflow-auto"><ul className="columns-2xs space-y-0.5">{comparison.differences.map((d, i) =>
     <li key={i} className={'break-inside-avoid ' + (d.message === '{file}' ? 'pl-3 font-mono text-[11px] text-zinc-400' : changesPlay(d) ? 'text-amber-200' : '')}>
@@ -433,40 +433,40 @@ export function CompareWindow({ label, left, right, members, fixed, marked = fal
         <div className="flex min-w-0 grow basis-full flex-wrap items-center gap-2 lg:basis-0">
           {place}
           {comparison && <span className="font-semibold text-cyan-200">
-            {t('Similarity {score} · terrain {terrain} · scenery {scenery}', { score: percent(comparison.score), terrain: percent(comparison.terrain), scenery: percent(comparison.scenery) })}
-            {comparison.mirrored && ' · ' + t('mirrored')}{comparison.identicalBytes && ' · ' + t('identical files')}
+            {t('similarity_score_terrain_terrain_scenery', { score: percent(comparison.score), terrain: percent(comparison.terrain), scenery: percent(comparison.scenery) })}
+            {comparison.mirrored && ' · ' + t('mirrored')}{comparison.identicalBytes && ' · ' + t('identical_files')}
           </span>}
           {comparison?.alike === false && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200"
-            title={t('These two maps look different and share few polygons, so they are hardly versions of one map.')}>{t('Little in common')}</span>}
+            title={t('these_two_maps_look_different_and_share')}>{t('little_in_common')}</span>}
           {cautionAt === 'top' && <PlayCaution labels={differs}/>}
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2 lg:shrink-0">
-          <div className="inline-flex overflow-hidden rounded-md border border-zinc-700" role="group" aria-label={t('How to compare')}>
+          <div className="inline-flex overflow-hidden rounded-md border border-zinc-700" role="group" aria-label={t('how_to_compare')}>
             <button type="button" aria-pressed={mode === 'side'} className={modeButton(mode === 'side')} onClick={() => chooseMode('side')}
-              title={t('Two pictures next to each other.')}><Columns2 size={15}/>{t('Side by side')}</button>
+              title={t('two_pictures_next_to_each_other')}><Columns2 size={15}/>{t('side_by_side')}</button>
             <button type="button" aria-pressed={mode === 'split'} className={modeButton(mode === 'split')} onClick={() => chooseMode('split')}
-              title={t('One picture with a line down the middle: the left map on its left, the right map on its right. Drag the line.')}>
-              <SquareSplitHorizontal size={15}/>{t('Slider')}</button>
+              title={t('one_picture_with_a_line_down_the_middle')}>
+              <SquareSplitHorizontal size={15}/>{t('slider')}</button>
           </div>
           <button type="button" className={button + ' touch-none select-none'} aria-pressed={!!swap} aria-keyshortcuts="V"
-            title={t('Hold it, or the key V: each map stands in the place of the other one, so what differs blinks.')}
+            title={t('hold_it_or_the_key_v_each_map_stands')}
             onPointerDown={(e) => { if (e.button === 0) swapMaps('pointer'); }}
-            onKeyDown={(e) => { if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); swapMaps('key'); } }}><ArrowLeftRight size={15}/>{t('Swap for a moment')} (V)</button>
-          <button type="button" className={button} aria-label={t('Close')} onClick={onClose}><X size={16}/>Esc</button>
+            onKeyDown={(e) => { if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); swapMaps('key'); } }}><ArrowLeftRight size={15}/>{t('swap_for_a_moment')} (V)</button>
+          <button type="button" className={button} aria-label={t('close')} onClick={onClose}><X size={16}/>Esc</button>
         </div>
       </div>
       {/* The same buttons, icons and drawing as the main preview */}
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400" role="group" aria-label={t('Show on the maps')}>
-        <span>{t('Show on the maps')}:</span>
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400" role="group" aria-label={t('show_on_the_maps')}>
+        <span>{t('show_on_the_maps')}:</span>
         <OverlayLayerChips short layers={layers} onToggle={toggleLayer}/>
         <SceneryMotionChip/>
         <AllObjectsButton onClick={() => showLayers(toggledObjects(layers))}/>
-        <MenuButton button={<><MoreHorizontal size={14}/>{t('More')}</>} className={'inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-zinc-700 ' +
+        <MenuButton button={<><MoreHorizontal size={14}/>{t('more')}</>} className={'inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-zinc-700 ' +
           (layers.showWireframe || layers.showGrid || !linked ? 'border-cyan-500/40 text-cyan-200' : 'border-zinc-800 text-zinc-300')}>
-          <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')}>{t('Wireframe')}</MenuItem>
-          <MenuItem checked={layers.showGrid} onSelect={() => toggleLayer('showGrid')}>{t('Sectors')}</MenuItem>
+          <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')}>{t('wireframe')}</MenuItem>
+          <MenuItem checked={layers.showGrid} onSelect={() => toggleLayer('showGrid')}>{t('sectors')}</MenuItem>
           {mode === 'side' && <MenuItem checked={!linked} onSelect={toggleLinked}
-            title={t('Otherwise zooming or dragging one map moves the other one the same way.')}>{t('Move each map by itself')}</MenuItem>}
+            title={t('otherwise_zooming_or_dragging_one_map')}>{t('move_each_map_by_itself')}</MenuItem>}
         </MenuButton>
       </div>
       {mode === 'split' ? <div className="flex min-h-0 flex-1 flex-col gap-1.5">
@@ -482,23 +482,23 @@ export function CompareWindow({ label, left, right, members, fixed, marked = fal
         <Pane {...rightHead} map={rightMap} frame={frames.right} camera={cameras.right} onCamera={moveRight} onStage={rightStage} layers={layers} changes={marks?.right} picture={rightPicture} swap={swap && { ...swap, x: -swap.x, y: -swap.y }}/>
       </div>}
       <div className={'grid gap-2 ' + (actions ? 'lg:grid-cols-[minmax(20rem,1fr)_auto]' : '')}>
-        <div className="rounded-md bg-zinc-950/60 px-2 py-1.5 text-zinc-300" aria-label={t('Differences')}>
+        <div className="rounded-md bg-zinc-950/60 px-2 py-1.5 text-zinc-300" aria-label={t('differences')}>
           {/* The same row for every pair: its buttons stay where they are */}
           <div className="mb-0.5 flex flex-wrap items-start gap-x-4 gap-y-1">
-            <p className="text-[11px] uppercase leading-[26px] tracking-wide text-zinc-400">{t('On the left') + ' → ' + t('On the right')}</p>
-            <div role="group" aria-label={t('Places that differ')} className="flex items-center gap-1 text-[11px]">
-              <button type="button" className={button + ' px-1 py-1'} disabled={!areas.length} aria-label={t('Previous change')} title={t('Previous change') + ' (Shift+C)'} aria-keyshortcuts="Shift+C" onClick={() => toChange(-1)}><ChevronLeft size={14}/></button>
-              <span role="status" className="min-w-20 text-center tabular-nums">{!changes ? '…' : stopAt < 0 ? tp(areas.length, '{n} change', '{n} changes', { n: areas.length.toLocaleString(locale) })
-                : t('{i} of {n}', { i: (stopAt + 1).toLocaleString(locale), n: areas.length.toLocaleString(locale) })}</span>
-              <button type="button" className={button + ' px-1 py-1'} disabled={!areas.length} aria-label={t('Next change')} title={t('Both maps go to the next place that differs.') + ' (C)'} aria-keyshortcuts="C" onClick={() => toChange(1)}><ChevronRight size={14}/></button>
+            <p className="text-[11px] uppercase leading-[26px] tracking-wide text-zinc-400">{t('on_the_left') + ' → ' + t('on_the_right')}</p>
+            <div role="group" aria-label={t('places_that_differ')} className="flex items-center gap-1 text-[11px]">
+              <button type="button" className={button + ' px-1 py-1'} disabled={!areas.length} aria-label={t('previous_change')} title={t('previous_change') + ' (Shift+C)'} aria-keyshortcuts="Shift+C" onClick={() => toChange(-1)}><ChevronLeft size={14}/></button>
+              <span role="status" className="min-w-20 text-center tabular-nums">{!changes ? '…' : stopAt < 0 ? tp(areas.length, 'changes', { n: areas.length.toLocaleString(locale) })
+                : t('i_of', { i: (stopAt + 1).toLocaleString(locale), n: areas.length.toLocaleString(locale) })}</span>
+              <button type="button" className={button + ' px-1 py-1'} disabled={!areas.length} aria-label={t('next_change')} title={t('both_maps_go_to_the_next_place') + ' (C)'} aria-keyshortcuts="C" onClick={() => toChange(1)}><ChevronRight size={14}/></button>
             </div>
             <ShowChanges choice={shown} seen={changes} onChoice={(next) => { setShown(next); storeChangeChoice(next); }}/>
           </div>
-          {comparison ? <PairDifferences comparison={comparison}/> : <span className="text-zinc-500">{problem || t('Comparing…')}</span>}
+          {comparison ? <PairDifferences comparison={comparison}/> : <span className="text-zinc-500">{problem || t('comparing')}</span>}
         </div>
         {actions}
       </div>
-      <p className="text-[11px] text-zinc-500">{hint} {t('Hold V: the two maps change places. C goes to the next change, Shift+C to the previous one.')}</p>
+      <p className="text-[11px] text-zinc-500">{hint} {t('hold_v_the_two_maps_change_places_c_goes')}</p>
     </div>
   </div>;
 }
@@ -525,14 +525,14 @@ export function useKeptName(left: NearCopyMember, right: NearCopyMember, only?: 
 /** The line with the choice of the name, between the differences and the buttons. `longest`: the most characters it can have now */
 export function KeptName({ names, longest }: { names: ReturnType<typeof useKeptName>; longest: number }) {
   return <div className="flex basis-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
-    <div role="radiogroup" aria-label={t('The map that stays is called:')} aria-keyshortcuts="N" className="flex flex-wrap items-center gap-1">
-      <span className="text-zinc-400">{t('The map that stays is called:')}</span>
+    <div role="radiogroup" aria-label={t('the_map_that_stays_is_called')} aria-keyshortcuts="N" className="flex flex-wrap items-center gap-1">
+      <span className="text-zinc-400">{t('the_map_that_stays_is_called')}</span>
       {names.names.map((name) => <button key={name ?? ''} type="button" role="radio" aria-checked={names.chosen === name} onClick={() => names.pick(name)}
         className={'rounded border px-2 py-0.5 ' + (names.chosen === name ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-100' : 'border-zinc-700 text-zinc-300 hover:bg-zinc-700')}>
-        {name ?? (names.own ? t('as it is called now') : t('as the buttons say'))}</button>)}
+        {name ?? (names.own ? t('as_it_is_called_now') : t('as_the_buttons_say'))}</button>)}
       <kbd className="rounded border border-zinc-700 px-1 text-[10px] text-zinc-400">N</kbd>
     </div>
-    {longest > LONGEST_SERVER_NAME && <span className="text-amber-200">{t('{n} characters: servers take at most {most}.', { n: longest, most: LONGEST_SERVER_NAME })}</span>}
+    {longest > LONGEST_SERVER_NAME && <span className="text-amber-200">{t('characters_servers_take_at_most_most', { n: longest, most: LONGEST_SERVER_NAME })}</span>}
   </div>;
 }
 
@@ -615,13 +615,13 @@ export function NearCopyCompare({ groups, all = false, start, canDelete, notice,
   }
   const keepLabel = (side: PairSide) => {
     const own = side === 'left' ? left.name : right.name, name = names.of(side);
-    return side === 'left' ? name === own ? t('Keep left, delete right') : t('Keep left as {name}, delete right', { name })
-      : name === own ? t('Keep right, delete left') : t('Keep right as {name}, delete left', { name });
+    return side === 'left' ? name === own ? t('keep_left_delete_right') : t('keep_left_as_name_delete_right', { name })
+      : name === own ? t('keep_right_delete_left') : t('keep_right_as_name_delete_left', { name });
   };
   const longest = canDelete ? Math.max(names.of('left').length, names.of('right').length) : 0;
   const keep = button + ' border-emerald-500/40 text-emerald-200';
 
-  return <CompareWindow label={t('Compare near copies')} left={left} right={right} members={group.members} result={result} onClose={() => onClose(at)}
+  return <CompareWindow label={t('compare_near_copies')} left={left} right={right} members={group.members} result={result} onClose={() => onClose(at)}
     onSeen={(a, b) => setSeen(contentOf(a) + '|' + contentOf(b))}
     onPick={(side, id) => {
       const [toLeft, toRight] = chooseMap(left.id, right.id, side, id);
@@ -634,25 +634,25 @@ export function NearCopyCompare({ groups, all = false, start, canDelete, notice,
       return !!action || !!compareKeyAction(key, false, true);
     }}
     place={<>
-      <button type="button" className={button} disabled={busy || at <= 0} aria-label={t('Previous group')} title={t('Previous group')} onClick={() => go({ index: at - 1 })}><ChevronLeft size={16}/></button>
-      <span className="tabular-nums">{t('Group {i} of {n}', { i: (at + 1).toLocaleString(locale), n: groups.length.toLocaleString(locale) })}</span>
-      <button type="button" className={button} disabled={busy || at + 1 >= groups.length} aria-label={t('Next group')} title={t('Next group')} onClick={() => go({ index: at + 1 })}><ChevronRight size={16}/></button>
-      <span className="text-zinc-400">{tp(group.members.length, '{n} map in this group', '{n} maps in this group')}</span>
+      <button type="button" className={button} disabled={busy || at <= 0} aria-label={t('previous_group')} title={t('previous_group')} onClick={() => go({ index: at - 1 })}><ChevronLeft size={16}/></button>
+      <span className="tabular-nums">{t('group_i_of', { i: (at + 1).toLocaleString(locale), n: groups.length.toLocaleString(locale) })}</span>
+      <button type="button" className={button} disabled={busy || at + 1 >= groups.length} aria-label={t('next_group')} title={t('next_group')} onClick={() => go({ index: at + 1 })}><ChevronRight size={16}/></button>
+      <span className="text-zinc-400">{tp(group.members.length, 'maps_in_this_group')}</span>
     </>}
     actions={<div className="flex flex-wrap content-start items-center justify-end gap-2 lg:max-w-3xl">
-      {!canDelete && <span className="basis-full text-right text-amber-300">{t('Turn on Map management in Settings to delete maps here.')}</span>}
+      {!canDelete && <span className="basis-full text-right text-amber-300">{t('turn_on_map_management_in_settings')}</span>}
       {problem ? <span role="alert" className="basis-full text-right text-rose-300">{problem}</span>
-        : atEnd && <span role="status" className="basis-full text-right text-cyan-200">{t('That was the last group.')}</span>}
+        : atEnd && <span role="status" className="basis-full text-right text-cyan-200">{t('that_was_the_last_group')}</span>}
       {canDelete && names.names.length > 1 && <KeptName names={names} longest={longest}/>}
       <button type="button" className={keep} disabled={!canDelete || !ready} aria-keyshortcuts="ArrowLeft" onClick={() => act('left')}><ArrowLeft size={15}/>{keepLabel('left')}</button>
       <button type="button" className={keep} disabled={!canDelete || !ready} aria-keyshortcuts="ArrowRight" onClick={() => act('right')}>{keepLabel('right')}<ArrowRight size={15}/></button>
       <button type="button" className={button} disabled={!ready} aria-pressed={all ? both : undefined} aria-keyshortcuts="B" onClick={() => act('both')}
-        title={t('Both maps stay, and this pair does not come up again until one of the files changes.')}><Equal size={15}/>{both ? t('Ask about them again') : t('Keep both')} (B)</button>
-      <button type="button" className={button} disabled={busy} aria-label={t('Previous pair')} title={t('Previous pair')} aria-keyshortcuts="ArrowUp" onClick={() => act('previous')}><ArrowUp size={15}/></button>
-      <button type="button" className={button} disabled={busy} aria-keyshortcuts="ArrowDown" onClick={() => act('next')}><ArrowDown size={15}/>{t('Next pair')}</button>
+        title={t('both_maps_stay_and_this_pair_does_not')}><Equal size={15}/>{both ? t('ask_about_them_again') : t('keep_both')} (B)</button>
+      <button type="button" className={button} disabled={busy} aria-label={t('previous_pair')} title={t('previous_pair')} aria-keyshortcuts="ArrowUp" onClick={() => act('previous')}><ArrowUp size={15}/></button>
+      <button type="button" className={button} disabled={busy} aria-keyshortcuts="ArrowDown" onClick={() => act('next')}><ArrowDown size={15}/>{t('next_pair')}</button>
       <button type="button" className={button} disabled={busy || !onUndo} aria-keyshortcuts="Backspace" onClick={() => act('undo')}
-        title={t('Takes the last deletion or “Keep both” back.')}>{busy ? <Loader2 size={15} className="animate-spin"/> : <Undo2 size={15}/>}{t('Undo')}</button>
+        title={t('takes_the_last_deletion_or_keep_both')}>{busy ? <Loader2 size={15} className="animate-spin"/> : <Undo2 size={15}/>}{t('undo')}</button>
     </div>}
     hint={<>{notice && <span role="status" className="text-emerald-300">{notice} · </span>}
-      {t('← keeps the left map, → the right one, B keeps both. ↑ ↓ go through the pairs and decide nothing. Backspace takes the last step back. Deleted maps move to the backup folder.')}</>}/>;
+      {t('keeps_the_left_map_the_right_one_b_keeps')}</>}/>;
 }

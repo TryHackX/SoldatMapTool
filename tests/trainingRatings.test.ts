@@ -5,6 +5,7 @@ import type { MapKeys } from '../src/server/leftOutMaps';
 import { recordFile } from '../src/server/trainingCheckpoint';
 import { asideId, labelledLibrary, mapTrainingKeys } from '../src/server/trainingStore';
 import type { MapIndexEntry } from '../src/shared/apiTypes';
+import { countOwnWord, type OwnWordFilter } from '../src/shared/ownWord';
 import { TRAINING_PAGE_SIZE, validDeferredMaps, type TrainingSuggestion } from '../src/shared/trainingLabels';
 import { listedMap, ratingRoutes } from './ratingRoutes';
 
@@ -25,7 +26,7 @@ test('ratings rank all filtered pages, keep category on star edits and leave the
   predictions.set(last.id,{mode:'ctf',confidence:.94,examples:0});
   await edit({kind:'assign',categoryId:4,target:maps.slice(0,TRAINING_PAGE_SIZE)});
   await edit({kind:'assign',categoryId:4,target:[last]});
-  const filter={mode:'climb',labelState:'unrated'} as const;
+  const filter={mode:'climb',ownWord:{stars:'without'}} as const;
   const first=await page(filter);
   assert.equal(first.review?.next?.id,unlabelled.id);
   assert.equal(first.ratings?.available,TRAINING_PAGE_SIZE+1);
@@ -45,7 +46,7 @@ test('ratings rank all filtered pages, keep category on star edits and leave the
   assert.equal(after.ratings?.available,TRAINING_PAGE_SIZE);
   assert.equal(after.review?.next?.id,unlabelled.id);
   assert.deepEqual(labels().get(last.id),{category:'Climb',mode:'climb',rating:5});
-  assert.equal((await page({mode:'climb',labelState:'rated'})).total,1);
+  assert.equal((await page({mode:'climb',ownWord:{stars:'with'}})).total,1);
   await edit({kind:'assign',target:[last],rating:0});
   assert.equal((await page(filter)).ratings?.next?.id,last.id);
 });
@@ -65,7 +66,7 @@ test('the queue offers every map without stars, those with your own category fir
   predictions.set(unsure.id,{mode:'ctf',confidence:.55,examples:0});
   const asked:string[]=[],keys:string[]=[];
   for(let step=0;step<3;step++){
-    const {ratings}=await page({rating:0},{ratingDeferred:{modelStamp:'',keys}});
+    const {ratings}=await page({ownWord:{stars:'without'}},{ratingDeferred:{modelStamp:'',keys}});
     assert.equal(ratings!.available+ratings!.deferred,maps.length-5);
     asked.push(ratings!.next!.id);keys.push(ratings!.next!.reviewKey);
   }
@@ -74,7 +75,7 @@ test('the queue offers every map without stars, those with your own category fir
   // A narrower filter that holds no map with an own category has a queue as well
   assert.equal((await page({search:unsure.baseName,uncertain:true})).ratings?.next?.id,unsure.id);
   await edit({kind:'assign',rating:4,target:[unsure]});
-  assert.equal((await page({rating:0})).ratings?.available,maps.length-6);
+  assert.equal((await page({ownWord:{stars:'without'}})).ratings?.available,maps.length-6);
 });
 
 test('corrections include a rule disagreement when AI matches and leave out maps where both agree',async t=>{
@@ -83,9 +84,9 @@ test('corrections include a rule disagreement when AI matches and leave out maps
   agree.modeGroupId='climb';
   for(const entry of [disagree,agree])predictions.set(entry.id,{mode:'climb',confidence:.99,examples:0});
   await edit({kind:'assign',target:[disagree,agree],categoryId:4});
-  const all=await page({mode:'climb',rating:0});
+  const all=await page({mode:'climb',ownWord:{stars:'without'}});
   assert.deepEqual(all.items.map(m=>[m.suggestion,m.ai?.mode]),[['ctf','climb'],['climb','climb']]);
-  const corrected=await page({labelState:'corrected',mode:'climb',rating:0});
+  const corrected=await page({corrected:true,mode:'climb',ownWord:{stars:'without'}});
   assert.deepEqual(corrected.items.map(m=>m.id),[disagree.id]);
   assert.equal(corrected.ratings?.next?.id,disagree.id);
 });
@@ -104,18 +105,18 @@ test('manual corrections respect original AI predictions, rules, stale files, ex
   predictions.set(maps[0].id,{mode:'climb',originalMode:'ctf',confidence:.84,examples:3});
   predictions.set(maps[1].id,{mode:'climb',confidence:.99,examples:0});
   maps[7].crc32++;
-  const manual=await page({labelState:'labelled'});
-  assert.equal(manual.total,8);
+  const manual=await page({ownWord:{category:'with'}});
+  assert.equal(manual.total,7);
   assert.equal(manual.ratings?.available,3);
   assert.equal(manual.stale,1);
-  assert.deepEqual((await page({labelState:'unrated'})).items.map(m=>m.id),[0,1,3].map(i=>maps[i].id));
-  assert.equal((await page({labelState:'rated'})).total,2);
+  assert.deepEqual((await page({ownWord:{stars:'without',category:'with'}})).items.map(m=>m.id),[0,1,3,4,5,6].map(i=>maps[i].id));
+  assert.equal((await page({ownWord:{stars:'with'}})).total,2);
   assert.equal((await page({mode:'exclude'})).ratings?.available,0);
   assert.equal((await page({stale:true})).ratings?.available,0);
-  const corrections=await page({labelState:'corrected',rating:0,mode:'climb'});
+  const corrections=await page({corrected:true,ownWord:{stars:'without'},mode:'climb'});
   assert.deepEqual(corrections.items.map(m=>m.id),[maps[0].id,maps[3].id]);
   assert.equal(corrections.ratings?.available,2);
-  await post('page',{filter:{labelState:'anything'}},400);
+  await post('page',{filter:{ownWord:'anything'}},400);
   await post('page',{filter:{},ratingDeferred:{modelStamp:'',keys:['bad']}},400);
 });
 
@@ -128,7 +129,7 @@ test('a correction right after another edit is remembered without a page read be
   await edit({kind:'assign',target:[rated],rating:4});
   await edit({kind:'assign',target:[corrected],categoryId:4});
   predictions.set(corrected.id,{mode:'climb',confidence:.99,examples:0});
-  assert.deepEqual((await page({labelState:'corrected'})).items.map(m=>m.id),[corrected.id]);
+  assert.deepEqual((await page({corrected:true})).items.map(m=>m.id),[corrected.id]);
 });
 
 test('a saved correction survives retraining and can be reverted separately from stars and exclusions',async t=>{
@@ -140,19 +141,19 @@ test('a saved correction survives retraining and can be reverted separately from
   const target=[item];
   const correction=await edit({kind:'assign',categoryId:4,target});
   predictions.set(item.id,{mode:'climb',confidence:.99,examples:0});
-  const filter={labelState:'corrected',mode:'climb'} as const;
+  const filter={corrected:true,mode:'climb'} as const;
   assert.equal((await page(filter)).total,1);
   const stars=await edit({kind:'assign',target,rating:4});
-  assert.equal((await page({...filter,rating:0})).total,0);
+  assert.equal((await page({...filter,ownWord:{stars:'without'}})).total,0);
   assert.equal((await page({...filter,rating:4})).total,1);
   const remove=await edit({kind:'assign',target,categoryId:6});
   assert.equal((await page(filter)).total,0);
-  const excluded=await page({labelState:'excluded'});
+  const excluded=await page({ownWord:'excluded'});
   assert.equal(excluded.items[0].id,item.id);
   assert.equal(excluded.ratings?.available,0);
   await edit({kind:'undo',assignment:remove.revision});
   await edit({kind:'undo',assignment:stars.revision});
-  assert.equal((await page({...filter,rating:0})).total,1);
+  assert.equal((await page({...filter,ownWord:{stars:'without'}})).total,1);
   await edit({kind:'undo',assignment:correction.revision});
   await edit({kind:'assign',categoryId:4,target});
   assert.equal((await page(filter)).total,0);
@@ -194,7 +195,7 @@ test('a category with no ratings wins ties and a filtered bulk rating only affec
   await edit({kind:'assign',rating:4,target:[maps[0]]});
   await edit({kind:'assign',categoryId:1,target:[maps[4]]});
   await edit({kind:'assign',categoryId:6,target:[maps[5]]});
-  const filter={labelState:'unrated'} as const;
+  const filter={ownWord:{stars:'without',category:'with'}} as const;
   const pending=await page(filter);
   assert.equal(pending.ratings?.next?.id,maps[4].id);
   const result=await edit({kind:'assign',target:{filter,selection:pending.selection},rating:3});
@@ -260,4 +261,35 @@ test('rating a map that has the name of a deleted one leaves the word on the del
   assert.deepEqual(kept(), [[asideId(deleted.id, auditKey(deleted)), auditKey(deleted)], [other.id, auditKey(other)]].sort());
   await edit({ kind: 'undo', assignment: (await page()).undo!.revision });
   assert.deepEqual(kept(), [[asideId(deleted.id, auditKey(deleted)), auditKey(deleted)]]);
+});
+
+test('maps with or without stars and with or without a category are found in all nine ways, excluded ones only by themselves',async t=>{
+  const {maps,edit,page,post,predictions}=await fixture(t);
+  maps.length=9;
+  const [both,stars,category,neither,junk,ratedJunk,other,changed,guessed]=maps;
+  await edit({kind:'assign',target:[both],categoryId:4,rating:4});
+  await edit({kind:'assign',target:[stars],rating:2});
+  await edit({kind:'assign',target:[category,other],categoryId:1});
+  await edit({kind:'assign',target:[junk],categoryId:6});
+  await edit({kind:'assign',target:[ratedJunk],categoryId:6,rating:1});
+  await edit({kind:'assign',target:[changed],categoryId:4,rating:5});
+  changed.crc32++;
+  predictions.set(guessed.id,{mode:'climb',confidence:.99,examples:0});
+  const without=[neither,changed,guessed],all=[both,stars,category,neither,junk,ratedJunk,other,changed,guessed];
+  const cases:[OwnWordFilter|undefined,MapIndexEntry[]][]=[
+    [undefined,all],[{stars:'with'},[both,stars]],[{stars:'without'},[category,other,...without]],
+    [{category:'with'},[both,category,other]],[{category:'with',stars:'with'},[both]],[{category:'with',stars:'without'},[category,other]],
+    [{category:'without'},[stars,...without]],[{category:'without',stars:'with'},[stars]],[{category:'without',stars:'without'},without],
+    ['excluded',[junk,ratedJunk]],
+  ];
+  const ids=(list:{id:string}[])=>list.map(m=>m.id).sort(),counts={excluded:2,both:1,stars:1,category:2,neither:3};
+  for(const [ownWord,wanted] of cases){
+    const found=await page({ownWord});
+    assert.deepEqual([ids(found.items),found.total],[ids(wanted),wanted.length],JSON.stringify(ownWord));
+    assert.deepEqual(found.ownWords,counts,'the numbers do not follow the choice itself');
+    if(ownWord)assert.equal(countOwnWord(counts,ownWord),wanted.length);
+  }
+  assert.deepEqual(await post('own-words',{}),counts,'the numbers of the library');
+  assert.deepEqual((await page({mode:'climb'})).ownWords,{excluded:0,both:1,stars:0,category:0,neither:0},'but they follow the other filters');
+  for(const ownWord of [{},{stars:'x'},7])await post('page',{filter:{ownWord}},400);
 });

@@ -1,14 +1,14 @@
-import { t } from '../../i18n';
+import { t, type TextKey } from '../../i18n';
 import { dragShapeOutline, type ShapeOrientation } from '../dragShapes';
 import type { EditorPlacementDefaults } from '../types';
 
 type Mode = EditorPlacementDefaults['polyShapeMode'];
 const shapes = [
-  ['rect', 'Box'], ['polygon', 'Free'], ['ramp', 'Ramp'], ['spike', 'Spike'],
-] as const;
+  ['rect', 'box'], ['polygon', 'free'], ['ramp', 'ramp'], ['spike', 'spike'],
+] as const satisfies ReadonlyArray<readonly [Mode, TextKey]>;
 const turns = [0, 1, 2, 3] as const;
-const rampTurns = ['Floor rising right', 'Floor rising left', 'Ceiling rising right', 'Ceiling rising left'];
-const spikeTurns = ['Tip up', 'Tip right', 'Tip down', 'Tip left'];
+const rampTurns: TextKey[] = ['floor_rising_right', 'floor_rising_left', 'ceiling_rising_right', 'ceiling_rising_left'];
+const spikeTurns: TextKey[] = ['tip_up', 'tip_right', 'tip_down', 'tip_left'];
 const button = 'rounded border cursor-pointer focus-visible:outline focus-visible:outline-cyan-300';
 const selected = ' bg-cyan-500/15 border-cyan-400/60 text-cyan-200';
 const idle = ' bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500';
@@ -26,7 +26,7 @@ export function PolygonShapeControls({ value, onChange }: {
   const mode = value.polyShapeMode;
   const orientable = mode === 'ramp' || mode === 'spike';
   return <div className="space-y-2">
-    <div role="group" aria-label={t('Polygon shapes')} className="grid grid-cols-2 gap-1.5">
+    <div role="group" aria-label={t('polygon_shapes')} className="grid grid-cols-2 gap-1.5">
       {shapes.map(([id, label]) => <button key={id} type="button" aria-pressed={mode === id}
         className={button + (mode === id ? selected : idle) + ' flex items-center gap-2 px-2 py-1.5'}
         onClick={() => onChange({ ...value, polyShapeMode: id })}>
@@ -34,11 +34,11 @@ export function PolygonShapeControls({ value, onChange }: {
       </button>)}
     </div>
     {orientable && <fieldset className="space-y-1">
-      <legend className="text-[11px] text-zinc-400">{t('Shape direction')}</legend>
+      <legend className="text-[11px] text-zinc-400">{t('shape_direction')}</legend>
       <div className="flex items-stretch gap-1">
         <button type="button" aria-pressed={value.shapeOrientation === 'drag'}
           className={button + (value.shapeOrientation === 'drag' ? selected : idle) + ' px-1.5 text-[11px]'}
-          onClick={() => onChange({ ...value, shapeOrientation: 'drag' })}>{t('From drag')}</button>
+          onClick={() => onChange({ ...value, shapeOrientation: 'drag' })}>{t('from_drag')}</button>
         {turns.map(turn => {
           const name = t((mode === 'ramp' ? rampTurns : spikeTurns)[turn]);
           return <button key={turn} type="button" aria-label={name} title={name}
@@ -49,9 +49,9 @@ export function PolygonShapeControls({ value, onChange }: {
       </div>
     </fieldset>}
     <p className="text-[11px] leading-relaxed text-zinc-400">{mode === 'polygon'
-      ? t('Click to add corners. Close at the first point or press Enter. Backspace removes a corner.')
+      ? t('click_to_add_corners_close_at_the_first')
       : orientable && value.shapeOrientation === 'drag'
-        ? t('Drag from the base towards the tip. Release to place the shape.')
-        : t('Drag between opposite corners. Release to place the shape.')}</p>
+        ? t('drag_from_the_base_towards_the_tip')
+        : t('drag_between_opposite_corners_release')}</p>
   </div>;
 }

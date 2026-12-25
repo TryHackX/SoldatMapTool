@@ -4,6 +4,7 @@ import type { SoldatMapScanner } from './soldatScanner';
 import { searchSimilarMaps } from './mapSimilarity';
 import { searchSimilarSceneries } from './scenerySimilarity';
 import { similarityCriteria, type DraftFilter, type LibraryPair } from '../shared/librarySimilarity';
+import { inEnglish } from '../shared/i18n';
 
 interface SearchJob {
   id:string; status:'running'|'complete'|'cancelled'|'failed'; done:number; total:number;
@@ -18,7 +19,7 @@ export function createLibrarySimilarityRouter(scanner:SoldatMapScanner,
   const snapshot=(job:SearchJob)=>({id:job.id,status:job.status,done:job.done,total:job.total,resultCount:job.results.length,
     approximate:job.approximate,truncated:job.truncated,error:job.error});
   router.post('/jobs',(req,res)=>{
-    if(!scanner.isIndexReady()){res.status(409).json({error:'The map library is still being read.'});return;}
+    if(!scanner.isIndexReady()){res.status(409).json({error:inEnglish('the_map_library_is_still_being_read')});return;}
     const body=req.body??{};
     const draftFilter:DraftFilter=body.draftFilter??'all';
     if(!['all','only','exclude'].includes(draftFilter)){
@@ -29,7 +30,7 @@ export function createLibrarySimilarityRouter(scanner:SoldatMapScanner,
     const criteria=Object.fromEntries(similarityCriteria.map(k=>[k,body.criteria?.[k]===true]));
     if((scenery ? !criteria.sceneryNames&&!criteria.sceneryImages : !Object.values(criteria).some(Boolean))
       || !Number.isFinite(body.threshold) || body.threshold<0 || body.threshold>100){
-      res.status(400).json({error:'Choose at least one criterion and a threshold from 0 to 100.'});return;
+      res.status(400).json({error:inEnglish('choose_at_least_one_criterion')});return;
     }
     let ids:string[];
     try{
@@ -37,12 +38,12 @@ export function createLibrarySimilarityRouter(scanner:SoldatMapScanner,
         if(!Array.isArray(body.ids)||body.ids.some((s:unknown)=>typeof s!=='string'))throw Error();
         ids=Array.from(new Set<string>(body.ids));
       }else if(body.query && typeof body.query==='object' && !Array.isArray(body.query))ids=scanner.queryMatchingIds(body.query,lens?.(body.query));
-      else {res.status(400).json({error:'Choose maps or the current library filter.'});return;}
-    }catch {res.status(400).json({error:'The choice of maps is not valid.'});return;}
-    if(!ids.length){res.status(400).json({error:'No maps in this selection.'});return;}
+      else {res.status(400).json({error:inEnglish('choose_maps_or_the_current_library')});return;}
+    }catch {res.status(400).json({error:inEnglish('the_choice_of_maps_is_not_valid')});return;}
+    if(!ids.length){res.status(400).json({error:inEnglish('no_maps_in_this_selection')});return;}
     const selected=ids.map(id=>scanner.getMapEntry(id)).filter(m=>m!==null);
-    if(selected.length!==ids.length){res.status(409).json({error:'The selection changed. Refresh the library.'});return;}
-    if(current?.status==='running'){res.status(409).json({error:'A similarity search is running.'});return;}
+    if(selected.length!==ids.length){res.status(409).json({error:inEnglish('the_selection_changed_refresh')});return;}
+    if(current?.status==='running'){res.status(409).json({error:inEnglish('a_similarity_search_is_running')});return;}
     const single=ids.length===1;
     const soloMap=!scenery && single && (body.ids?.length || body.againstLibrary===true);
     const anchors=!soloMap && body.againstLibrary===true ? new Set(ids) : undefined;

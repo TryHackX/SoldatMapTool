@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { uint8ToBase64 } from '../utils/binary';
 import { carriedText } from '../utils/carriedRecords';
 import { DraftAutosave, holdDraft } from './draftAutosave';
-import { emptySelection, hasUnsavedChanges, isEditableProject, type EditorDocument } from './EditorDocument';
+import { emptySelection, hasUnsavedChanges, isEditableProject, type EditorDocument, type StepName } from './EditorDocument';
 import { keyTarget } from './editorKeys';
 import { issueText } from './issueText';
 import { putBackVersion, readVersion } from './keptMaps';
@@ -47,7 +47,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
   } | null>(null);
   const [saves, setSaves] = useState(0); // counts what was written or thrown away, so that the list of earlier saves is read again
   useEffect(() => {
-    if (autosaveFailed) notify('error', t('The recovery draft cannot be written. Save the map now.'));
+    if (autosaveFailed) notify('error', t('the_recovery_draft_cannot_be_written'));
   }, [autosaveFailed, notify]);
 
   // Warn before closing browser tab with unsaved changes
@@ -155,25 +155,25 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
     if (!doc || projectSaving.current) return false;
     if (sectionHasPreview) {
       setActiveTool('climb_tunnel');
-      notify('info',t('Apply or cancel the section preview before saving the project.'));
+      notify('info',t('apply_or_cancel_the_section_preview_2'));
       return false;
     }
     const st = doc.getSnapshot();
     projectSaving.current = true;
     try {
       const prepared = prepareMapForSave(st.map,{geometryDirty:doc.isGeometryDirty(),sceneryDirty:doc.isSceneryDirty()});
-      const result = await downloadProjectFile(st.currentBaseName,prepared,asNew ? null : projectFileRef.current);
+      const result = await downloadProjectFile(st.currentBaseName,prepared,asNew ? null : projectFileRef.current,st.drawing);
       if (!result || docRef.current!==doc) return false;
       if (result==='download-started') {
-        notify('info',t('Project download started. The recovery copy stays available.'));
+        notify('info',t('project_download_started_the_recovery'));
         return false;
       }
       projectFileRef.current = result;
       setSnapshot(doc.markSaved(prepared,result.baseName,null,st.map,'project'));
-      notify('success',t('Saved the project {name}.smaproj',{name:result.baseName}));
+      notify('success',t('saved_the_project_name_smaproj',{name:result.baseName}));
       return true;
     } catch (error) {
-      notify('error',t('Could not save the project: {error}',{error:error instanceof Error ? error.message : String(error)}));
+      notify('error',t('could_not_save_the_project_error',{error:error instanceof Error ? error.message : String(error)}));
       return false;
     } finally {
       projectSaving.current=false;
@@ -190,10 +190,10 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
       expectedCrc32?: number;
     }): Promise<EditorSaveResponse> => {
       const doc = docRef.current;
-      if (!doc) throw new Error(t('No map is open in the editor.'));
+      if (!doc) throw new Error(t('no_map_is_open_in_the_editor'));
       // One save at a time: a quick save finishing after a Save as would point the document back to the old file
-      if (savingRef.current) throw new Error(t('Wait for the current save to finish.'));
-      if (sectionHasPreview) throw new Error(t('Apply or cancel the section preview before saving the map.'));
+      if (savingRef.current) throw new Error(t('wait_for_the_current_save_to_finish'));
+      if (sectionHasPreview) throw new Error(t('apply_or_cancel_the_section_preview'));
       const st = doc.getSnapshot();
       // Nothing may change on its way to disk without the owner knowing: text the format cannot store, positions the
       // game cannot use or unusable untouched rows stop the save; a table of the opened file that could not be read
@@ -201,16 +201,16 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
       const writeIssues = pmsWriteIssues(st.map);
       const blocking = writeIssues.filter((issue) => issue.id !== 'damaged_source_section');
       if (blocking.length) {
-        throw new Error(t('The map cannot be saved as it is: {problems} See Checks for details.', {
+        throw new Error(t('the_map_cannot_be_saved', {
           problems: blocking.slice(0, 3).map(issueText).join(' '),
         }));
       }
       const damaged = writeIssues.filter((issue) => issue.id === 'damaged_source_section');
       if (damaged.length && !window.confirm([
         ...damaged.map(issueText),
-        t('Save anyway? The original file is not changed unless you replace it.'),
+        t('save_anyway_the_original_file_is_not'),
       ].join('\n\n'))) {
-        throw new Error(t('Saving was cancelled.'));
+        throw new Error(t('saving_was_cancelled'));
       }
       const preparedRaw = prepareMapForSave(st.map, {
         geometryDirty: doc.isGeometryDirty(),
@@ -238,6 +238,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
           drawing: st.drawing,
           expectedCrc32: opts.expectedCrc32,
           pmsBase64,
+          overlay: st.map.editorOverlay,
         }),
       });
       const payload = await res.json();
@@ -277,11 +278,11 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
     try {
       const res = await saveMapToDisk({ ...target, confirmOverwrite: true });
       if (res.records?.error) notify('error', carriedText(res.records));
-      else if (res.correctionsFull) notify('info', t('Map saved. The Map AI cannot learn from your changes to its scenery: the place for such corrections is full.'));
-      else notify('success', t('Saved {name}.pms', { name: res.baseName }));
+      else if (res.correctionsFull) notify('info', t('map_saved_the_map_ai_cannot_learn'));
+      else notify('success', t('saved_name_pms', { name: res.baseName }));
       return !res.records?.error;
     } catch (err) {
-      notify('error', t('Could not save the map: {error}', { error: err instanceof Error ? err.message : String(err) }));
+      notify('error', t('could_not_save_the_map_error', { error: err instanceof Error ? err.message : String(err) }));
       // The file is no longer what this document wrote: the dialog makes the owner choose a name or confirm
       if ((err as { status?: number }).status === 409) setSaveWindow(then);
       return false;
@@ -289,10 +290,11 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
   }, [saveMapToDisk, notify]);
 
   /** Another state of the map takes the place of the open one as a step that can be undone. */
-  const replaceMap = useCallback((doc: EditorDocument, label: string, map: PmsMapData) => {
+  const replaceMap = useCallback((doc: EditorDocument, label: StepName, map: PmsMapData) => {
     cancelSection();
     doc.setMirror(null);
-    return doc.commit({ label, nextMap: map, nextSelection: emptySelection() });
+    // A .pms holds no overlay: what he draws after stays
+    return doc.commit({ label, nextMap: { ...map, editorOverlay: doc.getSnapshot().map.editorOverlay }, nextSelection: emptySelection() });
   }, [cancelSection]);
 
   /** Opens an earlier save as unsaved work. */
@@ -302,10 +304,10 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
     try {
       const map = await readVersion(version, doc.getSnapshot().map);
       if (docRef.current !== doc) return;
-      setSnapshot(replaceMap(doc, 'Open an earlier save', map));
-      notify('success', t('The earlier save is open. Nothing is written yet, and Undo brings your map back.'));
+      setSnapshot(replaceMap(doc, 'open_an_earlier_save', map));
+      notify('success', t('the_earlier_save_is_open_nothing'));
     } catch (err) {
-      notify('error', t('Could not open the earlier save: {error}', { error: err instanceof Error ? err.message : String(err) }));
+      notify('error', t('could_not_open_the_earlier_save_error', { error: err instanceof Error ? err.message : String(err) }));
     }
   }, [replaceMap, notify]);
 
@@ -313,7 +315,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
   const putBack = useCallback(async (version: EditorVersion) => {
     const doc = docRef.current;
     if (!doc) return;
-    if (savingRef.current) { notify('info', t('Wait for the current save to finish.')); return; }
+    if (savingRef.current) { notify('info', t('wait_for_the_current_save_to_finish')); return; }
     savingRef.current = true;
     try {
       const { draftId, map: open } = doc.getSnapshot(), map = await readVersion(version, open);
@@ -327,16 +329,16 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
           await draftAutosave.clear(draftId, true);
           setSaves((n) => n + 1);
         }
-        const { map: now } = replaceMap(doc, 'Put back an earlier save', map);
+        const { map: now } = replaceMap(doc, 'put_back_an_earlier_save', map);
         if (lastSaveTargetRef.current) lastSaveTargetRef.current.expectedCrc32 = saved.crc32;
         setSnapshot(doc.markSaved(now, st.currentBaseName, saved.newMapId, now));
       }
       if (saved.meta) onMetaUpdated(saved.meta);
       if (saved.newMapId && version.own) onSavedToLibrary?.(saved.newMapId);
       if (saved.records?.error) notify('error', carriedText(saved.records));
-      else notify('success', t('{name} is again as you saved it then. The state from before is in the list too.', { name: saved.fileName }));
+      else notify('success', t('name_is_again_as_you_saved_it_then', { name: saved.fileName }));
     } catch (err) {
-      notify('error', t('Could not put the earlier save back: {error}', { error: err instanceof Error ? err.message : String(err) }));
+      notify('error', t('could_not_put_the_earlier_save_back', { error: err instanceof Error ? err.message : String(err) }));
     } finally {
       savingRef.current = false;
     }
@@ -374,7 +376,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
     } else if (!savingRef.current) {
       void quickSave();
     } else {
-      notify('info', t('Wait for the current save to finish.'));
+      notify('info', t('wait_for_the_current_save_to_finish'));
     }
   };
 

@@ -12,13 +12,13 @@ const number=(stars:number)=>shownStars(stars).toLocaleString(locale,{minimumFra
 export function QualityBadge({hint,rated,narrow}:{hint?:QualityHint;rated:boolean;narrow?:boolean}){
   if(!hint)return null;
   const step=hint.was===undefined?0:shownStars(hint.stars)-shownStars(hint.was);
-  const title=[narrow&&hint.tentative&&t('Tentative'),rated&&t('What the AI would give this map if it did not know your stars for it.'),
-    t('AI prediction · {mode} · {n} rated families. Only your stars are saved.',{mode:t(MODE_NAMES[hint.mode]),n:hint.inMode}),
-    step!==0&&t('When you opened this window it was {was} ★, now it is {now} ★, because of the stars you gave since.',{was:number(hint.was!),now:number(hint.stars)}),
+  const title=[narrow&&hint.tentative&&t('tentative'),rated&&t('what_the_ai_would_give_this_map'),
+    t('ai_prediction_mode_rated_families_only',{mode:t(MODE_NAMES[hint.mode]),n:hint.inMode}),
+    step!==0&&t('when_you_opened_this_window',{was:number(hint.was!),now:number(hint.stars)}),
   ].filter(Boolean).join('\n');
   return <span className={(narrow?'text-[10px] whitespace-nowrap':'text-[11px]')+' tabular-nums '+(hint.tentative?'text-zinc-400':'text-cyan-200')} title={title}>
     AI ≈ {number(hint.stars)} ★{step!==0&&<span className={step>0?'text-emerald-300':'text-rose-300'}> {step>0?'▲':'▼'} {number(Math.abs(step))}</span>}
-    {hint.tentative&&!narrow?' · '+t('Tentative'):''}
+    {hint.tentative&&!narrow?' · '+t('tentative'):''}
   </span>;
 }
 
@@ -50,12 +50,12 @@ export type LastRated=Pick<TrainingMap,'id'|'baseName'>&{expected?:number};
 /** What the owner's last stars did. The line keeps its place while it is empty. */
 export function LearnedLine({last,shown,moved,open}:{last?:LastRated;shown:string;moved:TrainingPage['moved'];open:(map:TrainingMap)=>void}){
   return <p role="status" className="min-h-4 min-w-0 shrink-0 text-[11px] leading-4 text-zinc-400">
-    {last?.expected!==undefined&&(last.id===shown?t('The AI had expected {n} ★.',{n:number(last.expected)})
-      :t('{map}: the AI had expected {n} ★.',{map:last.baseName,n:number(last.expected)}))}
-    {last&&moved&&<span title={t('Compared with when you opened this window')}>
-      {' '}{tp(moved.count,'Because of your stars it now sees {n} map differently:','Because of your stars it now sees {n} maps differently, most of all')}
+    {last?.expected!==undefined&&(last.id===shown?t('the_ai_had_expected',{n:number(last.expected)})
+      :t('map_the_ai_had_expected',{map:last.baseName,n:number(last.expected)}))}
+    {last&&moved&&<span title={t('compared_with_when_you_opened')}>
+      {' '}{tp(moved.count,'because_of_your_stars_it_now_sees_maps')}
       {moved.most.map(({map,from,to},i)=><span key={map.id}>{i?', ':' '}
-        <button type="button" className="text-cyan-200 hover:underline" title={t('Show this map')} onClick={()=>open(map)}>{map.baseName}</button>
+        <button type="button" className="text-cyan-200 hover:underline" title={t('show_this_map')} onClick={()=>open(map)}>{map.baseName}</button>
         {' '}({number(from)} → {number(to)})</span>)}
     </span>}
   </p>;

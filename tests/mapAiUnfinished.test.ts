@@ -17,6 +17,7 @@ import type { MapAiUnfinished } from '../src/shared/mapgen/api';
 import { mapAiLibrary, needsPython } from './mapAiDriver';
 import { POLISH } from './helpers';
 import { tempDir } from './scratch';
+import { Translator, ENGLISH } from '../src/shared/i18n';
 
 const rows=(run:string)=>fs.readFileSync(path.join(run,'dataset','maps.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line) as {key:string;stars:number;weight:number;holdout:boolean});
 const journal=(run:string)=>JSON.parse(fs.readFileSync(path.join(run,'run.json'),'utf8')) as {stages:Record<string,{digest:string}>};
@@ -247,7 +248,7 @@ test('a training that ended with the program leaves a trace, one that ended by i
   // The program ends here: nothing more is written. This is the one started next.
   const next=new GeneratorService(generator,()=>({})).status(true);
   assert.equal(next.mapAiFailure,CUT_SHORT);
-  assert.ok(POLISH[CUT_SHORT]);
+  assert.notEqual(new Translator({ ...ENGLISH, id: 'pl', texts: POLISH }).finished(CUT_SHORT), CUT_SHORT);
   assert.equal(next.mapAiUnfinished?.step?.name,'flow');
 
   jobs[0].child.emit('close',1);

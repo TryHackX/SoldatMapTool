@@ -21,7 +21,7 @@ function Row({ pictureKey, load, title, note, children }: { pictureKey: string; 
   return (
     <li className="flex gap-2 p-1.5">
       <div className="grid h-14 w-[92px] shrink-0 place-items-center overflow-hidden rounded bg-zinc-900 text-[10px] text-zinc-500">
-        {picture ? <img src={picture} alt="" className="h-full w-full object-cover" /> : picture === null ? <Loader2 size={13} className="animate-spin" /> : t('No preview')}
+        {picture ? <img src={picture} alt="" className="h-full w-full object-cover" /> : picture === null ? <Loader2 size={13} className="animate-spin" /> : t('no_preview')}
       </div>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="truncate text-[11px] font-semibold text-zinc-200" title={title}>{title}</div>
@@ -56,36 +56,36 @@ export function EarlierSaves({ query, saves, map, onOpen, onPutBack, onOpenDraft
     return () => controller.abort();
   }, [query, saves]);
 
-  const polygons = (n: number) => tp(n, '{n} polygon', '{n} polygons', { n: n.toLocaleString(locale) });
+  const polygons = (n: number) => tp(n, 'polygons_6', { n: n.toLocaleString(locale) });
   return (
-    <section className="space-y-2" aria-label={t('Last saves')}>
+    <section className="space-y-2" aria-label={t('last_saves')}>
       <div>
-        <h3 className="text-[11px] font-semibold text-zinc-200">{t('Last saves')}</h3>
-        <p className="text-[10px] text-zinc-500">{t('Every save keeps the map as it was before, the last ten times.')}</p>
+        <h3 className="text-[11px] font-semibold text-zinc-200">{t('last_saves')}</h3>
+        <p className="text-[10px] text-zinc-500">{t('every_save_keeps_the_map')}</p>
       </div>
       {problem && <p role="alert" className="text-[11px] text-red-200">{problem}</p>}
-      {list && !list.versions.length && <p className="text-[11px] text-zinc-400">{t('Nothing yet. The first one appears here after you save over a map.')}</p>}
+      {list && !list.versions.length && <p className="text-[11px] text-zinc-400">{t('nothing_yet_the_first_one_appears_here')}</p>}
       {!!list?.versions.length && (
         <ul className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 bg-zinc-950/80">
           {list.versions.map((version) => (
             <Row key={version.id} pictureKey={version.id} load={() => readVersion(version, map)} title={momentOf(version.savedAt)}
-              note={[!version.own && version.name, polygons(version.polygonCount), version.present && t('in the file at the moment')].filter(Boolean).join(' · ')}>
-              <button type="button" className={ACTION} onClick={() => setCompared(version)} title={t('Shows this save beside the map in the editor')}><Columns2 size={11} />{t('Compare')}</button>
-              <button type="button" className={ACTION} onClick={() => onOpen(version)} title={t('Opens this save as unsaved work. The file stays as it is.')}><FilePenLine size={11} />{t('Open')}</button>
+              note={[!version.own && version.name, polygons(version.polygonCount), version.present && t('in_the_file_at_the_moment')].filter(Boolean).join(' · ')}>
+              <button type="button" className={ACTION} onClick={() => setCompared(version)} title={t('shows_this_save_beside_the_map')}><Columns2 size={11} />{t('compare')}</button>
+              <button type="button" className={ACTION} onClick={() => onOpen(version)} title={t('opens_this_save_as_unsaved_work_the_file')}><FilePenLine size={11} />{t('open')}</button>
               {!version.present && <button type="button" className={ACTION} onClick={() => onPutBack(version)}
-                title={t('Writes this save into the file {name}.pms. The state it has at the moment goes to this list.', { name: version.name })}><RotateCcw size={11} />{t('Put back')}</button>}
+                title={t('writes_this_save_into_the_file_name_pms', { name: version.name })}><RotateCcw size={11} />{t('put_back')}</button>}
             </Row>
           ))}
         </ul>
       )}
       {!!list?.discarded.length && <>
-        <h3 className="text-[11px] font-semibold text-zinc-200">{t('Discarded in the last week')}</h3>
+        <h3 className="text-[11px] font-semibold text-zinc-200">{t('discarded_in_the_last_week')}</h3>
         <ul className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 bg-zinc-950/80">
           {list.discarded.map((draft) => (
             <Row key={draft.draftId} pictureKey={draft.draftId} load={() => readDiscarded(draft.draftId, draft.sourceMapId)} title={draft.baseName}
-              note={[t('discarded on {time}', { time: momentOf(draft.discardedAt!) }), polygons(draft.polygonCount)].join(' · ')}>
-              <button type="button" className={ACTION} disabled={opening} title={t('Opens it in the place of the map in the editor. Unsaved changes of that map go to this list.')}
-                onClick={() => { setOpening(true); setProblem(''); onOpenDraft(draft).catch((err) => setProblem(reasonOf(err))).finally(() => setOpening(false)); }}><FilePenLine size={11} />{t('Open')}</button>
+              note={[t('discarded_on_time', { time: momentOf(draft.discardedAt!) }), polygons(draft.polygonCount)].join(' · ')}>
+              <button type="button" className={ACTION} disabled={opening} title={t('opens_it_in_the_place_of_the_map')}
+                onClick={() => { setOpening(true); setProblem(''); onOpenDraft(draft).catch((err) => setProblem(reasonOf(err))).finally(() => setOpening(false)); }}><FilePenLine size={11} />{t('open')}</button>
             </Row>
           ))}
         </ul>

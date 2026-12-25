@@ -5,6 +5,7 @@ import type { RatingCount } from '../shared/trainingLabels';
 import { writeFileAtomic } from './safeFileWriter';
 import { auditKey } from './climbCollections';
 import { recordResult, type Progress, type TrainingMeasurements } from './trainingResults';
+import { inEnglish } from '../shared/i18n';
 
 export type TrainingKind = 'maps' | 'scenery';
 export type TrainingKeys = Record<string,string>;
@@ -106,7 +107,7 @@ const failureFile=(dir:string,kind:FailureKind)=>join(dir,'failed-'+kind+'.json'
  * The full output is in data/logs/training-<date>.log. */
 export function saveTrainingFailure(dir:string,kind:FailureKind,error:unknown,at=Date.now()) {
   const text=error instanceof Error?error.message:String(error);
-  const message=text.split(/\r?\n/).find(line=>line.trim())?.trim().slice(0,400)||'Unknown error';
+  const message=text.split(/\r?\n/).find(line=>line.trim())?.trim().slice(0,400)||inEnglish('unknown_error');
   try {
     mkdirSync(dir,{recursive:true});
     writeFileAtomic(failureFile(dir,kind),Buffer.from(JSON.stringify({at,message})));

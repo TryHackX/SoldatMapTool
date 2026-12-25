@@ -8,7 +8,7 @@ import { createElement } from 'react';
 import type { SoldatMapScanner } from '../src/server/soldatScanner';
 import { drawnGrounds } from '../src/server/drawnGrounds';
 import { trainingLocked } from '../src/server/trainingCheckpoint';
-import type { MapAiStatus, Redrawn, RedrawRequest } from '../src/shared/mapgen/api';
+import type { MapAiStatus, PartTaken, Redrawn, RedrawRequest } from '../src/shared/mapgen/api';
 import { DRAWN_PLANE_COUNT } from '../src/shared/mapgen/datasetPlanes';
 import { rasterFrame } from '../src/shared/mapgen/raster';
 import { cutDrawing, partOutline } from '../src/shared/mapgen/redraw';
@@ -50,7 +50,8 @@ test('the part goes to the worker with what lies in it, and only what was drawn 
   png.writeUInt32BE(0x89504e47, 0); png.writeUInt32BE(32, 16); png.writeUInt32BE(24, 20);
   fs.writeFileSync(path.join(dir, 'picture.png'), png);
   const { getResolver } = withPictures(dir) as { getResolver: () => { findBestRenderFile: (category: string, name: string) => unknown } };
-  const scanner = { getResolver: () => ({ findBestRenderFile: (category: string, name: string) => (name === 'gone.png' ? undefined : getResolver().findBestRenderFile(category, name)) }) } as unknown as Partial<SoldatMapScanner>;
+  const third = ground({ polygons: quad(-300, 0, 300, 120) }), groundIn = (map: PmsMapData) => parsePmsSummary(Buffer.from(base64(map), 'base64')).ground!;
+  const scanner = { getMapEntry: () => ({ fullPath: path.join(dir, 'gone.pms'), ground: groundIn(ground({ polygons: quad(-600, 0, 600, 200) })) }), getResolver: () => ({ findBestRenderFile: (category: string, name: string) => (name === 'gone.png' ? undefined : getResolver().findBestRenderFile(category, name)) }) } as unknown as Partial<SoldatMapScanner>;
   await withRouter(REDRAWS, async (base, _started, dir) => {
     const map = ground({ props: [picture(0, -40, 40, 40), picture(50, -40, 40, 40), picture(-500, -40, 40, 40)], spawnpoints: [spawn(10, -20, 1), spawn(30, -20, 5, 1), spawn(-450, -20, 2, 2)] });
     const part: [number, number][] = [[-200, -200], [200, -200], [200, 100], [-200, 100]];
@@ -70,10 +71,17 @@ test('the part goes to the worker with what lies in it, and only what was drawn 
     // A part of a drawing drawn again leaves a drawing, which no training learns from
     assert.equal(body.drawing, undefined);
     const other = ground({ polygons: quad(-600, 0, 600, 200) }), sent = Buffer.from(base64(other), 'base64');
-    assert.equal((await post(base + '/redraw/taken', { pmsBase64: base64(other) })).status, 204);
+    const outlines = [part.map(([x, y]) => ({ x, y }))];
+    assert.equal((await post(base + '/redraw/taken', { pmsBase64: base64(other), outlines })).status, 204);
+    assert.equal(drawnGrounds(dir).size, 0, 'a part of a map of his own makes no drawing of it');
+    assert.equal((await post(base + '/redraw/taken', { pmsBase64: base64(other), outlines, drawn: true })).status, 204);
     assert.equal(drawnGrounds(dir).has(parsePmsSummary(sent).ground!), true);
     assert.equal((await ask({ pmsBase64: base64(other) })).body.drawing, true);
-    assert.equal((await post(base + '/redraw/taken', {})).ok, false);
+    // The file it was opened from is gone: no training may learn from the part all the same.
+    assert.equal((await post(base + '/redraw/taken', { pmsBase64: base64(third), outlines, sourceMapId: 'gone', drawn: true })).ok, false);
+    assert.ok(drawnGrounds(dir).has(groundIn(third)));
+    for (const wrong of [{}, { pmsBase64: base64(other) }, { pmsBase64: base64(other), outlines: [[{ x: 0, y: 'a' }]] }])
+      assert.equal((await post(base + '/redraw/taken', wrong)).status, 400);
     assert.deepEqual(fs.readdirSync(path.join(dir, 'runtime')).length <= 1, true);
 
     for (const wrong of [{ keep: 0.5 }, { part: part.slice(2) }, { part: [[0, 0], [1, 'a'], [2, 2]] }, { stay: undefined }, { stay: { props: [-1], spawns: [] } }, { pmsBase64: 'AAAA' }, { mode: 'chess' }])
@@ -373,7 +381,7 @@ test('a drawing that passes the limit with the pieces around a freehand outline 
 
 test('bot points that stand in the new ground are told and shown', async (t) => {
   const point = (x: number, y: number, index: number): PmsWaypoint => ({ index: index + 1, active: true, id: index + 1, x, y, left: false, right: false, up: false, down: false, jetpack: false, pathNum: 1, action: 0, connections: [] });
-  const map = { ...ground(), waypoints: [point(0, -30, 0), point(120, -30, 1), point(0, 50, 2)] }, { editor, drawn, calls } = await redrawing(t, map, (request) => answerTo(request, 60, { drawing: true }));
+  const map = { ...ground(), waypoints: [point(0, -30, 0), point(120, -30, 1), point(0, 50, 2)] }, { editor, drawn, sent, calls } = await redrawing(t, map, (request) => answerTo(request, 60, { drawing: true }));
   const seen: unknown[] = [];
   await editor.act(() => editor.now.viewportBridge.onViewportStatus({ cursorWorld: null, zoom: 1, viewCenter: { x: 0, y: 0 }, focusBounds: (b) => seen.push(b) }));
   await editor.drag([-150, -200], [150, 80]);
@@ -383,7 +391,8 @@ test('bot points that stand in the new ground are told and shown', async (t) => 
   const toast = editor.now.toasts.at(-1)!;
   assert.deepEqual([toast.message, editor.map.waypoints], ['The part is on the map. 1 bot point stands in the new ground now.', map.waypoints]);
   // The ground it was drawn in was a drawing: the server hears what it is now, as the saved file will have it
-  const told = calls.filter((call) => call.path.endsWith('/taken')).map((call) => Buffer.from((call.body as { pmsBase64: string }).pmsBase64, 'base64'));
+  const taken = calls.filter((call) => call.path.endsWith('/taken')).map((call) => call.body as PartTaken), told = taken.map(({ pmsBase64 }) => Buffer.from(pmsBase64, 'base64'));
+  assert.deepEqual(taken.map(({ outlines, drawn }) => [outlines.map((ring) => ring.map(({ x, y }) => [x, y])), drawn]), [[[sent()[0].part], true]]);
   assert.deepEqual(told.map((pms) => parsePmsSummary(pms).ground), [parsePmsSummary(serializePms(prepareMapForSave(editor.map, { geometryDirty: true }))).ground]);
   await editor.act(() => toast.action!.run());
   assert.deepEqual([editor.selection.waypoints, seen.length], [[0], 1]);

@@ -3,7 +3,7 @@ import { NEW_TUNNEL_SETTINGS, generateClimbTunnel, type TunnelPoint, type Tunnel
 import { SOLDAT_MAP_LIMITS, type PmsMapData } from '@shared/pmsParser';
 import { rebuildTunnelSection, tunnelSectionPolygonIndices, type TunnelProject, type TunnelSectionChange } from '@shared/tunnelProject';
 import type { TunnelSketch } from '@shared/tunnelSketch';
-import { EditorDocument, emptySelection, hasTunnelDraft, type EditorDocumentSnapshot } from './EditorDocument';
+import { EditorDocument, emptySelection, hasTunnelDraft, type EditorDocumentSnapshot, type StepName } from './EditorDocument';
 import type { EditorCore } from './useEditorCore';
 import type { SectionVariantReport } from './sectionVariantTrials';
 import { useDraftRun } from './useDraftRun';
@@ -174,7 +174,7 @@ export function useTunnelWorkspace(docRef: RefObject<EditorDocument | null>, sna
     const doc = docRef.current;
     if (!doc || !map || !project || modified || doc.getSnapshot().map!==map) return false;
     const others = map.editorTunnels!.filter(item=>item!==project);
-    setSnapshot(doc.commit({label:'Finish tunnel',nextMap:{...map,editorTunnels:others.length ? others : undefined}}));
+    setSnapshot(doc.commit({label:'finish_tunnel',nextMap:{...map,editorTunnels:others.length ? others : undefined}}));
     choose(0);
     return true;
   },[docRef,map,project,modified,setSnapshot,choose]);
@@ -189,7 +189,7 @@ export function useTunnelWorkspace(docRef: RefObject<EditorDocument | null>, sna
     setBrush(brushRef.current);
   },[resetRuns]);
 
-  const editSketch = useCallback((change: Partial<TunnelSketch>, label: string, transactionId?: string) => {
+  const editSketch = useCallback((change: Partial<TunnelSketch>, label: StepName, transactionId?: string) => {
     const doc = docRef.current;
     if (!doc) return;
     const current = doc.getSnapshot().map;
@@ -204,14 +204,14 @@ export function useTunnelWorkspace(docRef: RefObject<EditorDocument | null>, sna
     const value = typeof action==='function' ? action(prev) : action;
     const keys = (Object.keys({...prev, ...value}) as (keyof TunnelSettings)[]).filter(k => prev[k] !== value[k]);
     // Moves of one slider merge into one undo step; a different control or a click on a toggle makes its own
-    if (keys.length) editSketch({settings:value}, 'Tunnel settings', 'tunnel-settings:' + keys.sort().join(','));
+    if (keys.length) editSketch({settings:value}, 'tunnel_settings', 'tunnel-settings:' + keys.sort().join(','));
   },[docRef,editSketch]);
 
-  const setMethod = useCallback((method:TunnelSketch['method'])=>editSketch({method},'Tunnel route mode'),[editSketch]);
+  const setMethod = useCallback((method:TunnelSketch['method'])=>editSketch({method},'tunnel_route_mode'),[editSketch]);
   const setPath = useCallback((path:TunnelPoint[]) => {
     const map = docRef.current?.getSnapshot().map;
     if (!path.length && !(map && hasTunnelDraft(map))) return;
-    editSketch({method:'draw',path},'Edit tunnel sketch');
+    editSketch({method:'draw',path},'edit_tunnel_sketch');
   },[docRef,editSketch]);
   const cancel = useCallback(()=>setWork(null),[]);
   // An unapplied section edit is drawn only in the Climb tunnel tool: leaving the tool discards it, so undo and redo
@@ -224,7 +224,7 @@ export function useTunnelWorkspace(docRef: RefObject<EditorDocument | null>, sna
     if (comparing && (!candidate || candidate !== variant)) return;
     if (candidate && !comparing) return;
     const updatedTunnels = map.editorTunnels!.map((item,i)=>i===index ? preview.project : item);
-    const next = commitMutation(candidate ? 'Apply section variant' : 'Rebuild tunnel section',
+    const next = commitMutation(candidate ? 'apply_section_variant' : 'rebuild_tunnel_section',
       {...preview.map,editorTunnels:updatedTunnels},emptySelection(),undefined,{alone:true});
     if (!next) return;
     // The run through the preview went over exactly this terrain

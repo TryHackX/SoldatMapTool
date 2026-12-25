@@ -29,11 +29,11 @@ const certainRemovals = (groups: NearCopyGroup[]): Removal[] => {
   return groups.flatMap((group) => { const go = group.members.filter((m) => certain.has(m)); return go.length ? [{ group, stays: group.members.find((m) => m.suggested)!, go }] : []; });
 };
 const FILTERS = (): Array<[PairFilter | undefined, name: string, title?: string]> => [
-  [undefined, t('All pairs')],
-  ['pictures', t('Only the scenery pictures'), t('Everything stands in the same place and plays the same. Only some scenery files, or the texture of the ground, show another picture, mostly the new, larger drawing of the same thing.')],
-  ['name', t('Only the name'), t('The maps are the same but for their names, or the names of their picture files.')],
-  ['plays', t('Plays differently'), t('Polygon types, spawn points, bonuses, bot waypoints, colliders, fuel or kits differ.')],
-  ['rated', t('One of them rated'), t('You gave stars to one map of the pair and not to the other one.')],
+  [undefined, t('all_pairs')],
+  ['pictures', t('only_the_scenery_pictures'), t('everything_stands_in_the_same_place')],
+  ['name', t('only_the_name'), t('the_maps_are_the_same')],
+  ['plays', t('plays_differently'), t('polygon_types_spawn_points_bonuses_bot')],
+  ['rated', t('one_of_them_rated'), t('you_gave_stars_to_one_map_of_the_pair')],
 ];
 /** Whether many maps that stay get the normal names in one go: on unless he has switched it off */
 export function useNormalNames(): [boolean, (on: boolean) => void] {
@@ -48,8 +48,8 @@ export function NormalNames({ names, on, onChange }: { names: string[]; on: bool
   const long = on ? names.filter((name) => name.length > LONGEST_SERVER_NAME).length : 0;
   return <label className="flex basis-full items-center gap-2">
     <input type="checkbox" className="accent-amber-500" checked={on} onChange={(e) => onChange(e.target.checked)}/>
-    {t('The map that stays gets the normal name')} <span className="text-amber-200/80">({on ? tp(names.length, '{n} map gets another name', '{n} maps get another name') : t('no map gets another name')}){long > 0 && ' ' + tp(long,
-      '{n} name is longer than {most} characters, which servers do not take.', '{n} names are longer than {most} characters, which servers do not take.', { n: long, most: LONGEST_SERVER_NAME })}</span>
+    {t('the_map_that_stays_gets_the_normal_name')} <span className="text-amber-200/80">({on ? tp(names.length, 'maps_get_another_name') : t('no_map_gets_another_name')}){long > 0 && ' ' + tp(long,
+      'names_are_longer_than_most_characters', { n: long, most: LONGEST_SERVER_NAME })}</span>
   </label>;
 }
 
@@ -131,12 +131,11 @@ function RatingsLeft({ items, onDone }: { items: RatingLeft[]; onDone: (taken: O
   return <section className="space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2">
     <div className="flex flex-wrap items-center gap-2">
       <p className="min-w-0 flex-1 text-amber-100">
-        {tp(items.length, '{n} deleted map has your stars or category, and its copy in the library does not.',
-          '{n} deleted maps have your stars or category, and their copies in the library do not.')}
+        {tp(items.length, 'deleted_maps_have_your_stars_or_category')}
       </p>
       <button type="button" disabled={busy || !chosen.length} onClick={() => void handOver()}
         className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-40">
-        {busy ? <Loader2 className="h-4 w-4 animate-spin"/> : <Star className="h-4 w-4"/>}{t('Move the ratings ({count})', { count: chosen.length })}
+        {busy ? <Loader2 className="h-4 w-4 animate-spin"/> : <Star className="h-4 w-4"/>}{t('move_the_ratings', { count: chosen.length })}
       </button>
     </div>
     <ul className="max-h-48 space-y-0.5 overflow-y-auto text-xs">
@@ -148,7 +147,7 @@ function RatingsLeft({ items, onDone }: { items: RatingLeft[]; onDone: (taken: O
         <span className="w-12 shrink-0 text-right tabular-nums text-zinc-500">{percent(score)}</span>
       </label></li>)}
     </ul>
-    <p className="text-xs text-zinc-500">{t('Left: the deleted map. Right: its copy that stayed. “Undo” under “Rate and sort” takes it back. A map without a tick is not offered again.')}</p>
+    <p className="text-xs text-zinc-500">{t('left_the_deleted_map_right_its_copy')}</p>
     {problem && <p className="text-rose-300">{problem}</p>}
   </section>;
 }
@@ -225,7 +224,7 @@ export function NearCopiesPanel({ search: { near, setNear, remember, search, sto
     const groups = withNames(withoutMembers(withRecords(report!.groups, result.taken), new Set([member.id]), kept.id), result.renamed);
     change((r) => r && withGroups(r, groups));
     setTaken([takenText(result, kept.name), renamedText(result)].filter(Boolean).join(' · '));
-    setNotice(t('Moved {name} to {folder}', { name: member.name, folder: result.backupDir ?? '' }));
+    setNotice(t('moved_name_to_folder', { name: member.name, folder: result.backupDir ?? '' }));
     return result.moved > 0 ? { groups: seen(groups), stays: result.renamed?.[0]?.id ?? kept.id } : undefined;
   }
 
@@ -239,7 +238,7 @@ export function NearCopiesPanel({ search: { near, setNear, remember, search, sto
     setTaken('');
     if (both) {
       remember(report);
-      onStep?.({ text: t('You keep both: {left} and {right}', { left: left.name, right: right.name }), undo: { decided: { kind: 'both', pairs: [keys] } } });
+      onStep?.({ text: t('you_keep_both_left_and_right', { left: left.name, right: right.name }), undo: { decided: { kind: 'both', pairs: [keys] } } });
     }
     return { groups: seen(groups), stays: left.id };
   }
@@ -263,8 +262,8 @@ export function NearCopiesPanel({ search: { near, setNear, remember, search, sto
       const groups = report;
       if (result.moved > 0) onMapsRemoved?.(ids, result.failed.length > 0, result);
       setTaken([takenText(result), renamedText(result)].filter(Boolean).join(' · '));
-      setNotice(t('Moved {n} files to {folder}', { n: result.moved, folder: result.backupDir ?? '' }) +
-        (result.failed.length ? ' · ' + t('{n} failed', { n: result.failed.length }) : ''));
+      setNotice(t('moved_files_to_folder', { n: result.moved, folder: result.backupDir ?? '' }) +
+        (result.failed.length ? ' · ' + t('failed_2', { n: result.failed.length }) : ''));
       // Which of them could not be moved is known to a new search only
       if (result.failed.length) await search(report ?? undefined);
       else change((r) => r && withGroups(r, withNames(withoutMembers(withRecords(r.groups, result.taken), going), result.renamed)));
@@ -279,87 +278,84 @@ export function NearCopiesPanel({ search: { near, setNear, remember, search, sto
   const quiet = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800';
 
   return <div className="space-y-3 text-sm text-zinc-300">
-    <p className="text-zinc-400">{t('Finds maps by their content: the same layout and scenery under another name, often with a hexadecimal suffix such as _9437b49f. From 97 % they are copies; lower scores also show variants of one map, such as night or winter versions.')}</p>
+    <p className="text-zinc-400">{t('finds_maps_by_their_content_the_same')}</p>
     <div className="flex flex-wrap items-center gap-3">
       <label className="flex items-center gap-2">
-        {t('Similarity from')}
+        {t('similarity_from')}
         <input type="range" min={80} max={100} step={1} value={threshold} disabled={searching}
           onChange={(e) => { const threshold = Number(e.target.value); setNear((now) => ({ ...now, threshold })); }} className="w-40 accent-emerald-500"/>
         <span className="w-12 font-mono text-zinc-100">{threshold} %</span>
       </label>
       <button type="button" disabled={searching || bulk?.running} onClick={() => find()}
         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-40">
-        {searching ? <Loader2 className="h-4 w-4 animate-spin"/> : <Search className="h-4 w-4"/>}{t('Search')}
+        {searching ? <Loader2 className="h-4 w-4 animate-spin"/> : <Search className="h-4 w-4"/>}{t('search')}
       </button>
       <button type="button" disabled={searching || bulk?.running} onClick={() => find({ ground: true })} className={quiet + ' disabled:opacity-40'}
-        title={t('Finds only maps whose polygons are exactly the same, whatever else differs.')}><Equal className="h-4 w-4"/>{t('Exactly the same ground')}</button>
-      {searching && <button type="button" onClick={stop} className={quiet}><Square className="h-3.5 w-3.5"/>{t('Stop')}</button>}
-      {searching && <span className="text-zinc-500">{t('The first search reads every map (about half a minute); later searches take seconds.')}</span>}
+        title={t('finds_only_maps_whose_polygons')}><Equal className="h-4 w-4"/>{t('exactly_the_same_ground')}</button>
+      {searching && <button type="button" onClick={stop} className={quiet}><Square className="h-3.5 w-3.5"/>{t('stop')}</button>}
+      {searching && <span className="text-zinc-500">{t('the_first_search_reads_every_map_about')}</span>}
     </div>
-    {!canDelete && <p className="text-amber-300">{t('Turn on Map management in Settings to delete maps here.')}</p>}
+    {!canDelete && <p className="text-amber-300">{t('turn_on_map_management_in_settings')}</p>}
     {(problem || near.problem) && <p role="alert" className="text-rose-300">{problem || near.problem}</p>}
     {notice && <p className="break-all text-emerald-300">{[notice, taken].filter(Boolean).join(' · ')}</p>}
     {report && !!report.ratingsLeft?.length && <RatingsLeft items={report.ratingsLeft} onDone={(got, pairs) => {
       const done = new Set(pairs.map(({ from }) => from));
       change((r) => r && { ...r, groups: withRecords(r.groups, got), ratingsLeft: r.ratingsLeft?.filter(({ from }) => !done.has(from)) });
       setTaken('');
-      setNotice(tp(got.length, 'The stars or category went to {n} map.', 'The stars and categories went to {n} maps.'));
+      setNotice(tp(got.length, 'the_stars_and_categories_went_to_maps'));
     }}/>}
     {report && <>
       <p className="text-zinc-400">
-        {report.ground ? t('Exactly the same ground:') : t('From {n} % up:', { n: Math.round(report.threshold * 100) })} {tp(report.groups.length, '{n} group', '{n} groups', { n: report.groups.length.toLocaleString(locale) })} · {tp(report.extraCopies, '{n} extra copy', '{n} extra copies', { n: report.extraCopies.toLocaleString(locale) })} · {t('{maps} maps searched in {s} s', { maps: report.maps.toLocaleString(locale), s: (report.ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) })}
+        {report.ground ? t('exactly_the_same_ground_2') : t('from_up', { n: Math.round(report.threshold * 100) })} {tp(report.groups.length, 'groups', { n: report.groups.length.toLocaleString(locale) })} · {tp(report.extraCopies, 'extra_copies', { n: report.extraCopies.toLocaleString(locale) })} · {t('maps_maps_searched_in_s_s', { maps: report.maps.toLocaleString(locale), s: (report.ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) })}
       </p>
       {report.hidden > 0 && <p className="text-zinc-400">
-        {report.all ? tp(report.hidden, 'Among them is {n} pair you keep both of.', 'Among them are {n} pairs you keep both of.')
-          : tp(report.hidden, '{n} pair you keep both of is left out.', '{n} pairs you keep both of are left out.')}{' '}
-        <button type="button" disabled={searching} onClick={() => find({ all: !report.all, ground: report.ground })} className="underline hover:text-zinc-100 disabled:opacity-40">{report.all ? t('Leave them out') : t('Show them too')}</button>
+        {report.all ? tp(report.hidden, 'among_them_are_pairs_you_keep_both_of')
+          : tp(report.hidden, 'pairs_you_keep_both_of_are_left_out')}{' '}
+        <button type="button" disabled={searching} onClick={() => find({ all: !report.all, ground: report.ground })} className="underline hover:text-zinc-100 disabled:opacity-40">{report.all ? t('leave_them_out') : t('show_them_too')}</button>
       </p>}
-      {report.groups.length > 0 && <div role="radiogroup" aria-label={t('What sets the maps apart')} className="flex flex-wrap items-center gap-1 text-xs">
+      {report.groups.length > 0 && <div role="radiogroup" aria-label={t('what_sets_the_maps_apart')} className="flex flex-wrap items-center gap-1 text-xs">
         {FILTERS().map(([kind, name, title]) => <button key={name} type="button" role="radio" aria-checked={filter === kind} title={title} disabled={bulk?.running} onClick={() => choose(kind)}
           className={'rounded border px-2 py-1 ' + (filter === kind ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-100' : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800')}>
           {name}{kind && <span className="ml-1.5 tabular-nums text-zinc-400">{number(pairs![kind])}</span>}</button>)}
         {left > 0 && <span role="status" className="flex items-center gap-1.5 text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin"/>
-          {tp(left, '{n} pair is still being compared', '{n} pairs are still being compared', { n: number(left) })}</span>}
+          {tp(left, 'pairs_are_still_being_compared', { n: number(left) })}</span>}
       </div>}
-      {empty && report.groups.length > 0 && <p className="text-zinc-400">{left > 0 ? t('No such pairs so far.') : t('No such pairs.')}</p>}
+      {empty && report.groups.length > 0 && <p className="text-zinc-400">{left > 0 ? t('no_such_pairs_so_far') : t('no_such_pairs')}</p>}
       {!empty && <div className="flex flex-wrap items-center gap-2">
         {at > 0 && at < listed.length && <button type="button" onClick={() => setCompareAt(at)}
           className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-3 py-1.5 text-white hover:bg-cyan-600">
-          <Columns2 className="h-4 w-4"/>{t('Go on from group {n}', { n: (at + 1).toLocaleString(locale) })}
+          <Columns2 className="h-4 w-4"/>{t('go_on_from_group', { n: (at + 1).toLocaleString(locale) })}
         </button>}
         <button type="button" onClick={() => setCompareAt(0)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 px-3 py-1.5 text-cyan-200 hover:bg-cyan-500/10">
-          <Columns2 className="h-4 w-4"/>{t('Compare from the first group')}
+          <Columns2 className="h-4 w-4"/>{t('compare_from_the_first_group')}
         </button>
         {bulk && !bulk.running ? <span className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-amber-100">
-          {easy === 'pictures' ? tp(going.size, '{n} map with the old, small pictures of the sceneries moves to the bin. The copy with the new ones stays and takes over its stars, category, favourite mark and tags.',
-            '{n} maps with the old, small pictures of the sceneries move to the bin. The copies with the new ones stay and take over their stars, categories, favourite marks and tags.', { n: number(going.size) })
-          : easy ? tp(going.size, '{n} map that differs only in its name moves to the bin. The suggested copy stays and takes over its stars, category, favourite mark and tags.',
-            '{n} maps that differ only in their names move to the bin. The suggested copies stay and take over their stars, categories, favourite marks and tags.', { n: number(going.size) })
-          : tp(going.size, 'Keep the suggested map of each group and move {n} copy to the backup folder?',
-            'Keep the suggested map of each group and move {n} copies to the backup folder?', { n: number(going.size) })}
-          {vanilla.length > 0 && <strong>{tp(vanilla.length, 'Among them is {n} map that comes with Soldat: {names}.', 'Among them are {n} maps that come with Soldat: {names}.',
+          {easy === 'pictures' ? tp(going.size, 'maps_with_the_old_small_pictures', { n: number(going.size) })
+          : easy ? tp(going.size, 'maps_that_differ_only_in_their_names', { n: number(going.size) })
+          : tp(going.size, 'keep_the_suggested_map_of_each_group', { n: number(going.size) })}
+          {vanilla.length > 0 && <strong>{tp(vanilla.length, 'among_them_are_maps_that_come',
             { n: number(vanilla.length), names: vanilla.slice(0, 3).map((m) => m.name).join(', ') + (vanilla.length > 3 ? ' …' : '') })}</strong>}
           {names.length > 0 && <NormalNames names={names.map(([, name]) => name)} on={naming} onChange={setNaming}/>}
-          <button type="button" className="rounded bg-amber-500 px-2 py-0.5 font-semibold text-zinc-950" onClick={() => void clear(bulk.plan)}>{t('Move {n} files', { n: number(going.size) })}</button>
-          <button type="button" className="px-2 py-0.5 text-zinc-300 underline" onClick={() => setBulk(undefined)}>{t('Cancel')}</button>
+          <button type="button" className="rounded bg-amber-500 px-2 py-0.5 font-semibold text-zinc-950" onClick={() => void clear(bulk.plan)}>{t('move_files', { n: number(going.size) })}</button>
+          <button type="button" className="px-2 py-0.5 text-zinc-300 underline" onClick={() => setBulk(undefined)}>{t('cancel')}</button>
         </span> : plan.length > 0 && <button type="button" disabled={bulk?.running} onClick={() => setBulk({ plan })}
           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-1.5 text-amber-200 hover:bg-amber-500/10 disabled:opacity-40">
           {bulk?.running ? <Loader2 className="h-4 w-4 animate-spin"/> : easy === 'pictures' ? <Sparkles className="h-4 w-4"/> : <Trash2 className="h-4 w-4"/>}
-          {easy === 'pictures' ? t('Keep the copies with the new scenery ({n})', { n: number(plan.length) }) : easy ? t('Keep the suggested copies ({n})', { n: number(plan.length) })
-            : t('Delete copies in {n} certain groups', { n: number(plan.length) })}
+          {easy === 'pictures' ? t('keep_the_copies_with_the_new_scenery', { n: number(plan.length) }) : easy ? t('keep_the_suggested_copies', { n: number(plan.length) })
+            : t('delete_copies_in_certain_groups', { n: number(plan.length) })}
         </button>}
         {plan.length > 0 && <span className="basis-full text-xs text-zinc-500">
-          {easy ? t('Pairs you judged differently stay on the list: with other stars or categories, or with only one map excluded.') : t('Certain: 99.5 % or more against the suggested map, and they play the same: polygon types, fuel, grenades and medikits, and all spawn points, bot waypoints and colliders in the same places.')}
+          {easy ? t('pairs_you_judged_differently_stay') : t('certain_99_5_or_more_against')}
         </span>}
       </div>}
       <ul className="space-y-2">
         {listed.slice(0, shown).map((g, i) => <li key={g.members.map((m) => m.id).join('|')} className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-2">
           <div className="mb-1 flex items-center gap-2">
             <span className={'rounded px-1.5 py-0.5 font-mono text-xs ' + (reachesScore(g.best, CERTAIN_COPY) ? 'bg-emerald-500/15 text-emerald-300' : 'bg-cyan-500/10 text-cyan-200')}>{percent(g.best)}</span>
-            <span className="text-xs text-zinc-500">{tp(g.members.length, '{n} map', '{n} maps', { n: g.members.length })}</span>
+            <span className="text-xs text-zinc-500">{tp(g.members.length, 'maps_4', { n: g.members.length })}</span>
             <button type="button" onClick={() => setCompareAt(i)} className="ml-auto inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-0.5 text-xs hover:bg-zinc-800">
-              <Columns2 className="h-3.5 w-3.5"/>{t('Compare')}
+              <Columns2 className="h-3.5 w-3.5"/>{t('compare')}
             </button>
           </div>
           <ul className="grid gap-0.5 text-xs">
@@ -367,7 +363,7 @@ export function NearCopiesPanel({ search: { near, setNear, remember, search, sto
               <span className={'min-w-0 truncate ' + (m.suggested ? 'font-semibold text-zinc-100' : 'text-zinc-300')}>{m.name}</span>
               {m.suggested && <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[10px] text-emerald-300">{t('suggested')}</span>}
               {m.record && <span className="flex shrink-0 items-center gap-1.5"><RecordShown record={m.record} size={11}/></span>}
-              {m.waypoints > 0 && <span className="shrink-0 rounded bg-cyan-500/10 px-1 text-[10px] text-cyan-200">{t('{n} bot waypoints', { n: m.waypoints })}</span>}
+              {m.waypoints > 0 && <span className="shrink-0 rounded bg-cyan-500/10 px-1 text-[10px] text-cyan-200">{t('bot_waypoints_3', { n: m.waypoints })}</span>}
               <span className="ml-auto shrink-0 tabular-nums text-zinc-500">{size(m.size)} · {new Date(m.mtimeMs).toLocaleDateString(locale)} · {m.polygons.toLocaleString(locale)} / {m.props.toLocaleString(locale)}</span>
             </li>)}
           </ul>
@@ -375,7 +371,7 @@ export function NearCopiesPanel({ search: { near, setNear, remember, search, sto
       </ul>
       {shown < listed.length && <button type="button" onClick={() => setNear((now) => ({ ...now, shown: now.shown + PAGE }))}
         className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800">
-        {t('Show more ({n} left)', { n: (listed.length - shown).toLocaleString(locale) })}
+        {t('show_more_left', { n: (listed.length - shown).toLocaleString(locale) })}
       </button>}
     </>}
     {report && compareAt !== null && !empty && <NearCopyCompare groups={listed} all={report.all} start={compareAt}

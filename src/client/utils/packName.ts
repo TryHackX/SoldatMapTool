@@ -1,8 +1,8 @@
 import type { SavedFilters } from '@shared/savedViews';
 import { parseSearchQuery } from '@shared/searchQuery';
-import { locale, t, tName, tp } from '../i18n';
+import { locale, searchFilters, t, tName, tp } from '../i18n';
 import { aiCategoryName } from './modeNames';
-import { ownWordName, statusName } from './useLibraryFilters';
+import { ownWordParts, statusName } from './useLibraryFilters';
 
 const MOST_LETTERS = 60;
 
@@ -16,12 +16,12 @@ export function packNameOf(filters: SavedFilters, nameOfGroup: (id: string) => s
     ...(filters.selectedModeGroupIds ?? []).map((id) => short(tName(nameOfGroup(id)))),
     ...(filters.selectedPrefixes ?? []).filter((prefix) => prefix !== '__none__'), ...(filters.selectedSubprefixes ?? []),
     ...(filters.aiCategories ?? []).map(aiCategoryName),
-    ...parseSearchQuery(searchQuery).terms.flatMap((term) => ('value' in term && typeof term.value === 'string' && !term.negate ? [term.value] : [])),
-    ...(status === 'all' ? [] : [statusName(status)]), ...(ownWord ? [ownWordName(ownWord)] : []),
-    // Half a star counts like two of them: 4.5 stars, 4,5 gwiazdki
-    ...(stars ? [tp(stars % 1 ? 2 : stars, '{n} star', '{n} stars', { n: stars.toLocaleString(locale) })] : []),
+    ...parseSearchQuery(searchQuery, searchFilters()).terms.flatMap((term) => ('value' in term && typeof term.value === 'string' && !term.negate ? [term.value] : [])),
+    ...(status === 'all' ? [] : [statusName(status)]), ...ownWordParts(ownWord).map(({ label }) => label),
+    // Half a star counts like two of them: "4.5 stars", in Polish too
+    ...(stars ? [tp(stars % 1 ? 2 : stars, 'stars_2', { n: stars.toLocaleString(locale) })] : []),
   ];
   // What Windows does not take in a file name, and the lines of the prefixes
   const name = words.join(' ').replace(/[\\/:*?"<>|_\s]+/g, ' ').trim().slice(0, MOST_LETTERS).trim();
-  return name || t('Whole library');
+  return name || t('whole_library');
 }

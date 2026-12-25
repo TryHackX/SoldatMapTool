@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parsePmsFull, serializePms } from '../shared/pmsParser';
 import { checkWallSettings, insertWallProtection, planWallProtection, wallSourceProblem, type WallSettings } from '../shared/wallProtection';
 import { placeNew } from './safeFileWriter';
+import { inEnglish } from '../shared/i18n';
 
 interface Request {
   run: string; crc: number; maxLength: number; settings: WallSettings;
@@ -21,7 +22,7 @@ export async function exportGuardedMap(root: string, source: string, request: Re
   checkWallSettings(request.settings);
   const bytes = await fs.readFile(source);
   const map = parsePmsFull(bytes);
-  if (map.crc32!==request.crc) throw Error('Map changed. Reload the library before exporting.');
+  if (map.crc32!==request.crc) throw Error(inEnglish('map_changed_reload_the_library_before'));
   const issue=wallSourceProblem(map);
   if(issue) throw Error(issue);
   const plan = planWallProtection(map,request.settings);
@@ -42,7 +43,7 @@ export async function exportGuardedMap(root: string, source: string, request: Re
       if (!placeNew(temporary,target) && !(await fs.readFile(target)).equals(output)) continue;
       return {added:plan.polygons.length,filename,folder};
     }
-    throw Error('Two maps would get the same name.');
+    throw Error(inEnglish('two_maps_would_get_the_same_name'));
   } finally {
     await fs.rm(temporary,{force:true});
   }

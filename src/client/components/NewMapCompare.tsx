@@ -54,22 +54,22 @@ export function NewMapCompare({ pack, maps, open, onOpen, chosen, onChoose, onCl
     return !!action || !!compareKeyAction(key, false, true);
   };
   const place = <>
-    <button type="button" className={button} disabled={at <= 0} aria-label={t('Previous map')} title={t('Previous map')} onClick={() => go(at - 1)}><ChevronLeft size={16}/></button>
-    <span className="tabular-nums">{t('Map {i} of {n}', { i: (at + 1).toLocaleString(locale), n: maps.length.toLocaleString(locale) })}</span>
-    <button type="button" className={button} disabled={at + 1 >= maps.length} aria-label={t('Next map')} title={t('Next map')} onClick={() => go(at + 1)}><ChevronRight size={16}/></button>
-    <span role="status" className={'flex items-center gap-1 ' + (on ? 'text-emerald-300' : 'text-zinc-400')}>{on ? <Check size={14}/> : <X size={14}/>}{on ? t('will be added') : t('will not be added')}</span>
+    <button type="button" className={button} disabled={at <= 0} aria-label={t('previous_map')} title={t('previous_map')} onClick={() => go(at - 1)}><ChevronLeft size={16}/></button>
+    <span className="tabular-nums">{t('map_i_of', { i: (at + 1).toLocaleString(locale), n: maps.length.toLocaleString(locale) })}</span>
+    <button type="button" className={button} disabled={at + 1 >= maps.length} aria-label={t('next_map')} title={t('next_map')} onClick={() => go(at + 1)}><ChevronRight size={16}/></button>
+    <span role="status" className={'flex items-center gap-1 ' + (on ? 'text-emerald-300' : 'text-zinc-400')}>{on ? <Check size={14}/> : <X size={14}/>}{on ? t('will_be_added') : t('will_not_be_added')}</span>
   </>;
   const actions = <div className="flex flex-wrap content-start items-center justify-end gap-2">
-    <button type="button" className={button} disabled={loading} aria-keyshortcuts="ArrowLeft" onClick={() => act('left')}><ArrowLeft size={15}/>{t('Do not add it')}</button>
-    <button type="button" className={button + ' border-emerald-500/40 text-emerald-200'} disabled={loading} aria-keyshortcuts="ArrowRight" onClick={() => act('right')}>{t('Add it')}<ArrowRight size={15}/></button>
-    <button type="button" className={button} disabled={at <= 0} aria-label={t('Previous map')} title={t('Previous map')} aria-keyshortcuts="ArrowUp" onClick={() => act('previous')}><ArrowUp size={15}/></button>
-    <button type="button" className={button} disabled={at + 1 >= maps.length} aria-keyshortcuts="ArrowDown" onClick={() => act('next')}><ArrowDown size={15}/>{t('Next')}</button>
+    <button type="button" className={button} disabled={loading} aria-keyshortcuts="ArrowLeft" onClick={() => act('left')}><ArrowLeft size={15}/>{t('do_not_add_it')}</button>
+    <button type="button" className={button + ' border-emerald-500/40 text-emerald-200'} disabled={loading} aria-keyshortcuts="ArrowRight" onClick={() => act('right')}>{t('add_it')}<ArrowRight size={15}/></button>
+    <button type="button" className={button} disabled={at <= 0} aria-label={t('previous_map')} title={t('previous_map')} aria-keyshortcuts="ArrowUp" onClick={() => act('previous')}><ArrowUp size={15}/></button>
+    <button type="button" className={button} disabled={at + 1 >= maps.length} aria-keyshortcuts="ArrowDown" onClick={() => act('next')}><ArrowDown size={15}/>{t('next')}</button>
   </div>;
-  const label = t('Look at a new map');
+  const label = t('look_at_a_new_map');
   if (!found) return <CompareNotice label={label} onClose={onClose}/>;
   if (map && copy) return <CompareWindow label={label} left={copy} right={map} members={found.copies} fixed="right" onPick={(_side, id) => setOther(id)} result={result} place={place} actions={actions}
-    onKey={onKey} onClose={onClose} hint={t('On the left a map of your library, on the right the new one. → adds the new map, ← leaves it out. Nothing is written before you close this and press “Add”.')}/>;
-  if (!found.data) return <CompareNotice label={label} onClose={onClose} onKey={onKey} problem={found.problem ?? t('No preview')}>{place}{actions}</CompareNotice>;
+    onKey={onKey} onClose={onClose} hint={t('on_the_left_a_map_of_your_library')}/>;
+  if (!found.data) return <CompareNotice label={label} onClose={onClose} onKey={onKey} problem={found.problem ?? t('no_preview')}>{place}{actions}</CompareNotice>;
   return <SingleMap label={label} name={maps.find(({ id }) => id === found.id)?.name ?? row.name} data={found.data} place={place} actions={actions} onKey={onKey} onClose={onClose}/>;
 }
 
@@ -86,10 +86,10 @@ function SingleMap({ label, name, data, place, actions, onKey, onClose }: {
     <div className="flex flex-wrap items-center gap-2">
       {place}
       <b className="min-w-0 truncate text-sm text-zinc-100">{name}</b>
-      <span className="text-zinc-400">{t('Your library has no map like it.')}</span>
-      <button type="button" className={button + ' ml-auto'} onClick={onClose}><X size={15}/>{t('Close')}</button>
+      <span className="text-zinc-400">{t('your_library_has_no_map_like_it')}</span>
+      <button type="button" className={button + ' ml-auto'} onClick={onClose}><X size={15}/>{t('close')}</button>
     </div>
     <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-zinc-700"><MapStage map={data}/></div>
-    <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-zinc-400">{t('→ adds the map, ← leaves it out, ↑ ↓ go through the maps.')}</span>{actions}</div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-zinc-400">{t('adds_the_map_leaves_it_out_go_through')}</span>{actions}</div>
   </div>;
 }

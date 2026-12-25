@@ -4,6 +4,8 @@ import type { MapIndexEntry } from '../shared/apiTypes';
 import { isDraftName, matchesDraftFilter, type DraftFilter, type LibraryPair, type SimilarityCriterion } from '../shared/librarySimilarity';
 import { compareSprite, spriteSignature, type SpriteSignature } from './mapVisualSignature';
 import { insertCandidate, intersection, nearby, ngrams, type Posting } from './similarityCandidates';
+import { markPattern } from '../shared/nameMarks';
+import { currentLanguage } from './i18n';
 
 interface ScenerySearchOptions {
   criteria:Partial<Record<SimilarityCriterion,boolean>>;
@@ -33,7 +35,7 @@ function filenameKey(raw:string) {
     .replace(/\.[a-z0-9]{1,5}$/,'');
   // Keep object numbers ("palm2" and "palm3"). Strip only explicit revision and copy markers.
   const clean=stem.replace(/(?:^|[\s_.()-])(?:rev|ver|v|rc)[_. -]?\d+(?:[_.-]\d+)*(?=$|[\s_.()-])/g,'')
-    .replace(/(?:^|[\s_.()-])(?:alpha|beta|draft|test|wip|rough|backup|bak|copy|kopia|szkic|robocza|roboczy)(?:[_. -]?\d+)?(?=$|[\s_.()-])/g,'')
+    .replace(markPattern(String.raw`(?:^|[\s_.()-])(?:alpha|beta|draft|test|wip|rough|backup|bak|copy<copy><draft>)(?:[_. -]?\d+)?(?=$|[\s_.()-])`,'g',currentLanguage().marks),'')
     .replace(/\s*\(\d+\)$/,'').replace(/[^\p{L}\p{N}]+/gu,'');
   return clean||stem.replace(/[^\p{L}\p{N}]+/gu,'');
 }
@@ -67,7 +69,7 @@ export async function searchSimilarSceneries(entries:readonly MapIndexEntry[],op
       seen.add(id);
       const key=names?filenameKey(name):'';
       assets.push({owner:map,anchor:opts.anchorIds?.has(map.id)??false,name,file,key,grams:ngrams(key),
-        draft:isDraftName(name),image:null,buckets:[]});
+        draft:isDraftName(name,currentLanguage().marks),image:null,buckets:[]});
     }
   }
   const total=assets.length*2,anchors=opts.anchorIds?assets.filter(a=>a.anchor):[];

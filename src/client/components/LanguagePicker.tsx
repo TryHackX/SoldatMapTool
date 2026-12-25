@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Languages } from 'lucide-react';
 import type { LanguageInfo } from '@shared/i18n';
-import { lang, setLanguage, t } from '../i18n';
+import { lang, setLanguage, t, speaker } from '../i18n';
 
 /** Language of the interface. The heading is bilingual, so it is easy to find whatever language is chosen. */
 export function LanguagePicker({ disabled, beforeChange = change => change() }: {
@@ -9,7 +9,7 @@ export function LanguagePicker({ disabled, beforeChange = change => change() }: 
   /** The page loads again in the new language: the window may ask first */
   beforeChange?: (change: () => void) => void;
 }) {
-  const [languages, setLanguages] = useState<Array<Pick<LanguageInfo, 'id' | 'name'>>>([{ id: 'en', name: 'English' }, { id: 'pl', name: 'Polski' }]);
+  const [languages, setLanguages] = useState<Array<Pick<LanguageInfo, 'id' | 'name'>>>([speaker().language]);
   useEffect(() => {
     fetch('/api/languages').then(response => response.json()).then(data => { if (data.languages?.length) setLanguages(data.languages); }).catch(() => {});
   }, []);
@@ -36,9 +36,9 @@ export function LanguagePicker({ disabled, beforeChange = change => change() }: 
             {name}
           </button>
         ))}
-        <a href="/admin#languages" target="_blank" rel="noopener" className="text-cyan-300 hover:underline">{t('Add a language or correct texts')} ↗</a>
+        <a href="/admin#languages" target="_blank" rel="noopener" className="text-cyan-300 hover:underline">{t('add_a_language_or_correct_texts')} ↗</a>
       </div>
-      <p className="mt-1 text-[11px] text-zinc-500">{t('Changing the language loads the page again.')}</p>
+      <p className="mt-1 text-[11px] text-zinc-500">{t('changing_the_language_loads_the_page')}</p>
     </div>
   );
 }

@@ -4,13 +4,13 @@ import type { LessonMode } from './choiceHistory';
 import type { EditorValidationIssueUI } from './components/EditorRightDock';
 import type { ReachPicture } from './reachPicture';
 
-export const teamName = (team: number) => (team === 1 || team === 5 ? t('Alpha') : t('Bravo'));
+export const teamName = (team: number) => (team === 1 || team === 5 ? t('alpha') : t('bravo'));
 
 export function missingFlag(team: number, everybody: boolean, flag: number): string {
-  if (everybody) return flag === 14 ? t('Nobody can reach the yellow flag') : t('Nobody can reach the flag of {owner}', { owner: teamName(flag) });
-  if (flag === 14) return t('{team} cannot reach the yellow flag', { team: teamName(team) });
-  if (flag === team + 4) return t('{team} cannot reach its own flag', { team: teamName(team) });
-  return t('{team} cannot reach the flag of {owner}', { team: teamName(team), owner: teamName(flag) });
+  if (everybody) return flag === 14 ? t('nobody_can_reach_the_yellow_flag') : t('nobody_can_reach_the_flag_of_owner', { owner: teamName(flag) });
+  if (flag === 14) return t('team_cannot_reach_the_yellow_flag', { team: teamName(team) });
+  if (flag === team + 4) return t('team_cannot_reach_its_own_flag', { team: teamName(team) });
+  return t('team_cannot_reach_the_flag_of_owner', { team: teamName(team), owner: teamName(flag) });
 }
 
 /**

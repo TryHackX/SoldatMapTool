@@ -1,7 +1,7 @@
 import { categoryFolder, folderName } from '@shared/folderNames';
 import type { PmsMapData } from '@shared/pmsParser';
 import { screenshotFrame, type IfExists, type ScreenshotFolderCheck } from '@shared/screenshots';
-import { lang, t } from '../i18n';
+import { speaker, t } from '../i18n';
 import type { CopiedPicture } from '../utils/copyPicture';
 import { loadSoldatObjectSprites } from './assetLoader';
 import { mapAssetSource, thumbnailUrl } from './mapAssetSource';
@@ -41,7 +41,7 @@ export function canvasToBlob(
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
-        if (!blob) reject(new Error(t('Could not write the picture to a file.')));
+        if (!blob) reject(new Error(t('could_not_write_the_picture_to_a_file')));
         else resolve(blob);
       },
       mimeType,
@@ -54,12 +54,13 @@ export function resolveScreenshotSubfolder(
   settings: Pick<FullSizeExportSettings, 'subfolderMode'>,
   map: Pick<ExportMapContext, 'prefix' | 'modeGroupId' | 'modeGroupName'>
 ): string | undefined {
+  const { language } = speaker();
   if (settings.subfolderMode === 'prefix' && map.prefix) {
-    if (map.prefix === '__none__') return folderName('noPrefix', lang);
-    return map.prefix.replace(/_+$/, '') || folderName('other', lang);
+    if (map.prefix === '__none__') return folderName('no_prefix', language);
+    return map.prefix.replace(/_+$/, '') || folderName('other_prefix', language);
   }
   if (settings.subfolderMode === 'mode' && map.modeGroupId) {
-    return categoryFolder({ id: map.modeGroupId, name: map.modeGroupName }, lang);
+    return categoryFolder({ id: map.modeGroupId, name: map.modeGroupName }, language);
   }
   return undefined;
 }
@@ -82,7 +83,7 @@ export async function checkScreenshotFolder(
   });
   const data = await resp.json().catch(() => null);
   if (!resp.ok || !Array.isArray(data?.existing)) {
-    throw new Error(data?.error || t('Could not look into the folder for screenshots (HTTP {status}).', { status: resp.status }));
+    throw new Error(data?.error || t('could_not_look_into_the_folder', { status: resp.status }));
   }
   return data;
 }
@@ -106,7 +107,7 @@ export async function saveToScreenshots(
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error(
-      data.error || t('Could not save the screenshot to disk (HTTP {status}).', { status: resp.status })
+      data.error || t('could_not_save_the_screenshot_to_disk', { status: resp.status })
     );
   }
   return data;
@@ -130,10 +131,10 @@ async function prepare(map: PmsMapData, settings: PictureLook, { card, signal }:
   try {
     const sprites = anyOverlay(settings.layers) ? await loadSoldatObjectSprites() : null;
     if (!(await glRenderer.loadMap(map, { preferClassicBmp: settings.layers.preferClassicBmp }))) {
-      throw new Error(t('Could not load the map onto the graphics card. Try again.'));
+      throw new Error(t('could_not_load_the_map_onto_the_graphics'));
     }
     if (signal?.aborted) {
-      throw new DOMException(t('Export cancelled.'), 'AbortError');
+      throw new DOMException(t('export_cancelled'), 'AbortError');
     }
     return {
       glRenderer,
@@ -141,7 +142,7 @@ async function prepare(map: PmsMapData, settings: PictureLook, { card, signal }:
       // Asked after a picture was encoded too: a browser may report a lost context only after the running work has ended
       requireContext: () => {
         if (glRenderer.isContextLost()) {
-          throw new Error(t('The graphics card stopped while the picture was drawn, so it was not saved. Try again.'));
+          throw new Error(t('the_graphics_card_stopped_while'));
         }
       },
     };
@@ -209,6 +210,20 @@ export async function drawPictureToCopy(map: PmsMapData, mapBaseName: string, se
   }
 }
 
+/** The whole map on a clear ground, to lie over another one, and the part of the world it shows. A map unit is a pixel as long as the picture may be that large. */
+export async function drawClearPicture(map: PmsMapData, layers: PictureLook['layers']) {
+  const { left, right, top, bottom } = map.fullBounds, look: PictureLook = { layers: { ...layers, showBackground: false }, format: 'webp', includeWatermark: false };
+  const frame = screenshotFrame(map.fullBounds, 0, Math.min(1, SINGLE_PASS_LIMIT / (Math.max(right - left, bottom - top) + 2)));
+  const easel = await prepare(map, look, {});
+  try {
+    const picture = await canvasToBlob(drawWhole(easel, map, '', frame, look), 'image/webp', 0.8);
+    easel.requireContext();
+    return { picture, world: frame.world };
+  } finally {
+    easel.glRenderer.destroy(true);
+  }
+}
+
 /**
  * Generates a 100% (or custom-scaled) Full-Size Screenshot of an entire Soldat map.
  * Automatically uses single-pass WebGL2 rendering for standard maps and seamless
@@ -222,7 +237,7 @@ export async function generateFullSizeScreenshot(
   onProgress?: (progress0to1: number, statusText: string) => void
 ): Promise<ExportResultInfo> {
   if (context.signal?.aborted) {
-    throw new DOMException(t('Export cancelled.'), 'AbortError');
+    throw new DOMException(t('export_cancelled'), 'AbortError');
   }
 
   const srcBounds = settings.boundsMode === 'full' ? map.fullBounds : map.polyBounds;
@@ -233,7 +248,7 @@ export async function generateFullSizeScreenshot(
   const subfolder = resolveScreenshotSubfolder(settings, context);
   const customFolder = settings.customFolder?.trim() || undefined;
 
-  onProgress?.(0.05, t('Loading textures and sceneries of map {map}...', { map: mapBaseName }));
+  onProgress?.(0.05, t('loading_textures_and_sceneries_of_map', { map: mapBaseName }));
 
   let tileSessionId: string | null = null;
   const easel = await prepare(map, settings, context);
@@ -242,11 +257,11 @@ export async function generateFullSizeScreenshot(
   try {
     // Case A: Single-pass GPU export (up to 4096 x 4096)
     if (outWidth <= SINGLE_PASS_LIMIT && outHeight <= SINGLE_PASS_LIMIT) {
-      onProgress?.(0.45, t('Drawing the whole map ({w} × {h} px)...', { w: outWidth, h: outHeight }));
+      onProgress?.(0.45, t('drawing_the_whole_map_w_h_px', { w: outWidth, h: outHeight }));
 
       const finalCanvas = drawWhole(easel, map, mapBaseName, { world, width: outWidth, height: outHeight }, settings);
 
-      onProgress?.(0.8, t('Writing the picture to a file...'));
+      onProgress?.(0.8, t('writing_the_picture_to_a_file'));
       const mime =
         settings.format === 'jpeg'
           ? 'image/jpeg'
@@ -267,7 +282,7 @@ export async function generateFullSizeScreenshot(
 
     onProgress?.(
       0.1,
-      t('Drawing a large map in tiles ({w} × {h} px, {tiles} tiles)...', {
+      t('drawing_a_large_map_in_tiles_w_h_px', {
         w: outWidth,
         h: outHeight,
         tiles: totalTiles,
@@ -290,7 +305,7 @@ export async function generateFullSizeScreenshot(
     });
     const startData = await startRes.json().catch(() => ({}));
     if (!startRes.ok) {
-      throw new Error(startData.error || t('Could not start drawing the picture in tiles.'));
+      throw new Error(startData.error || t('could_not_start_drawing_the_picture'));
     }
     const sessionId: string = startData.sessionId;
     tileSessionId = sessionId;
@@ -302,7 +317,7 @@ export async function generateFullSizeScreenshot(
     for (let ry = 0; ry < rows; ry++) {
       for (let cx = 0; cx < cols; cx++) {
         if (context.signal?.aborted) {
-          throw new DOMException(t('Export cancelled.'), 'AbortError');
+          throw new DOMException(t('export_cancelled'), 'AbortError');
         }
 
         const pxLeft = cx * TILE_SIZE;
@@ -381,13 +396,13 @@ export async function generateFullSizeScreenshot(
           }
         );
         if (!tileRes.ok) {
-          throw new Error(t('Could not save tile ({x}, {y}).', { x: cx, y: ry }));
+          throw new Error(t('could_not_save_tile_x_y', { x: cx, y: ry }));
         }
 
         tileIdx++;
         onProgress?.(
           0.12 + 0.76 * (tileIdx / totalTiles),
-          t('Drawing tile {n} / {total} ({w} × {h} px)...', {
+          t('drawing_tile_total_w_h_px', {
             n: tileIdx,
             total: totalTiles,
             w: outWidth,
@@ -397,7 +412,7 @@ export async function generateFullSizeScreenshot(
       }
     }
 
-    onProgress?.(0.92, t('Assembling the full-size image on disk (Sharp)...'));
+    onProgress?.(0.92, t('assembling_the_full_size_image_on_disk'));
     const finRes = await fetch(
       `/api/screenshots/tile-session/${encodeURIComponent(sessionId)}/finalize`,
       {
@@ -410,7 +425,7 @@ export async function generateFullSizeScreenshot(
     tileSessionId = null; // finalize always consumes the session on the server
     if (!finRes.ok) {
       const errJson = await finRes.json().catch(() => ({}));
-      throw new Error(errJson.error || t('Could not put the full-size picture together.'));
+      throw new Error(errJson.error || t('could_not_put_the_full_size_picture'));
     }
     return { ...(await finRes.json()), width: outWidth, height: outHeight };
   } finally {

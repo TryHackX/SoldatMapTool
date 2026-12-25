@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { CommandPalette } from '../src/client/components/CommandPalette';
 import { speak } from '../src/client/i18n';
 import { findCommands, rememberCommand, type PaletteCommand } from '../src/client/utils/commandSearch';
+import type { OwnWordFilter } from '../src/shared/ownWord';
 import { libraryCommands, mapsNamed, programCommands } from '../src/client/utils/libraryCommands';
 import { LanguageStore } from '../src/server/languages';
 import { ENGLISH } from '../src/shared/i18n';
@@ -57,6 +58,15 @@ test('every command has a name of its own, runs, and says why when it cannot', (
   const why = (state: ReturnType<typeof library>, id: string) => state.commands.find((one) => one.id === id)!.missing;
   assert.deepEqual([why(library(false), 'map-edit'), why(library(true, 0, false), 'map-delete'), why(library(true), 'ticked-delete'), why(library(true, 1), 'ticked-delete')],
     ['Open a map first', 'Switch it on in Settings first', 'Tick maps on the list first', null]);
+});
+
+test('the commands for his stars and his category answer one question each and leave the other as it is', () => {
+  let ownWord: OwnWordFilter | undefined;
+  const filters = { active: [], selectedSourceIds: [], setOwnWord: (change: (now?: OwnWordFilter) => OwnWordFilter | undefined) => { ownWord = change(ownWord); } };
+  const commands = libraryCommands({ meta: null, map: null, versions: [], views: [], filters } as unknown as Parameters<typeof libraryCommands>[0]);
+  const after = (label: string) => { commands.find((one) => one.label === label)!.run(); return ownWord; };
+  assert.deepEqual([after('Without my stars'), after('Without my category'), after('With my stars'), after('Excluded maps'), after('With my category')],
+    [{ stars: 'without' }, { stars: 'without', category: 'without' }, { stars: 'with', category: 'without' }, 'excluded', { category: 'with' }]);
 });
 
 test('a map is found by its name below the commands and opens with Enter', async (t: TestContext) => {

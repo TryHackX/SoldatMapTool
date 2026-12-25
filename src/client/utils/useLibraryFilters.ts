@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { IndexMetaResponse, MapQueryRequest, OwnWordFilter, StatusFilterMode } from '@shared/apiTypes';
-import { cleanFilters, leastStars, NO_EXTRA, OWN_WORDS, strings, type ExtraFilterState, type SavedFilters, type SavedView } from '@shared/savedViews';
+import type { IndexMetaResponse, MapQueryRequest, StatusFilterMode } from '@shared/apiTypes';
+import { askOwnWord, cleanOwnWord, type OwnWordFilter } from '@shared/ownWord';
+import { cleanFilters, leastStars, NO_EXTRA, strings, type ExtraFilterState, type SavedFilters, type SavedView } from '@shared/savedViews';
 import { TRAINING_MODES } from '@shared/trainingLabels';
 import { describeSearchTerm, parseSearchQuery, withoutSearchTerm } from '@shared/searchQuery';
-import { locale, t, tName } from '../i18n';
+import { locale, searchFilters, t, tName, type TextKey } from '../i18n';
 import { aiCategoryName } from './modeNames';
 import { validSourceSelection } from './sourceSelection';
 
@@ -35,25 +36,30 @@ export interface ActiveFilter {
 }
 
 export const statusName = (mode: StatusFilterMode): string => ({
-  all: t('All maps'),
-  custom: t('Own maps'),
-  vanilla: t('From the game'),
-  in_pack: t('Selected'),
-  broken: t('Missing files'),
-  incompatible: t("Won't load in game"),
-  duplicates: t('Exact copies'),
-  favorites: t('Favourites'),
+  all: t('all_maps'),
+  custom: t('own_maps'),
+  vanilla: t('from_the_game'),
+  in_pack: t('selected'),
+  broken: t('missing_files'),
+  incompatible: t('wont_load_in_game'),
+  duplicates: t('exact_copies'),
+  favorites: t('favourites'),
 })[mode];
 
-export const ownWordName = (word: OwnWordFilter): string => ({
-  unrated: t('Unrated'),
-  rated: t('Rated maps'),
-  excluded: t('Excluded maps'),
-})[word];
+/** Each part of the filter by the owner's own word, with its name and with what is left of the filter without it */
+export const ownWordParts = (filter?: OwnWordFilter): Array<{ id: string; label: string; rest?: OwnWordFilter }> => {
+  if (!filter) return [];
+  if (filter === 'excluded') return [{ id: 'excluded', label: t('excluded_maps') }];
+  const { stars, category } = filter;
+  return [
+    ...(stars ? [{ id: 'stars', label: stars === 'with' ? t('with_my_stars') : t('without_my_stars'), rest: askOwnWord(filter, { stars: undefined }) }] : []),
+    ...(category ? [{ id: 'category', label: category === 'with' ? t('with_my_category') : t('without_my_category'), rest: askOwnWord(filter, { category: undefined }) }] : []),
+  ];
+};
 
-export const WEATHERS = [[0, 'No weather'], [1, 'Rain'], [2, 'Sandstorm'], [3, 'Snow']] as const;
+export const WEATHERS = [[0, 'no_weather'], [1, 'rain_2'], [2, 'sandstorm_2'], [3, 'snow_2']] as const satisfies ReadonlyArray<readonly [number, TextKey]>;
 
-export const prefixName = (prefix: string): string => (prefix === '__none__' ? t('(no prefix)') : prefix);
+export const prefixName = (prefix: string): string => (prefix === '__none__' ? t('no_prefix') : prefix);
 
 const without = (value: string) => (list: string[]) => list.filter((x) => x !== value);
 
@@ -66,7 +72,7 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
   const [selectedSourceIds, setSelectedSourceIds] = useState(() => strings(saved.selectedSourceIds));
   const [aiCategories, setAiCategories] = useState(() => strings(saved.aiCategories));
   const [aiMinStars, setAiMinStars] = useState(() => leastStars(saved.aiMinStars));
-  const [ownWord, setOwnWord] = useState(() => OWN_WORDS.find((word) => word === saved.ownWord));
+  const [ownWord, setOwnWord] = useState(() => cleanOwnWord(saved.ownWord));
   const [extraFilters, setExtraFilters] = useState<ExtraFilterState>(() => ({ ...NO_EXTRA, ...(saved.extraFilters ?? {}) }));
   const [searchQuery, setSearchQuery] = useState(typeof saved.searchQuery === 'string' ? saved.searchQuery : '');
   const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
@@ -110,7 +116,7 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
     setSelectedSourceIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   const searchTag = useCallback((tag: string) => {
     setSearchQuery((q) => {
-      const present = parseSearchQuery(q).terms.some(
+      const present = parseSearchQuery(q, searchFilters()).terms.some(
         (term) => term.kind === 'field' && term.field === 'tag' && !term.negate && term.value === tag.toLowerCase()
       );
       return present ? q : `${q.trim()} ${/\s/.test(tag) ? `tag:"${tag}"` : `tag:${tag}`}`.trim();
@@ -179,28 +185,28 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
     for (const id of selectedPrefixes) add('prefix ' + id, prefixName(id), () => setSelectedPrefixes(without(id)));
     for (const id of selectedSubprefixes) add('series ' + id, id, () => setSelectedSubprefixes(without(id)));
     for (const id of aiCategories) {
-      add('ai ' + id, t('AI: {category}', { category: aiCategoryName(id) }), () => setAiCategories(without(id)));
+      add('ai ' + id, t('ai_category', { category: aiCategoryName(id) }), () => setAiCategories(without(id)));
     }
-    if (aiMinStars > 0) add('stars', t('At least {n} ★', { n: aiMinStars.toLocaleString(locale) }), () => setAiMinStars(0));
-    if (ownWord) add('word', ownWordName(ownWord), () => setOwnWord(undefined));
+    if (aiMinStars > 0) add('stars', t('at_least', { n: aiMinStars.toLocaleString(locale) }), () => setAiMinStars(0));
+    for (const { id, label, rest } of ownWordParts(ownWord)) add('own ' + id, label, () => setOwnWord(rest));
     for (const id of selectedSourceIds) {
       add('source ' + id, tName(meta?.sources.find((s) => s.id === id)?.label ?? id), () => setSelectedSourceIds(without(id)));
     }
     const weather = WEATHERS.find(([value]) => value === extraFilters.weather);
     if (weather) add('weather', t(weather[1]), () => setExtraFilters((prev) => ({ ...prev, weather: 'any' })));
     if (extraFilters.requireColliders) {
-      add('colliders', t('Has colliders'), () => setExtraFilters((prev) => ({ ...prev, requireColliders: false })));
+      add('colliders', t('has_colliders'), () => setExtraFilters((prev) => ({ ...prev, requireColliders: false })));
     }
     if (extraFilters.requireWaypoints) {
-      add('waypoints', t('Has bot waypoints'), () => setExtraFilters((prev) => ({ ...prev, requireWaypoints: false })));
+      add('waypoints', t('has_bot_waypoints'), () => setExtraFilters((prev) => ({ ...prev, requireWaypoints: false })));
     }
     if (extraFilters.requireCaseMismatch) {
-      add('case', t('Letter case mismatch (Linux)'), () => setExtraFilters((prev) => ({ ...prev, requireCaseMismatch: false })));
+      add('case', t('letter_case_mismatch_linux'), () => setExtraFilters((prev) => ({ ...prev, requireCaseMismatch: false })));
     }
     // Plain words stand in the search field and need no second place
-    const { terms, structured } = parseSearchQuery(searchQuery);
+    const { terms, structured } = parseSearchQuery(searchQuery, searchFilters());
     if (structured) {
-      terms.forEach((term, i) => add('search ' + i, describeSearchTerm(term, t), () => setSearchQuery((q) => withoutSearchTerm(q, i))));
+      terms.forEach((term, i) => add('search ' + i, describeSearchTerm(term, t), () => setSearchQuery((q) => withoutSearchTerm(q, i, searchFilters()))));
     }
     return list;
   }, [statusFilter, selectedModeGroupIds, selectedPrefixes, selectedSubprefixes, selectedSourceIds, aiCategories, aiMinStars,

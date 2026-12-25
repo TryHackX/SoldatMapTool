@@ -5,7 +5,7 @@
  *
  * It cancels the training during the map network, excludes a map, goes on, kills the driver during the objects
  * network, goes on again, installs the model, trains it further, lets both models draw the same maps, takes the new
- * one, puts the old one back, gives it extra lessons in one mode and draws a map with them. What the networks learn
+ * one, puts the old one back, gives it extra lessons in one mode and a lesson from corrected drawings, and draws a map with them. What the networks learn
  * in that time is worth nothing: only the way through is tried, so run it after a change of the training code and
  * before a long training. It takes the graphics card like a training does. The folder is removed at the end; it
  * stays after a failure and with --keep. */
@@ -19,10 +19,12 @@ import sharp from 'sharp';
 import { TSX_ARGS } from '../../../src/server/platform';
 import { readOther, readUnfinished, readWaiting } from '../../../src/server/mapAiRun';
 import { mapAiPairFile, MAP_AI_MODES, type MapAiModelInfo } from '../../../src/shared/mapgen/api';
+import { CorrectedDrawings } from '../../../src/server/correctedDrawings';
+import { KeptDrawings } from '../../../src/server/keptDrawings';
 import { openStore } from '../../../src/server/trainingStore';
 import { createEmptyMap, makeQuadPolys } from '../../../src/shared/emptyMap';
-import { computeMapBounds } from '../../../src/shared/pmsCompiler';
-import { serializePms, soldatCrc32, type PmsProp } from '../../../src/shared/pmsParser';
+import { computeMapBounds, prepareMapForSave } from '../../../src/shared/pmsCompiler';
+import { parsePmsFull, serializePms, soldatCrc32, type PmsProp } from '../../../src/shared/pmsParser';
 import { lockForTraining, readOptions } from '../pipeline';
 import { completeSet, lessonFile, questionDir, waitingDir } from './publish';
 
@@ -34,6 +36,7 @@ const generator=path.join(root,'data','generator'),models=path.join(generator,'m
 const maps=path.join(root,'soldat','maps');
 /** The Map AI is tested on about one map in twenty, and the objects network asks for at least sixteen of those. */
 const MAPS=330;
+const MODES=['ctf','dm','climb'] as const;
 
 function check(right:unknown,what:string) {
   if(!right)throw Error('The rehearsal failed: '+what);
@@ -56,7 +59,7 @@ async function library() {
     const ground=Array.from({length:columns},()=>random(-300,300));
     map.randomId=i;
     map.polygons=ground.flatMap((top,k)=>makeQuadPolys(start+k*wide,top,start+(k+1)*wide,top+random(30,300),{topColor:{r:random(60,220),g:random(60,220),b:90,a:255}}));
-    const mode=['ctf','dm','climb'][i%3],at=(k:number)=>({x:start+(k+.5)*wide,y:ground[k]-30});
+    const mode=MODES[i%3],at=(k:number)=>({x:start+(k+.5)*wide,y:ground[k]-30});
     const teams=mode==='ctf'?[1,2,5,6]:mode==='climb'?[1,5]:[0,0];
     map.spawnpoints=teams.map((team,index)=>({index,active:true,team,...at(team%2?0:columns-1-index%2)}));
     map.texture='rock.png';
@@ -67,6 +70,20 @@ async function library() {
     });
     map.polyBounds=computeMapBounds(map).polyBounds;
     fs.writeFileSync(path.join(maps,mode+'_rehearsal'+i+'.pms'),serializePms(map));
+  }
+}
+/** Drawings somebody corrected: each time he took the first ledge away. */
+async function correct(count:number) {
+  const kept=new KeptDrawings(path.join(root,'drawings')),store=new CorrectedDrawings(generator);
+  for(let i=0;i<count;i++){
+    const mode=MODES[i%3],id='rehearsal-'+i+'-0',drawn=fs.readFileSync(path.join(maps,mode+'_rehearsal'+i+'.pms')),map=parsePmsFull(drawn);
+    await kept.keep({id,at:new Date().toISOString(),seed:i,seconds:1,device:'processor',detail:'normal',request:{requestId:'rehearsal-'+i,mode:mode==='dm'?'symmetric':mode,seed:i}},
+      {left:0,top:0,width:8,height:8,spawns:[],props:[],colliders:[],globals:null},new Uint8Array(64));
+    store.opened(id,drawn,kept);
+    map.polygons=map.polygons.slice(2);
+    const finished=Buffer.from(serializePms(prepareMapForSave({...map,...computeMapBounds(map)},{geometryDirty:true})));
+    fs.writeFileSync(path.join(maps,mode+'_corrected'+i+'.pms'),finished);
+    store.saving({drawing:id})(mode+'_corrected'+i,finished,kept);
   }
 }
 /** Excludes a map, as the owner does. */
@@ -138,6 +155,11 @@ try {
   const lesson=await train([device,'--focus',mode,'--focus-minutes','0.4']),about=model().lessons?.[mode]??model().tried?.[mode];
   check(lesson.code===0&&about&&Number.isFinite(about.now)&&completeSet(models,true)&&!fs.existsSync(run),'extra lessons in '+mode+' were given and judged on '+about?.maps+' maps');
   check(!model().lessons?.[mode]||size(lessonFile(mode))<.55*size('flow.pt'),model().lessons?.[mode]?'they are kept, in half precision':'they brought too little and are not kept');
+
+  await correct(16);
+  const corrections=await train([device,'--focus','corrections','--focus-minutes','0.6']),taught=model().lessons?.corrections,judged=taught??model().tried?.corrections;
+  check(corrections.code===0&&judged&&Number.isFinite(judged.now)&&completeSet(models,true)&&!fs.existsSync(run),'a lesson from corrected drawings was given and judged on '+judged?.maps+' of them');
+  check(!taught||size(lessonFile('corrections'))<.55*size('flow.pt'),taught?'it is kept':'it brought too little and is not kept');
 
   const drawn=path.join(root,'drawn');
   const {status}=spawnSync(process.execPath,[...TSX_ARGS,fileURLToPath(new URL('./generate.ts',import.meta.url)),'--mode',mode,'--seed','3','--out',drawn],

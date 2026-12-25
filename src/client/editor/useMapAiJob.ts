@@ -61,8 +61,8 @@ export function useMapAiJob(open = true) {
       return own.signal.aborted ? undefined : result;
     } catch (failure) {
       if (own.signal.aborted) return undefined;
-      setError(failure instanceof TypeError ? t('Could not reach the Map AI. Check that the program is still running.')
-        : (failure as Error).message || t('The Map AI could not draw this map.'));
+      setError(failure instanceof TypeError ? t('could_not_reach_the_map_ai_check')
+        : (failure as Error).message || t('the_map_ai_could_not_draw_this_map'));
       look();
       return undefined;
     } finally {
@@ -78,7 +78,7 @@ export function useMapAiJob(open = true) {
   return {
     status, unreachable, checking, look, running, progress, seconds, error, setError, run, stop,
     /** Why it cannot draw now, or that this is being looked up; empty when it can */
-    problem: checking && !status && !unreachable ? t('Checking the Map AI…') : mapAiStatusText(status, unreachable),
+    problem: checking && !status && !unreachable ? t('checking_the_map_ai') : mapAiStatusText(status, unreachable),
   };
 }
 export type MapAiJobView = ReturnType<typeof useMapAiJob>;

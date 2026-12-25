@@ -53,7 +53,7 @@ test('undoing the tunnel and closing the clean map removes only its recovery fil
   });
   sync.rememberRecovered('draft_b',base);
   const {response,finishAndRespond}=pausedRequest();
-  const edit=doc.commit({label:'Insert tunnel',nextMap:inserted});
+  const edit=doc.commit({label:'insert_tunnel',nextMap:inserted});
   const post=sync.save(edit.draftId,edit.map,async () => {
     await response;
     service.saveDraft(edit.draftId,{baseName:edit.currentBaseName,pmsBase64:Buffer.from(serializePms(edit.map)).toString('base64')});

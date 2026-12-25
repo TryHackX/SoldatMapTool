@@ -29,7 +29,7 @@ export function AdminPage() {
     submitting.current = true;
     setBusy(true);
     try { await action(); setMessage(success); }
-    catch (err) { setMessage(err instanceof Error ? err.message : t('Request failed.')); }
+    catch (err) { setMessage(err instanceof Error ? err.message : t('request_failed')); }
     finally {
       try { setStatus(await request('status')); } catch { setStatus(null); }
       submitting.current = false;
@@ -38,7 +38,7 @@ export function AdminPage() {
   }
   // The session expired or the server restarted: back to the sign-in form instead of showing public defaults as settings
   function sessionEnded() {
-    setMessage(t('You were signed out. Sign in again.'));
+    setMessage(t('you_were_signed_out_sign_in_again'));
     request<Status>('status').then(setStatus).catch(() => setStatus(null));
   }
   function authenticate(e: FormEvent) {
@@ -55,33 +55,33 @@ export function AdminPage() {
   return <main className="h-dvh overflow-y-auto bg-zinc-950 text-zinc-100 px-5 py-14">
     <div className={status?.signedIn ? 'mx-auto max-w-2xl space-y-5' : 'mx-auto max-w-lg space-y-5'}>
       <a href="/" className="text-sm text-cyan-300">← Soldat Map Studio</a>
-      <h1 className="text-2xl font-bold">{t('AI training')}</h1>
+      <h1 className="text-2xl font-bold">{t('ai_training')}</h1>
       <section className="rounded-xl border border-zinc-700 bg-zinc-900 p-5 space-y-4 text-sm">
-        {!status ? <button disabled={busy} onClick={() => void run(async () => {})}>{t('Reload')}</button>
+        {!status ? <button disabled={busy} onClick={() => void run(async () => {})}>{t('reload')}</button>
         : !status.signedIn ? <form onSubmit={authenticate} className="space-y-4">
-          <h2 className="font-semibold">{t(status.configured ? 'Sign in' : 'Choose a login and a password')}</h2>
-          <p className="text-zinc-400">{t('Only the training and the icons ask for it. Everything else in the program works without a password.')}</p>
-          <label className="block">{t('Login')}<input ref={loginField} required maxLength={64} autoComplete="username" className={field} value={login} onChange={e=>setLogin(e.target.value)}/></label>
-          <label className="block">{t('Password')}<input required type="password" minLength={status.configured ? 1 : 12} maxLength={256}
+          <h2 className="font-semibold">{t(status.configured ? 'sign_in' : 'choose_a_login_and_a_password')}</h2>
+          <p className="text-zinc-400">{t('only_the_training_and_the_icons_ask')}</p>
+          <label className="block">{t('login')}<input ref={loginField} required maxLength={64} autoComplete="username" className={field} value={login} onChange={e=>setLogin(e.target.value)}/></label>
+          <label className="block">{t('password')}<input required type="password" minLength={status.configured ? 1 : 12} maxLength={256}
             aria-describedby={status.configured ? undefined : 'admin-password-hint'} autoComplete={status.configured ? 'current-password' : 'new-password'}
             className={field} value={password} onChange={e=>setPassword(e.target.value)}/></label>
-          {!status.configured && <p id="admin-password-hint" className="text-zinc-400">{t('Use at least 12 characters.')}</p>}
-          <button type="submit" disabled={busy} className={button}>{t(status.configured ? 'Sign in' : 'Create account')}</button>
+          {!status.configured && <p id="admin-password-hint" className="text-zinc-400">{t('use_at_least_12_characters')}</p>}
+          <button type="submit" disabled={busy} className={button}>{t(status.configured ? 'sign_in' : 'create_account')}</button>
         </form> : <>
           <div className="flex items-center justify-between gap-2">
-            <h2 ref={settingsHeading} tabIndex={-1} className="font-semibold">{t('What the program learns from your maps')}</h2>
-            <button disabled={busy} className="text-zinc-300" onClick={() => void run(() => request('logout', {method:'POST'}))}>{t('Sign out')}</button>
+            <h2 ref={settingsHeading} tabIndex={-1} className="font-semibold">{t('what_the_program_learns_from_your_maps')}</h2>
+            <button disabled={busy} className="text-zinc-300" onClick={() => void run(() => request('logout', {method:'POST'}))}>{t('sign_out')}</button>
           </div>
           <GeneratorSettings request={request} onSignedOut={sessionEnded}/>
-          <Fold title={t('Icons of the editor (Font Awesome)')}>
-            <p>{t(status.font ? 'Active toolbar icons: Font Awesome Solid' : 'Active toolbar icons: Lucide')}</p>
-            <label className="block text-zinc-300">{t('Icon pack for web pages (.zip), up to 96 MiB')}
+          <Fold title={t('icons_of_the_editor_font_awesome')}>
+            <p>{t(status.font ? 'active_toolbar_icons_font_awesome_solid' : 'active_toolbar_icons_lucide')}</p>
+            <label className="block text-zinc-300">{t('icon_pack_for_web_pages_zip_up_to_96_mib')}
               <input type="file" accept=".zip,application/zip" className={field} onChange={e => setFile(e.target.files?.[0] || null)}/>
             </label>
-            <p className="text-zinc-400">{t('The editor uses webfonts/fa-solid-900.woff2 from your ZIP. Reload the editor to see the icons.')}</p>
+            <p className="text-zinc-400">{t('the_editor_uses_webfonts_fa_solid_900')}</p>
             <div className="flex items-center justify-between">
               <button disabled={busy || !file} className={button} onClick={() => file && void run(() =>
-                request('font', {method: 'POST', headers: {'Content-Type':'application/zip'}, body: file}), t('Icon pack installed.'))}>{t('Install icon pack')}</button>
+                request('font', {method: 'POST', headers: {'Content-Type':'application/zip'}, body: file}), t('icon_pack_installed'))}>{t('install_icon_pack')}</button>
             </div>
           </Fold>
         </>}

@@ -25,6 +25,7 @@ import { sceneryLabelsRouter } from './sceneryLabelsRouter';
 import { editorChoicesRouter } from './editorChoices';
 import { editorSuggestions } from './editorSuggestions';
 import { mapAiRouter } from './mapAi';
+import { CorrectedDrawings, countCorrections } from './correctedDrawings';
 import { DrawingGallery } from './drawingGallery';
 import { GroundLight } from './groundLight';
 import { KeptDrawings } from './keptDrawings';
@@ -193,8 +194,8 @@ const app = express();
 // Only this machine may talk to the server (requestGuard.ts): no foreign Host header, no request made by
 // another site, no page of the application inside a foreign frame.
 app.use(requestGuard(() => ({
-  foreign: t('Access is only allowed from this computer (127.0.0.1 / localhost).'),
-  blocked: t('A request from a foreign site was blocked.'),
+  foreign: t('access_is_only_allowed'),
+  blocked: t('a_request_from_a_foreign_site'),
 })));
 
 app.use(i18nMiddleware);
@@ -204,13 +205,15 @@ app.use('/api', (req, _res, next) => {
   next();
 });
 const python = new PythonCheck(path.join(CACHE_DIR, 'python.json'));
-const generator = new GeneratorService(path.join(DATA_DIR, 'generator'), undefined, undefined, python);
+const generator = new GeneratorService(path.join(DATA_DIR, 'generator'), undefined, undefined, python,
+  () => (scanner.isIndexReady() ? countCorrections(path.join(DATA_DIR, 'generator'), scanner.getAllEntries()) : undefined));
 app.use('/api/admin', createAdminRouter(path.join(DATA_DIR, 'admin'), generator));
 app.use('/api/editor/scenery-corrections',sceneryCorrectionsRouter(path.join(DATA_DIR,'generator')));
 const drawings = new KeptDrawings(path.join(CACHE_DIR, 'map-ai'));
 const gallery = new DrawingGallery(path.join(DATA_DIR, 'generator'));
+const correctedDrawings = new CorrectedDrawings(path.join(DATA_DIR, 'generator'));
 app.use('/api/editor/map-ai',mapAiRouter(path.join(DATA_DIR,'generator'),scanner,path.join(DATA_DIR,'runtime','map-ai'),drawings,
-  {python,gallery,light:new GroundLight(path.join(DATA_DIR,'generator'),scanner,CACHE_DIR),training:()=>generator.atWork()!==undefined}));
+  {python,gallery,corrected:correctedDrawings,light:new GroundLight(path.join(DATA_DIR,'generator'),scanner,CACHE_DIR),training:()=>generator.atWork()!==undefined}));
 app.post('/api/editor/choices/suggestions',express.json({limit:'6kb'}),editorSuggestions(path.join(DATA_DIR,'generator'),()=>scanner.getResolver()));
 app.use('/api/editor/choices',editorChoicesRouter(path.join(DATA_DIR,'generator')));
 app.use('/api/editor/scenery-labels',sceneryLabelsRouter(path.join(DATA_DIR,'generator'),()=>scanner.getResolver()));
@@ -218,7 +221,7 @@ let deletedMaps: RemovedMap[] = [];
 const training = trainingLabelsRouter(path.join(DATA_DIR,'generator'),scanner,undefined,()=>deletedMaps,()=>library.excludedCopies);
 app.use('/api/library/training',training);
 app.get('/api/library/ai-categories', (req, res) => {
-  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('The map list is still loading') }); return; }
+  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('the_map_list_is_still_loading') }); return; }
   try {
     res.json(aiCategorySummary(training.libraryView(), { aiMinStars: Number(req.query.minStars) }));
   } catch (err) {
@@ -234,7 +237,7 @@ function rememberRemovedMaps(): void {
 }
 const archiveJobs=createArchiveJobs(path.join(CACHE_DIR,'archive-cleaner'),path.join(WORKSPACE_ROOT,'exports','clean-archives'),()=>appConfig.soldatPath,
   (mapsPath,job)=>addMapSource({path:mapsPath,label:path.basename(job.source)+' · '+job.id.slice(0,8),recursive:false}),async()=>{
-    if(!scanner.isIndexReady())throw new Error(t('The map list is still loading'));
+    if(!scanner.isIndexReady())throw new Error(t('the_map_list_is_still_loading'));
     const entries=scanner.getAllEntries();
     const records=Object.values(labelledLibrary(path.join(DATA_DIR,'generator'),entries).keys).map(recordFile);
     return leftOutRequest(entries,new Set(records.filter(r=>r.mode==='exclude').map(r=>r.key)),await removedMaps.list());
@@ -260,14 +263,14 @@ app.get('/api/editor/course-scenery', async (_req, res) => {
 });
 
 app.get('/api/editor/climb-collections', (_req, res) => {
-  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('The map list is still loading') }); return; }
+  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('the_map_list_is_still_loading') }); return; }
   try { res.json(describeCollections(climbLibrary())); }
   catch (err) { sendError(res, err); }
 });
 
 app.get('/api/editor/climb-profile', async (req, res) => {
   if (!scanner.isIndexReady()) {
-    res.status(503).json({ error: t('The map list is still loading') });
+    res.status(503).json({ error: t('the_map_list_is_still_loading') });
     return;
   }
   const collection = req.query.collection ?? 'all', fold = req.query.fold ?? 'all';
@@ -288,11 +291,11 @@ app.post('/api/config', async (req, res) => {
         ? req.body.soldatPath.trim()
         : appConfig.soldatPath;
     if (!soldatPath) {
-      res.status(400).json({ error: t('Enter the path to the Soldat game folder.') });
+      res.status(400).json({ error: t('enter_the_path_to_the_soldat_game_folder') });
       return;
     }
     if (!fs.existsSync(soldatPath) || !fs.statSync(soldatPath).isDirectory()) {
-      res.status(400).json({ error: t('Folder does not exist: {path}', { path: soldatPath }) });
+      res.status(400).json({ error: t('folder_does_not_exist_path', { path: soldatPath }) });
       return;
     }
 
@@ -301,7 +304,7 @@ app.post('/api/config', async (req, res) => {
     const known = new Set(appConfig.extraSources.map((s) => diskPathKey(s.path)));
     const missing = extraSources.find((s) => !known.has(diskPathKey(s.path)) && !fs.statSync(s.path, { throwIfNoEntry: false })?.isDirectory());
     if (missing) {
-      res.status(400).json({ error: t('Folder does not exist: {path}', { path: missing.path }) });
+      res.status(400).json({ error: t('folder_does_not_exist_path', { path: missing.path }) });
       return;
     }
     // A short scan is awaited here; a long one goes on and the client asks for its status
@@ -317,7 +320,7 @@ app.post('/api/config', async (req, res) => {
 app.get('/api/watch-folders', (_req, res) => { res.set('Cache-Control', 'no-store').json({ on: appConfig.watchFolders }); });
 app.put('/api/watch-folders', (req, res) => {
   try {
-    if (typeof req.body?.on !== 'boolean') throw new LibraryError(t('Expected true or false.'));
+    if (typeof req.body?.on !== 'boolean') throw new LibraryError(t('expected_true_or_false'));
     const next = { ...appConfig, watchFolders: req.body.on };
     saveConfig(next);
     appConfig = next;
@@ -369,17 +372,16 @@ app.post('/api/prefix-rules', (req, res) => {
     let rules = previous.customRules;
     if (req.body?.customRules !== undefined) {
       // The save replaces every rule on disk: a list that would lose a rule or a pattern is refused, not trimmed
-      if (!Array.isArray(req.body.customRules)) throw new WorkshopError(t('The prefix rules must be a list.'), 400);
+      if (!Array.isArray(req.body.customRules)) throw new WorkshopError(t('the_prefix_rules_must_be_a_list'), 400);
       const checked = checkCustomRules(req.body.customRules);
       if (req.body.customRules.length > MAX_CUSTOM_RULES) {
-        throw new WorkshopError(t('Not saved: at most {max} rules are allowed. Remove some rules first.', { max: MAX_CUSTOM_RULES }), 400);
+        throw new WorkshopError(t('not_saved_at_most_max_rules_are_allowed', { max: MAX_CUSTOM_RULES }), 400);
       }
       if (checked.dropped > 0 || checked.patternsLost > 0) {
         throw new WorkshopError(
           tp(
             checked.dropped + checked.patternsLost,
-            'Not saved: {n} rule has an invalid name, prefix or pattern. Correct it first.',
-            'Not saved: {n} rules have an invalid name, prefix or pattern. Correct them first.'
+            'not_saved_rules_have_an_invalid_name'
           ),
           400
         );
@@ -451,7 +453,7 @@ app.post('/api/maps/query-compacts', (req, res) => {
 app.get('/api/maps/:mapId/details', (req, res) => {
   const entry = scanner.getMapEntryWithUserData(req.params.mapId);
   if (!entry) {
-    res.status(404).json({ error: t('Map not found: {id}', { id: req.params.mapId }) });
+    res.status(404).json({ error: t('map_not_found_id', { id: req.params.mapId }) });
     return;
   }
   res.json(entry);
@@ -468,7 +470,7 @@ app.post('/api/maps/:mapId/user-data', (req, res) => {
   try {
     const mapId = req.params.mapId;
     if (!scanner.getMapEntry(mapId)) {
-      res.status(404).json({ error: t('Map not found: {id}', { id: mapId }) });
+      res.status(404).json({ error: t('map_not_found_id', { id: mapId }) });
       return;
     }
     const patch: MapUserDataPatch = {};
@@ -495,7 +497,7 @@ app.get('/api/maps/:mapId/raw', (req, res) => {
   const mapId = req.params.mapId;
   const map = mapNamed(mapId);
   if (!map || !fs.existsSync(map.file)) {
-    res.status(404).json({ error: t('Map not found: {id}', { id: mapId }) });
+    res.status(404).json({ error: t('map_not_found_id', { id: mapId }) });
     return;
   }
   res.setHeader('Content-Type', 'application/octet-stream');
@@ -690,7 +692,7 @@ app.post('/api/packs/inspect-archive', async (req, res) => {
   try {
     const archivePath = String(req.body?.archivePath || '').trim();
     if (!archivePath || !fs.existsSync(archivePath)) {
-      res.status(404).json({ error: t('The specified archive file was not found.') });
+      res.status(404).json({ error: t('the_specified_archive_file_was_not_found') });
       return;
     }
     const maps: Array<{
@@ -710,7 +712,7 @@ app.post('/api/packs/inspect-archive', async (req, res) => {
     await withSafeZipMembers(archivePath, async (members) => {
       let previewBytes = 0;
       for (const member of members) {
-        if (member.directory || member.problem === 'Link or special ZIP member') continue;
+        if (member.directory || member.fault === 'link') continue;
         files.push({ path: member.name, size: member.size });
         if (member.name.toLowerCase().endsWith('.pms')) mapFiles++;
         if (
@@ -753,7 +755,7 @@ app.post('/api/packs/extract-archive', async (req, res) => {
   try {
     const archivePath = String(req.body?.archivePath || '').trim();
     if (!archivePath || !fs.existsSync(archivePath)) {
-      res.status(404).json({ error: t('The archive to extract was not found.') });
+      res.status(404).json({ error: t('the_archive_to_extract_was_not_found') });
       return;
     }
 
@@ -772,7 +774,7 @@ app.post('/api/packs/extract-archive', async (req, res) => {
 
     await addMapSource({
       path: fs.existsSync(path.join(destDir, 'maps')) ? path.join(destDir, 'maps') : destDir,
-      label: t('Map pack: {name}', { name: path.basename(destDir) }),
+      label: t('map_pack_name', { name: path.basename(destDir) }),
     });
 
     const { skippedNames, replaced, backupDir } = extracted;
@@ -794,10 +796,10 @@ app.use('/api/screenshots', createScreenshotRouter({
 app.get('/api/exports/download', (req, res) => {
   try {
     const file = downloads.resolve(String(req.query.path || ''),req.query.token);
-    if (!file) { res.status(403).json({error:t('This file type cannot be downloaded.')}); return; }
+    if (!file) { res.status(403).json({error:t('this_file_type_cannot_be_downloaded')}); return; }
     res.download(file, path.basename(file), {dotfiles:'allow'});
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') res.status(404).json({error:t('File does not exist.')});
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') res.status(404).json({error:t('file_does_not_exist')});
     else sendError(res,error);
   }
 });
@@ -853,7 +855,7 @@ function assertApprovedTarget(expected: unknown, actual: string): void {
   if (typeof expected !== 'string' || !expected) return;
   if (diskPathKey(expected) !== diskPathKey(actual)) {
     throw new WorkshopError(
-      t('The target changed after you approved replacing {file}. Check the target again.', { file: expected }),
+      t('the_target_changed_after_you_approved', { file: expected }),
       409
     );
   }
@@ -953,7 +955,7 @@ app.post(
       try {
         meta = JSON.parse(String(req.query.meta || '{}'));
       } catch {
-        res.status(400).json({ error: t('The data of a tile are not valid.') });
+        res.status(400).json({ error: t('the_data_of_a_tile_are_not_valid') });
         return;
       }
       await workshop.addOptimizeTile(req.params.sessionId, meta, req.body as Buffer);
@@ -1042,32 +1044,48 @@ app.post('/api/editor/save-check', (req, res) => {
 
 app.post('/api/editor/save', async (req, res) => {
   try {
+    const sourceMapId = typeof req.body?.sourceMapId === 'string' ? req.body.sourceMapId : null;
+    const { drawing } = req.body ?? {};
+    let keepCorrection: ReturnType<CorrectedDrawings['saving']> | undefined;
+    try { keepCorrection = correctedDrawings.saving({ drawing, file: sourceMapId ? scanner.getMapEntry(sourceMapId) : undefined }); }
+    catch (e) { console.warn('[map-ai] Cannot look for the drawing of the map', e); }
     const result = await editorService.saveEditedMap({
       baseName: String(req.body?.baseName || ''),
       destination: req.body?.destination || 'soldat_maps',
       customOutputFolder:
         typeof req.body?.customOutputFolder === 'string' ? req.body.customOutputFolder : undefined,
-      sourceMapId: typeof req.body?.sourceMapId === 'string' ? req.body.sourceMapId : null,
+      sourceMapId,
       confirmOverwrite: Boolean(req.body?.confirmOverwrite),
       documentId: typeof req.body?.documentId === 'string' ? req.body.documentId : undefined,
       expectedCrc32: Number.isInteger(req.body?.expectedCrc32) ? req.body.expectedCrc32 : undefined,
       pmsBase64: String(req.body?.pmsBase64 || ''),
+      overlay: req.body?.overlay,
     });
+    const bytes = Buffer.from(String(req.body?.pmsBase64 || ''), 'base64');
     // A saved map that keeps a generated terrain but not its scenery is a lesson for the generator.
     try {
-      const bytes = Buffer.from(String(req.body?.pmsBase64 || ''), 'base64');
       if (recordCorrection(path.join(DATA_DIR, 'generator'), parsePmsFull(bytes), bytes, result.baseName) === 'full') result.correctionsFull = true;
     } catch (e) { console.warn('[scenery] Cannot record the correction', e); }
-    if (validDrawingId(req.body?.drawing)) {
-      const { drawing } = req.body;
+    if (validDrawingId(drawing)) {
       try {
         if (gallery.has(drawing)) gallery.patch(drawing, { savedAs: result.baseName });
         else drawings.change(drawing, { savedAs: result.baseName });
       } catch { /* It is not among the kept ones any more */ }
     }
     res.json(result);
+    // It is compared with every part that was drawn again, which can take seconds
+    try { keepCorrection?.(result.baseName, bytes, gallery.has(drawing) ? gallery.drawings : drawings); }
+    catch (e) { console.warn('[map-ai] Cannot keep what was corrected', e); }
   } catch (err) {
     sendError(res, err, 400);
+  }
+});
+
+app.get('/api/editor/overlay', (req, res) => {
+  try {
+    res.json(editorService.overlayOf(String(req.query.mapId ?? '')) ?? null);
+  } catch (err) {
+    sendError(res, err);
   }
 });
 
@@ -1093,6 +1111,7 @@ app.post('/api/editor/drafts/:draftId', (req, res) => {
       tunnels: req.body?.tunnels,
       sketch: req.body?.sketch,
       groups: req.body?.groups,
+      overlay: req.body?.overlay,
       projectFile: req.body?.projectFile === true,
       openedMapId: req.body?.openedMapId,
       sourceMapId: typeof req.body?.sourceMapId === 'string' ? req.body.sourceMapId : null,
@@ -1193,7 +1212,7 @@ app.delete('/api/editor/prefabs/:id', (req, res) => {
 app.post('/api/system/open-path', (req, res) => {
   const target = String(req.body?.path || '').trim();
   if (!target || !fs.existsSync(target)) {
-    res.status(404).json({ error: t('Path does not exist.') });
+    res.status(404).json({ error: t('path_does_not_exist') });
     return;
   }
   const resolved = path.resolve(target);
@@ -1210,12 +1229,12 @@ async function answerPick(res: express.Response, pick: Promise<string | null>): 
 }
 
 app.post('/api/system/pick-folder', (req, res) => {
-  const description = String(req.body?.description || t('Select a folder')).slice(0, 200);
+  const description = String(req.body?.description || t('select_a_folder')).slice(0, 200);
   void answerPick(res, pickPathDialog('folder', description));
 });
 
 app.post('/api/system/pick-file', (_req, res) => {
-  void answerPick(res, pickPathDialog('file', t('Map archives (*.zip;*.smap)|*.zip;*.smap|All files (*.*)|*.*')));
+  void answerPick(res, pickPathDialog('file', t('map_archives_zip_smap_zip_smap_all_files')));
 });
 
 const enableRestart = installLocalRestart(app, DATA_DIR, PORT, () => [generator.atWork(), archiveJobs.atWork(), library.newMaps.atWork(), serverMaps.atWork(), pickerOpen()].filter((work) => work !== undefined));
@@ -1233,7 +1252,7 @@ app.use('/api/system', systemRouter({
 
 // Unknown API routes answer JSON (instead of the SPA index.html fallback)
 app.use('/api', (_req, res) => {
-  res.status(404).json({ error: t('The server does not know this request.') });
+  res.status(404).json({ error: t('the_server_does_not_know_this_request') });
 });
 
 // Serve built frontend in production

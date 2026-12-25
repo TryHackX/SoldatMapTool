@@ -24,7 +24,7 @@ export function MapJudgement({ mapId, revision, words }: {
       if (!live || !next) return;
       setProblem('');
       setJudged(next);
-    }).catch(() => { if (live) setProblem(t('What you said of this map could not be read.')); });
+    }).catch(() => { if (live) setProblem(t('what_you_said_of_this_map_could_not')); });
     return () => { live = false; };
   }, [mapId, revision, saved, read]);
 
@@ -42,34 +42,33 @@ export function MapJudgement({ mapId, revision, words }: {
   const previous = map?.previous, previousCategory = previous && shown?.categories.find((c) => c.id === previous.categoryId);
   const link = 'ml-1.5 underline hover:text-white cursor-pointer';
 
-  return <section aria-label={t('Your word on this map')} className="space-y-1.5 text-[11px]">
+  return <section aria-label={t('your_word_on_this_map')} className="space-y-1.5 text-[11px]">
     <fieldset disabled={!map} className="space-y-1.5 transition-opacity disabled:opacity-60 disabled:delay-200">
       {/* The place of the number is there before the number */}
       <div className="min-h-4"><QualityBadge hint={estimate} rated={!!map?.rating}/></div>
       <div className="flex items-center">
-        <span className="-ml-1"><StarPicker value={map?.rating ?? 0} size={20} label={t('Map rating')} onPick={(rating) => assign({ rating })}/></span>
-        <button type="button" disabled={!map?.rating} onClick={() => assign({ rating: 0 })} title={t('Clear the rating')} aria-label={t('Clear the rating')}
+        <span className="-ml-1"><StarPicker value={map?.rating ?? 0} size={20} label={t('map_rating')} onPick={(rating) => assign({ rating })}/></span>
+        <button type="button" disabled={!map?.rating} onClick={() => assign({ rating: 0 })} title={t('clear_the_rating')} aria-label={t('clear_the_rating')}
           className="p-1 text-zinc-400 hover:text-white disabled:opacity-20 cursor-pointer"><Minus size={14}/></button>
       </div>
       <div className="flex items-center gap-1.5">
-        <select value={map?.categoryId ?? 0} onChange={(e) => assign({ categoryId: Number(e.target.value) })} aria-label={t('Your category')} title={t('Your category')}
+        <select value={map?.categoryId ?? 0} onChange={(e) => assign({ categoryId: Number(e.target.value) })} aria-label={t('your_category')} title={t('your_category')}
           className={field + ' flex-1 py-1 ' + (excluded ? 'text-rose-200' : map?.categoryId ? 'text-emerald-300' : 'text-zinc-400')}>
-          <option value={0}>{t('No category of yours')}</option>
-          {shown?.categories.map((c) => <option key={c.id} value={c.id}>{c === exclude ? t('Excluded from training') : name(c)}</option>)}
+          <option value={0}>{t('no_category_of_yours')}</option>
+          {shown?.categories.map((c) => <option key={c.id} value={c.id}>{c === exclude ? t('excluded_from_training') : name(c)}</option>)}
         </select>
         <button type="button" aria-pressed={excluded} disabled={!exclude} onClick={() => assign({ categoryId: excluded ? 0 : exclude!.id })}
-          title={excluded ? t('Lift the exclusion') : t('No training learns from an excluded map. It stays in the library.')}
+          title={excluded ? t('lift_the_exclusion') : t('no_training_learns_from_an_excluded_map')}
           className={'inline-flex items-center gap-1 rounded-md border px-2 py-1 cursor-pointer ' + (excluded ? 'border-rose-500/50 bg-rose-500/15 text-rose-200' : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800')}>
-          <Ban size={13}/>{t('Exclude')}</button>
+          <Ban size={13}/>{t('exclude')}</button>
       </div>
     </fieldset>
-    {map && previous && <p className="text-amber-200">{t('You judged an older file of this map:')} {[previousCategory && name(previousCategory), previous.rating && formatStars(previous.rating)].filter(Boolean).join(' · ')}
-      <button type="button" className={link} onClick={() => assign(previous)}>{t('Use it again')}</button></p>}
+    {map && previous && <p className="text-amber-200">{t('you_judged_an_older_file_of_this_map')} {[previousCategory && name(previousCategory), previous.rating && formatStars(previous.rating)].filter(Boolean).join(' · ')}
+      <button type="button" className={link} onClick={() => assign(previous)}>{t('use_it_again')}</button></p>}
     {map && <BarredCopy map={map} save={save}/>}
     {copies?.of === mapId && exclude && <p role="status" className="text-amber-200">
-      {tp(copies.maps.length, '{n} more map has the same ground, without your rating or category: {names}.',
-        '{n} more maps have the same ground, without your rating or category: {names}.', { names: copies.maps.map((c) => c.baseName).join(', ') })}
-      <button type="button" className={link} onClick={() => save({ kind: 'assign', target: copies.maps, categoryId: exclude.id }, copies.maps.map((c) => c.baseName).join(', '))}>{tp(copies.maps.length, 'Exclude it too', 'Exclude them too')}</button></p>}
+      {tp(copies.maps.length, 'more_maps_have_the_same_ground_without', { names: copies.maps.map((c) => c.baseName).join(', ') })}
+      <button type="button" className={link} onClick={() => save({ kind: 'assign', target: copies.maps, categoryId: exclude.id }, copies.maps.map((c) => c.baseName).join(', '))}>{tp(copies.maps.length, 'exclude_them_too')}</button></p>}
     {problem && <p role="alert" className="text-amber-200">{problem}</p>}
   </section>;
 }

@@ -16,6 +16,8 @@ export interface VectoriseOptions {
 }
 export interface VectoriseReport {
   polygons:number; regions:number; tolerance:number; steiner:number;
+  /** The last ones of the polygons: they lie over solid ground for its colours, and nothing collides with them. */
+  shades:number;
   /** Polygons left out: slivers nobody sees and, when even the coarsest outlines are too many, whole regions. */
   dropped:number;
   /** Those of whole regions among them. Absent when everything fits. */
@@ -49,7 +51,7 @@ export function vectorisePlanes(raster:MapRaster,options:VectoriseOptions={}):{p
   let {tolerance,specks}=fineness;
   let graph=trace(raster,specks);
   for(;;){
-    const outlines=graph.simplify(tolerance),patches=(options.outlines?.(outlines.regions)??outlines.regions).map(triangulate);
+    const outlines=graph.simplify(tolerance,!!options.outlines),patches=(options.outlines?.(outlines.regions)??outlines.regions).map(triangulate);
     const count=patches.reduce((sum,p)=>sum+p.faces.length,0);
     if(count>.8*budget){
       if(specks<specksAt(tolerance)){
@@ -67,8 +69,8 @@ export function vectorisePlanes(raster:MapRaster,options:VectoriseOptions={}):{p
       if(p.faces.length>remaining){unfit+=p.faces.length;return false;}
       remaining-=p.faces.length;return true;
     });
-    const result=mesh(kept,raster,graph.ids,budget,options.shift,fineness.visible);
+    const result=mesh(kept,raster,graph.ids,budget,options.shift,fineness.visible,!options.byHand);
     return {polygons:result.polygons,report:{polygons:result.polygons.length,regions:kept.length,
-      tolerance,steiner:result.steiner,dropped:outlines.dropped+unfit+result.dropped,...(unfit?{unfit}:{}),specks,steps:Math.round(outlines.steps*1000)/1000}};
+      tolerance,steiner:result.steiner,shades:result.shades,dropped:outlines.dropped+unfit+result.dropped,...(unfit?{unfit}:{}),specks,steps:Math.round(outlines.steps*1000)/1000}};
   }
 }

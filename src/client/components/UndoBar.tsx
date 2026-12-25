@@ -17,17 +17,17 @@ export interface LibraryNote {
 /** What an undo has done, for the bar */
 export function undoneText({ restored, moved, renamed, takenProblem, left, changed }: LibraryRestoreResult, { decided, folder, back, added }: LibraryUndo = {}): string {
   return [
-    decided && !folder && !back ? t('This pair will come up again.') : '',
-    restored.length === 1 ? restored[0].old ? t('{old} is back in the library as {name}: another map has its name now.', { old: restored[0].old, name: restored[0].name })
-      : t('{name} is back in the library.', { name: restored[0].name })
-      : restored.length ? tp(restored.length, '{n} map is back in the library.', '{n} maps are back in the library.') : '',
+    decided && !folder && !back ? t('this_pair_will_come_up_again') : '',
+    restored.length === 1 ? restored[0].old ? t('old_is_back_in_the_library_as_name', { old: restored[0].old, name: restored[0].name })
+      : t('name_is_back_in_the_library', { name: restored[0].name })
+      : restored.length ? tp(restored.length, 'maps_are_back_in_the_library') : '',
     // The maps of a swap have left again, whatever they are called now
-    back ? '' : renamed?.length === 1 ? t('The map is called {name} again.', { name: renamed[0].name })
-      : renamed ? tp(renamed.length, '{n} map has its name from before again.', '{n} maps have their names from before again.') : '',
-    added && left?.length ? tp(left.length, '{n} added map is out of the library again.', '{n} added maps are out of the library again.', { n: left.length.toLocaleString(locale) }) : '',
-    changed ? t('These stay, because they were changed since: {names}', { names: changed.join(', ') }) : '',
-    moved ? tp(moved, '{n} map is in the backups again.', '{n} maps are in the backups again.') : '',
-    takenProblem ? t('The stars and categories the other maps took over stay with them: {reason}', { reason: takenProblem }) : '',
+    back ? '' : renamed?.length === 1 ? t('the_map_is_called_name_again', { name: renamed[0].name })
+      : renamed ? tp(renamed.length, 'maps_have_their_names_from_before_again') : '',
+    added && left?.length ? tp(left.length, 'added_maps_are_out_of_the_library_again', { n: left.length.toLocaleString(locale) }) : '',
+    changed ? t('these_stay_because_they_were_changed', { names: changed.join(', ') }) : '',
+    moved ? tp(moved, 'maps_are_in_the_backups_again') : '',
+    takenProblem ? t('the_stars_and_categories_the_other_maps', { reason: takenProblem }) : '',
   ].filter(Boolean).join(' ');
 }
 
@@ -48,9 +48,9 @@ export function UndoBar({ steps: { last, bar, busy, problem, undo, close } }: { 
     {last && <button type="button" disabled={busy} title={last.text + ' (Backspace)'} onClick={() => void undo()}
       className="inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded-md bg-cyan-700 px-2.5 py-1 font-semibold text-white hover:bg-cyan-600 disabled:opacity-50">
       {busy ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin"/> : <Undo2 className="h-3.5 w-3.5 shrink-0"/>}
-      <span className="max-w-60 truncate">{bar.fresh ? t('Undo') : t('Undo: {step}', { step: last.text })}</span>
+      <span className="max-w-60 truncate">{bar.fresh ? t('undo') : t('undo_step', { step: last.text })}</span>
     </button>}
-    <button type="button" aria-label={t('Close')} title={t('Close')} onClick={close}
+    <button type="button" aria-label={t('close')} title={t('close')} onClick={close}
       className="shrink-0 rounded p-1 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100"><X className="h-3.5 w-3.5"/></button>
   </div>;
 }

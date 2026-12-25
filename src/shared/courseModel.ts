@@ -75,6 +75,8 @@ export interface GeneratorStatus extends GeneratorConfig {
   /** Since when the running training stands still (scripts/pause-training.ps1). */
   paused?:string;
   mapAiPending?:number;
+  /** Maps of the library in which the owner corrected a drawing of the Map AI a little. */
+  mapAiCorrections?:number;
   /** Maps the owner excludes now that each installed model still learned from. */
   remembered?:{maps:number;scenery:number;mapAi:number};
   model: CourseModel | null;

@@ -51,12 +51,11 @@ import { selectableFilter } from '../layerLocks';
 import { mergeSelections } from '../spatialIndex';
 import { memoIgnoringCallbacks } from '../memoIgnoringCallbacks';
 import { AllObjectsButton, toggledObjects } from '../../components/OverlayLayerChips';
-import { NumberInput } from './EditorFields';
 import { FoldSection } from './EditorPanelCard';
+import { OverlayPanel, type OverlayPanelProps } from './OverlayPanel';
 import { GroupSwitches } from './GroupParts';
 import type { EditorGroups } from '../useGroups';
 import {
-  EditorBlueprintOverlay,
   EditorLayerLocks,
   EditorPlacementDefaults,
   EditorSelection,
@@ -65,7 +64,7 @@ import {
   LeftDockTab,
 } from '../types';
 
-interface EditorLeftDockProps {
+interface EditorLeftDockProps extends OverlayPanelProps {
   documentState: EditorDocumentSnapshot;
   modeHint?: string;
   onDeleteSelected: () => void;
@@ -81,9 +80,6 @@ interface EditorLeftDockProps {
   onChangeLocks: (next: EditorLayerLocks) => void;
   snap: EditorSnapSettings;
   onChangeSnap: (next: EditorSnapSettings) => void;
-  blueprint: EditorBlueprintOverlay | null;
-  onChangeBlueprint: (next: EditorBlueprintOverlay | null) => void;
-  onOpenImageTrace: () => void;
   assetCatalog: EditorAssetCatalogResponse | null;
   assetsFailed: boolean;
   onRefreshAssets: () => void;
@@ -105,10 +101,10 @@ interface EditorLeftDockProps {
 
 /** Names of the categories of the descriptions of the pictures (taxonomy.json) */
 const contentName = (category: string): string | undefined => ({
-  structure: t('Buildings and walls'), signage: t('Signs and lettering'), vegetation: t('Plants'), equipment: t('Equipment'),
-  backdrop: t('Backgrounds'), picture: t('Pictures and photos'), abstract: t('Shapes'), ground: t('Ground'), character: t('Characters'),
-  effect: t('Effects'), rock: t('Rocks'), vehicle: t('Vehicles'), sky: t('Sky'), decal: t('Marks and stains'), remains: t('Remains'),
-  water: t('Water'), weapon: t('Weapons'),
+  structure: t('buildings_and_walls'), signage: t('signs_and_lettering'), vegetation: t('plants'), equipment: t('equipment'),
+  backdrop: t('backgrounds'), picture: t('pictures_and_photos'), abstract: t('shapes'), ground: t('ground'), character: t('characters'),
+  effect: t('effects'), rock: t('rocks'), vehicle: t('vehicles'), sky: t('sky'), decal: t('marks_and_stains'), remains: t('remains'),
+  water: t('water'), weapon: t('weapons'),
 } as Record<string, string>)[category];
 
 const GRID_SIZES = [4, 8, 16, 32, 64, 128];
@@ -126,9 +122,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
   onChangeLocks,
   snap,
   onChangeSnap,
-  blueprint,
-  onChangeBlueprint,
-  onOpenImageTrace,
+  overlay, overlayShown, onShowOverlay, onChangeOverlay, onOverlayHome, onRemoveOverlay, onChooseDrawing, onOpenImageTrace, onDrawOverlay,
   assetCatalog,
   assetsFailed,
   onRefreshAssets,
@@ -188,10 +182,10 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
       inspected.current.clear();
       found=nextSceneryReview(map,eligible,inspected.current);
     }
-    if(!found){setTip({index:-1,reason:t('No other visible scenery. Check layer locks.')});return;}
+    if(!found){setTip({index:-1,reason:t('no_other_visible_scenery_check_layer')});return;}
     inspected.current.add(found.key);
-    setTip({index:found.index,reason:found.reason==='marker'?t('Check visibility of the spawn or flag.'):
-      found.reason==='overlap'?t('The outlines overlap. Check the visible parts.'):t('Check the size and position in this setting.')});
+    setTip({index:found.index,reason:found.reason==='marker'?t('check_visibility_of_the_spawn_or_flag'):
+      found.reason==='overlap'?t('the_outlines_overlap_check_the_visible'):t('check_the_size_and_position')});
     setSwap(true);onSelectSceneries();
     onUpdateSelection({...emptySelection(),props:[found.index]});
     focus(found.index);
@@ -261,10 +255,10 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
         await loadPrefabs();
       } else {
         const body = await res.json().catch(() => null);
-        setPrefabError(body?.error || t('Could not save the prefab.'));
+        setPrefabError(body?.error || t('could_not_save_the_prefab'));
       }
     } catch {
-      setPrefabError(t('Could not save the prefab.'));
+      setPrefabError(t('could_not_save_the_prefab'));
     } finally {
       setSavingPrefab(false);
     }
@@ -272,19 +266,19 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
 
   const handleDeletePrefab = async (id: string) => {
     const name = prefabs.find((p) => p.id === id)?.name ?? '';
-    if (!window.confirm(t('Delete the prefab "{name}"? This cannot be undone.', { name }))) return;
+    if (!window.confirm(t('delete_the_prefab_name_this_cannot', { name }))) return;
     try {
       const res = await fetch(`/api/editor/prefabs/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        setPrefabError(body?.error || t('Could not delete the prefab.'));
+        setPrefabError(body?.error || t('could_not_delete_the_prefab'));
         return;
       }
       setPrefabError('');
       if (activePrefab?.id === id) onSelectPrefab(null);
       await loadPrefabs();
     } catch {
-      setPrefabError(t('Could not delete the prefab.'));
+      setPrefabError(t('could_not_delete_the_prefab'));
     }
   };
 
@@ -312,8 +306,8 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
       for (let i = 0; i < map.polygons.length; i++) {
         const p = map.polygons[i];
         const meta = POLY_TYPES[p.polyType];
-        const typeLabel = meta ? polyTypeName(meta) : t('Type {n}', { n: p.polyType });
-        const label = `${t('Polygon')} #${i + 1}`;
+        const typeLabel = meta ? polyTypeName(meta) : t('type_3', { n: p.polyType });
+        const label = `${t('polygon')} #${i + 1}`;
         if (!passes(p.group, label, typeLabel)) continue;
         const xs = p.vertices.map((v) => v.x);
         const ys = p.vertices.map((v) => v.y);
@@ -340,8 +334,8 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
       for (let i = 0; i < map.props.length; i++) {
         const p = map.props[i];
         if (!p.active) continue;
-        const scName = map.scenery[p.style - 1]?.filename || t('(missing)');
-        const label = `${t('Scenery')} #${i + 1}`;
+        const scName = map.scenery[p.style - 1]?.filename || t('missing_2');
+        const label = `${t('scenery_2')} #${i + 1}`;
         if (!passes(p.group, label, scName)) continue;
         const aabb: PmsBounds = computePropAabb(p);
         list.push({
@@ -363,8 +357,8 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
         const sp = map.spawnpoints[i];
         if (!sp.active) continue;
         const meta = SPAWN_TYPES[sp.team];
-        const sName = meta ? spawnTypeName(meta) : t('Type {n}', { n: sp.team });
-        const label = `${t('Spawn')} #${i + 1}`;
+        const sName = meta ? spawnTypeName(meta) : t('type_3', { n: sp.team });
+        const label = `${t('spawn')} #${i + 1}`;
         if (!passes(sp.group, label, sName)) continue;
         list.push({
           kind: 'spawn',
@@ -384,7 +378,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
       for (let i = 0; i < map.colliders.length; i++) {
         const col = map.colliders[i];
         if (!col.active) continue;
-        const label = `${t('Collider')} #${i + 1}`;
+        const label = `${t('collider')} #${i + 1}`;
         const sub = `Ø ${Math.round(col.radius)} (${Math.round(col.x)}, ${Math.round(col.y)})`;
         if (!passes(col.group, label, sub)) continue;
         const r = Math.max(24, Math.abs(col.radius));
@@ -406,8 +400,8 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
       for (let i = 0; i < map.waypoints.length; i++) {
         const wp = map.waypoints[i];
         if (!wp.active) continue;
-        const label = `${t('Waypoint')} #${i + 1}`;
-        const sub = `${t('Path {n}', { n: wp.pathNum })} • ${tp(wp.connections.length, '{count} link', '{count} links')}`;
+        const label = `${t('waypoint')} #${i + 1}`;
+        const sub = `${t('path', { n: wp.pathNum })} • ${tp(wp.connections.length, 'links')}`;
         if (!passes(wp.group, label, sub)) continue;
         list.push({
           kind: 'waypoint',
@@ -495,10 +489,10 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
       <div className="grid grid-cols-4 border-b border-zinc-800 text-[11px] font-semibold">
         {(
           [
-            ['layers', t('Layers'), <Layers key="l" className="w-3.5 h-3.5" />],
-            ['outliner', t('Objects'), <ListTree key="o" className="w-3.5 h-3.5" />],
-            ['assets', t('Assets'), <ImageIcon key="a" className="w-3.5 h-3.5" />],
-            ['prefabs', t('Prefabs'), <Boxes key="p" className="w-3.5 h-3.5" />],
+            ['layers', t('layers'), <Layers key="l" className="w-3.5 h-3.5" />],
+            ['outliner', t('objects'), <ListTree key="o" className="w-3.5 h-3.5" />],
+            ['assets', t('assets'), <ImageIcon key="a" className="w-3.5 h-3.5" />],
+            ['prefabs', t('prefabs'), <Boxes key="p" className="w-3.5 h-3.5" />],
           ] as const
         ).map(([id, label, icon]) => (
           <button
@@ -521,9 +515,9 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
       <button type="button" className={'flex items-center justify-between gap-1 border-b border-zinc-800 px-3 py-2 text-[11px] font-semibold hover:bg-cyan-950/60 '+(assistant?'bg-cyan-950/70 text-cyan-100':'text-cyan-300')}
         onClick={()=>{onChangeTab('assistant');if(!assistant){setSwap(true);onSelectSceneries();}}}
         aria-pressed={assistant}>
-        <span className="flex items-center gap-1.5"><Sparkles size={14}/>{t('Scenery assistant')}</span>
+        <span className="flex items-center gap-1.5"><Sparkles size={14}/>{t('scenery_assistant')}</span>
         <span className={lesson.active?'text-emerald-300':'rounded bg-cyan-950 px-1.5 text-cyan-200'}>
-          {lesson.status==='error'?t('Retry'):lesson.active?t('Learning · {n}',{n:lesson.total}):'AI'}
+          {lesson.status==='error'?t('retry'):lesson.active?t('learning',{n:lesson.total}):t('ai')}
         </span>
       </button>
       {/* Tab Body */}
@@ -534,13 +528,13 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                  {t('Layers')}
+                  {t('layers')}
                 </span>
                 <AllObjectsButton onClick={() => onChangeLayers(toggledObjects(layers))} />
               </div>
               <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg divide-y divide-zinc-800/70">
                 <LayerControlRow
-                  label={t('Polygons')}
+                  label={t('polygons_2')}
                   count={map.polygons.length}
                   visible={layers.showPolygons}
                   locked={locks.polygons}
@@ -550,7 +544,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   onToggleLocked={() => onChangeLocks({ ...locks, polygons: !locks.polygons })}
                 />
                 <LayerControlRow
-                  label={t('Back scenery (0)')}
+                  label={t('back_scenery_0')}
                   count={map.props.filter((p) => p.active && p.level === 0).length}
                   visible={layers.showSceneryBack}
                   locked={locks.sceneryBack}
@@ -562,7 +556,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   }
                 />
                 <LayerControlRow
-                  label={t('Middle scenery (1)')}
+                  label={t('middle_scenery_1')}
                   count={map.props.filter((p) => p.active && p.level === 1).length}
                   visible={layers.showSceneryMid}
                   locked={locks.sceneryMid}
@@ -572,7 +566,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   onToggleLocked={() => onChangeLocks({ ...locks, sceneryMid: !locks.sceneryMid })}
                 />
                 <LayerControlRow
-                  label={t('Front scenery (2)')}
+                  label={t('front_scenery_2')}
                   count={map.props.filter((p) => p.active && p.level === 2).length}
                   visible={layers.showSceneryFront}
                   locked={locks.sceneryFront}
@@ -585,13 +579,13 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 />
                 {layers.showSceneryFront && (
                   <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 bg-zinc-900/40">
-                    <span className="text-[11px] text-zinc-400">{t('Front cover opacity')}</span>
+                    <span className="text-[11px] text-zinc-400">{t('front_cover_opacity')}</span>
                     <input
                       type="range"
                       min={10}
                       max={100}
                       step={5}
-                      aria-label={t('Front cover opacity')}
+                      aria-label={t('front_cover_opacity')}
                       value={Math.round(layers.frontSceneryOpacity * 100)}
                       onChange={(e) =>
                         onChangeLayers({
@@ -604,14 +598,14 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   </div>
                 )}
                 <LayerControlRow
-                  label={t('Flags')}
+                  label={t('flags')}
                   visible={layers.showFlags}
                   locked={locks.flags}
                   onToggleVisible={() => onChangeLayers({ ...layers, showFlags: !layers.showFlags })}
                   onToggleLocked={() => onChangeLocks({ ...locks, flags: !locks.flags })}
                 />
                 <LayerControlRow
-                  label={t('Spawn points')}
+                  label={t('spawn_points')}
                   visible={layers.showSpawns}
                   locked={locks.spawns}
                   onToggleVisible={() =>
@@ -620,7 +614,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   onToggleLocked={() => onChangeLocks({ ...locks, spawns: !locks.spawns })}
                 />
                 <LayerControlRow
-                  label={t('Bonuses')}
+                  label={t('bonuses')}
                   visible={layers.showBonuses}
                   locked={locks.bonuses}
                   onToggleVisible={() =>
@@ -629,7 +623,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   onToggleLocked={() => onChangeLocks({ ...locks, bonuses: !locks.bonuses })}
                 />
                 <LayerControlRow
-                  label={t('Colliders')}
+                  label={t('colliders_2')}
                   count={map.colliders.filter((c) => c.active).length}
                   visible={layers.showColliders}
                   locked={locks.colliders}
@@ -639,7 +633,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   onToggleLocked={() => onChangeLocks({ ...locks, colliders: !locks.colliders })}
                 />
                 <LayerControlRow
-                  label={t('Bot waypoints')}
+                  label={t('bot_waypoints')}
                   count={map.waypoints.filter((w) => w.active).length}
                   visible={layers.showWaypoints}
                   locked={locks.waypoints}
@@ -654,16 +648,16 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
             {/* Snap & Grid Settings */}
             <div className="space-y-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                {t('Snapping and joining')}
+                {t('snapping_and_joining')}
               </div>
               <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg p-2.5 space-y-2">
                 <CheckboxRow
                   checked={snap.snapToGrid}
                   onChange={(v) => onChangeSnap({ ...snap, snapToGrid: v })}
-                  label={`${t('Snap to grid')} [G]`}
+                  label={`${t('snap_to_grid')} [G]`}
                 />
                 <label className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-400 text-[11px]">{t('Grid size (units)')}</span>
+                  <span className="text-zinc-400 text-[11px]">{t('grid_size_units')}</span>
                   <select
                     value={snap.gridSize}
                     onChange={(e) => onChangeSnap({ ...snap, gridSize: Number(e.target.value) })}
@@ -672,160 +666,47 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     {GRID_SIZES.map((gs) => <option key={gs} value={gs}>{gs}</option>)}
                   </select>
                 </label>
-                <FoldSection title={t('More snapping')}>
+                <FoldSection title={t('more_snapping')}>
                   {snap.snapToGrid && (
                     <p className="text-[10px] text-zinc-500 leading-snug">
-                      {t('Only a corner close to the pointer wins over the grid. Edges, guides and angle steps wait until you turn it off.')}
+                      {t('only_a_corner_close_to_the_pointer_wins')}
                     </p>
                   )}
                   <CheckboxRow
                     checked={snap.snapToVertices}
                     onChange={(v) => onChangeSnap({ ...snap, snapToVertices: v })}
-                    label={t('Snap to polygon corners')}
+                    label={t('snap_to_polygon_corners')}
                   />
                   <CheckboxRow
                     checked={snap.snapToEdges}
                     onChange={(v) => onChangeSnap({ ...snap, snapToEdges: v })}
-                    label={t('Snap to polygon edges')}
+                    label={t('snap_to_polygon_edges')}
                   />
                   <CheckboxRow
                     checked={snap.angleSnap}
                     onChange={(v) => onChangeSnap({ ...snap, angleSnap: v })}
-                    label={t('Snap angles to 15° steps')}
+                    label={t('snap_angles_to_15_steps')}
                   />
                   <CheckboxRow
                     checked={snap.smartGuides}
                     onChange={(v) => onChangeSnap({ ...snap, smartGuides: v })}
-                    label={t('Smart alignment guides')}
+                    label={t('smart_alignment_guides')}
                   />
                   <CheckboxRow
                     checked={snap.weldSharedVertices}
                     onChange={(v) => onChangeSnap({ ...snap, weldSharedVertices: v })}
-                    label={t('Move corners that polygons share together')}
+                    label={t('move_corners_that_polygons_share')}
                   />
                   {!snap.weldSharedVertices && (
                     <p className="text-[10px] text-zinc-500 leading-snug">
-                      {t('Only the corner of the polygon you press in moves.')}
+                      {t('only_the_corner_of_the_polygon_you_press')}
                     </p>
                   )}
                 </FoldSection>
               </div>
             </div>
 
-            {/* Reference Blueprint Underlay */}
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  {t('Picture under the map')}
-                </div>
-                {blueprint && <button
-                  type="button"
-                  onClick={onOpenImageTrace}
-                  className="text-[10px] text-emerald-300 hover:text-emerald-200 font-semibold cursor-pointer"
-                >
-                  {t('Change...')}
-                </button>}
-              </div>
-              {blueprint ? (
-                <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] text-cyan-200 truncate">
-                      {blueprint.name}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeBlueprint({ ...blueprint, visible: !blueprint.visible })
-                        }
-                        title={blueprint.visible ? t('Hide the picture') : t('Show the picture')}
-                        className="p-1 rounded hover:bg-zinc-800 text-zinc-300 cursor-pointer"
-                      >
-                        {blueprint.visible ? (
-                          <Eye className="w-3.5 h-3.5 text-cyan-300" />
-                        ) : (
-                          <EyeOff className="w-3.5 h-3.5 text-zinc-500" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onChangeBlueprint(null)}
-                        title={t('Remove the picture')}
-                        className="p-1 rounded hover:bg-red-500/20 text-zinc-400 hover:text-red-300 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <label className="space-y-0.5 block">
-                    <div className="flex justify-between text-[10px] text-zinc-400">
-                      <span>{t('Opacity of the picture')}</span>
-                      <span className="font-mono text-zinc-200">
-                        {Math.round(blueprint.opacity * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={5}
-                      max={95}
-                      value={Math.round(blueprint.opacity * 100)}
-                      onChange={(e) =>
-                        onChangeBlueprint({
-                          ...blueprint,
-                          opacity: Number(e.target.value) / 100,
-                        })
-                      }
-                      className="w-full accent-cyan-400"
-                    />
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <label className="space-y-0.5 block">
-                      <span className="text-[10px] text-zinc-500">{t('Scale')}</span>
-                      <NumberInput
-                        step={0.25}
-                        min={0.05}
-                        value={blueprint.scale}
-                        onChange={(e) =>
-                          onChangeBlueprint({
-                            ...blueprint,
-                            scale: Math.max(0.05, Number(e.target.value) || 1),
-                          })
-                        }
-                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-100"
-                      />
-                    </label>
-                    <label className="space-y-0.5 block">
-                      <span className="text-[10px] text-zinc-500">X</span>
-                      <NumberInput
-                        value={Math.round(blueprint.x)}
-                        onChange={(e) =>
-                          onChangeBlueprint({ ...blueprint, x: Number(e.target.value) || 0 })
-                        }
-                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-100"
-                      />
-                    </label>
-                    <label className="space-y-0.5 block">
-                      <span className="text-[10px] text-zinc-500">Y</span>
-                      <NumberInput
-                        value={Math.round(blueprint.y)}
-                        onChange={(e) =>
-                          onChangeBlueprint({ ...blueprint, y: Number(e.target.value) || 0 })
-                        }
-                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-100"
-                      />
-                    </label>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenImageTrace}
-                  className="w-full py-2 px-2.5 rounded-lg bg-zinc-950/60 hover:bg-zinc-900 border border-dashed border-zinc-800 hover:border-emerald-500/40 text-[11px] text-zinc-400 hover:text-zinc-200 text-left cursor-pointer transition"
-                >
-                  {t('Pin a sketch or convert an image into Soldat polygons...')}
-                </button>
-              )}
-            </div>
+            <OverlayPanel {...{ overlay, overlayShown, onShowOverlay, onChangeOverlay, onOverlayHome, onRemoveOverlay, onChooseDrawing, onOpenImageTrace, onDrawOverlay }} />
           </>
         )}
 
@@ -840,7 +721,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   setOutlinerQuery(e.target.value);
                   setOutlinerLimit(250);
                 }}
-                placeholder={t('Filter objects...')}
+                placeholder={t('filter_objects')}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-md pl-8 pr-2.5 py-1.5 text-xs text-zinc-100 focus:border-cyan-500 focus:outline-none"
               />
             </div>
@@ -848,12 +729,12 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
             <div className="flex flex-wrap gap-1">
               {(
                 [
-                  ['all', t('All')],
-                  ['polygon', t('Polygons')],
-                  ['prop', t('Sceneries')],
-                  ['spawn', t('Spawns')],
-                  ['collider', t('Colliders')],
-                  ['waypoint', t('Bots')],
+                  ['all', t('all')],
+                  ['polygon', t('polygons_2')],
+                  ['prop', t('sceneries_2')],
+                  ['spawn', t('spawns_2')],
+                  ['collider', t('colliders_2')],
+                  ['waypoint', t('bots')],
                 ] as const
               ).map(([cat, label]) => (
                 <button
@@ -876,7 +757,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
             </div>
 
             <div className="text-[10px] text-zinc-500">
-              {t('Showing {shown} of {total} objects', {
+              {t('showing_shown_of_total_objects', {
                 shown: outlinerRows.slice(0, outlinerLimit).reduce((n, row) => n + ('items' in row ? (row.unfolded ? 0 : row.items.length) : 1), 0),
                 total: outlinerItems.length,
               })}
@@ -893,7 +774,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   };
                   return (
                     <div key={`group-${group.id}`} className={`pr-2.5 flex items-center gap-1 ${selected ? 'bg-cyan-500/15 text-cyan-100' : 'hover:bg-zinc-900'}`}>
-                      <button type="button" aria-expanded={unfolded} aria-label={t('Objects of {name}', { name: group.name })}
+                      <button type="button" aria-expanded={unfolded} aria-label={t('objects_of_name', { name: group.name })}
                         onClick={() => setUnfoldedGroups((now) => (now.includes(group.id) ? now.filter((id) => id !== group.id) : [...now, group.id]))}
                         className="pl-1.5 py-2 text-zinc-400 hover:text-zinc-100 cursor-pointer">
                         {unfolded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
@@ -948,7 +829,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                         select(singleSel);
                         onFocusBounds(item.bounds);
                       }}
-                      title={t('Focus camera on object')}
+                      title={t('focus_camera_on_object')}
                       className="p-1 rounded text-zinc-500 hover:text-cyan-300 hover:bg-zinc-800 shrink-0 cursor-pointer"
                     >
                       <LocateFixed className="w-3 h-3" />
@@ -958,7 +839,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
               })}
               {outlinerItems.length === 0 && (
                 <div className="p-3 text-center text-zinc-500 text-[11px]">
-                  {t('No matching objects.')}
+                  {t('no_matching_objects')}
                 </div>
               )}
             </div>
@@ -969,7 +850,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 onClick={() => setOutlinerLimit((n) => n + 300)}
                 className="w-full py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200 cursor-pointer"
               >
-                {t('Show more ({remaining} left)', {
+                {t('show_more_remaining_left', {
                   remaining: outlinerRows.length - outlinerLimit,
                 })}
               </button>
@@ -980,10 +861,10 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
         {assistant && proposal}
         {assetsShown && (
           <div className="space-y-2.5">
-            {assistant && <button type="button" onClick={onDecorate} title={t('The Map AI proposes scenery, colliders and kits for your terrain. Nothing changes on the map until you take them.')}
-              className="flex w-full items-center justify-center gap-1.5 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-cyan-500 cursor-pointer"><Sparkles size={13}/>{t('Decorate the map')}</button>}
-            {assistant && <button type="button" onClick={onDrawPartAgain} title={t('Outline a part of the map, and the Map AI draws its ground, scenery and spawn points anew')}
-              className="flex w-full items-center justify-center gap-1.5 rounded border border-cyan-700 px-2 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-950 cursor-pointer"><Sparkles size={13}/>{t('Draw a part again')}</button>}
+            {assistant && <button type="button" onClick={onDecorate} title={t('the_map_ai_proposes_scenery_colliders')}
+              className="flex w-full items-center justify-center gap-1.5 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-cyan-500 cursor-pointer"><Sparkles size={13}/>{t('decorate_the_map')}</button>}
+            {assistant && <button type="button" onClick={onDrawPartAgain} title={t('outline_a_part_of_the_map_and_the_map_ai')}
+              className="flex w-full items-center justify-center gap-1.5 rounded border border-cyan-700 px-2 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-950 cursor-pointer"><Sparkles size={13}/>{t('draw_a_part_again')}</button>}
             {assistant?<SceneryAssistant lesson={lesson} map={map} props={selection.props} replace={replace} onPick={chooseImage}
               onChange={value=>{setSwap(value);if(value)onSelectSceneries();}} onFocus={()=>focus()} onRemove={onDeleteSelected}
               onInspect={inspect} tip={tip&&(tip.index===-1||selection.props[0]===tip.index)?tip.reason:undefined}
@@ -1001,7 +882,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {t('Sceneries ({count})', { count: sceneryCards.length })}
+                {t('sceneries_3', { count: sceneryCards.length })}
               </button>
               <button
                 type="button"
@@ -1015,7 +896,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {t('Textures ({count})', { count: assetCatalog?.textures.length ?? 0 })}
+                {t('textures_2', { count: assetCatalog?.textures.length ?? 0 })}
               </button>
             </div>}
 
@@ -1029,15 +910,15 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     setAssetQuery(e.target.value);
                     setAssetLimit(120);
                   }}
-                  placeholder={assetCategory === 'scenery-gfx' ? t('Name, or what it shows...') : t('Search files...')}
-                  aria-label={t('Search pictures')}
+                  placeholder={assetCategory === 'scenery-gfx' ? t('name_or_what_it_shows') : t('search_files')}
+                  aria-label={t('search_pictures')}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-md pl-8 pr-2 py-1.5 text-xs text-zinc-100 focus:border-cyan-500 focus:outline-none"
                 />
               </div>
               <button
                 type="button"
                 onClick={onRefreshAssets}
-                title={t('Read the list of files from the disk again')}
+                title={t('read_the_list_of_files_from_the_disk')}
                 className="p-1.5 rounded-md bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -1047,9 +928,9 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
             <div className="flex items-center gap-1">
               {(
                 [
-                  ['all', t('All')],
-                  ['vanilla', t('From the game')],
-                  ['custom', t('Custom')],
+                  ['all', t('all')],
+                  ['vanilla', t('from_the_game')],
+                  ['custom', t('custom_2')],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -1070,20 +951,20 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   type="button"
                   onClick={() => setAssetUsedOnly((v) => !v)}
                   aria-pressed={assetUsedOnly}
-                  title={t('Show only the sceneries this map uses')}
+                  title={t('show_only_the_sceneries_this_map_uses')}
                   className={`ml-auto px-2 py-0.5 rounded text-[10px] border cursor-pointer ${
                     assetUsedOnly
                       ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
                       : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200'
                   }`}
                 >
-                  {t('In this map')}
+                  {t('in_this_map')}
                 </button>
               )}
             </div>
 
             {assetCategory === 'scenery-gfx' && contentKinds.length > 0 && (
-              <div role="group" aria-label={t('What the picture shows')} className="flex flex-wrap gap-1">
+              <div role="group" aria-label={t('what_the_picture_shows')} className="flex flex-wrap gap-1">
                 {contentKinds.map((kind) => (
                   <button
                     key={kind}
@@ -1108,7 +989,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
 
             {!assistant && assetCategory === 'scenery-gfx' && recentSceneries.length > 0 && (
               <div className="space-y-1">
-                <div className="text-[10px] text-zinc-500">{t('Recently stamped')}</div>
+                <div className="text-[10px] text-zinc-500">{t('recently_stamped')}</div>
                 <div className="flex flex-wrap gap-1">
                   {recentSceneries.map((name) => (
                     <button
@@ -1138,9 +1019,9 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
             )}
 
             {assetsFailed ? (
-              <ListProblem text={t('Could not read the files.')} onRetry={onRefreshAssets} />
+              <ListProblem text={t('could_not_read_the_files')} onRetry={onRefreshAssets} />
             ) : filteredAssets.length === 0 && (
-              <div className="text-center text-zinc-500 text-[11px] py-4">{assetCatalog ? t('No files match') : t('Loading…')}</div>
+              <div className="text-center text-zinc-500 text-[11px] py-4">{assetCatalog ? t('no_files_match') : t('loading')}</div>
             )}
 
             <div className="grid grid-cols-2 gap-2">
@@ -1167,10 +1048,10 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     title={
                       assetCategory === 'scenery-gfx'
                         ? ('content' in item && item.content?.caption ? item.content.caption + '\n' : '') +
-                          (replace?t('Replace with {name}',{name:item.name}):t('Select {name} for Scenery tool', { name: item.name }))
+                          (replace?t('replace_with_name',{name:item.name}):t('select_name_for_scenery_tool', { name: item.name }))
                         : tooLongForPms
-                        ? t('The name of the texture is longer than the 24 characters a map can store ({name})', { name: item.name })
-                        : t('Set map main texture to {name}', { name: item.name })
+                        ? t('the_name_of_the_texture_is_longer_than', { name: item.name })
+                        : t('set_map_main_texture_to_name', { name: item.name })
                     }
                     className={`w-full p-1.5 rounded-lg border text-left transition-colors flex flex-col gap-1 ${
                       tooLongForPms
@@ -1202,21 +1083,21 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                       <span className="truncate">
                         {loadedDims[dimKey] || (item.name.toLowerCase().endsWith('.png') ? 'PNG' : 'BMP')}
                         {'hdTwin' in item && item.hdTwin && (
-                          <span className="ml-1 text-amber-300" title={t('An HD .png version is loaded instead in Soldat 1.7.1')}>
+                          <span className="ml-1 text-amber-300" title={t('an_hd_png_version_is_loaded_instead')}>
                             HD
                           </span>
                         )}
                       </span>
                       {usedCount > 0 && (
-                        <span className="px-1 rounded bg-cyan-500/20 text-cyan-200 font-semibold" title={t('Used {count}× in this map', { count: usedCount })}>
+                        <span className="px-1 rounded bg-cyan-500/20 text-cyan-200 font-semibold" title={t('used_in_this_map', { count: usedCount })}>
                           ×{usedCount}
                         </span>
                       )}
                       <span
                         className={item.isVanilla ? 'text-sky-400' : 'text-emerald-400'}
-                        title={item.isVanilla ? t('Comes with Soldat') : t('Custom file')}
+                        title={item.isVanilla ? t('comes_with_soldat') : t('custom_file')}
                       >
-                        {item.isVanilla ? t('from the game') : t('custom')}
+                        {item.isVanilla ? t('from_the_game_2') : t('custom')}
                       </span>
                     </div>
                   </button>
@@ -1225,8 +1106,8 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                       <button
                         type="button"
                         onClick={() => onPicture(item.name)}
-                        title={t('Which maps use this picture')}
-                        aria-label={t('Which maps use this picture')}
+                        title={t('which_maps_use_this_picture')}
+                        aria-label={t('which_maps_use_this_picture')}
                         className="p-1 rounded bg-zinc-950/90 border border-zinc-700 text-zinc-300 hover:text-violet-200 cursor-pointer"
                       >
                         <Images className="w-3 h-3" />
@@ -1235,7 +1116,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                         <button
                           type="button"
                           onClick={() => onUpdateSelection({ ...emptySelection(), props: propsUsingScenery(map, item.name) })}
-                          title={t('Select all {count} in the map', { count: usedCount })}
+                          title={t('select_all_in_the_map', { count: usedCount })}
                           className="p-1 rounded bg-zinc-950/90 border border-zinc-700 text-zinc-300 hover:text-cyan-200 cursor-pointer"
                         >
                           <MousePointerClick className="w-3 h-3" />
@@ -1245,7 +1126,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                         <button
                           type="button"
                           onClick={() => onReplaceSelectedScenery(item.name)}
-                          title={t('Use this image for the {count} selected sceneries', { count: selection.props.length })}
+                          title={t('use_this_image_for_the_selected', { count: selection.props.length })}
                           className="p-1 rounded bg-zinc-950/90 border border-zinc-700 text-zinc-300 hover:text-amber-200 cursor-pointer"
                         >
                           <Replace className="w-3 h-3" />
@@ -1264,7 +1145,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 onClick={() => setAssetLimit((n) => n + 120)}
                 className="w-full py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200 cursor-pointer"
               >
-                {t('Show more ({remaining} left)', {
+                {t('show_more_remaining_left', {
                   remaining: filteredAssets.length - assetLimit,
                 })}
               </button>
@@ -1281,13 +1162,13 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
               {prefabError && <p role="alert" className="text-[11px] text-red-300">{prefabError}</p>}
               <div className="text-[11px] font-semibold text-zinc-200 flex items-center gap-1.5">
                 <FolderKanban className="w-3.5 h-3.5 text-cyan-400" />
-                <span>{t('Save the selection as a prefab')}</span>
+                <span>{t('save_the_selection_as_a_prefab')}</span>
               </div>
               <input
                 type="text"
                 value={prefabName}
                 onChange={(e) => setPrefabName(e.target.value)}
-                placeholder={t('Name of the prefab (e.g. bunker)...')}
+                placeholder={t('name_of_the_prefab_e_g_bunker')}
                 maxLength={60}
                 className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-100 focus:border-cyan-500 focus:outline-none"
               />
@@ -1297,28 +1178,28 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 className="w-full py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-35 text-xs font-semibold text-white flex items-center justify-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>{t('Save prefab')}</span>
+                <span>{t('save_prefab')}</span>
               </button>
             </form>
 
             {activePrefab && (
               <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-lg p-2.5 flex items-center justify-between gap-2 text-[11px] text-emerald-100">
                 <span className="truncate">
-                  {t('Stamping: {name} (click map)', { name: activePrefab.name })}
+                  {t('stamping_name_click_map', { name: activePrefab.name })}
                 </span>
                 <button
                   type="button"
                   onClick={() => onSelectPrefab(null)}
                   className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-200 cursor-pointer shrink-0"
                 >
-                  {t('Stop')}
+                  {t('stop')}
                 </button>
               </div>
             )}
 
             {!!buildings.length&&<details className="rounded border border-zinc-700 p-2">
-              <summary className="cursor-pointer text-xs text-cyan-200">{t('Buildings from maps · read only')} ({buildings.length})</summary>
-              <input className="my-2 w-full bg-zinc-950 p-1 text-xs" placeholder={t('Filter by map or building part')}
+              <summary className="cursor-pointer text-xs text-cyan-200">{t('buildings_from_maps_read_only')} ({buildings.length})</summary>
+              <input className="my-2 w-full bg-zinc-950 p-1 text-xs" placeholder={t('filter_by_map_or_building_part')}
                 value={buildingQuery} onChange={e=>setBuildingQuery(e.target.value)}/>
               <div className="max-h-72 overflow-y-auto">
                 {buildings.filter(p=>(p.name+' '+p.labels.join(' ')).toLowerCase().includes(buildingQuery.toLowerCase())).map(p=>
@@ -1327,7 +1208,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     title={[p.source,...p.required].join('\n')}>
                     <BuildingPreview item={p}/>
                     <span className="min-w-0"><span className="block truncate">{p.name}</span>
-                      <span className="block text-[10px] text-zinc-400">{Math.round(p.bounds.width)} × {Math.round(p.bounds.height)} · {t('Custom files · {n}',{n:p.required.length})}</span>
+                      <span className="block text-[10px] text-zinc-400">{Math.round(p.bounds.width)} × {Math.round(p.bounds.height)} · {t('custom_files',{n:p.required.length})}</span>
                     </span>
                   </button>)}
               </div>
@@ -1351,7 +1232,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     >
                       <div className="font-semibold text-xs truncate">{pf.name}</div>
                       <div className="text-[10px] text-zinc-400 font-mono">
-                        {t('{polys} polygons • {props} sceneries', {
+                        {t('polys_polygons_props_sceneries', {
                           polys: pf.bundle.polygons.length,
                           props: pf.bundle.props.length,
                         })}{' '}
@@ -1362,7 +1243,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeletePrefab(pf.id)}
-                      title={t('Delete prefab')}
+                      title={t('delete_prefab')}
                       className="p-1 rounded text-zinc-500 hover:text-red-300 hover:bg-zinc-800 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1371,10 +1252,10 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 );
               })}
               {prefabList === 'failed' ? (
-                <ListProblem text={t('Could not read your prefabs.')} onRetry={() => void loadPrefabs()} />
+                <ListProblem text={t('could_not_read_your_prefabs')} onRetry={() => void loadPrefabs()} />
               ) : prefabs.length === 0 && (
                 <div className="text-center text-zinc-500 text-[11px] py-4">
-                  {prefabList === 'loading' ? t('Loading…') : t('Select any map elements and save them here for 1-click reuse across maps.')}
+                  {prefabList === 'loading' ? t('loading') : t('select_any_map_elements_and_save_them')}
                 </div>
               )}
             </div>
@@ -1389,7 +1270,7 @@ const ListProblem: React.FC<{ text: string; onRetry: () => void }> = ({ text, on
   <div role="alert" className="flex items-center justify-between gap-2 rounded border border-red-500/35 bg-red-500/10 px-2 py-1.5 text-[11px] text-red-200">
     <span>{text}</span>
     <button type="button" onClick={onRetry} className="shrink-0 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer">
-      {t('Try again')}
+      {t('try_again')}
     </button>
   </div>
 );
@@ -1414,8 +1295,8 @@ const LayerControlRow: React.FC<{
         type="button"
         onClick={onToggleVisible}
         aria-pressed={visible}
-        aria-label={`${label}: ${visible ? t('Hide layer') : t('Show layer')}`}
-        title={visible ? t('Hide layer') : t('Show layer')}
+        aria-label={`${label}: ${visible ? t('hide_layer') : t('show_layer')}`}
+        title={visible ? t('hide_layer') : t('show_layer')}
         className={`p-1 rounded cursor-pointer ${
           visible ? 'text-emerald-400 hover:bg-zinc-800' : 'text-zinc-600 hover:text-zinc-300'
         }`}
@@ -1426,8 +1307,8 @@ const LayerControlRow: React.FC<{
         type="button"
         onClick={onToggleLocked}
         aria-pressed={locked}
-        aria-label={`${label}: ${locked ? t('Unlock layer') : t('Lock layer')}`}
-        title={locked ? t('Unlock layer') : t('Lock layer: nothing on it can be selected, changed or added')}
+        aria-label={`${label}: ${locked ? t('unlock_layer') : t('lock_layer')}`}
+        title={locked ? t('unlock_layer') : t('lock_layer_nothing_on_it_can_be_selected')}
         className={`p-1 rounded cursor-pointer ${
           locked ? 'text-amber-400 bg-amber-500/15' : 'text-zinc-600 hover:text-zinc-300'
         }`}

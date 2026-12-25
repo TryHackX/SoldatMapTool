@@ -54,7 +54,7 @@ test('paths for bots are laid in one step that can be undone, and points that ar
   assert.equal(editor.now.snapshot!.map.waypoints.length, 0);
 
   // One point of his own
-  await editor.act(() => editor.now.commitMutation('Place waypoint', placeWaypoint(editor.now.snapshot!.map, { x: 5, y: -50 }, { pathNum: 1, action: 0 })));
+  await editor.act(() => editor.now.commitMutation('place_waypoint', placeWaypoint(editor.now.snapshot!.map, { x: 5, y: -50 }, { pathNum: 1, action: 0 })));
   await editor.act(() => editor.now.botPaths.lay());
   assert.deepEqual([editor.now.botPaths.asking, seen.asked, editor.now.snapshot!.map.waypoints.length], [true, 1, 1]);
   const page = await render(createElement(BotPathsButton, { paths: editor.now.botPaths, points: 1 }));
@@ -80,7 +80,7 @@ test('nothing is laid on a map without a way, on one that changed meanwhile, or 
 
   await editor.act(() => editor.now.botPaths.lay());
   const { map } = editor.now.snapshot!;
-  await editor.act(() => editor.now.commitMutation('Move selection', translateSelection(map, { ...emptySelection(), spawns: [0] }, 5, 0)));
+  await editor.act(() => editor.now.commitMutation('move_selection', translateSelection(map, { ...emptySelection(), spawns: [0] }, 5, 0)));
   await settled(seen, editor);
   assert.match(editor.now.toasts.at(-1)!.message, /^You changed the map meanwhile/);
   assert.equal(editor.now.snapshot!.map.waypoints.length, 0);

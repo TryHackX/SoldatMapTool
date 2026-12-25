@@ -22,7 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import type { MapAiLesson, MapAiMode, MapAiModelInfo } from '../../../src/shared/mapgen/api';
+import type { MapAiLesson, MapAiLessonOf, MapAiModelInfo } from '../../../src/shared/mapgen/api';
 import { writeFileAtomic } from '../../../src/server/safeFileWriter';
 
 export const LINEAGE_FILE='lineage.json';
@@ -35,7 +35,7 @@ export const REQUIRED=['autoencoder.pt','flow.pt'];
 const SET=[...MODEL_FILES,LINEAGE_FILE];
 export const MANIFEST='model.json';
 const BACKUP=/^backup-[^.]+$/;
-/** The map network after extra lessons in one mode: only its weights (train_flow.py, --focus). */
+/** The map network after extra lessons in one mode or from corrected drawings: only its weights (train_flow.py, --focus and --pairs). */
 export const lessonFile=(mode:string)=>'flow-'+mode+'.pt';
 const LESSON=/^flow-\w+\.pt$/;
 const WAITING='waiting',DECLINED='declined';
@@ -272,10 +272,10 @@ export function publishModel(options:PublishOptions):{backup?:string} {
   return {backup};
 }
 
-/** Gives the installed model other extra lessons in `mode`, or none. `learned`: the maps among them that the shared
+/** Gives the installed model other extra lessons in `mode` or from corrections, or none. `learned`: the maps among them that the shared
  * networks never learned from. First the description lets go of everything that changes, so whatever cuts this short
  * leaves a complete set, at worst without the lessons. */
-export function changeLesson(install:string,mode:MapAiMode,lesson?:{weights:string;about:MapAiLesson;learned:string[]}) {
+export function changeLesson(install:string,mode:MapAiLessonOf,lesson?:{weights:string;about:MapAiLesson;learned:string[]}) {
   const {files={},lessons={},tried={},...info}=manifestOf(install)!,name=lessonFile(mode),file=path.join(install,name),lineage=path.join(install,LINEAGE_FILE);
   if(lesson)copyToDisk(lesson.weights,file+'.new');
   delete files[name];
@@ -289,13 +289,13 @@ export function changeLesson(install:string,mode:MapAiMode,lesson?:{weights:stri
     files[name]=recordOf(file);
     lessons[mode]=lesson.about;
   }
-  const record=JSON.parse(fs.readFileSync(lineage,'utf8')) as {lessons?:Partial<Record<MapAiMode,string[]>>};
+  const record=JSON.parse(fs.readFileSync(lineage,'utf8')) as {lessons?:Partial<Record<MapAiLessonOf,string[]>>};
   record.lessons={...record.lessons,[mode]:lesson?.learned};
   writeFileAtomic(lineage,Buffer.from(JSON.stringify(record)));
   describe(install,{...info,lessons,tried,files:{...files,[LINEAGE_FILE]:recordOf(lineage)}});
 }
 /** Notes extra lessons that brought nothing. Earlier ones in that mode stay. */
-export function noteTried(install:string,mode:MapAiMode,about:MapAiLesson) {
+export function noteTried(install:string,mode:MapAiLessonOf,about:MapAiLesson) {
   const info=manifestOf(install)!;
   describe(install,{...info,tried:{...info.tried,[mode]:about}});
 }

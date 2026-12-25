@@ -83,7 +83,7 @@ test('a drawing of the New map window waits for the map of the gallery and comes
     await order(base,{count:3});
     await until(()=>fs.existsSync(path.join(dir,'asked.json')));
     const mine=post(base+'/generate',{requestId:'request-1',mode:'ctf',seed:7,layout:'free'});
-    await until(async()=>(await (await fetch(base+'/progress?requestId=request-1')).json())?.stage==='waiting for a drawing of the gallery');
+    await until(async()=>(await (await fetch(base+'/progress?requestId=request-1')).json())?.stage==='waiting_for_a_drawing_of_the_gallery');
     const made=await (await mine).json();
     assert.equal(made.maps[0].seed,7);
     assert.equal((await state(base)).drawings,1);

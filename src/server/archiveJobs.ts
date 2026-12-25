@@ -10,9 +10,10 @@ import {FIRST_NAMES} from './firstNames';
 import {EXCLUDED_COPIES,type LeftOutRequest} from './leftOutMaps';
 import { diskPathKey, isInside } from './diskPath';
 import { TSX_ARGS } from './platform';
+import { inEnglish } from '../shared/i18n';
 
 const idPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-const OUTPUT_GONE='The exported folder was moved or deleted.';
+const OUTPUT_GONE=inEnglish('the_exported_folder_was_moved_or_deleted');
 /** Jobs that write the same clean copy: the last finished one gives the next one its names */
 const choices = (job:ArchiveCleanerJob) => JSON.stringify([diskPathKey(job.source),job.includeLoose,job.includeArchives,
   !!job.includeMissing,!!job.includeInstalledMaps,!!job.portableAssetNames,!!job.shortMapNames]);
@@ -63,7 +64,7 @@ export function createArchiveJobs(cache:string,exportsDir:string,soldatRoot:()=>
       if(current.status==='exporting' && fs.existsSync(path.join(target,'report','plan.json'))){
         current.status='complete';current.outputPath=target;
       }else{
-        current.error='Previous operation was interrupted. You can retry.';
+        current.error=inEnglish('previous_operation_was_interrupted');
         current.status=current.status==='exporting'?'ready':'failed';
       }
       persistQuietly(current);
@@ -144,22 +145,22 @@ export function createArchiveJobs(cache:string,exportsDir:string,soldatRoot:()=>
       else if(!ended)job.progress=message.progress;
     });
     proc.once('error',e=>finish({status:'failed',error:e.message}));
-    proc.once('exit',code=>finish({status:'failed',error:`The work on the archive stopped suddenly (code ${code}). Start it again.`}));
+    proc.once('exit',code=>finish({status:'failed',error:inEnglish('the_work_on_the_archive_stopped_suddenly', { code: String(code) })}));
     proc.send({job,work:path.join(dir(job.id),'work'),target:path.join(exportsDir,job.id),soldatRoot:soldatRoot(),leftOut});
   }
   router.use((_req,_res,next)=>{initialise();next();});
   router.get('/jobs/current',(_req,res)=>{res.json(current&&shown(current));});
   router.post('/jobs',async(req,res,next)=>{
     try{
-      if(typeof req.body?.source!=='string'||!path.isAbsolute(req.body.source)) {res.status(400).json({error:'Enter the full path of the archive folder.'});return;}
+      if(typeof req.body?.source!=='string'||!path.isAbsolute(req.body.source)) {res.status(400).json({error:inEnglish('enter_the_full_path_of_the_archive')});return;}
       const source=await fs.promises.realpath(req.body.source).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return null;throw e;});
-      if(!source){res.status(400).json({error:`Folder does not exist: ${req.body.source}`});return;}
-      if(!(await fs.promises.stat(source)).isDirectory()){res.status(400).json({error:'Expected a folder.'});return;}
+      if(!source){res.status(400).json({error:inEnglish('folder_does_not_exist_path', { path: req.body.source })});return;}
+      if(!(await fs.promises.stat(source)).isDirectory()){res.status(400).json({error:inEnglish('expected_a_folder')});return;}
       const includeLoose=req.body.includeLoose!==false,includeArchives=req.body.includeArchives!==false;
-      if(!includeLoose&&!includeArchives){res.status(400).json({error:'Select loose files or archives.'});return;}
-      if(isInside(source,cache)||isInside(cache,source)||isInside(source,exportsDir)){res.status(400).json({error:'Choose a source folder that is not the working folder or the output folder of the program.'});return;}
+      if(!includeLoose&&!includeArchives){res.status(400).json({error:inEnglish('select_loose_files_or_archives')});return;}
+      if(isInside(source,cache)||isInside(cache,source)||isInside(source,exportsDir)){res.status(400).json({error:inEnglish('choose_a_source_folder_that_is_not')});return;}
       const leftOut=await leftOutMaps?.();
-      if(child){res.status(409).json({error:'An archive job is running.'});return;}
+      if(child){res.status(409).json({error:inEnglish('an_archive_job_is_running')});return;}
       if(current?.status==='ready') void discard(current);
       const job:ArchiveCleanerJob={id:randomUUID(),source,includeLoose,includeArchives,
         includeMissing:req.body.includeMissing===true,includeInstalledMaps:req.body.includeInstalledMaps===true,includeRemoved:req.body.includeRemoved===true,
@@ -203,7 +204,7 @@ export function createArchiveJobs(cache:string,exportsDir:string,soldatRoot:()=>
     const job=read(req.params.id);
     if(!job?.summary){res.sendStatus(404);return;}
     const file=reportFile(job,'review.csv');
-    if(!file){res.status(404).json({error:'This analysis has no list of maps to look at. Analyse the archive again.'});return;}
+    if(!file){res.status(404).json({error:inEnglish('this_analysis_has_no_list_of_maps')});return;}
     res.type('text/csv; charset=utf-8').download(file,'archive-review.csv');
   });
   router.get('/jobs/:id/left-out.csv',(req,res)=>{
@@ -243,6 +244,6 @@ export function createArchiveJobs(cache:string,exportsDir:string,soldatRoot:()=>
   router.use((e:Error,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{res.status(400).json({error:e.message});});
   return Object.assign(router,{
     /** What ends with the server, for the question before a restart. */
-    atWork:()=>!child?undefined:current?.status==='exporting'?'the writing of a clean archive, which has to be started again':'the reading of an archive, which has to be started again',
+    atWork:()=>!child?undefined:current?.status==='exporting'?inEnglish('the_writing_of_a_clean_archive'):inEnglish('the_reading_of_an_archive'),
   });
 }

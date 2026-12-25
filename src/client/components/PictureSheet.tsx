@@ -24,7 +24,7 @@ export function sheetLayout(width: number, height: number): { columns: number; s
 export interface SheetTile { name: string; picture: ReactNode; over?: ReactNode; foot: ReactNode }
 
 /** Many pictures at once over the whole window, to give stars or to throw out at a glance. What is on them and what his word does comes from outside. */
-export function PictureSheet<T>({ title = t('Sheet of pictures'), hint, items, tile, following, first, total, chosen, columns, size, choose, open, resized, close, say, onUndo, head, nothing, below, actions, question, notice, frozen }: {
+export function PictureSheet<T>({ title = t('sheet_of_pictures'), hint, items, tile, following, first, total, chosen, columns, size, choose, open, resized, close, say, onUndo, head, nothing, below, actions, question, notice, frozen }: {
   title?: string;
   /** Which keys do what */
   hint: string;
@@ -95,26 +95,26 @@ export function PictureSheet<T>({ title = t('Sheet of pictures'), hint, items, t
     <header className="flex h-12 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-b border-zinc-700 px-3">
       <LayoutGrid size={18} className="shrink-0 text-cyan-300"/>
       <h3 className="text-sm font-bold text-white">{title}</h3>
-      <button type="button" className={button} aria-label={t('Previous page')} title={t('Previous page') + ' (Page Up)'} disabled={first <= 0} onClick={() => page(-1)}><ChevronLeft size={16}/></button>
+      <button type="button" className={button} aria-label={t('previous_page')} title={t('previous_page') + ' (Page Up)'} disabled={first <= 0} onClick={() => page(-1)}><ChevronLeft size={16}/></button>
       <span className="tabular-nums">{count ? first + 1 : 0}–{last} / {count.toLocaleString(locale)}</span>
-      <button type="button" className={button} aria-label={t('Next page')} title={t('Next page') + ' (Page Down)'} disabled={last >= count} onClick={() => page(1)}><ChevronRight size={16}/></button>
+      <button type="button" className={button} aria-label={t('next_page')} title={t('next_page') + ' (Page Down)'} disabled={last >= count} onClick={() => page(1)}><ChevronRight size={16}/></button>
       {head}
       <span className="min-w-0 flex-1 truncate text-right text-[11px] text-zinc-400">{hint}</span>
-      <button type="button" className={button} aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={close}><X size={17}/></button>
+      <button type="button" className={button} aria-label={t('close')} title={t('close') + ' (Esc)'} onClick={close}><X size={17}/></button>
     </header>
     {/* Before the pictures that are seen: of those not drawn yet the ones asked for last come first */}
     <div hidden aria-hidden>{following}</div>
     <div className="min-h-0 flex-1 overflow-auto" style={{ padding: EDGE }}>
-      {!count && !frozen && <p className="p-6 text-center text-zinc-400">{total === undefined ? t('Loading…') : nothing}</p>}
+      {!count && !frozen && <p className="p-6 text-center text-zinc-400">{total === undefined ? t('loading') : nothing}</p>}
       <div className="grid" style={{ gap: GAP, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {items.map((item, i) => {
           const place = first + i, shown = item && tile(item);
           return <div key={place} role="group" aria-label={shown?.name} aria-current={place === chosen || undefined} onPointerMove={() => { if (place !== chosen) choose(place); }}
             className={'overflow-hidden rounded-lg border bg-zinc-950 ' + (place === chosen ? 'border-cyan-300 ring-2 ring-cyan-300' : 'border-zinc-700')}>
             <div className="relative flex w-full items-center justify-center overflow-hidden" style={{ aspectRatio: '5 / 3' }}>
-              {shown ? <button type="button" tabIndex={-1} aria-label={t('Enlarge {name} without leaving the list', { name: shown.name })} className="flex h-full w-full items-center justify-center"
+              {shown ? <button type="button" tabIndex={-1} aria-label={t('enlarge_name_without_leaving_the_list', { name: shown.name })} className="flex h-full w-full items-center justify-center"
                 onClick={(e) => { if (e.detail === 1) choose(place); else open(place); }}>{shown.picture}</button>
-                : <span className="text-zinc-500">{item === null ? t('In the bin') : '…'}</span>}
+                : <span className="text-zinc-500">{item === null ? t('in_the_bin') : '…'}</span>}
               {shown && <>
                 <span className="pointer-events-none absolute left-0 top-0 max-w-full truncate rounded-br bg-black/75 px-1.5 py-0.5 font-semibold text-zinc-100" title={shown.name}>{shown.name}</span>
                 {shown.over}

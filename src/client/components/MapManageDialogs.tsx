@@ -21,7 +21,7 @@ function useRecords(ids: string[]): Map<string, OwnedMap> {
   return records;
 }
 
-const recordsStay = () => t('This stays stored and applies again when the map comes back.');
+const recordsStay = () => t('this_stays_stored_and_applies_again_when');
 
 export type MapManageAction = { kind: 'rename' | 'delete'; map: MapIndexEntry };
 
@@ -57,7 +57,7 @@ export function MapManageDialog({ action, onClose, onRename, onDelete }: {
   }
 
   return (
-    <div {...backdrop} aria-label={kind === 'rename' ? t('Rename map file') : t('Delete map?')} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div {...backdrop} aria-label={kind === 'rename' ? t('rename_map_file') : t('delete_map')} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <form
         className="w-full max-w-md space-y-3 rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-xs text-zinc-300 shadow-2xl"
         onSubmit={(e) => { e.preventDefault(); void confirm(); }}
@@ -67,9 +67,9 @@ export function MapManageDialog({ action, onClose, onRename, onDelete }: {
             ? <FilePenLine className="h-4 w-4 shrink-0 text-cyan-300" />
             : <Trash2 className="h-4 w-4 shrink-0 text-red-400" />}
           <h2 className="flex-1 text-sm font-bold text-zinc-100">
-            {kind === 'rename' ? t('Rename map file') : t('Delete map?')}
+            {kind === 'rename' ? t('rename_map_file') : t('delete_map')}
           </h2>
-          <button type="button" onClick={onClose} disabled={busy} aria-label={t('Close')}
+          <button type="button" onClick={onClose} disabled={busy} aria-label={t('close')}
             className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40">
             <X className="h-4 w-4" />
           </button>
@@ -79,7 +79,7 @@ export function MapManageDialog({ action, onClose, onRename, onDelete }: {
         {kind === 'rename' ? (
           <>
             <label className="block space-y-1">
-              <span className="font-semibold text-zinc-200">{t('New name')}</span>
+              <span className="font-semibold text-zinc-200">{t('new_name')}</span>
               <div className="flex items-center rounded-md border border-zinc-700 bg-zinc-950 focus-within:border-cyan-500/70">
                 <input
                   autoFocus
@@ -96,23 +96,23 @@ export function MapManageDialog({ action, onClose, onRename, onDelete }: {
             </label>
             {problem && !unchanged && <p className="text-amber-300" role="alert">{t(problem[0], problem[1])}</p>}
             <p className="text-[11px] text-zinc-500">
-              {t('Only the .pms file is renamed, in the same folder. Favourites, tags and training ratings move with it; server map lists (mapslist.txt) are not changed.')}
+              {t('only_the_pms_file_is_renamed_in_the_same')}
             </p>
           </>
         ) : (
           <>
             <p>
-              {tr('{name} moves to the backup folder {folder}. “Undo” brings it back at once, and later you find it in Clean-up → Bin.', {
+              {tr('name_moves_to_the_backup_folder_folder', {
                 name: <strong className="font-mono text-zinc-100">{map.fileName}</strong>,
                 folder: <span className="font-mono text-zinc-200">data\backups\deleted-maps-…</span>,
               })}
             </p>
             {record && <p className="text-amber-300">
-              {record.rating || record.category ? t('You judged this map: {records}.', { records: recordText(record) }) : t('You excluded this map from training.')}{' '}
+              {record.rating || record.category ? t('you_judged_this_map_records', { records: recordText(record) }) : t('you_excluded_this_map_from_training')}{' '}
               {recordsStay()}
             </p>}
-            {map.isVanillaMap && <p className="text-amber-300">{t('This is one of the maps that come with Soldat.')}</p>}
-            <p className="text-[11px] text-zinc-500">{t('Folder: {path}', { path: folder })}</p>
+            {map.isVanillaMap && <p className="text-amber-300">{t('this_is_one_of_the_maps_that_come')}</p>}
+            <p className="text-[11px] text-zinc-500">{t('folder_path_2', { path: folder })}</p>
           </>
         )}
 
@@ -121,7 +121,7 @@ export function MapManageDialog({ action, onClose, onRename, onDelete }: {
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} disabled={busy}
             className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">
-            {t('Cancel')}
+            {t('cancel')}
           </button>
           <button
             type="submit"
@@ -131,7 +131,7 @@ export function MapManageDialog({ action, onClose, onRename, onDelete }: {
               (kind === 'rename' ? 'bg-cyan-700 hover:bg-cyan-600' : 'bg-red-700 hover:bg-red-600')}
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {kind === 'rename' ? (busy ? t('Renaming…') : t('Rename')) : busy ? t('Deleting…') : t('Delete')}
+            {kind === 'rename' ? (busy ? t('renaming_2') : t('rename')) : busy ? t('deleting') : t('delete')}
           </button>
         </div>
       </form>
@@ -186,7 +186,7 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
   }
 
   return (
-    <div {...backdrop} aria-label={t('Delete the selected maps ({count})?', { count: count(maps?.length ?? ids.length) })} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div {...backdrop} aria-label={t('delete_the_selected_maps', { count: count(maps?.length ?? ids.length) })} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <form
         className="w-full max-w-lg space-y-3 rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-xs text-zinc-300 shadow-2xl"
         onSubmit={(e) => { e.preventDefault(); void confirm(); }}
@@ -194,9 +194,9 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
         <div className="flex items-center gap-2">
           <Trash2 className="h-4 w-4 shrink-0 text-red-400" />
           <h2 className="flex-1 text-sm font-bold text-zinc-100">
-            {t('Delete the selected maps ({count})?', { count: count(maps?.length ?? ids.length) })}
+            {t('delete_the_selected_maps', { count: count(maps?.length ?? ids.length) })}
           </h2>
-          <button type="button" onClick={onClose} disabled={busy} aria-label={t('Close')}
+          <button type="button" onClick={onClose} disabled={busy} aria-label={t('close')}
             className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40">
             <X className="h-4 w-4" />
           </button>
@@ -204,7 +204,7 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
 
         {result ? (
           <>
-            <p>{t('Moved {moved} of {count} maps. These could not be moved:', { moved: count(result.moved), count: count(maps?.length ?? 0) })}</p>
+            <p>{t('moved_moved_of_maps_these_could_not', { moved: count(result.moved), count: count(maps?.length ?? 0) })}</p>
             <ul className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-red-200">
               {result.failed.map((f, i) => <li key={i} className="break-all">{f.name}: {f.error}</li>)}
             </ul>
@@ -212,12 +212,12 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
         ) : (
           <>
             <p>
-              {tr('These files move to the backup folder {folder}. “Undo” brings them back at once, and later you find them in Clean-up → Bin.', {
+              {tr('these_files_move_to_the_backup_folder', {
                 folder: <span className="font-mono text-zinc-200">data\backups\deleted-maps-…</span>,
               })}
             </p>
             {maps === null && !error && (
-              <p className="flex items-center gap-1.5 text-zinc-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />{t('Loading the list…')}</p>
+              <p className="flex items-center gap-1.5 text-zinc-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />{t('loading_the_list')}</p>
             )}
             {listed && listed.length > 0 && (
               <ul className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px]">
@@ -228,18 +228,18 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
                     <span className="shrink-0 text-zinc-500">{tText(m.modeGroupName)}</span>
                   </li>
                 ))}
-                {listed.length > LISTED && <li className="text-zinc-500">{t('…and {count} more', { count: count(listed.length - LISTED) })}</li>}
+                {listed.length > LISTED && <li className="text-zinc-500">{t('and_more_3', { count: count(listed.length - LISTED) })}</li>}
               </ul>
             )}
             {judged + excluded > 0 && <p className="text-amber-300">
-              {judged > 0 && tp(judged, '{n} of these maps has your stars or category.', '{n} of these maps have your stars or category.', { n: count(judged) }) + ' '}
-              {excluded > 0 && tp(excluded, '{n} of these maps is excluded from training.', '{n} of these maps are excluded from training.', { n: count(excluded) }) + ' '}
+              {judged > 0 && tp(judged, 'of_these_maps_have_your_stars', { n: count(judged) }) + ' '}
+              {excluded > 0 && tp(excluded, 'of_these_maps_are_excluded_from_training', { n: count(excluded) }) + ' '}
               {recordsStay()}
             </p>}
-            {vanilla > 0 && <p className="text-amber-300">{t('Maps that come with Soldat: {count}.', { count: count(vanilla) })}</p>}
+            {vanilla > 0 && <p className="text-amber-300">{t('maps_that_come_with_soldat', { count: count(vanilla) })}</p>}
             {missing > 0 && (
               <p className="text-[11px] text-zinc-500">
-                {t('No longer in the library, so only removed from the selection: {count}.', { count: count(missing) })}
+                {t('no_longer_in_the_library_so_only_removed', { count: count(missing) })}
               </p>
             )}
           </>
@@ -250,7 +250,7 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} disabled={busy}
             className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">
-            {result ? t('Close') : t('Cancel')}
+            {result ? t('close') : t('cancel')}
           </button>
           {!result && (
             <button
@@ -259,7 +259,7 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
               className="flex items-center gap-1.5 rounded-md bg-red-700 px-3 py-1.5 font-semibold text-white hover:bg-red-600 disabled:opacity-40"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {busy ? t('Deleting…') : t('Delete all ({count})', { count: count(maps?.length ?? 0) })}
+              {busy ? t('deleting') : t('delete_all', { count: count(maps?.length ?? 0) })}
             </button>
           )}
         </div>

@@ -55,15 +55,18 @@ if args and args[0] == '-u':
         json.dump(dict(mean=[0], std=[1], empty=[0]), open(os.path.join(args[2], 'latents.json'), 'w'))
     if name in ('train_flow.py', 'train_objects.py'):
         checkpoint = args[args.index('--checkpoint') + 1]
-        if '--focus' in args:
-            leave(args[2], lesson=dict(mode=args[args.index('--focus') + 1], maps=30, shared=.4, now=.36 if os.path.exists('good-lesson') else .399))
-            os._exit(0)
         if name == 'train_flow.py' and os.path.exists('hang'):
             open(checkpoint, 'w').write('five hours')
             print('@progress 18000 21600 map network', flush=True)
             while os.path.exists('hang'):
                 time.sleep(.1)
             os._exit(3)
+        if '--pairs' in args:
+            leave(args[2], lesson=dict(mode='corrections', maps=10, shared=.5, now=.45, better=9 if os.path.exists('good-lesson') else 8, others=dict(shared=.4, now=.401)))
+            os._exit(0)
+        if '--focus' in args:
+            leave(args[2], lesson=dict(mode=args[args.index('--focus') + 1], maps=30, shared=.4, now=.36 if os.path.exists('good-lesson') else .399))
+            os._exit(0)
         leave(args[2])
     sys.stdout.flush()
     os._exit(0)

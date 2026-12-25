@@ -32,6 +32,10 @@ function owner(t: TestContext) {
   write('config.json', { soldatPath: 'C:/Soldat', copyFolder: disk });
   write('editor-drafts/one.json', { draft: 1 });
   for (const name of ['a.generated.pms', 'a.corrected.pms', 'a.json', 'idle.generated.pms']) write('generator/corrections/' + name, name);
+  for (const [id, changed] of [['corrected-1', 0.05], ['unchanged-1', 0]] as const) {
+    write(`generator/corrected-drawings/${id}.json`, { version: 1, id, at: '2026-12-25', drawn: ['8/a'], again: [], saves: [{ ground: '8/b', crc32: 1, fileSize: 1, name: 'ctf_a', at: '2026-12-25', changed }] });
+    for (const end of ['lists.json', 'planes.gz', 'drawn-0.pms.gz']) write(`generator/corrected-drawings/${id}.${end}`, end);
+  }
   write('backups/deleted-maps-2026-12-20/RESTORE.txt', 'C:\\Soldat\\maps\\a.pms\ta.pms');
   write('generator/movements.sqlite', 'stays where it is');
   const tags = new UserDataStore(path.join(data, 'user-data.json'));
@@ -59,6 +63,7 @@ test('copy, damage, restore: every record, tag and setting is back', async t => 
   const [id] = list(copies), files = fs.readdirSync(path.join(copies, id, 'generator'), { recursive: true }).map(String);
   assert.ok(files.includes(path.join('corrections', 'a.generated.pms')));
   assert.ok(!files.some(name => /idle|movements/.test(name)));
+  assert.deepEqual(files.filter(name => /(corrected|unchanged)-1/.test(name)).map(name => path.basename(name)).sort(), ['corrected-1.drawn-0.pms.gz', 'corrected-1.json', 'corrected-1.lists.json']);
 
   // Two days of other work, then the file with the ratings breaks and the tags are gone.
   change("DELETE FROM training_source WHERE crc32>=1010; UPDATE training_source SET categoryId=2");

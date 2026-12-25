@@ -32,7 +32,7 @@ export class KeptDrawings {
   }
   private known(id:string):Kept {
     const kept=this.read(id);
-    if(!kept)throw Object.assign(Error(!this.limit?t('This drawing is not in the gallery any more.'):t('This drawing is not kept any more, only the last {n} are. The same seed with the same settings draws it again.',{n:this.limit.drawings})),{status:404});
+    if(!kept)throw Object.assign(Error(!this.limit?t('this_drawing_is_not_in_the_gallery_any'):t('this_drawing_is_not_kept_any_more_only',{n:this.limit.drawings})),{status:404});
     return kept;
   }
   private write(kept:Kept) { writeFileAtomic(path.join(this.folder,kept.drawing.id+ABOUT),Buffer.from(JSON.stringify(kept)),!this.limit); }
@@ -116,6 +116,15 @@ export class KeptDrawings {
     const kept=this.known(id);
     writeFileAtomic(path.join(this.folder,id+PICTURE),jpeg,false);
     if(!kept.drawing.picture)this.write({...kept,drawing:{...kept.drawing,picture:true}});
+  }
+  /** Puts the files of a drawing under other names as well. They are never changed in place, so both names can share the space. */
+  lend(id:string,planes:string,about:string) {
+    this.known(id);
+    for(const [ending,to] of [[PLANES,planes],[ABOUT,about]]){
+      const from=path.join(this.folder,id+ending);
+      try { fs.linkSync(from,to); }
+      catch(error) { if((error as NodeJS.ErrnoException).code!=='EEXIST')fs.copyFileSync(from,to); }
+    }
   }
   picture(id:string):Buffer|undefined {
     if(!validDrawingId(id))return;

@@ -18,9 +18,9 @@ test('triangle, strip and fan preserve their next anchors across selection, edit
     assert.deepEqual(drawn.draft,mode==='poly_tri' ? [] : [points[mode==='poly_strip' ? 1 : 0],points[2]]);
     const selection={...emptySelection(),polygons:[0]};
     const created={...doc.getSnapshot().map,polygons:[drawn.polygon!]};
-    doc.commit({label:'Draw',nextMap:created,nextSelection:selection});
+    doc.commit({label:'draw',nextMap:created,nextSelection:selection});
     const edited=translateSelection(created,selection,5,-3);
-    doc.commit({label:'Move',nextMap:edited});
+    doc.commit({label:'move_selection',nextMap:edited});
     assert.equal(doc.undo().map,created);
     assert.deepEqual(doc.redo().selection,selection);
     const saved=parsePmsFull(serializePms(prepareMapForSave(doc.getSnapshot().map,{geometryDirty:true})));

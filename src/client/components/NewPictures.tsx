@@ -15,8 +15,8 @@ export function NewPictures() {
   if (problem) return <p role="alert" className="break-words text-amber-200">{problem}</p>;
   if (!count) return null;
   return <p className="text-amber-200">
-    {tp(count, '{n} new scenery picture has no description yet, so the editor finds it by file name only.', '{n} new scenery pictures have no description yet, so the editor finds them by file name only.')}{' '}
-    {tr('Train visual AI first, then run {command} in the folder of the program. It makes sheets for an AI that describes pictures; {check} takes over what it wrote.', {
+    {tp(count, 'new_scenery_pictures_have_no_description')}{' '}
+    {tr('train_visual_ai_first_then_run_command', {
       command: <code className="select-all">npx tsx scripts/ai/scenery-sheets.ts make --append</code>, check: <code className="select-all">npx tsx scripts/ai/scenery-sheets.ts check</code> })}
   </p>;
 }

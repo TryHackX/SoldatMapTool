@@ -90,7 +90,7 @@ test('bulk training edits cover all result pages but never a changed selection',
   assert.equal(labelledLibrary(dir).labels.size,0);
   const result = await edit(one.revision,{kind:'assign',categoryId,target});
   assert.equal(result.count,21);
-  assert.equal((await page({categoryId:0,rating:0})).total,21);
+  assert.equal((await page({ownWord:{stars:'without',category:'without'}})).total,21);
   assert.ok([...labelledLibrary(dir).labels.values()].every(l => l.mode === 'exclude'));
   const pack = await page({query:{statusFilter:'in_pack',packMapIds:[maps[0].id,maps[1].id]}});
   assert.equal(pack.total,2);
@@ -511,8 +511,8 @@ test('a category for many maps leaves excluded ones alone, unless only excluded 
   // Stars alone take nothing away.
   now = await edit(now.revision,{kind:'assign',rating:2,target:maps.slice(0,5)});
   assert.deepEqual([now.count,now.left,mode(0)],[5,undefined,'exclude']);
-  const excluded = await page({labelState:'excluded'});
-  now = await edit(now.revision,{kind:'assign',categoryId:climb,target:{filter:{labelState:'excluded'},selection:excluded.selection}});
+  const excluded = await page({ownWord:'excluded'});
+  now = await edit(now.revision,{kind:'assign',categoryId:climb,target:{filter:{ownWord:'excluded'},selection:excluded.selection}});
   assert.deepEqual([now.count,now.left,mode(0)],[3,undefined,'climb']);
 });
 

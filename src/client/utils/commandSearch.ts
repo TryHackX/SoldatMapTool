@@ -13,7 +13,7 @@ export interface PaletteCommand {
 
 const RECENT_KEY = 'soldat-map-studio.commands.v1', MOST_RECENT = 5;
 
-/** Small letters without accents, so that "zaznacz wieksze" finds "Zaznacz większe" */
+/** Small letters without accents, so that words are also found when they are typed without them */
 export const plain = (text: string): string => text.toLowerCase().replaceAll('ł', 'l').normalize('NFD').replace(/\p{M}/gu, '');
 
 export function recentCommands(): string[] {

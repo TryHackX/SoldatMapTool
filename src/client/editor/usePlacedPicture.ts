@@ -6,6 +6,7 @@ import {
   type PictureDrag, type PicturePlace, type PictureSource, type PlacedPicture, type TraceSettings,
 } from './placedPicture';
 import type { EditorPlacementDefaults } from './types';
+import type { StepName } from './EditorDocument';
 
 /** So large the picture is at first, in pixels on the screen at the most, and so many map units for each of its pixels */
 const FIRST_PX = 480, FIRST_SCALE = 1.5;
@@ -17,7 +18,7 @@ export function usePlacedPicture({ placement, texture, zoom, getViewCenter, inse
   zoom: number;
   getViewCenter: () => { x: number; y: number } | null;
   /** False when the map did not take them; a message says why */
-  insert: (polygons: PmsPolygon[], label: string) => boolean;
+  insert: (polygons: PmsPolygon[], label: StepName) => boolean;
 }) {
   const [picture, setPicture] = useState<PlacedPicture | null>(null);
   const [settings, setSettings] = useState<TraceSettings>(DEFAULT_TRACE);
@@ -41,7 +42,7 @@ export function usePlacedPicture({ placement, texture, zoom, getViewCenter, inse
     if (!picture) return false;
     const { polygons } = wanted === settings && traced ? traced : tracePicture(picture.source, settings);
     const made = polygonsOnMap(polygons, picture, settings.polyType, texture);
-    if (!insert(made, `Trace image to polygons (${made.length})`)) return false;
+    if (!insert(made, ['trace_image_to_polygons', { n: made.length }])) return false;
     setPicture(null);
     return true;
   };

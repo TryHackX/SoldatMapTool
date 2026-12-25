@@ -18,7 +18,7 @@ import { followWrittenMap, type MapNotes } from './carriedRecords';
 import { auditKey } from './climbCollections';
 import { pauses } from './copySignature';
 import { portableSegment } from './diskPath';
-import { t } from './i18n';
+import { t, tText } from './i18n';
 import { keysOf, shapeOf, type MapKeys, type RemovedMaps } from './leftOutMaps';
 import { LibraryError, runLibraryOperation } from './libraryTools';
 import { comparePictures, copiesInLibrary, type NearCopyStore } from './nearCopies';
@@ -27,6 +27,7 @@ import { placeNew, writeFileAtomic } from './safeFileWriter';
 import type { SoldatMapScanner } from './soldatScanner';
 import { recordFile } from './trainingCheckpoint';
 import { asideId, labelledLibrary, takeNames } from './trainingStore';
+import { inEnglish } from '../shared/i18n';
 
 /** A pack is a download, not a whole collection: that is what the clean archive is for */
 const MOST_FILES = 100_000, MOST_BYTES = 8 * 1024 ** 3;
@@ -39,7 +40,7 @@ const MOST_LIKE = 8;
 /** So many parts of a pack that could not be read are listed */
 const MOST_UNREAD = 200;
 /** Reasons of the reader (archiveInputs.ts) that anybody understands */
-const PLAIN_REASONS = new Set(['A part of the archive is missing or there twice', 'The file is too large to be checked', 'There are too many archives inside each other, or they are too large', 'A file of the archive has an unsafe path', 'This archive or old map format cannot be read']);
+const PLAIN_REASONS = new Set([inEnglish('a_part_of_the_archive_is_missing'), inEnglish('the_file_is_too_large_to_be_checked'), inEnglish('there_are_too_many_archives_inside_each'), inEnglish('a_file_of_the_archive_has_an_unsafe_path'), inEnglish('this_archive_or_old_map_format_cannot')]);
 /** The folders in the backups with the list of what one adding has written, one file in a line, and what is known of the pack */
 const ADDED = /^added-maps-[\w-]+$/, LIST = 'files.jsonl', ABOUT = 'pack.json';
 /** So long a pack can be taken back, and so many are offered */
@@ -133,7 +134,7 @@ export class NewMaps {
 
   /** For the question before a restart */
   public atWork(): string | undefined {
-    return ['reading', 'comparing'].includes(this.reading?.state.step ?? '') ? 'the reading of an archive, which has to be started again' : undefined;
+    return ['reading', 'comparing'].includes(this.reading?.state.step ?? '') ? inEnglish('the_reading_of_an_archive') : undefined;
   }
 
   /** Begins with a new pack; the one before is given up */
@@ -150,20 +151,20 @@ export class NewMaps {
   }
 
   private known(id: string): Reading {
-    if (this.reading?.state.id !== id) throw new LibraryError(t('This pack is not open any more. Drop it here again.'), 404);
+    if (this.reading?.state.id !== id) throw new LibraryError(t('this_pack_is_not_open_any_more_drop'), 404);
     return this.reading;
   }
 
   /** Takes a file of the pack. Volumes of one archive have to keep their names. */
   public async receive(id: string, name: string, data: Readable): Promise<void> {
     const { dir, ended } = this.known(id), file = path.join(dir, 'pack', portableSegment(path.basename(name.replaceAll('\\', '/')), 'pack'));
-    if (!PACK_FILE.test(file)) throw new LibraryError(t('{name} is no pack of maps. A ZIP, RAR, 7z or map files can be added.', { name }));
-    if (fs.existsSync(file)) throw new LibraryError(t('Two of these files are called {name}. Add them one after the other.', { name }));
+    if (!PACK_FILE.test(file)) throw new LibraryError(t('name_is_no_pack_of_maps_a_zip_rar_7z', { name }));
+    if (fs.existsSync(file)) throw new LibraryError(t('two_of_these_files_are_called_name_add', { name }));
     const most = await freeBytes(dir) - SPARE_BYTES;
     let size = 0;
     await pipeline(data, async function* (chunks: AsyncIterable<Buffer>) {
       for await (const chunk of chunks) {
-        if ((size += chunk.length) > most) throw new LibraryError(t('There is no space left on the disk.'), 507);
+        if ((size += chunk.length) > most) throw new LibraryError(t('there_is_no_space_left_on_the_disk'), 507);
         yield chunk;
       }
     }, fs.createWriteStream(file, { flags: 'wx' }), { signal: ended.signal });
@@ -177,7 +178,7 @@ export class NewMaps {
     reading.work = this.look(reading).then(() => { state.step = 'ready'; }, (err) => {
       if (reading.ended.signal.aborted) return;
       if (!(err instanceof ScanLimit)) console.error('[Soldat Map Studio] A pack of maps could not be read:', err);
-      state.error = err instanceof ScanLimit ? t('This is too large for a pack. For a whole collection use Clean-up → More → Clean archive.') : errorText(err);
+      state.error = err instanceof ScanLimit ? t('this_is_too_large_for_a_pack_for_a_whole') : errorText(err);
       state.step = 'failed';
     });
     return state;
@@ -242,7 +243,7 @@ export class NewMaps {
       let summary: PmsSummaryData;
       try {
         summary = parsePmsSummary(bytes);
-        if (summary.version !== 11) throw new LibraryError(t('The game does not load maps of this old format (version {n}).', { n: summary.version }));
+        if (summary.version !== 11) throw new LibraryError(t('the_game_does_not_load_maps_of_this_old', { n: summary.version }));
       } catch (err) {
         leave('broken', { reason: errorText(err) });
         continue;
@@ -366,16 +367,16 @@ export class NewMaps {
   /** What a person can do with the reason. The reader of the archives says most of them for programmers. */
   private unreadReason(reason: string): string {
     if (/^spawn .* ENOENT|Native reader stopped|system libarchive was not found/.test(reason)) {
-      return t('RAR and 7z need Python 3 on this computer. Without it unpack the file yourself, for example with 7-Zip, and add the maps as a ZIP.');
+      return t('rar_and_7z_need_python_3');
     }
-    if (/requires UnRAR/.test(reason)) return t('A RAR in several parts needs WinRAR on this computer. Unpack it there and add the maps as a ZIP.');
-    if (/encrypt|password/i.test(reason)) return t('It is locked with a password. Unpack it yourself and add the maps as a ZIP.');
-    return PLAIN_REASONS.has(reason) ? t(reason) : t('It is damaged or packed in an unusual way.');
+    if (/requires UnRAR/.test(reason)) return t('a_rar_in_several_parts_needs_winrar');
+    if (/encrypt|password/i.test(reason)) return t('it_is_locked_with_a_password_unpack');
+    return PLAIN_REASONS.has(reason) ? tText(reason) : t('it_is_damaged_or_packed_in_an_unusual');
   }
 
   private mapsDir(): string {
     const dir = path.join(this.options.scanner.getSoldatPath(), 'maps');
-    if (!fs.existsSync(dir)) throw new LibraryError(t('Set the Soldat game folder in Settings first. The maps are added there.'));
+    if (!fs.existsSync(dir)) throw new LibraryError(t('set_the_soldat_game_folder_in_settings'));
     return dir;
   }
 
@@ -390,11 +391,11 @@ export class NewMaps {
   private async write(reading: Reading, ids: readonly string[]): Promise<NewMapsAdded & { meta: IndexMetaResponse }> {
     const { state, offered, pictures } = reading, { scanner, generatorDir, backupsDir, notes } = this.options, root = scanner.getSoldatPath(), mapsDir = this.mapsDir();
     const chosen = state.maps.filter((map) => ids.includes(map.id) && !map.added).map((row) => ({ row, map: offered.get(row.id)! }));
-    if (state.step !== 'ready' || !chosen.length) throw new LibraryError(t('No maps selected.'));
+    if (state.step !== 'ready' || !chosen.length) throw new LibraryError(t('no_maps_selected'));
     // The game folder may have changed since the pack was read
     await scanner.scanAsync(true);
     const sizes = [...new Set([...chosen.map(({ map }) => map.file), ...chosen.flatMap(({ map }) => map.pictures.map((rel) => pictures.get(rel)!.file))])].map((file) => fs.statSync(file).size);
-    if (sizes.reduce((sum, size) => sum + size, 0) + SPARE_BYTES / 4 > await freeBytes(root)) throw new LibraryError(t('There is no space left on the disk.'), 507);
+    if (sizes.reduce((sum, size) => sum + size, 0) + SPARE_BYTES / 4 > await freeBytes(root)) throw new LibraryError(t('there_is_no_space_left_on_the_disk'), 507);
     const folder = createStampedDir(backupsDir, 'added-maps'), written: Written[] = [], failed: NewMapsAdded['failed'] = [], targets: Array<{ target: string; row: NewMap }> = [];
     const about: About = { name: packName(fs.readdirSync(path.join(reading.dir, 'pack'))), at: Date.now() }, tell = () => writeFileAtomic(path.join(folder, ABOUT), Buffer.from(JSON.stringify(about)));
     this.writing = path.basename(folder);
@@ -432,7 +433,7 @@ export class NewMaps {
       if (sourcePriority < 2) inGame.set(stem, [...inGame.get(stem) ?? [], { rel, file }]);
     }
     const planned = (rel: string, file: string) => pictures.has(rel) && fs.readFileSync(file).equals(fs.readFileSync(pictures.get(rel)!.file));
-    const otherPicture = (rel: string) => new LibraryError(t('The game has another picture named {name} by now. Read the pack again.', { name: path.posix.basename(rel) }));
+    const otherPicture = (rel: string) => new LibraryError(t('the_game_has_another_picture_named_name', { name: path.posix.basename(rel) }));
     const bringPicture = async (rel: string) => {
       const target = path.join(root, rel), { file, mtimeMs } = pictures.get(rel)!, others = inGame.get(stemOf(rel)) ?? [], other = others.find((one) => !planned(one.rel, one.file));
       if (other) throw otherPicture(other.rel);
@@ -451,7 +452,7 @@ export class NewMaps {
         const { bytes, place } = await bring(map.file, target, map.mtimeMs, true);
         // What a deleted map left under this name makes way and waits for that map
         const follow = followWrittenMap(scanner, generatorDir, null, target, notes);
-        if (!place()) throw new LibraryError(t('A file named {name} already exists in this folder.', { name: path.basename(target) }));
+        if (!place()) throw new LibraryError(t('a_file_named_name_already_exists', { name: path.basename(target) }));
         follow(bytes, false);
         targets.push({ target, row });
       } catch (err) {

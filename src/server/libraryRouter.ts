@@ -45,6 +45,7 @@ import { recordFile } from './trainingCheckpoint';
 import { errorText, logOnce, sendError } from './apiErrors';
 import { asideId, handOver, idOfRemoved, labelledLibrary, storeRevision, takeBack } from './trainingStore';
 import type { UserDataStore } from './userDataStore';
+import { inEnglish } from '../shared/i18n';
 
 export interface LibraryRouterOptions {
   scanner: SoldatMapScanner;
@@ -75,6 +76,9 @@ export interface LibraryRouterOptions {
 // Map management: renaming and deleting map files. Off by default (Settings), and only for this computer:
 // the server listens on 127.0.0.1, and the address check keeps that true if that ever changes.
 const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/** What playLabels says of two maps whose polygons are of other types */
+const OTHER_TYPES = inEnglish('polygon_types');
 
 export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir, backupsDir, decisionsFile, firstNames, management, exclude, onDeleted, removedMaps, onRenamed, notes, countGuesses }: LibraryRouterOptions) {
   const router = Router();
@@ -169,10 +173,10 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
     res.on('close', () => { if (!res.writableEnded) nobodyWaits.abort(); });
     try {
       const ground = req.query.ground === '1', threshold = ground ? 0 : Number(req.query.threshold), all = req.query.all === '1';
-      if (!ground && (!Number.isFinite(threshold) || threshold < 50 || threshold > 100)) throw new LibraryError(t('Choose a similarity from 50 to 100 %.'));
+      if (!ground && (!Number.isFinite(threshold) || threshold < 50 || threshold > 100)) throw new LibraryError(t('choose_a_similarity_from_50_to_100'));
       // One that was given up is over in a moment
       while (nearCopySearch?.signal.aborted) await nearCopySearch.ended;
-      if (nearCopySearch) throw new LibraryError(t('A search for near copies is already running.'), 409);
+      if (nearCopySearch) throw new LibraryError(t('a_search_for_near_copies_is_already'), 409);
       const search = (async (): Promise<NearCopyReport> => {
         try {
           await scanner.scanAsync(false);
@@ -225,7 +229,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   });
   router.get('/look-through', (_req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       res.set('Cache-Control', 'no-store').json({ ...(countGuesses?.() ?? { ctfOrClimb: 0, mistakes: 0 }),
         sameGround: countGroundGroups(scanner.getAllEntries().map((entry) => ({ ground: entry.ground, key: auditKey(entry) })), decisions.made('both')) } satisfies LookThrough);
     } catch (err) {
@@ -234,7 +238,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   });
   router.get('/look-through/excluded-copies', async (_req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       await excludedCopies.search();
       const removed = await removedMaps?.list() ?? [], entries = scanner.getAllEntries(), { labels, excluded } = labelledLibrary(generatorDir, entries);
       res.set('Cache-Control', 'no-store').json({ count: copiesOfExcluded(entries, labels, excluded, removed, excludedCopies).length });
@@ -249,7 +253,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const { kind, pairs, made } = req.body ?? {};
       if (!['both', 'stars', 'deleted', 'trains'].includes(kind) || typeof made !== 'boolean' || !Array.isArray(pairs) || !pairs.every(Array.isArray) ||
         !decisions.decide(kind, pairs.map((pair) => [String(pair[0]), String(pair[1])]), made)) {
-        throw new LibraryError(t('This map is no longer in the library. Search again.'));
+        throw new LibraryError(t('this_map_is_no_longer_in_the_library'));
       }
       res.json({ ok: true });
     } catch (err) {
@@ -260,7 +264,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   // Of the maps of a list that has been open for a while: which are gone or are another file by now, and what the owner says of the others
   router.post('/near-copies/now', (req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       const recordOf = ownerRecords(), gone: string[] = [], records: Record<string, OwnerRecord> = {};
       for (const [id, key] of (Array.isArray(req.body?.maps) ? req.body.maps : []) as Array<[string, string]>) {
         const entry = scanner.getMapEntry(id), record = entry && recordOf(entry);
@@ -313,7 +317,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
         const from = String(pair?.from ?? ''), to = scanner.getMapEntry(String(pair?.to ?? ''));
         return to && !scanner.getMapEntry(from) ? [{ from: { id: from }, to }] : [];
       });
-      if (!pairs.length) throw new LibraryError(t('These maps are no longer in the library. Search again.'), 409);
+      if (!pairs.length) throw new LibraryError(t('these_maps_are_no_longer_in_the_library'), 409);
       res.json({ taken: handOver(generatorDir, pairs).taken } satisfies { taken: OwnedMap[] });
     } catch (err) {
       sendError(res, err);
@@ -325,10 +329,10 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
     // A map of the pack, and after it the maps of the library most like it, for the comparison window
     async similar(id) {
       const found = newMaps.find(id);
-      if (!found) throw new LibraryError(t('This pack is not open any more. Drop it here again.'), 404);
+      if (!found) throw new LibraryError(t('this_pack_is_not_open_any_more_drop'), 404);
       const recordOf = recordsIfAny<ReturnType<typeof ownerRecords>>(ownerRecords, () => undefined), like = newMaps.likeOf(id).flatMap((copy) => scanner.getMapEntry(copy) ?? []);
       const members = await nearestCopies(nearCopyStore, { ...candidateOf(found.entry, undefined), id, file: found.file }, like.map((e) => candidateOf(e, recordOf(e))), 0, like.length);
-      if (!members.length) throw new LibraryError(t('Could not read: {names}', { names: found.entry.fileName }));
+      if (!members.length) throw new LibraryError(t('could_not_read_names', { names: found.entry.fileName }));
       return members;
     },
   }));
@@ -353,7 +357,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
     copySearches = copySearches.then(async () => {
       if (res.destroyed) return;
       const entry = scanner.getMapEntry(String(req.query.id ?? ''));
-      if (!entry) throw new LibraryError(t('This map is no longer in the library. Search again.'), 404);
+      if (!entry) throw new LibraryError(t('this_map_is_no_longer_in_the_library'), 404);
       const found = await copiesOfMap(nearCopyStore, candidateOf(entry, undefined), scanner.getAllEntries().map((e) => candidateOf(e, undefined)));
       const recordOf = found.length ? recordsIfAny<ReturnType<typeof ownerRecords>>(ownerRecords, () => undefined) : () => undefined;
       res.json({ copies: found.map(({ copy: { id, name }, score }): CopyOfMap => {
@@ -366,7 +370,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   router.get('/near-copies/compare', async (req, res) => {
     try {
       const [a, b] = [req.query.a, req.query.b].map((id) => newMaps.find(String(id)) ?? backedUp.find(String(id ?? '')));
-      if (!a || !b) throw new LibraryError(t('This map is no longer in the library. Search again.'), 404);
+      if (!a || !b) throw new LibraryError(t('this_map_is_no_longer_in_the_library'), 404);
       const [bytesA, bytesB] = await Promise.all([fs.promises.readFile(a.file), fs.promises.readFile(b.file)]);
       res.json({ ...compareMaps(bytesA, bytesB), otherPictures: await otherPictures(a.entry.sceneryAssets, b.entry.sceneryAssets) } satisfies PairComparison);
     } catch (err) {
@@ -378,9 +382,9 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   router.post('/near-copies/selected', async (req, res) => {
     try {
       const ids = new Set<string>(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : []);
-      if (ids.size < 2 || ids.size > MOST_SELECTED) throw new LibraryError(t('Select 2 to {most} maps to compare.', { most: MOST_SELECTED }));
+      if (ids.size < 2 || ids.size > MOST_SELECTED) throw new LibraryError(t('select_2_to_most_maps_to_compare', { most: MOST_SELECTED }));
       const entries = [...ids].flatMap((id) => scanner.getMapEntry(id) ?? []);
-      if (entries.length < 2) throw new LibraryError(t('The selected maps are no longer in the library.'), 404);
+      if (entries.length < 2) throw new LibraryError(t('the_selected_maps_are_no_longer'), 404);
       const recordOf = recordsIfAny<ReturnType<typeof ownerRecords>>(ownerRecords, () => undefined);
       res.json(await compareSelection(entries.map((e) => {
         const record = recordOf(e);
@@ -394,7 +398,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   router.post('/duplicates/move', async (req, res) => {
     try {
       const mapIds = Array.isArray(req.body?.mapIds) ? req.body.mapIds.map(String) : [];
-      if (mapIds.length === 0) throw new LibraryError(t('No files selected.'));
+      if (mapIds.length === 0) throw new LibraryError(t('no_files_selected'));
       const response = await runLibraryOperation(async () => {
         await scanner.scanAsync(false);
         const before = scanner.getAllEntries();
@@ -412,7 +416,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   // How many maps draw each of these scenery pictures
   router.post('/picture-use', (req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       const files: string[] = Array.isArray(req.body?.files) ? req.body.files.map(String) : [], use = scanner.getPictureUse();
       res.json({ maps: Object.fromEntries(files.map((file) => [file, use.get(path.parse(file.toLowerCase()).name) ?? 0])) });
     } catch (err) {
@@ -425,7 +429,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   // asked for (POST /faults); until it is done the answer is how far it got.
   router.get('/faults', async (_req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       res.json(await health.list(recordsIfAny<ReturnType<typeof ownerRecords>>(ownerRecords, () => undefined), 700));
     } catch (err) {
       sendError(res, err);
@@ -434,7 +438,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
 
   router.post('/faults', (req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       if (req.body?.stop) health.stop();
       else health.start();
       res.json({ ok: true });
@@ -446,7 +450,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   router.post('/faults/repair', async (req, res) => {
     try {
       const { kind, maps } = req.body ?? {}, asked = (Array.isArray(maps) ? maps : []) as Array<[string, string]>;
-      if (!FAULT_KINDS.includes(kind) || !asked.length) throw new LibraryError(t('No files selected.'));
+      if (!FAULT_KINDS.includes(kind) || !asked.length) throw new LibraryError(t('no_files_selected'));
       const repaired = await runLibraryOperation(() => health.repair(asked.map(([id, key]) => ({ id: String(id), key: String(key) })), kind, () => res.destroyed));
       console.log(`[Soldat Map Studio] Repaired copies: ${repaired.copies.length} written, ${repaired.failed.length} failed`);
       res.json({ ...repaired, meta: scanner.getMeta() } satisfies RepairedMaps);
@@ -468,7 +472,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   router.post('/unused-scenery/move', async (req, res) => {
     try {
       const names = Array.isArray(req.body?.names) ? req.body.names.map(String) : [];
-      if (names.length === 0) throw new LibraryError(t('No files selected.'));
+      if (names.length === 0) throw new LibraryError(t('no_files_selected'));
       const response = await runLibraryOperation(async () => {
         await scanner.scanAsync(false);
         const result = await moveUnusedScenery(scanner, names, backupsDir);
@@ -499,7 +503,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
             diskName: String(f?.diskName ?? ''),
           }))
         : [];
-      if (files.length === 0) throw new LibraryError(t('No files selected.'));
+      if (files.length === 0) throw new LibraryError(t('no_files_selected'));
       const response = await runLibraryOperation(async () => {
         await scanner.scanAsync(true);
         const result = await renameCaseMismatches(scanner, files, backupsDir);
@@ -513,8 +517,8 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   });
 
   function mapManagementRefused(req: express.Request, needsEnabled = true): string | null {
-    if (!LOOPBACK_ADDRESSES.has(req.socket.remoteAddress ?? '')) return t('Map management only works on this computer.');
-    if (needsEnabled && !management.read().enabled) return t('Map management is off — turn it on in Settings.');
+    if (!LOOPBACK_ADDRESSES.has(req.socket.remoteAddress ?? '')) return t('map_management_only_works');
+    if (needsEnabled && !management.read().enabled) return t('map_management_is_off_turn');
     return null;
   }
 
@@ -530,7 +534,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
     }
     const { enabled, atOnce } = (req.body ?? {}) as Partial<MapManagement>, next = { ...(enabled !== undefined && { enabled }), ...(atOnce !== undefined && { atOnce }) };
     if (!Object.keys(next).length || Object.values(next).some((value) => typeof value !== 'boolean')) {
-      res.status(400).json({ error: t('Expected true or false.') });
+      res.status(400).json({ error: t('expected_true_or_false') });
       return;
     }
     try {
@@ -601,7 +605,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   // Maps with a random ending whose first name is known: those that can have it back, then those whose name another map has now
   router.get('/first-names', async (_req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       const library = scanner.getAllEntries(), known = firstNames.all(), byName = new Map(library.map((entry) => [entry.baseName.toLowerCase(), entry]));
       const recordOf = recordsIfAny<ReturnType<typeof ownerRecords>>(ownerRecords, () => undefined);
       const free = new Map<string, Array<{ entry: MapIndexEntry; row: RandomName }>>(), taken: RandomName[] = [];
@@ -628,9 +632,9 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const refused = mapManagementRefused(req);
       if (refused) throw new LibraryError(refused, 403);
       const maps = (Array.isArray(req.body?.maps) ? req.body.maps : []) as Array<[string, string]>;
-      if (!maps.length) throw new LibraryError(t('No files selected.'));
+      if (!maps.length) throw new LibraryError(t('no_files_selected'));
       res.json(await runLibraryOperation(async (): Promise<FirstNamesResult> => {
-        if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+        if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
         // A file another program put in place since is another map
         await scanner.scanAsync(false);
         const firstNameOf = freeFirstNames(), given = new Set<string>(), chosen: Array<[string, string]> = [], failed: NonNullable<LibraryMoveResult['renameFailed']> = [];
@@ -640,7 +644,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
           if (name && !given.has(name.toLowerCase())) {
             given.add(name.toLowerCase());
             chosen.push([entry!.id, name]);
-          } else failed.push({ name: entry?.baseName ?? String(id), error: entry && auditKey(entry) === key ? t('Another map has its first name by now.') : t('This map is no longer in the library. Search again.') });
+          } else failed.push({ name: entry?.baseName ?? String(id), error: entry && auditKey(entry) === key ? t('another_map_has_its_first_name_by_now') : t('this_map_is_no_longer_in_the_library') });
         }
         const { undo, renamed, renameFailed = [] } = await renameKept(chosen, []);
         failed.push(...renameFailed);
@@ -657,7 +661,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const refused = mapManagementRefused(req);
       if (refused) throw new LibraryError(refused, 403);
       const mapIds = Array.isArray(req.body?.mapIds) ? req.body.mapIds.map(String) : [];
-      if (mapIds.length === 0) throw new LibraryError(t('No files selected.'));
+      if (mapIds.length === 0) throw new LibraryError(t('no_files_selected'));
       // Of near copies the owner keeps one: [deleted map, map that stays]
       const pairs = (value: unknown): Array<[string, string]> => (Array.isArray(value) ? value : []).map((pair: unknown[]) => [String(pair?.[0]), String(pair?.[1])]);
       const kept = pairs(req.body?.kept), deleted = new Set(mapIds);
@@ -667,11 +671,11 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const files = pairs(req.body?.files);
       // The junk key excludes the map from training in the same step
       const junk = req.body?.junk as { revision?: number } | undefined;
-      if (junk && mapIds.length !== 1) throw new LibraryError(t('No files selected.'));
+      if (junk && mapIds.length !== 1) throw new LibraryError(t('no_files_selected'));
       const response = await runLibraryOperation(async () => {
-        if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+        if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
         const other = files.find(([id, key]) => { const entry = scanner.getMapEntry(id); return !entry || auditKey(entry) !== key; });
-        if (other) throw new LibraryError(t('Nothing was deleted: {name} is another file by now or has left the library. Load the list again.', { name: other[0].split(/[/:]/).at(-1)! }), 409);
+        if (other) throw new LibraryError(t('nothing_was_deleted_name_is_another_file', { name: other[0].split(/[/:]/).at(-1)! }), 409);
         const before = scanner.getAllEntries();
         if (junk) return deleteJunk(mapIds[0], junk.revision, before);
         // Each step by itself leaves the maps whole. What the deleted map gives goes over while both have their own names.
@@ -697,7 +701,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   /** A map the owner calls junk. Excluded first: whatever is cut off after that, no training learns from its copies. */
   async function deleteJunk(id: string, revision: number | undefined, before: readonly MapIndexEntry[]): Promise<LibraryMoveResult> {
     const map = scanner.getMapEntry(id);
-    if (!map) throw new LibraryError(t('This map is no longer in the library. Search again.'), 409);
+    if (!map) throw new LibraryError(t('this_map_is_no_longer_in_the_library'), 409);
     const judged = exclude(map, revision);
     try {
       const result = movedAway(await deleteMaps([id]), before, []);
@@ -795,7 +799,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const refused = mapManagementRefused(req);
       if (refused) throw new LibraryError(refused, 403);
       const files = new Set<string>(Array.isArray(req.body?.files) ? req.body.files.map(String) : []);
-      if (!files.size) throw new LibraryError(t('No files selected.'));
+      if (!files.size) throw new LibraryError(t('no_files_selected'));
       res.json(await runLibraryOperation(async (): Promise<PurgeResult> => {
         const chosen = (await deletedMaps()).filter(({ map }) => files.has(map.file));
         const { purged, failed } = await backedUp.purge(chosen.flatMap(({ map, older }) => [...older, map.file]));
@@ -813,7 +817,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   // is how far it got; a later one knows the pairs and takes seconds.
   router.get('/removed/review', async (_req, res) => {
     try {
-      if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+      if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
       const running = review.running(), deleted = running ? [] : (await deletedMaps()).filter(({ map }) => !map.same);
       const search = running ?? review.search(deleted.map(({ candidate }) => candidate)), { copies, gone, done, total, problem } = await review.wait(search, 700);
       if (problem) throw problem;
@@ -829,8 +833,8 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
         const left = (copies.get(file) ?? []).flatMap((copy) => { const entry = scanner.getMapEntry(copy.id); return entry ? [{ ...copy, entry, key: auditKey(entry) }] : []; });
         if (stays(key, key) || left.some((copy) => stays(key, copy.key))) return [];
         const [copy] = left, reasons: DeletedReason[] = !copy ? gone!.has(file) ? ['gone'] : [] : [
-          ...(left.every(({ newer }) => newer > 0) ? ['scenery' as const] : []), ...(copy.play.includes('Polygon types') ? ['types' as const] : []),
-          ...(copy.play.some((label) => label !== 'Polygon types') ? ['play' as const] : [])];
+          ...(left.every(({ newer }) => newer > 0) ? ['scenery' as const] : []), ...(copy.play.includes(OTHER_TYPES) ? ['types' as const] : []),
+          ...(copy.play.some((label) => label !== OTHER_TYPES) ? ['play' as const] : [])];
         // Of those he deleted by himself only the loss of new pictures can have escaped him
         if (!reasons.length || (!bulk && reasons[0] !== 'scenery')) return [];
         const record = copy && recordOf(copy.entry);
@@ -852,7 +856,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
   router.get('/removed/similar', async (req, res) => {
     try {
       const id = String(req.query.file ?? ''), found = backedUp.find(id);
-      if (!found || !backedUp.fileOf(id)) throw new LibraryError(t('The file is no longer in the backups.'), 404);
+      if (!found || !backedUp.fileOf(id)) throw new LibraryError(t('the_file_is_no_longer_in_the_backups'), 404);
       const recordOf = recordsIfAny<ReturnType<typeof ownerRecords>>(ownerRecords, () => undefined), { entry, file } = found;
       const outside = { ...candidateOf(entry, undefined, freeFirstNames()(entry.baseName, auditKey(entry))), id, file }, maps = (entries: readonly MapIndexEntry[]) => entries.map((e) => candidateOf(e, recordOf(e)));
       // The copies the search has found, the nearest first; without any the whole library is looked through
@@ -860,7 +864,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const place = new Map(known.map((copy, i) => [copy.id, i]));
       const members = copies.length > 1 ? [copies[0], ...copies.slice(1).sort((a, b) => place.get(a.id)! - place.get(b.id)!)]
         : await nearestCopies(nearCopyStore, outside, maps(scanner.getAllEntries()));
-      if (!members.length) throw new LibraryError(t('Could not read: {names}', { names: entry.fileName }));
+      if (!members.length) throw new LibraryError(t('could_not_read_names', { names: entry.fileName }));
       res.json({ members });
     } catch (err) {
       sendError(res, err);
@@ -872,7 +876,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const refused = mapManagementRefused(req);
       if (refused) throw new LibraryError(refused, 403);
       const files = Array.isArray(req.body?.files) ? req.body.files.map(String) : [], { both } = req.body ?? {};
-      if (files.length === 0) throw new LibraryError(t('No files selected.'));
+      if (files.length === 0) throw new LibraryError(t('no_files_selected'));
       res.json(await runLibraryOperation(async (): Promise<LibraryRestoreResult> => {
         const { restored, failed } = await restoreMaps(files, true), undo: LibraryUndo = { back: restored.map(({ id, file, was }) => ({ id, key: auditKey(scanner.getMapEntry(id)!), file, was })) };
         // The copy it was compared with stays too: that pair is not asked about again
@@ -893,12 +897,12 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       const refused = mapManagementRefused(req);
       if (refused) throw new LibraryError(refused, 403);
       const asked = (Array.isArray(req.body?.maps) ? req.body.maps : []) as Array<Partial<LibrarySwap> | null>;
-      if (!asked.length) throw new LibraryError(t('No files selected.'));
+      if (!asked.length) throw new LibraryError(t('no_files_selected'));
       res.json(await runLibraryOperation(async (): Promise<LibrarySwapResult> => {
-        if (!scanner.isIndexReady()) throw new LibraryError(t('The map list is still loading'), 503);
+        if (!scanner.isIndexReady()) throw new LibraryError(t('the_map_list_is_still_loading'), 503);
         const failed: LibraryMoveResult['failed'] = [], wanted = new Map<string, LibrarySwap>(), copies = new Set<string>();
         const inPlace = ({ id, key }: LibrarySwap) => { const entry = scanner.getMapEntry(id); return !!entry && auditKey(entry) === key; };
-        const missing = (file: string) => failed.push({ name: path.posix.basename(file), error: t('Its copy is no longer in the library. Search again.') });
+        const missing = (file: string) => failed.push({ name: path.posix.basename(file), error: t('its_copy_is_no_longer_in_the_library') });
         for (const one of asked) {
           const swap: LibrarySwap = { file: String(one?.file), id: String(one?.id), key: String(one?.key), ...(typeof one?.name === 'string' && { name: one.name }) };
           if (!inPlace(swap) || copies.has(swap.id)) {
@@ -953,7 +957,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
         const refused = mapManagementRefused(req, false);
         if (refused) throw new LibraryError(refused, 403);
         res.json(await runLibraryOperation(async (): Promise<LibraryRestoreResult> => {
-          if (!newMaps.canTakeBack(added)) throw new LibraryError(t('There is nothing to undo any more.'), 410);
+          if (!newMaps.canTakeBack(added)) throw new LibraryError(t('there_is_nothing_to_undo_any_more'), 410);
           const { left, changed, failed } = await newMaps.takeBack(added);
           return { restored: [], moved: 0, left, ...(changed.length && { changed }), failed, meta: scanner.getMeta() };
         }));
@@ -962,7 +966,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
       // Only stars, a category or an exclusion: no file moves
       if (step !== undefined && !folder && !back && !named) {
         const done = Number.isSafeInteger(step) ? takeBack(generatorDir, step, (id) => !!scanner.getMapEntry(id)) : undefined;
-        if (!done?.count) throw new LibraryError(done?.left ? t('This map was changed or deleted since and stays as it is.') : t('There is nothing to undo any more.'), 410);
+        if (!done?.count) throw new LibraryError(done?.left ? t('this_map_was_changed_or_deleted_since') : t('there_is_nothing_to_undo_any_more'), 410);
         res.json({ restored: [], moved: 0, failed: [], revision: storeRevision(generatorDir), meta: scanner.getMeta() } satisfies LibraryRestoreResult);
         return;
       }
@@ -973,7 +977,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
         const leaving = (Array.isArray(back) ? back : []).filter(({ id, key, file }) => backedUp.fileOf(file) && !inBackup(file) && withKey(id, key));
         const coming = typeof folder === 'string' ? backedUp.inFolder(folder) : [];
         const renaming = (Array.isArray(named) ? named : []).filter(({ id, crc32 }) => scanner.getMapEntry(String(id))?.crc32 === crc32);
-        if (!leaving.length && !coming.length && !renaming.length) throw new LibraryError(t('There is nothing to undo any more.'), 410);
+        if (!leaving.length && !coming.length && !renaming.length) throw new LibraryError(t('there_is_nothing_to_undo_any_more'), 410);
         const renamed: RenamedMap[] = [], kept: LibraryRestoreResult['failed'] = [];
         for (const { id, name } of renaming) {
           try {
@@ -1007,7 +1011,7 @@ export function createLibraryRouter({ scanner, userData, generatorDir, cacheDir,
           forget();
           // The maps of a swap have left by now, and their records with them
           if (Number.isSafeInteger(step) && !takeBack(generatorDir, step!, (id) => !!back || !!scanner.getMapEntry(id))) {
-            answer.takenProblem = t('This change of the ratings can no longer be undone.');
+            answer.takenProblem = t('this_change_of_the_ratings_can_no_longer');
           }
           if (step !== undefined) answer.revision = storeRevision(generatorDir);
           for (const { id, key } of Array.isArray(marks) && !back ? marks : []) {

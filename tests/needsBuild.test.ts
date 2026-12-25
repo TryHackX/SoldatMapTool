@@ -20,6 +20,7 @@ test('the interface is built again when it is missing, of another version or old
   const needed = () => spawnSync(process.execPath, [path.resolve('scripts/needs-build.mjs')], { cwd: dir }).status === 1;
   put('package.json', '{"version":"2.0.0"}', 9);
   put('src/client/App.tsx', '', 9);
+  for (const name of ['en', 'earlier-keys']) put(`languages/${name}.json`, '{}', 9);
   put('node_modules/vite/package.json', '{}', 9);
   assert.equal(needed(), true, 'nothing is built');
   put('dist/client/index.html', '', 5);
@@ -32,8 +33,36 @@ test('the interface is built again when it is missing, of another version or old
   assert.equal(needed(), false);
   put('src/client/App.tsx', '// changed', 1);
   assert.equal(needed(), true, 'a newer source');
+  put('src/client/App.tsx', '', 9);
+  assert.equal(needed(), false);
+  put('languages/en.json', '{}', 1);
+  assert.equal(needed(), true, 'a changed English text');
   fs.rmSync(path.join(dir, 'node_modules'), { recursive: true });
   assert.equal(needed(), false, 'without the tools to build, the interface that is there is used');
+});
+
+test('English texts that are damaged or gone come back from the built interface before the program starts', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-english-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const start = () => spawnSync(process.execPath, [path.resolve('scripts/english.mjs')], { cwd: dir, encoding: 'utf8' });
+  const at = (...names: string[]) => path.join(dir, ...names), texts = '{"texts":{"cancel":"Cancel"}}';
+  for (const folder of ['languages', 'dist/client/languages']) fs.mkdirSync(at(folder), { recursive: true });
+  fs.writeFileSync(at('languages', 'en.json'), texts);
+  assert.match(start().stderr, /earlier-keys\.json is missing or damaged/);
+  assert.equal(start().status, 1, 'without a copy it says so and ends');
+  for (const [name, text] of [['en', texts], ['earlier-keys', '{}']]) fs.writeFileSync(at('dist/client/languages', `${name}.json`), text);
+  fs.writeFileSync(at('languages', 'en.json'), '{"texts":{"cancel":"Stop",}}');
+  fs.writeFileSync(at('package.json'), '{"version":"2.1.0"}');
+  fs.writeFileSync(at('dist/client/version.txt'), '2.0.0');
+  assert.match(start().stderr, /en\.json is missing or damaged/, 'the interface of an earlier version lacks new texts');
+  assert.deepEqual(fs.readdirSync(at('languages')), ['en.json'], 'nothing is moved without a copy');
+  fs.writeFileSync(at('dist/client/version.txt'), '2.1.0');
+  assert.match(start().stdout, /en\.json could not be read and was put back/);
+  assert.equal(fs.readFileSync(at('languages', 'en.json'), 'utf8'), texts);
+  assert.equal(fs.readFileSync(at('languages', 'earlier-keys.json'), 'utf8'), '{}');
+  const damaged = fs.readdirSync(at('languages')).filter(name => name.includes('.broken-'));
+  assert.deepEqual(damaged.map(name => fs.readFileSync(at('languages', name), 'utf8')), ['{"texts":{"cancel":"Stop",}}'], 'his change is kept');
+  assert.deepEqual([start().stdout, start().status], ['', 0]);
 });
 
 test('the libraries are installed again when an update names others, and never for another system or for tools left out on purpose', (t) => {
@@ -63,7 +92,8 @@ test('the libraries are installed again when an update names others, and never f
 function startWith(t: TestContext, code: number, port: number) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-serve-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  for (const [file, text] of [['src/server/index.ts', `process.exit(${code})`], ['node_modules/tsx/index.js', ''], ['node_modules/tsx/package.json', '{"name":"tsx","main":"index.js"}']]) {
+  for (const [file, text] of [['src/server/index.ts', `process.exit(${code})`], ['node_modules/tsx/index.js', ''], ['node_modules/tsx/package.json', '{"name":"tsx","main":"index.js"}'],
+    ['languages/en.json', '{}'], ['languages/earlier-keys.json', '{}']]) {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     fs.writeFileSync(path.join(dir, file), text);
   }

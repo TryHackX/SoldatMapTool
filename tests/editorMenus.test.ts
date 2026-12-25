@@ -8,6 +8,7 @@ import { EditorTopBar } from '../src/client/editor/components/EditorTopBar';
 import { EditorDocument } from '../src/client/editor/EditorDocument';
 import type { EditorToolId, SelectionFilterMode } from '../src/client/editor/types';
 import { createEmptyMap } from '../src/shared/emptyMap';
+import { inEnglish } from '../src/shared/i18n';
 
 const names = (role: string) => all(role).map(nameOf);
 
@@ -68,7 +69,7 @@ test('the rail has nine tools and groups, and every tool can be chosen in it', a
       reached.add(tool);
       await page.rerender(rail());
       const chosen = EDITOR_TOOLS.find(one => one.id === tool)!;
-      get('button', `${name}: ${chosen.labelEn}`);
+      get('button', `${name}: ${inEnglish(chosen.label)}`);
     }
   }
   assert.deepEqual([...reached].sort(), EDITOR_TOOLS.map(one => one.id).sort());

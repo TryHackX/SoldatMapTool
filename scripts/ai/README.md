@@ -19,6 +19,7 @@ npx tsx scripts/ai/train-mapgen.ts cuda [--fresh] [--clean] [--keep] [--force] [
     [--autoencoder-minutes 60] [--flow-minutes 360] [--objects-minutes 180]
 npx tsx scripts/ai/train-mapgen.ts cuda --clean   # a clean rebuild from today's library alone
 npx tsx scripts/ai/train-mapgen.ts cuda --focus ctf [--focus-minutes 20]   # extra lessons in one mode
+npx tsx scripts/ai/train-mapgen.ts cuda --focus corrections   # a lesson from corrected drawings, from 40 of them on
 npx tsx scripts/ai/train-mapgen.ts --resume       # go on with a training that was stopped or cut short
 npx tsx scripts/ai/train-mapgen.ts --accept       # go on after a first network that came out worse
 npx tsx scripts/ai/train-mapgen.ts --install      # take the finished model that waits, or --decline: keep the installed one
@@ -213,6 +214,24 @@ and the worker draws that mode with it. The maps only the lessons learned from s
 (`lessons`), so they are never tested on and count among the excluded ones a model remembers. A new shared
 network ends all lessons; the backup keeps them with the model they belong to. They need the installed
 autoencoder to be kept, and no training or finished model may wait.
+
+**A lesson from corrections (`--focus corrections`, `mapgen/preference.py`).** For drawings the owner corrected (see
+"Corrected drawings" below), from 40 of them on. Learned from as maps they would teach the network its own drawings. As pairs they
+say which of two maps is the better one. `export-pairs.ts` writes both maps of a pair in one frame, `latents.py` encodes them on
+the scale of the model, and every second step of the trainer is a step of Diffusion-DPO (Wallace et al. 2023), written for a
+rectified flow: the same noise, time and conditions for both maps, and the error on the corrected one has to fall
+further below that of the shared network than the error on what was drawn. Only the corrected cells count, and the
+preference is measured in twentieths of the error, so a pair that is clear teaches nothing more. The other steps are
+ordinary ones on the library. The lesson ends when the held-out maps lose more than half a percent, and the weights from
+before that are taken.
+
+A quarter of the pairs is held out and looked at once, at the end, so it chooses nothing. The lesson is kept when three things
+hold: the loss in the corrected places of those pairs fell, more of them came out better than chance gives in five of a hundred
+cases (9 of 10, 10 of 12, 15 of 20), and ordinary maps lost at most half a percent. `flow-corrections.pt` then draws every mode
+without lessons of its own. How much 30 pairs can teach a network of this size is not known: the paper had 850,000. The
+likely end of a first try is "brought too little", and nothing is lost by it. What the hand of the owner always has in common (flat
+colours, larger triangles) is learned as well. On made-up numbers (`tests/test_trainers.py`) corrections that follow one
+rule are learned and hold on all ten held-out pairs, and corrections without a rule are not kept. No such lesson was given on real maps yet.
 
 Installing copies the installed set to `mapgen/backup-<time>/` (one backup is kept). The three files, `lineage.json` and `model.json` are replaced
 together and the backup is put back if that fails (`mapgen/publish.ts`). `model.json` is written
@@ -531,6 +550,41 @@ gives 437, 424 and 420. Three busy maps need 1 010 to 1 164. The two Trenchwars 
 them for the outlines alone, and so does a map of clouds that fade out: held to 1 000 polygons it showed
 dark spikes. Eleven of the drawings were looked at beside their normal version. The other levels are what they were.
 
+**Ground one can walk on.** On drawings made up to 2.27 a soldier stuck all the time, and the cause was not the network but the triangles
+the ground was cut into. The game does not know the ground, only single triangles (`CheckMapCollision`, `CheckRadiusMapCollision`
+and `ClosestPerpendicular` of OpenSoldat, ported step by step in `src/shared/soldierContact.ts`):
+
+- Each foot is a point. When it is in a triangle, it is pushed out through the *nearest of its three edges*. Under a floor with a
+  point of the shading a few units below, that is an edge inside the ground: the push takes his speed or drives him deeper.
+- A second test around his middle then finds ground closer than three units, puts him back where he was and takes all his speed.
+- He is up to four units deep in the ground after a jump, so landings suffer most. Corners along a floor push him by one unit, which
+  hardly shows: without that push the numbers get worse. Drawings have no solid polygons on each other.
+
+So `mesh.ts` counts the length of floor over which an edge inside the ground is nearer to a foot four units deep than the floor
+(`shallow`), and turns and adds edges only when that does not grow; where the ground turns up it counts twice, on walls and ceilings
+a seventh. The fine shading that needs a point there lies over the ground as polygons without collision (type 3, `shades` in the
+report). Rated maps have them too: 24 % of the polygons and more in a quarter of the CTF maps, 14 % and more in half of the Trenchwars maps.
+By hand there are no shades: a unit of shallow floor is traded for a level of colour. A floor may leave the drawn line by six units
+instead of three. "Draw a part again" uses the same code, with three units, because its floors have to meet the old ones.
+
+80 rated maps (20 of each mode) and 36 drawings (`walk.ts`: a soldier runs over every floor in both directions and jumps down
+every twelve units; `stops` are stops and sudden losses of speed per 1,000 units of floor, `landings` the jumps that end in one):
+
+| medians | stops | landings that stop him | polygons |
+|---|---|---|---|
+| rated maps | 0.23 | 11 % (CTF and DM 8 %, Climb and Trenchwars 22 %) | 564 |
+| drawings, 1 400 polygons, before and after | 0.42, 0.25 | 35 %, 16 % | 1 399, 1 397 |
+| drawings, 2 800 polygons | 0.65, 0.25 | 49 %, 16 % | 2 797, 2 795 |
+| drawings, 4 400 polygons | 0.78, 0.25 | 56 %, 16 % | 3 087, 3 718 |
+| drawings, by hand | 0.34, 0.27 | 30 %, 15 % | 1 011, 914 |
+
+With the nearest edge of the whole ground in place of that of one triangle, which no triangles can reach, 4 % of the landings would stop
+him. What is left comes from thin ground and from bends of the ground itself. The mean error of the colours at 2 800 polygons rose
+from 5.4 to 6.1 levels of 255, because the shades take part of the polygons.
+
+The editor looks for the same places on any map (`src/shared/stuckPlaces.ts`, **Checks**) and shows those that new triangles repair: none
+on 26 of 40 rated maps, 10 to 60 on twelve old drawings, where **Smooth the floors** leaves 58 of all 423 places.
+
 **Kept drawings.** The server keeps the last 20 drawings (`src/server/keptDrawings.ts`, `data/cache/map-ai/`, 1 GB at most, a
 usual one takes 2 MB): the planes as the worker wrote them, its lists, and the request. Any of them is assembled
 again in about half a second (three for the largest Trenchwars maps) with another level of detail or without a picture that was barred since, with neither the
@@ -546,6 +600,36 @@ comes from a program of its own (`drawingPictureWorker.ts`, the renderer of `ren
 
 **Saved drawings.** `drawnGrounds.ts` notes the ground of every map made from a drawing (`data/generator/drawn-grounds.txt`).
 `trainingLibrary` counts a library map with such a ground as excluded.
+
+**Corrected drawings.** `correctedDrawings.ts` keeps every drawing that was opened in the editor, or saved from the gallery, in
+`data/generator/corrected-drawings/`: the map as the editor got it, with mode, seed, model and date, and the planes and lists
+of the worker. The finished map is not copied: it is the file in the library whose ground is the one of the last save. So it is found
+under every name and in every folder, a later save takes the place of the one before, a deleted map ends the pair until
+it is brought back, and an excluded one for as long as it is excluded. A map opened from the library is known by its ground too.
+One that an earlier version saved as a drawing starts a pair with what was in its file.
+
+`groundChange.ts` says how much of the ground was changed: both maps as rasters, the pixels whose kind of ground
+differs, without seams of up to two pixels (so a platform of up to 10 units that was added alone does not count), as a share of all
+ground there was or is. When a part was drawn again it is compared with that part, unless the owner took it back. On four kept drawings:
+
+| what was done | share |
+|---|---|
+| "Smooth the floors", also on drawings made up to 2.27; shades, colours, scenery | 0 |
+| a platform of 200 by 20 units added | 0.1 % |
+| everything in a tenth of the width deleted | 6 to 8 % |
+| half of the map moved by 40 units | 16 to 26 % |
+
+* Under 0.05 % nothing was corrected: the map is a drawing.
+* From there on the two maps are a pair for `--focus corrections`. Under a tenth the map stays a drawing for every other training (its
+  ground is noted).
+* From a tenth on it is a map the owner made as well. The weights are 0.35, 0.65, 1, 1.6 and 2.5 for one to five stars and 1 without
+  stars (`trainingWeight`). Without stars from him such a map gets the 1.6 of four stars, but does not count as one he likes.
+* From two fifths on it is only his map: too little of the drawing is left for a pair.
+* When a drawing became several maps, the last corrected one is its pair.
+
+A pair takes 0.2 to 0.3 MB and 2 to 10 MB for the planes, which share the space of the kept drawing while that is there. All
+planes together take half a gigabyte at most, then the oldest go; the lesson reads the maps, and the planes are there to make other maps of them one day. Forty drawings that were opened and never saved stay. The copies of
+the owner's work take the corrected ones without the planes.
 
 **Brightness.** The networks see vertex colours only, and the game multiplies them by the texture. `src/shared/mapgen/light.ts`
 measures the mean colour of the ground that is seen, on points 16 units apart, times the mean colour of the texture.
@@ -705,7 +789,9 @@ a part of a drawing is drawn again, the map stays a drawing no training learns f
   traced on a raster that is the map outside and the drawing inside; over 48 units the signed distances of both are mixed, so outlines move over from
   the old ground to the new one. Then it is cut at the same outline, every outline that reaches the border is led to the
   corner of the old ground it goes on from, both sides get all corners of the other, and there the new ones take colour and texture
-  coordinates of the old polygon (a whole repeat of the texture does not show).
+  coordinates of the old polygon (a whole repeat of the texture does not show). Of the corners of the shades only those come along where
+  the colour bends: more of them cut the new ground into splinters. The networks do not see shades that lie over ground (`writeExample`):
+  the installed ones took them for a layer of its own and drew a fringe of it around the new ground.
 
 Eight parts of six rated maps from held-out families, three seeds each (2026-12-25), measured on the finished files every quarter unit along the
 border: ground meets ground everywhere (the longest place where only one side has some is a quarter of a unit), no crack, .1 square units
@@ -762,6 +848,7 @@ node --import tsx scripts/ai/mapgen/measure-shapes.ts --folder DIR --prefix ctf-
 node --import tsx scripts/ai/mapgen/measure-shapes.ts --library 120 --mode ctf --stars 4
 node --import tsx scripts/ai/mapgen/measure-spawns.ts --folder DIR --prefix ctf-    # teams apart, flags at home, stacked kits
 node --import tsx scripts/ai/mapgen/measure-objects.ts --folder DIR                 # scenery and colliders against the ground
+node --import tsx scripts/ai/mapgen/walk.ts --folder DIR --prefix ctf-              # does a soldier stick on the ground
 node --import tsx scripts/ai/mapgen/compare-sheet.ts OUT --folders BEFORE,AFTER --labels BEFORE,AFTER --colliders
 python -B scripts/ai/mapgen/measure_markers.py DATASET autoencoder.pt 6             # what the marker planes know of real spawn points
 ```
@@ -897,6 +984,10 @@ neither learned nor placed by the Map AI, and identical copies follow what the o
 The editor searches its pictures by category, subcategory, tags and caption (`src/client/editor/scenerySearch.ts`). The words
 of another language for the English ones stand in the part `search` of its language file
 (`node scripts/texts.mjs words "crate" "skrzynia, paczka"`).
+
+What a script says to the interface comes from `languages/en.json` too: a finished sentence, such as why a training ended, from
+`texts.py` or `inEnglish`, and the steps the worker reports while it draws are keys of texts. What a script only prints in the
+terminal or writes to its log is written in the script, in English.
 
 ## Corrections
 

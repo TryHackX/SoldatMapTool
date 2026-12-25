@@ -40,22 +40,22 @@ export function NeverUsePicture({ file, onRemake }: { file: string; onRemake?: (
     <div className="space-y-1.5 text-[11px]">
       {use?.barred ? (
         <p role="status" className="leading-snug text-amber-200">
-          {t('Generated maps do not use this picture.')} {tp(use.count, '{n} picture is left out in all.', '{n} pictures are left out in all.')}
+          {t('generated_maps_do_not_use_this_picture')} {tp(use.count, 'pictures_are_left_out_in_all')}
         </p>
-      ) : undo ? <p role="status" className="leading-snug text-zinc-400">{t('Generated maps may use this picture.')}</p> : null}
+      ) : undo ? <p role="status" className="leading-snug text-zinc-400">{t('generated_maps_may_use_this_picture')}</p> : null}
       <div className="flex flex-wrap gap-1.5">
         {undo ? (
-          <button type="button" disabled={busy} onClick={() => say(!use.barred, undo)} className={BUTTON}><Undo2 className="w-3.5 h-3.5" />{t('Undo')}</button>
+          <button type="button" disabled={busy} onClick={() => say(!use.barred, undo)} className={BUTTON}><Undo2 className="w-3.5 h-3.5" />{t('undo')}</button>
         ) : use?.barred ? (
-          <button type="button" disabled={busy} onClick={() => say(false)} className={BUTTON}>{t('Allow it again')}</button>
+          <button type="button" disabled={busy} onClick={() => say(false)} className={BUTTON}>{t('allow_it_again')}</button>
         ) : (
-          <button type="button" disabled={busy} onClick={() => say(true)} title={t('The Map AI leaves this picture and its identical copies out of new maps. Your maps stay as they are.')} className={BUTTON}>
-            <Ban className="w-3.5 h-3.5 text-amber-400 shrink-0" />{t('Never use this picture in generated maps')}
+          <button type="button" disabled={busy} onClick={() => say(true)} title={t('the_map_ai_leaves_this_picture')} className={BUTTON}>
+            <Ban className="w-3.5 h-3.5 text-amber-400 shrink-0" />{t('never_use_this_picture_in_generated_maps')}
           </button>
         )}
         {use?.barred && onRemake && (
-          <button type="button" disabled={busy} title={t('Makes the map of this drawing again and leaves the picture out. What you changed on it since then is lost; Undo in the editor brings it back.')}
-            onClick={() => run(async () => setError(await onRemake() ?? ''))} className={BUTTON}>{t('Make this map again without it')}</button>
+          <button type="button" disabled={busy} title={t('makes_the_map_of_this_drawing_again')}
+            onClick={() => run(async () => setError(await onRemake() ?? ''))} className={BUTTON}>{t('make_this_map_again_without_it')}</button>
         )}
       </div>
       {error && <p role="alert" className="text-red-300">{error}</p>}

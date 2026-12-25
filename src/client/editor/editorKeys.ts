@@ -37,7 +37,7 @@ export interface EditorKeyState {
 export type EditorKeyAction =
   | {
       do:
-        | 'ignore' | 'pan' | 'palette' | 'save' | 'save-as' | 'panels' | 'shortcuts' | 'grid' | 'frame-map' | 'frame-selection'
+        | 'ignore' | 'pan' | 'palette' | 'save' | 'save-as' | 'panels' | 'shortcuts' | 'grid' | 'overlay' | 'frame-map' | 'frame-selection'
         | 'undo' | 'redo' | 'copy' | 'paste' | 'duplicate' | 'delete' | 'group' | 'ungroup' | 'select-all' | 'select-similar' | 'invert' | 'clear-selection'
         | 'cancel-drag' | 'cancel-tunnel' | 'remove-point' | 'close-outline' | 'drop-outline' | 'drop-prefab' | 'insert-picture' | 'drop-picture'
         | 'part-go' | 'part-leave' | 'part-freehand'
@@ -63,10 +63,10 @@ const EDITS = new Set<Did>([
  * All that works while the mouse button is held. A drag rebuilds the map from the copy taken when it started: any other
  * edit made during it would vanish or come back with the next movement.
  */
-const BESIDE_DRAG = new Set<Did>(['cancel-drag', 'pan', 'save', 'save-as', 'panels', 'grid', 'frame-map', 'frame-selection']);
+const BESIDE_DRAG = new Set<Did>(['cancel-drag', 'pan', 'save', 'save-as', 'panels', 'grid', 'overlay', 'frame-map', 'frame-selection']);
 
 /** All that works while "Draw a part again" is open */
-const BESIDE_PART = new Set<Did>(['part-look', 'part-go', 'part-leave', 'part-freehand', 'cancel-drag', 'pan', 'palette', 'save', 'save-as', 'panels', 'shortcuts', 'grid', 'frame-map', 'undo', 'redo']);
+const BESIDE_PART = new Set<Did>(['part-look', 'part-go', 'part-leave', 'part-freehand', 'cancel-drag', 'pan', 'palette', 'save', 'save-as', 'panels', 'shortcuts', 'grid', 'overlay', 'frame-map', 'undo', 'redo']);
 
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const WALK: Record<string, keyof SoldierPlaytestInput> = {
@@ -110,6 +110,7 @@ function actionOf(e: EditorKey, state: EditorKeyState): EditorKeyAction | null {
   if (e.mod && key === 'k') return { do: 'palette' };
   if (e.mod && key === 's') return { do: e.shift ? 'save-as' : 'save' };
   if (key === 'f4' && plain && !e.shift) return { do: 'panels' };
+  if (key === 'f2' && plain && !e.shift) return { do: 'overlay' };
 
   if (state.tool === 'playtest' && plain) {
     const part = walkPart(e);

@@ -1,4 +1,5 @@
-import type { MapSortField, OwnWordFilter, StatusFilterMode } from './apiTypes';
+import type { MapSortField, StatusFilterMode } from './apiTypes';
+import { cleanOwnWord, type OwnWordFilter } from './ownWord';
 
 export interface ExtraFilterState {
   weather: number | 'any';
@@ -35,7 +36,6 @@ export interface SavedView {
 
 export const STATUS_FILTERS: readonly StatusFilterMode[] = ['all', 'custom', 'vanilla', 'broken', 'duplicates', 'incompatible', 'favorites', 'in_pack'];
 export const SORT_FIELDS: readonly MapSortField[] = ['name', 'size', 'width', 'height', 'polys', 'props', 'mtime', 'rating'];
-export const OWN_WORDS: readonly OwnWordFilter[] = ['unrated', 'rated', 'excluded'];
 
 export const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x) => typeof x === 'string') : []);
 /** A least number of stars, 0 for any */
@@ -55,7 +55,7 @@ export function cleanFilters(value: unknown): SavedFilters {
     selectedSourceIds: list('selectedSourceIds'),
     aiCategories: list('aiCategories'),
     aiMinStars: leastStars(raw.aiMinStars),
-    ownWord: OWN_WORDS.find((word) => word === raw.ownWord),
+    ownWord: cleanOwnWord(raw.ownWord),
     extraFilters: {
       weather: Number.isInteger(extra.weather) ? extra.weather as number : 'any',
       requireColliders: extra.requireColliders === true, requireWaypoints: extra.requireWaypoints === true, requireCaseMismatch: extra.requireCaseMismatch === true,

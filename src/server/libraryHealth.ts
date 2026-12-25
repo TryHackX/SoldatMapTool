@@ -13,7 +13,7 @@ import { errorText } from './apiErrors';
 import { CacheFile } from './cacheFile';
 import { followWrittenMap, type MapNotes } from './carriedRecords';
 import { auditKey } from './climbCollections';
-import { t } from './i18n';
+import { t, tText } from './i18n';
 import { LibraryError } from './libraryTools';
 import { endChild, TSX_ARGS } from './platform';
 import { readFaults, type FaultsRead } from './readFaults';
@@ -130,7 +130,7 @@ export class LibraryHealth {
     }
     if (this.last?.problem) {
       this.last = undefined;
-      throw new LibraryError(t('The search for faults ended early. Start it again: what was read is kept.'), 500);
+      throw new LibraryError(t('the_search_for_faults_ended_early_start'), 500);
     }
     const known = this.known(), unread = this.unread(known);
     if (unread.length <= AT_ONCE && unread.length) {
@@ -166,12 +166,12 @@ export class LibraryHealth {
       if (stopped()) break;
       const entry = scanner.getMapEntry(id);
       try {
-        if (!entry || auditKey(entry) !== key) throw new LibraryError(t('This map is no longer in the library. Search again.'), 409);
+        if (!entry || auditKey(entry) !== key) throw new LibraryError(t('this_map_is_no_longer_in_the_library'), 409);
         const { file, bytes, repaired, already, error } = this.writeCopy(entry, repairedWith(kind));
         const copyKey = auditKey({ crc32: soldatCrc32(bytes), fileSize: bytes.length });
         this.cache.use((db) => db.prepare('INSERT OR REPLACE INTO copy (key, copy, kinds) VALUES (?, ?, ?)').run(key, copyKey, JSON.stringify(FAULT_KINDS.filter((one) => repaired[one]))));
         written.push({ name: path.basename(file, path.extname(file)), file, copy: { id, name: entry.baseName, repaired, already } });
-        if (error) result.failed.push({ name: path.basename(file), error: t('The map is saved, but its rating and category could not follow: {reason}', { reason: error }) });
+        if (error) result.failed.push({ name: path.basename(file), error: t('the_map_is_saved_but_its_rating', { reason: error }) });
       } catch (err) {
         if (!(err instanceof LibraryError)) console.error(`[Soldat Map Studio] ${id} could not be repaired:`, err);
         result.failed.push({ name: entry?.baseName ?? id, error: errorText(err) });
@@ -185,12 +185,12 @@ export class LibraryHealth {
   private writeCopy(entry: MapIndexEntry, kinds: readonly FaultKind[]): { file: string; bytes: Uint8Array; repaired: MapFaults; already?: true; error?: string } {
     const { scanner, generatorDir, cacheDir, notes } = this.options, source = fs.readFileSync(entry.fullPath);
     const map = parsePmsFull(source);
-    if (map.parseWarnings.length) throw new LibraryError(t('The file is damaged: {reason}', { reason: map.parseWarnings.map((warning) => t(warning)).join(' ') }));
+    if (map.parseWarnings.length) throw new LibraryError(t('the_file_is_damaged_reason', { reason: map.parseWarnings.map((warning) => tText(warning)).join(' ') }));
     const before = mapFaults(map) ?? {}, bytes = repairFaults(source, kinds), after = mapFaults(parsePmsFull(bytes)) ?? {};
     const repaired: MapFaults = Object.fromEntries(kinds.flatMap((kind) => (before[kind] ? [[kind, before[kind]]] : [])));
     if (before.bottomless && repaired.walls) repaired.bottomless = true;
-    if (!Object.keys(repaired).length) throw new LibraryError(t('There is nothing to repair on this map any more.'), 409);
-    if (kinds.some((kind) => after[kind])) throw new LibraryError(t('This map could not be repaired here. Open it in the editor and look at the checks.'));
+    if (!Object.keys(repaired).length) throw new LibraryError(t('there_is_nothing_to_repair_on_this_map'), 409);
+    if (kinds.some((kind) => after[kind])) throw new LibraryError(t('this_map_could_not_be_repaired_here_open'));
     // The same repair may lie there already
     const same = scanner.getAllEntries().find(({ crc32, fileSize }) => fileSize === bytes.length && crc32 >>> 0 === soldatCrc32(bytes));
     if (same) return { file: same.fullPath, bytes, repaired, already: true };

@@ -15,13 +15,14 @@ import {
   UnusedSceneryReport,
 } from '../shared/apiTypes';
 import { errorText } from './apiErrors';
-import { t } from './i18n';
+import { currentLanguage, t } from './i18n';
 import { copyToDisk, createStampedDir, writeBackupList, type BackedUpFile } from './backupFolder';
 import { SoldatMapScanner } from './soldatScanner';
+import { markPattern } from '../shared/nameMarks';
 
 const MAX_UNUSED_ITEMS = 5000;
 const IMAGE_EXT = /\.(png|bmp|jpe?g|gif|tga|webp)$/i;
-const COPY_MARKERS = /(\(\d+\)|copy|kopia|_old\b|_bak\b|backup)/i;
+const COPY_MARKERS = String.raw`(\(\d+\)|copy<copy>|_old\b|_bak\b|backup)`;
 
 /** Thrown for requests that would break the library (e.g. removing every copy of a map) */
 export class LibraryError extends Error {
@@ -37,7 +38,7 @@ export const libraryBusy = () => libraryOperationRunning;
 /** Runs one tidy-up operation (move + rescan) at a time; a second request gets 409 instead of racing */
 export async function runLibraryOperation<T>(operation: () => Promise<T>): Promise<T> {
   if (libraryOperationRunning) {
-    throw new LibraryError(t('Another clean-up operation is running — wait until it finishes.'), 409);
+    throw new LibraryError(t('another_clean_up_operation_is_running'), 409);
   }
   libraryOperationRunning = true;
   try {
@@ -86,14 +87,15 @@ function toDuplicateFile(e: MapIndexEntry): DuplicateMapFile {
 
 /**
  * Which copy to keep by default: the game's own `maps/` folder first, since the game plays no other, then the copy the
- * owner rated, then names without copy markers ("(2)", "kopia", "_old"), then outside `downloads/`, then the shortest
+ * owner rated, then names without copy markers ("(2)", "copy", "_old"), then outside `downloads/`, then the shortest
  * name, then the oldest file.
  */
 function suggestKeeper(files: DuplicateMapFile[]): string {
+  const copyMark = markPattern(COPY_MARKERS, 'i', currentLanguage().marks);
   const rank = (f: DuplicateMapFile) => [
     f.sourceId === 'soldat' ? 0 : 1,
     -(f.keep ?? 0),
-    COPY_MARKERS.test(f.baseName) ? 1 : 0,
+    copyMark.test(f.baseName) ? 1 : 0,
     /[\\/]downloads[\\/]/i.test(f.fullPath) ? 1 : 0,
     f.baseName.length,
     f.mtimeMs,
@@ -155,13 +157,13 @@ export async function moveDuplicateMaps(
   for (const id of remove) {
     const group = groupOf.get(id);
     if (!group && previouslyDuplicate.has(id)) {
-      throw new LibraryError(t('{name} no longer has an identical copy that stays — nothing was moved. Refresh the list.',
+      throw new LibraryError(t('name_no_longer_has_an_identical_copy',
         { name: previouslyDuplicate.get(id)! }), 409);
     }
-    if (!group) throw new LibraryError(t('Map {id} has no duplicates — it cannot be moved with this tool.', { id }));
+    if (!group) throw new LibraryError(t('map_id_has_no_duplicates_it_cannot', { id }));
     if (group.every((e) => remove.has(e.id))) {
       throw new LibraryError(
-        t('Group {name} would lose its last copy — keep at least one file.', { name: group[0].baseName })
+        t('group_name_would_lose_its_last_copy_keep', { name: group[0].baseName })
       );
     }
   }
@@ -176,11 +178,11 @@ export async function moveDuplicateMaps(
     try {
       stat = fs.statSync(entry.fullPath);
     } catch {
-      throw new LibraryError(t('File {path} no longer exists — refresh the list.', { path: entry.fullPath }), 409);
+      throw new LibraryError(t('file_path_no_longer_exists_refresh', { path: entry.fullPath }), 409);
     }
     if (stat.size !== entry.fileSize || Math.abs(stat.mtimeMs - entry.mtimeMs) > 2) {
       throw new LibraryError(
-        t('File {path} has changed since the last scan — refresh the list.', { path: entry.fullPath }),
+        t('file_path_has_changed_since_the_last', { path: entry.fullPath }),
         409
       );
     }
@@ -193,7 +195,7 @@ export async function moveDuplicateMaps(
     );
     if (!keeper) {
       throw new LibraryError(
-        t('{name} no longer has an identical copy that stays — nothing was moved. Refresh the list.', {
+        t('name_no_longer_has_an_identical_copy', {
           name: entry.fileName,
         }),
         409
@@ -243,7 +245,7 @@ export function computeUnusedScenery(scanner: SoldatMapScanner): UnusedSceneryRe
   try {
     names = fs.readdirSync(folder);
   } catch {
-    throw new LibraryError(t('Cannot read the folder {folder}.', { folder }), 404);
+    throw new LibraryError(t('cannot_read_the_folder_folder', { folder }), 404);
   }
   for (const name of names) {
     if (!IMAGE_EXT.test(name)) continue;
@@ -290,14 +292,14 @@ export async function moveUnusedScenery(
   const unreadable = scanner.getScanStatus().failedFiles;
   if (unreadable > 0) {
     throw new LibraryError(
-      t('The last scan could not read {count} map files, so the scenery they use is unknown. Nothing was moved. Repair or remove those maps, refresh the list and try again.', { count: unreadable }),
+      t('the_last_scan_could_not_read_map_files', { count: unreadable }),
       409
     );
   }
   const report = computeUnusedScenery(scanner);
   if (report.unavailableSources.length > 0) {
     throw new LibraryError(
-      t('These map folders cannot be read now: {folders}. Their maps may use the scenery listed here, so nothing was moved. Connect the drive or correct the folder in Settings, refresh the list and try again.',
+      t('these_map_folders_cannot_be_read_now_3',
         { folders: report.unavailableSources.map((source) => source.path).join(', ') }),
       409
     );
@@ -307,7 +309,7 @@ export async function moveUnusedScenery(
   for (const raw of names) {
     const name = path.basename(String(raw));
     if (!stillUnused.has(name.toLowerCase())) {
-      session.fail(name, t('the file is now used by a map or no longer exists'));
+      session.fail(name, t('the_file_is_now_used_by_a_map_or_no'));
       continue;
     }
     session.add(path.join(report.folder, name), name);
@@ -394,14 +396,14 @@ export async function renameCaseMismatches(
     const name = path.basename(req.diskName);
     const file = byKey.get(`${req.category}/${name}`);
     if (!file) {
-      failed.push({ name, error: t('the name already matches the maps or the file is missing') });
+      failed.push({ name, error: t('the_name_already_matches_the_maps') });
       continue;
     }
     if (!file.renameTo) {
       failed.push({
         name,
         error:
-          file.spellings.length > 1 ? t('maps spell this name in several ways') : t('the file is outside the game folder'),
+          file.spellings.length > 1 ? t('maps_spell_this_name_in_several_ways') : t('the_file_is_outside_the_game_folder'),
       });
       continue;
     }
@@ -411,16 +413,16 @@ export async function renameCaseMismatches(
   let backupDir: string | null = null;
   if (planned.length > 0) {
     const heading = [
-      t('Names changed by Soldat Map Studio (letter case only, content unchanged).'),
-      t('To undo, rename the file back to its previous name.'),
-      t('previous_path<TAB>new_path'),
+      t('names_changed_by_soldat_map_studio'),
+      t('to_undo_rename_the_file_back'),
+      t('previous_path_tab_new_path'),
     ];
     const dir = listedDir(backupsRoot, 'case-renames', () => planned, heading);
     for (const file of planned) {
       try {
         // On a case-sensitive disk another file may already have the target name
         if ((await fs.promises.readdir(path.dirname(file.to))).includes(path.basename(file.to))) {
-          throw new Error(t('a file with this name already exists in the folder'));
+          throw new Error(t('a_file_with_this_name_already_exists'));
         }
         await renameOnDisk(file.from, file.to);
         renamed.push(file);
@@ -448,7 +450,7 @@ function cleanMapFileName(raw: unknown): string {
 
 function indexedMap(scanner: SoldatMapScanner, mapId: string): MapIndexEntry {
   const entry = scanner.getMapEntry(mapId);
-  if (!entry) throw new LibraryError(t('Map {id} is not in the library — refresh the list.', { id: mapId }), 404);
+  if (!entry) throw new LibraryError(t('map_id_is_not_in_the_library_refresh', { id: mapId }), 404);
   return entry;
 }
 
@@ -467,14 +469,14 @@ export async function renameMapFile(
   const folder = path.dirname(from);
   const fileName = stem + path.extname(from);
   const to = path.join(folder, fileName);
-  if (to === from) throw new LibraryError(t('The map already has this name.'));
-  if (!fs.existsSync(from)) throw new LibraryError(t('File {path} no longer exists — refresh the list.', { path: from }), 409);
+  if (to === from) throw new LibraryError(t('the_map_already_has_this_name'));
+  if (!fs.existsSync(from)) throw new LibraryError(t('file_path_no_longer_exists_refresh', { path: from }), 409);
   const caseOnly = fileName.toLowerCase() === path.basename(from).toLowerCase();
   // Compared without letter case: on Windows "A.pms" and "a.pms" are one file, and rename would replace it
   const taken = (await fs.promises.readdir(folder)).some(
     (name) => name.toLowerCase() === fileName.toLowerCase() && !(caseOnly && name === path.basename(from))
   );
-  if (taken) throw new LibraryError(t('A file named {name} already exists in this folder.', { name: fileName }), 409);
+  if (taken) throw new LibraryError(t('a_file_named_name_already_exists', { name: fileName }), 409);
   before?.({ from, to });
   await renameOnDisk(from, to);
   logMapRename(backupsRoot, from, to);
@@ -527,11 +529,11 @@ export async function deleteMapFiles(
     try {
       stat = fs.statSync(entry.fullPath);
     } catch {
-      throw new LibraryError(t('File {path} no longer exists — refresh the list.', { path: entry.fullPath }), 409);
+      throw new LibraryError(t('file_path_no_longer_exists_refresh', { path: entry.fullPath }), 409);
     }
     if (stat.size !== entry.fileSize || Math.abs(stat.mtimeMs - entry.mtimeMs) > 2) {
       throw new LibraryError(
-        t('File {path} has changed since the last scan — refresh the list.', { path: entry.fullPath }),
+        t('file_path_has_changed_since_the_last', { path: entry.fullPath }),
         409
       );
     }
@@ -557,7 +559,7 @@ function listedDir(backupsRoot: string, label: string, files: (dir: string) => B
     return dir;
   } catch (err) {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
-    throw new LibraryError(t('No file was touched, because the list of their original places could not be written: {reason}', { reason: errorText(err) }), 500);
+    throw new LibraryError(t('no_file_was_touched_because_the_list', { reason: errorText(err) }), 500);
   }
 }
 

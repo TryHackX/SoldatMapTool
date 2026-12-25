@@ -16,8 +16,8 @@ export function errorText(err: unknown): string {
 export function plainReason(err: unknown): string | undefined {
   const code = codeOf(err), { path, dest } = (err ?? {}) as NodeJS.ErrnoException & { dest?: string };
   const file = path?.endsWith('.tmp') ? dest ?? path : path; // Files are written beside their place first
-  const text = code === 'ENOSPC' ? t('There is no space left on the disk.') :
-    code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' ? t('Another program uses this file, or it may not be changed.') : '';
+  const text = code === 'ENOSPC' ? t('there_is_no_space_left_on_the_disk') :
+    code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' ? t('another_program_uses_this_file_or_it_may') : '';
   if (text) return file ? `${text} (${file})` : text;
   return err instanceof Error && 'status' in err ? err.message : undefined;
 }

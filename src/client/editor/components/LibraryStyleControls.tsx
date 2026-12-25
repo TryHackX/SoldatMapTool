@@ -2,30 +2,30 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import type { TunnelSettings } from '@shared/climbTunnel';
 import type { ClimbGeometryProfile } from '@shared/climbSamples';
 import type { StyleCollection, StyleFold } from '@shared/climbLibrary';
-import { locale, t } from '../../i18n';
+import { locale, t, type TextKey } from '../../i18n';
 import { ClimbDistributionTable } from './ClimbDistributionTable';
 
-const folds: Record<StyleFold,string> = {all:'All families', reference:'Map families to compare with', holdout:'Map families set aside for the test'};
+const folds: Record<StyleFold,TextKey> = {all:'all_families', reference:'map_families_to_compare_with', holdout:'map_families_set_aside_for_the_test'};
 const selectClass = 'block w-full rounded border border-zinc-700 bg-zinc-950 p-1.5 text-zinc-200';
 const count = new Intl.NumberFormat(locale);
 
 function displayKey(key: string, name?: string) {
-  if (key === 'all') return t('Whole climb library');
-  if (key === 'favorites') return t('Favourite climb maps');
-  return t(key.startsWith('tag:') ? 'Tag · {name}' : 'Source · {name}', { name: name || key.slice(key.indexOf(':')+1) });
+  if (key === 'all') return t('whole_climb_library');
+  if (key === 'favorites') return t('favourite_climb_maps');
+  return t(key.startsWith('tag:') ? 'tag_name' : 'source_name', { name: name || key.slice(key.indexOf(':')+1) });
 }
 
 export function AppliedLibraryProfile({profile}: {profile?: ClimbGeometryProfile}) {
-  if (!profile) return <p>{t('The preview uses the jumps that come with the program.')}</p>;
+  if (!profile) return <p>{t('the_preview_uses_the_jumps_that_come')}</p>;
   const snapshot = profile.library;
   return <>
-    <p className="text-zinc-200">{snapshot ? t('Profile in use · {collection} · {fold}', {
+    <p className="text-zinc-200">{snapshot ? t('profile_in_use_collection_fold', {
       collection:displayKey(snapshot.collection,snapshot.collectionLabel), fold:t(folds[snapshot.fold]),
-    }) : t('Jumps measured on your maps, in use now')}</p>
-    <p>{snapshot ? t('Map families in this collection: {total}. With measured jumps in the profile in use: {measured}.',{
+    }) : t('jumps_measured_on_your_maps_in_use_now')}</p>
+    <p>{snapshot ? t('map_families_in_this_collection_total',{
       total:count.format(snapshot.familyCount),measured:count.format(profile.measuredMaps),
-    }) : t('Map families with measured jumps: {n}.',{n:count.format(profile.measuredMaps)})}
-      {' '}{t('Pairs of ledges: {pairs}. Map families with measured bounces: {maps}.', {
+    }) : t('map_families_with_measured_jumps',{n:count.format(profile.measuredMaps)})}
+      {' '}{t('pairs_of_ledges_pairs_map_families', {
         pairs:count.format(profile.pairs),maps:count.format(profile.bounceMaps),
       })}</p>
   </>;
@@ -57,14 +57,14 @@ export function LibraryStyleControls({ settings, setSettings }: {
       setOptions(data.collections);
       setCatalogError(false);
       if (!data.geometry.measuredMaps) {
-        setError(t('There are no pairs of ledges in this choice. Choose another collection or set.'));
+        setError(t('there_are_no_pairs_of_ledges'));
         return;
       }
       setSettings(s=>({...s,profile:data.geometry,profileSource:'library'}));
-      const messages = [t('The preview of the tunnel uses these measurements.')];
-      if (data.skipped) messages.push(t('Unreadable or changed maps left out: {n}',{n:data.skipped}));
+      const messages = [t('the_preview_of_the_tunnel_uses_these')];
+      if (data.skipped) messages.push(t('unreadable_or_changed_maps_left_out',{n:data.skipped}));
       setStatus(messages.join(' '));
-    } catch { if (!request.signal.aborted) setError(t('The map list is not available. Try again when the maps have been read.')); }
+    } catch { if (!request.signal.aborted) setError(t('the_map_list_is_not_available_try_again')); }
     finally { if (!request.signal.aborted) setBusy(false); }
   }
 
@@ -90,38 +90,38 @@ export function LibraryStyleControls({ settings, setSettings }: {
 
   return <section className="space-y-2 border-t border-zinc-800 pt-2 text-[11px] text-zinc-400">
     <div role="status"><AppliedLibraryProfile profile={profile}/>
-      {busy && <p>{t('Measuring your climb maps…')}</p>}
+      {busy && <p>{t('measuring_your_climb_maps')}</p>}
       {status && <p className="text-cyan-200">{status}</p>}
       {error && <p className="text-amber-300">{error}</p>}
     </div>
-    <details onToggle={e=>setExpanded(e.currentTarget.open)}><summary className="cursor-pointer text-cyan-300">{t('Style of your library and comparison')}</summary>
+    <details onToggle={e=>setExpanded(e.currentTarget.open)}><summary className="cursor-pointer text-cyan-300">{t('style_of_your_library_and_comparison')}</summary>
       {expanded && <div className="mt-2 space-y-2">
-        <label className="block">{t('Source collection')}
+        <label className="block">{t('source_collection')}
           <select className={selectClass} value={collection} disabled={busy} onChange={e=>{
             setCollection(e.target.value);setStatus('');setError('');
           }}>
             {[...keys].map(key=>{
               const option=options?.find(o=>o.key===key);
               const name=displayKey(key,option?.label ?? (key===snapshot?.collection ? snapshot.collectionLabel : undefined));
-              return <option key={key} value={key}>{option ? t('{name} · families: {n}',{name,n:count.format(option.count)}) : name}</option>;
+              return <option key={key} value={key}>{option ? t('name_families',{name,n:count.format(option.count)}) : name}</option>;
             })}
           </select></label>
-        {catalogError && <p role="status" className="text-amber-300">{t('Could not load the available collections.')}
-          {' '}<button type="button" className="text-cyan-300" onClick={()=>setAttempt(n=>n+1)}>{t('Try again')}</button></p>}
-        <p>{t('To make a collection, mark maps as favourites or give them a common tag.')}</p>
-        <label className="block">{t('Maps to take the measurements from')}
+        {catalogError && <p role="status" className="text-amber-300">{t('could_not_load_the_available_collections')}
+          {' '}<button type="button" className="text-cyan-300" onClick={()=>setAttempt(n=>n+1)}>{t('try_again')}</button></p>}
+        <p>{t('to_make_a_collection_mark_maps')}</p>
+        <label className="block">{t('maps_to_take_the_measurements_from')}
           <select className={selectClass} value={fold} disabled={busy} onChange={e=>{
             setFold(e.target.value as StyleFold);setStatus('');setError('');
           }}>
             {(Object.keys(folds) as StyleFold[]).map(key=><option key={key} value={key}>{t(folds[key])}</option>)}
           </select></label>
-        {!matches && !busy && <p className="text-zinc-300">{t('Apply this selection to update the preview and its measurements.')}</p>}
+        {!matches && !busy && <p className="text-zinc-300">{t('apply_this_selection_to_update')}</p>}
         <div className="flex flex-wrap gap-3">
           <button type="button" disabled={busy} className="rounded border border-cyan-800 px-2 py-1 text-cyan-200 disabled:opacity-50"
-            onClick={()=>void loadProfile(collection,fold)}>{t(matches ? 'Measure the profile in use again' : 'Apply library style')}</button>
+            onClick={()=>void loadProfile(collection,fold)}>{t(matches ? 'measure_the_profile_in_use_again' : 'apply_library_style')}</button>
           {profile && <button type="button" disabled={busy} className="text-zinc-300" onClick={()=>{
             setError('');setStatus('');setSettings(s=>({...s,profile:undefined,profileSource:'builtin'}));
-          }}>{t('Use the jumps that come with the program')}</button>}
+          }}>{t('use_the_jumps_that_come_with_the_program')}</button>}
         </div>
         {snapshot && <ClimbDistributionTable snapshot={snapshot}/>}
       </div>}

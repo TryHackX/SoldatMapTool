@@ -65,17 +65,17 @@ interface Sheet {
   /** The chosen one stands in the large preview */
   large:boolean;
 }
-const stayExcluded = (n:number) => tp(n,'{n} excluded map stays as it is','{n} excluded maps stay as they are');
+const stayExcluded = (n:number) => tp(n,'excluded_maps_stay_as_they_are');
 function errorText(error: unknown) {
   switch ((error as Error)?.message) {
-    case 'conflict': return t('Ratings or categories were changed in another window. Load the list again and check your selection.');
-    case 'changed': return t('The map files or the results changed. Load the list again first.');
-    case 'index': return t('Wait until the library has been read, then load the list again.');
-    case 'duplicate': return t('This category name already exists.');
-    case 'in-use': return t('Reassign the maps before removing a category.');
-    case 'invalid': return t('Check the category name and the selected maps.');
-    case 'missing': return t('Your ratings and categories are missing. Choose at the top of this window what to do.');
-    default: return sentenceOf(error) ?? t('It is not known whether everything was saved. Load the list again to check.');
+    case 'conflict': return t('ratings_or_categories_were_changed');
+    case 'changed': return t('the_map_files_or_the_results_changed');
+    case 'index': return t('wait_until_the_library_has_been_read');
+    case 'duplicate': return t('this_category_name_already_exists');
+    case 'in-use': return t('reassign_the_maps_before_removing');
+    case 'invalid': return t('check_the_category_name_and_the_selected');
+    case 'missing': return t('your_ratings_and_categories_are_missing');
+    default: return sentenceOf(error) ?? t('it_is_not_known_whether_everything');
   }
 }
 
@@ -145,14 +145,14 @@ export function listBookmark(page:Pick<TrainingPage,'items'|'ratings'>,focus?:Pi
 /** Asked before the junk key takes a map that came with the game */
 function GameMapQuestion({map,yes,close}:{map:TrainingMap;yes:()=>void;close:()=>void}){
   const backdrop=useModalDismiss(true,close);
-  return <div {...backdrop} aria-label={t('Junk')} className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4">
+  return <div {...backdrop} aria-label={t('junk')} className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4">
     <div className="grid max-w-md gap-3 rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-sm text-zinc-200 shadow-2xl">
       <strong className="truncate font-mono text-white">{map.baseName}</strong>
-      <p className="text-amber-300">{t('This is one of the maps that come with Soldat.')}</p>
-      <p>{t('Excludes the map from training and moves it to the bin, both in one step. Undo brings both back.')}</p>
+      <p className="text-amber-300">{t('this_is_one_of_the_maps_that_come')}</p>
+      <p>{t('excludes_the_map_from_training_and_moves')}</p>
       <div className="flex justify-end gap-2">
-        <button type="button" className={button} autoFocus onClick={close}>{t('Cancel')}</button>
-        <button type="button" className={button+' border-rose-400/40 text-rose-200 hover:bg-rose-400/10'} onClick={yes}><Trash2 size={15}/>{t('Junk')}</button>
+        <button type="button" className={button} autoFocus onClick={close}>{t('cancel')}</button>
+        <button type="button" className={button+' border-rose-400/40 text-rose-200 hover:bg-rose-400/10'} onClick={yes}><Trash2 size={15}/>{t('junk')}</button>
       </div>
     </div>
   </div>;
@@ -240,8 +240,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
   // List reviews have their own scope. Keep the library filters, pagination
   // and deferred ratings untouched so the user can return to them.
   const filter = useMemo<TrainingFilter>(() => reviewList?{
-    reviewList,search:listSearch,rating:listState==='unrated'?0:undefined,
-    labelState:listState==='rated'?'rated':undefined,
+    reviewList,search:listSearch,ownWord:listState==='all'?undefined:{stars:listState==='rated'?'with':'without'},
   }:filterRequest(filters,{query,ids,activeId}),[filters,query,ids,activeId,reviewList,listSearch,listState]);
   // The list review has its own place; the library's one is kept for the way back
   useEffect(()=>rememberFilters(filters,filterRequest(filters,{query,ids,activeId}),reviewList?priorOffset.current:offset),[filters,query,ids,activeId,offset,reviewList]);
@@ -304,8 +303,8 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
     else if(String(id)!==batchCategory)met.other+=n;
   }
   if(met.excluded===count){met.other=count;met.excluded=0;}
-  const showModes=!filters.order&&!!page?.review&&!filters.candidates&&!filters.mode&&!filters.category&&!filters.labels&&!filters.stale
-    &&filters.show!=='rated'&&filters.show!=='excluded';
+  const showModes=!filters.order&&!!page?.review&&!filters.candidates&&!filters.mode&&!filters.category&&!filters.corrected&&!filters.stale
+    &&filters.ownStars!=='with'&&filters.ownCategory!=='with'&&!filters.excluded;
   const showStars=!!page?.ratings&&(page.ratings.available>0||page.ratings.deferred>0);
   const options = categories.map(c => <option key={c.id} value={c.id}>{name(c)}</option>);
 
@@ -424,10 +423,10 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
     const next={modelStamp,keys:key?[...keys,key]:[]};
     if(reviewList){
       if(!key){queueStart.current=undefined;setAnchor(undefined);}
-      setListDeferred(next);setNotice(key?t('Skipped for this list review.'):'');return;
+      setListDeferred(next);setNotice(key?t('skipped_for_this_list_review'):'');return;
     }
     if(stars)setRatingDeferred(next);else setDeferred(next);
-    setNotice(key?t('Skipped until the next map training run.'):'');
+    setNotice(key?t('skipped_until_the_next_map_training_run'):'');
     try { localStorage.setItem(stars?ratingStorage:skipStorage,JSON.stringify(next)); }
     catch { /* Continue with this window's in-memory queue. */ }
   }
@@ -496,7 +495,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
           const walked=result.browse;
           if(walked){
             browseAfter.current=walked.next?.id;
-            if(!walked.current&&request.browse?.hideRated)setNotice(t('No unrated maps left in this list.'));
+            if(!walked.current&&request.browse?.hideRated)setNotice(t('no_unrated_maps_left_in_this_list'));
           }
           const gone=seen&&!walked&&position===undefined&&!listed(seen)?page?.items.findIndex(m=>m.id===seen)??-1:-1;
           // It left the list without him, for instance after a training: it stays in the picture.
@@ -557,7 +556,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
    * map that came with the game only after a question. */
   function junk(map:TrainingMap,gone?:()=>void){
     if(!page||problem||externalChange)return;
-    if(!bin?.enabled)setNotice(t('Map management is off — turn it on in Settings.'));
+    if(!bin?.enabled)setNotice(t('map_management_is_off_turn'));
     else if(map.isVanillaMap)setGameMap({map,gone});
     else throwOut(page,map,gone);
   }
@@ -573,7 +572,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
   /** The copy of an excluded map stays in the training, and he is not asked about it again */
   async function keepCopy({baseName,excludedCopy}:TrainingMap){
     if(!page||locked||!excludedCopy)return;
-    const {pairs}=excludedCopy,text=t('{name} stays in the training',{name:baseName});
+    const {pairs}=excludedCopy,text=t('name_stays_in_the_training',{name:baseName});
     setSending(true);setNotice('');
     try{
       await decideCopies('trains',pairs,true);
@@ -609,7 +608,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
         acknowledged=result.revision;
         setCopies(result.copies);
         bin!.onJunk(edit.map,result);
-        setNotice(t('{name} excluded and deleted',{name:edit.map.baseName}));
+        setNotice(t('name_excluded_and_deleted',{name:edit.map.baseName}));
         ownEdit.current=true;
         setRefresh(n=>n+1);
         return;
@@ -617,7 +616,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
       if(edit.kind==='unjunk'){
         const {result,problem:reason}=await bin!.steps.undo(),[back]=result?.restored??[];
         acknowledged=result?.revision??edits.revision(page.revision);
-        setNotice(reason??(back?t('{name} is back in the library.',{name:back.name}):t('Changes undone · {n}',{n:1})));
+        setNotice(reason??(back?t('name_is_back_in_the_library',{name:back.name}):t('changes_undone',{n:1})));
         // It is on the screen again, as a map fetched back
         const map=back&&junked.current.get(back.id);
         if(map&&(onScreen.current||reviewing))setVisit(map);
@@ -635,8 +634,8 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
       setCopies(result.copies);
       if(openList)switchList(openList,saved);
       if(edit.kind==='undo'){
-        setNotice([result.count||!result.left?t('Changes undone · {n}',{n:result.count}):'',result.left?
-          tp(result.left,'{n} map was changed or deleted since and stays as it is','{n} maps were changed or deleted since and stay as they are'):'',
+        setNotice([result.count||!result.left?t('changes_undone',{n:result.count}):'',result.left?
+          tp(result.left,'maps_were_changed_or_deleted_since'):'',
         ].filter(Boolean).join(' · '));
       } else if (edit.kind === 'assign') {
         const {target}=edit;
@@ -649,23 +648,23 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
         }
         const chosen=categories.find(c=>c.id===edit.categoryId);
         if(changed&&edit.lift){
-          setNotice(t('Exclusion lifted · {map}',{map:changed.baseName}));
+          setNotice(t('exclusion_lifted_map',{map:changed.baseName}));
         }else if(changed&&chosen){
-          setNotice(t('Saved {map} as {mode}',{map:changed.baseName,mode:name(chosen)}));
+          setNotice(t('saved_map_as_mode',{map:changed.baseName,mode:name(chosen)}));
         }else if(changed&&edit.rating!==undefined){
-          setNotice(edit.rating?changed.baseName+' · '+formatStars(edit.rating):t('Rating cleared · {map}',{map:changed.baseName}));
+          setNotice(edit.rating?changed.baseName+' · '+formatStars(edit.rating):t('rating_cleared_map',{map:changed.baseName}));
         }else if(!Array.isArray(target)&&'list' in target){
-          if(chosen&&edit.rating===undefined)setNotice(tp(result.count,'Assigned {mode} · {n} map. Ratings kept.','Assigned {mode} · {n} maps. Ratings kept.',{mode:name(chosen)}));
-          else if(chosen)setNotice(tp(result.count,'Saved list changes · {n} map','Saved list changes · {n} maps'));
-          else setNotice(tp(result.count,'Rated from list · {n} map · {stars} ★','Rated from list · {n} maps · {stars} ★',{stars:starNumber(edit.rating!)}));
+          if(chosen&&edit.rating===undefined)setNotice(tp(result.count,'assigned_mode_maps_ratings_kept',{mode:name(chosen)}));
+          else if(chosen)setNotice(tp(result.count,'saved_list_changes_maps'));
+          else setNotice(tp(result.count,'rated_from_list_maps_stars',{stars:starNumber(edit.rating!)}));
         }
-        else setNotice(t('Saved ratings and categories for {n} maps.',{n:result.count})+(result.left?' '+stayExcluded(result.left):''));
+        else setNotice(t('saved_ratings_and_categories_for_maps',{n:result.count})+(result.left?' '+stayExcluded(result.left):''));
       } else {
         setManage(false);
         if (edit.kind === 'remove') {
           if (batchCategory === String(edit.id)) setBatchCategory('');
         } else if (result.categoryId) setBatchCategory(String(result.categoryId));
-        setNotice(edit.kind === 'remove' ? t('Category removed.') : t('Category saved. Assign it to maps below.'));
+        setNotice(edit.kind === 'remove' ? t('category_removed') : t('category_saved_assign_it_to_maps_below'));
       }
       if(edit.kind==='assign'&&result.count>1){setBatchCategory('');setBatchRating('');}
       if (edit===batch.current || edit.kind==='undo' || edit.kind==='remove' || openList) reset();
@@ -705,13 +704,12 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
     plain:()=>{setBrowseSeed(undefined);store(seedStorage);},
     hide:(on:boolean)=>{setHideRated(on);store(hideRatedStorage,on?'1':undefined);}};
   const reload=problem||externalChange?()=>{reset();setRefresh(n=>n+1);}:undefined;
-  const says=problem||(externalChange?t('Your ratings or categories were changed in another window.'):saving?t('Saving locally…'):notice);
+  const says=problem||(externalChange?t('your_ratings_or_categories_were_changed'):saving?t('saving_locally'):notice);
   const excludeId=categories.find(c=>c.builtIn&&c.mode==='exclude')?.id;
   const copyQuestion=copies&&excludeId&&!externalChange&&<p role="status" className="min-w-0 basis-full break-words text-amber-200">
-    {tp(copies.length,'{n} more map has the same ground, without your rating or category: {names}.',
-      '{n} more maps have the same ground, without your rating or category: {names}.',{names:copies.map(c=>c.baseName).join(', ')})}
+    {tp(copies.length,'more_maps_have_the_same_ground_without',{names:copies.map(c=>c.baseName).join(', ')})}
     <button type="button" className={button+' ml-2'} disabled={locked}
-      onClick={()=>save({kind:'assign',target:copies,categoryId:excludeId})}>{tp(copies.length,'Exclude it too','Exclude them too')}</button>
+      onClick={()=>save({kind:'assign',target:copies,categoryId:excludeId})}>{tp(copies.length,'exclude_them_too')}</button>
   </p>;
   /** In the large preview to the next picture of the sheet that is still there */
   function stepPicture(step:-1|1){
@@ -723,12 +721,12 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
   const last=page?.undo;
   const undoCategory=last&&categories.find(c=>c.id===last.categoryId);
   const description=last?[
-    last.count===1 ? last.id : t('Maps · {n}',{n:last.count}),
-    undoCategory?name(undoCategory):last.categoryId===null?t('Automatic'):'',
-    last.rating?formatStars(last.rating):last.rating===null?t('Rating removed'):'',
+    last.count===1 ? last.id : t('maps_2',{n:last.count}),
+    undoCategory?name(undoCategory):last.categoryId===null?t('automatic'):'',
+    last.rating?formatStars(last.rating):last.rating===null?t('rating_removed'):'',
   ].filter(Boolean).join(' · '):'';
   const undoReview=junkNewer&&!externalChange&&!count&&!manage?<button type="button" className="inline-flex min-w-0 max-w-full items-center gap-1 text-cyan-200 hover:underline disabled:opacity-40"
-    disabled={locked} title={junkStep!.text+' (Backspace)'} onClick={undoStep}><Undo2 size={13} className="shrink-0"/><span className="max-w-72 truncate">{t('Undo · {map}',{map:junkStep!.text})}</span></button>
+    disabled={locked} title={junkStep!.text+' (Backspace)'} onClick={undoStep}><Undo2 size={13} className="shrink-0"/><span className="max-w-72 truncate">{t('undo_map',{map:junkStep!.text})}</span></button>
     :last&&!externalChange&&!count&&!manage&&<div className="flex min-w-0 max-w-full items-center gap-1">
     <button type="button" className="inline-flex min-w-0 items-center gap-1 text-cyan-200 hover:underline disabled:opacity-40"
       disabled={locked} title={description+(last.count===1?' (Backspace)':'')} onClick={()=>{
@@ -736,41 +734,41 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
         void save({kind:'undo',assignment:last.revision});
       }}>
       <Undo2 size={13} className="shrink-0"/><span className="max-w-72 truncate">
-        {undoConfirm===last.revision?tp(last.count,'Undo the changes? ({n} map)','Undo the changes? ({n} maps)'):t('Undo · {map}',{map:description})}
+        {undoConfirm===last.revision?tp(last.count,'undo_the_changes_maps'):t('undo_map',{map:description})}
       </span>
     </button>
-    {undoConfirm===last.revision&&<button type="button" className="p-1 text-zinc-300" aria-label={t('Cancel')} onClick={()=>setUndoConfirm(undefined)}><X size={14}/></button>}
+    {undoConfirm===last.revision&&<button type="button" className="p-1 text-zinc-300" aria-label={t('cancel')} onClick={()=>setUndoConfirm(undefined)}><X size={14}/></button>}
   </div>;
 
-  return <div {...backdrop} aria-label={t('Ratings')}
+  return <div {...backdrop} aria-label={t('ratings')}
     className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-2 text-xs text-zinc-200 sm:p-5">
     <div className="flex max-h-[95dvh] w-full max-w-[1080px] flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-zinc-700 p-3">
         <GraduationCap className="text-cyan-300" size={20}/>
         <h2 className={'min-w-0 flex-1 text-sm font-bold text-white'+(reviewList?' max-sm:basis-[70%]':'')}>
-          {reviewList?<span className="block truncate" title={activeList?.name}>{activeList?.name??t('Your map list')}</span>:t('Ratings')}
+          {reviewList?<span className="block truncate" title={activeList?.name}>{activeList?.name??t('your_map_list')}</span>:t('ratings')}
         </h2>
         {(reviewList||ratingList)&&<button type="button" className={button+' text-amber-200 max-sm:order-last'} aria-expanded={ratingList} disabled={saving||(!ratingList&&(locked||!!count))}
           onClick={toggleList}>
-          <ListPlus size={15}/>{t(reviewList?'Edit map list':'Rate from list')}
+          <ListPlus size={15}/>{t(reviewList?'edit_map_list':'rate_from_list')}
         </button>}
         {reviewList&&!ratingList&&<button type="button" className={button+' max-sm:order-last'} disabled={saving} onClick={()=>switchList('')}>
-          {t('Leave list')}
+          {t('leave_list')}
         </button>}
-        <button className="rounded p-1.5 hover:bg-zinc-700" disabled={saving} aria-label={t('Close')} onClick={()=>leaveEditor(()=>exit())}><X size={18}/></button>
+        <button className="rounded p-1.5 hover:bg-zinc-700" disabled={saving} aria-label={t('close')} onClick={()=>leaveEditor(()=>exit())}><X size={18}/></button>
       </header>
       <div className="flex min-h-0 flex-col overflow-y-auto">
         {missing&&<div className="px-3 pt-3"><MissingRatings missing={missing} onDone={count=>{
           askMissing();setRefresh(n=>n+1);
-          if(count)setNotice(t('Ratings and categories put back · {n}',{n:count.toLocaleString(locale)}));
+          if(count)setNotice(t('ratings_and_categories_put_back',{n:count.toLocaleString(locale)}));
         }}/></div>}
         {found.length>0&&<div role="status" className="flex items-start gap-2 px-3 pt-3 text-emerald-300">
-          <p className="min-w-0 flex-1 break-words">{tp(found.length,'{n} map you renamed outside the program has your stars and category again: {names}.','{n} maps you renamed outside the program have your stars and categories again: {names}.',
+          <p className="min-w-0 flex-1 break-words">{tp(found.length,'maps_you_renamed_outside_the_program',
             {n:found.length.toLocaleString(locale),names:found.slice(0,5).map(({old,name})=>old+' → '+name).join(', ')+(found.length>5?'…':'')})}</p>
-          <button type="button" className="shrink-0 p-0.5 text-zinc-400 hover:text-white" aria-label={t('Close')} title={t('Close')} onClick={()=>{setFound([]);forgetFoundMaps().catch(()=>{ /* Then it is said once more */ });}}><X size={14}/></button>
+          <button type="button" className="shrink-0 p-0.5 text-zinc-400 hover:text-white" aria-label={t('close')} title={t('close')} onClick={()=>{setFound([]);forgetFoundMaps().catch(()=>{ /* Then it is said once more */ });}}><X size={14}/></button>
         </div>}
-        {ratingList&&saving&&<p role="status" className="px-3 pt-2 text-emerald-300">{t('Saving locally…')}</p>}
-        {ratingList&&storage.unavailable&&<p role="alert" className="px-3 pt-2 text-amber-200">{t('Could not access saved lists. Your text is still here.')}</p>}
+        {ratingList&&saving&&<p role="status" className="px-3 pt-2 text-emerald-300">{t('saving_locally')}</p>}
+        {ratingList&&storage.unavailable&&<p role="alert" className="px-3 pt-2 text-amber-200">{t('could_not_access_saved_lists_your_text')}</p>}
         {ratingList&&page&&<TrainingRatingList revision={page.revision} disabled={locked} save={save} close={closeListEditor}
           saved={storage.saved} current={activeList} loadSaved={loadSaved} saveNamed={saveNamed} deleteSaved={deleteSaved} resume={resumeList}
           initialList={reviewList||unsavedList} categories={categories} apply={applyList} guard={listGuard}
@@ -778,18 +776,18 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
         {!ratingList&&reviewList&&<section className="shrink-0 space-y-3 border-b border-zinc-800 px-3 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             {page?.listProgress&&<div className="flex min-w-48 flex-1 items-center gap-3">
-              <strong className="shrink-0 text-amber-100">{t('Rated on this list · {done} of {total}',{
+              <strong className="shrink-0 text-amber-100">{t('rated_on_this_list_done_of_total',{
                 done:page.listProgress.total-page.listProgress.unrated,total:page.listProgress.total})}</strong>
-              <progress aria-label={t('List rating progress')} className="h-1.5 min-w-16 max-w-48 flex-1 overflow-hidden rounded-full accent-amber-300"
+              <progress aria-label={t('list_rating_progress')} className="h-1.5 min-w-16 max-w-48 flex-1 overflow-hidden rounded-full accent-amber-300"
                 value={page.listProgress.total-page.listProgress.unrated} max={page.listProgress.total||1}/>
             </div>}
             {!preview&&undoReview}
           </div>
           {activeList&&<div className="text-[11px] text-zinc-400">
-            {storage.status==='error'?<span role="alert" className="text-amber-200">{t('Could not save your place.')}
-              <button type="button" className="ml-2 underline" onClick={storage.retry}>{t('Retry')}</button></span>:
-             storage.status==='conflict'?<span role="alert" className="text-amber-200">{t('This list changed elsewhere. Resume the latest version to keep saving your place.')}</span>:
-             t(storage.status==='saving'?'Saving your place…':'Your place is saved locally.')}
+            {storage.status==='error'?<span role="alert" className="text-amber-200">{t('could_not_save_your_place')}
+              <button type="button" className="ml-2 underline" onClick={storage.retry}>{t('retry')}</button></span>:
+             storage.status==='conflict'?<span role="alert" className="text-amber-200">{t('this_list_changed_elsewhere_resume')}</span>:
+             t(storage.status==='saving'?'saving_your_place':'your_place_is_saved_locally')}
           </div>}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex gap-0.5 rounded-lg border border-zinc-700 bg-zinc-950 p-0.5">
@@ -797,24 +795,24 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
                 className="rounded-md px-2.5 py-1.5 text-zinc-300 hover:bg-zinc-800 aria-pressed:bg-cyan-400/15 aria-pressed:text-cyan-200"
                 disabled={saving} aria-pressed={listState===state}
                 onClick={()=>{changePage();setListState(state);}}>
-                {t(state==='all'?'Entire list':state==='unrated'?'Unrated':'Rated maps')}
+                {t(state==='all'?'entire_list':state==='unrated'?'unrated':'rated_maps')}
               </button>)}
             </div>
             <label className={'flex min-w-32 flex-1 items-center gap-2 '+field}>
               <Search size={14} className="shrink-0 text-zinc-500"/>
-              <input aria-label={t('Find in this list')} placeholder={t('Find in this list')}
+              <input aria-label={t('find_in_this_list')} placeholder={t('find_in_this_list')}
                 className="min-w-0 flex-1 bg-transparent" type="search" maxLength={160} value={listSearch} disabled={saving}
                 onChange={e=>{changePage();setListSearch(e.target.value);}}/>
             </label>
             {!!page?.ratings?.deferred&&<button type="button" className={button} disabled={locked||!!count} onClick={()=>deferMap(true)}>
-              {t('Restore skipped maps · {n}',{n:page.ratings.deferred})}</button>}
+              {t('restore_skipped_maps',{n:page.ratings.deferred})}</button>}
             {listState!=='rated'&&<button type="button" className={primary} disabled={locked||!!count||!page?.ratings?.next}
               onClick={()=>startQueue('stars')}>
-              {t('Rate in order · {n}',{n:page?.ratings?.available??0})}<ChevronRight size={14}/>
+              {t('rate_in_order',{n:page?.ratings?.available??0})}<ChevronRight size={14}/>
             </button>}
           </div>
-          <p className="text-[11px] text-zinc-400">{t('Click a star in a row or rate unrated maps in list order with keys 1–5.')}</p>
-          {!!page?.listOmitted&&<p className="text-amber-200">{t('Skipped entries · {n}. Select Edit map list and Check list to see details.',{n:page.listOmitted})}</p>}
+          <p className="text-[11px] text-zinc-400">{t('click_a_star_in_a_row_or_rate_unrated')}</p>
+          {!!page?.listOmitted&&<p className="text-amber-200">{t('skipped_entries_select_edit_map_list',{n:page.listOmitted})}</p>}
         </section>}
         {!ratingList&&!reviewList&&<fieldset disabled={saving} className="grid min-w-0 shrink-0 gap-2 p-3">
           <div className="flex flex-wrap items-center justify-between gap-1">
@@ -832,40 +830,40 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
           </fieldset>}
         </fieldset>}
         {externalChange && !problem && <div role="status" className="flex items-center justify-between gap-2 px-3 py-1 text-amber-200">
-          {t('Your ratings or categories were changed in another window.')}
-          <button type="button" className={button} onClick={()=>{reset();setManage(false);setRefresh(n=>n+1);}}>{t('Reload')}</button>
+          {t('your_ratings_or_categories_were_changed')}
+          <button type="button" className={button} onClick={()=>{reset();setManage(false);setRefresh(n=>n+1);}}>{t('reload')}</button>
         </div>}
         {problem && <div role="alert" className="flex items-center justify-between gap-3 bg-amber-900/20 px-3 py-2 text-amber-200">
           {problem}
           <span className="flex flex-wrap gap-2">
-            {discardUnsent&&<button type="button" className={button} onClick={discardUnsent}>{t('Discard unsent changes')}</button>}
-            <button type="button" className={button} onClick={() => {reset();setManage(false);setRefresh(n => n+1);}}>{t('Reload')}</button>
+            {discardUnsent&&<button type="button" className={button} onClick={discardUnsent}>{t('discard_unsent_changes')}</button>}
+            <button type="button" className={button} onClick={() => {reset();setManage(false);setRefresh(n => n+1);}}>{t('reload')}</button>
           </span>
         </div>}
         {!ratingList&&<><fieldset disabled={locked} className="min-w-0 shrink-0">
           {manage && <CategoryManager categories={categories} save={save}/>}
           {manage && categoryError && <p className="px-3 py-1 text-amber-300" role="alert">{categoryError}</p>}
           {!!count && <div className="flex flex-wrap items-center gap-2 bg-cyan-950/50 px-3 py-2">
-            <strong className="text-cyan-100">{t('Selected maps · {n}',{n:count.toLocaleString(locale)})}</strong>
-            <select className={field} aria-label={t('Assign category to selection')} value={batchCategory}
+            <strong className="text-cyan-100">{t('selected_maps_3',{n:count.toLocaleString(locale)})}</strong>
+            <select className={field} aria-label={t('assign_category_to_selection')} value={batchCategory}
               onChange={e => {setConfirm(false);setBatchCategory(e.target.value);}}>
-              <option value="">{t('Keep categories')}</option><option value="0">{t('Automatic')}</option>{options}
+              <option value="">{t('keep_categories')}</option><option value="0">{t('automatic')}</option>{options}
             </select>
-            <select className={field} aria-label={t('Rate selection')} value={batchRating}
+            <select className={field} aria-label={t('rate_selection')} value={batchRating}
               onChange={e => {setConfirm(false);setBatchRating(e.target.value);}}>
-              <option value="">{t('Keep ratings')}</option><option value="0">{t('Clear the rating')}</option>
+              <option value="">{t('keep_ratings')}</option><option value="0">{t('clear_the_rating')}</option>
               {halfStarValues.map(n => <option key={n} value={n}>{formatStars(n)}</option>)}
             </select>
             {confirm&&<span className="font-semibold text-amber-200" role="status">
-              {batchCategory==='0'?t('Automatic'):batchChoice&&name(batchChoice)}
+              {batchCategory==='0'?t('automatic'):batchChoice&&name(batchChoice)}
               {batchCategory!==''&&batchRating!==''?' · ':''}
-              {batchRating!==''&&(batchRating==='0'?t('Clear the rating'):formatStars(Number(batchRating)))}
-              {met.other>0&&' · '+tp(met.other,'{n} map already has a category from you and changes it','{n} maps already have a category from you and change it')}
+              {batchRating!==''&&(batchRating==='0'?t('clear_the_rating'):formatStars(Number(batchRating)))}
+              {met.other>0&&' · '+tp(met.other,'maps_already_have_a_category')}
               {met.excluded>0&&' · '+stayExcluded(met.excluded)}
             </span>}
             <button type="button" className={primary} disabled={(!batchCategory&&!batchRating)||(!!Number(batchCategory)&&!batchChoice)}
-              onClick={assign}>{t(confirm ? 'Confirm changes for {n} maps' : 'Apply to selection',{n:count-met.excluded})}</button>
-            <button type="button" className={button} onClick={reset}>{t('Clear selection')}</button>
+              onClick={assign}>{t(confirm ? 'confirm_changes_for_maps' : 'apply_to_selection',{n:count-met.excluded})}</button>
+            <button type="button" className={button} onClick={reset}>{t('clear_selection')}</button>
           </div>}
         </fieldset>
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-zinc-400">
@@ -873,23 +871,23 @@ export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGroun
             <input type="checkbox" className="accent-cyan-400" disabled={locked || !page?.items.length}
               checked={!!page?.items.length && (all || picked.size === page.items.length)}
               onChange={e => {reset();if(e.target.checked)setPicked(new Set(page?.items.map(m => m.id)));}}/>
-            {t('This page')}
+            {t('this_page')}
           </label>
           {page && page.total > page.items.length && <button type="button" disabled={locked} className="text-cyan-200 hover:underline"
-            onClick={() => {reset();setAll(true);}}>{t('Select all {n} results',{n:page.total.toLocaleString(locale)})}</button>}
-          <span role="status" className="text-emerald-300">{saving ? t('Saving locally…') : waiting && !problem ? t('Loading…') : notice}</span>
+            onClick={() => {reset();setAll(true);}}>{t('select_all_results_2',{n:page.total.toLocaleString(locale)})}</button>}
+          <span role="status" className="text-emerald-300">{saving ? t('saving_locally') : waiting && !problem ? t('loading') : notice}</span>
           <button type="button" className={button+' ml-auto text-cyan-200'} disabled={locked||!page?.total} onClick={()=>openSheet(false)}
-            title={t('About 24 maps at once, to give stars or to throw out junk at a glance')}><LayoutGrid size={14}/>{t('Sheet of pictures')}</button>
+            title={t('about_24_maps_at_once_to_give_stars')}><LayoutGrid size={14}/>{t('sheet_of_pictures')}</button>
           <div className="flex items-center gap-2 tabular-nums">
-            <button className="p-1 disabled:opacity-30" aria-label={t('Previous page')} disabled={locked || !page?.offset}
+            <button className="p-1 disabled:opacity-30" aria-label={t('previous_page')} disabled={locked || !page?.offset}
               onClick={() => changePage(page!.offset-TRAINING_PAGE_SIZE)}><ChevronLeft size={16}/></button>
             {page && <span>{page.total ? page.offset+1 : 0}–{page.offset+page.items.length} / {page.total.toLocaleString(locale)}</span>}
-            <button className="p-1 disabled:opacity-30" aria-label={t('Next page')} disabled={locked || !page || page.offset+page.items.length>=page.total}
+            <button className="p-1 disabled:opacity-30" aria-label={t('next_page')} disabled={locked || !page || page.offset+page.items.length>=page.total}
               onClick={() => changePage(page!.offset+TRAINING_PAGE_SIZE)}><ChevronRight size={16}/></button>
           </div>
         </div>
         <div ref={list} className="min-h-32 overflow-y-auto border-t border-zinc-800 bg-zinc-950/40">
-          {!waiting && !page?.total && <p className="p-6 text-center text-zinc-400">{t('No matching maps. Change the scope or filters.')}</p>}
+          {!waiting && !page?.total && <p className="p-6 text-center text-zinc-400">{t('no_matching_maps_change_the_scope')}</p>}
           <fieldset disabled={!!problem||externalChange} className="min-w-0 divide-y divide-zinc-800">
             {page?.items.map(withPending).map(m => <TrainingRow key={m.id} map={m} current={m.id===activeId} named={!!activeList} categories={categories}
               ticked={all||picked.has(m.id)} tickable={!locked&&!all} save={save} keepCopy={keepCopy} open={()=>enlarge(m)} leave={()=>exit(m.id)} onTick={on=>{

@@ -35,7 +35,7 @@ test('a saved tunnel can be reopened, rebuilt at one bend, undone and exported w
   const inserted = appendTunnel(base, draft, settings, true);
   assert.ok(inserted);
   const recipe = createTunnelProject(draft, settings, path);
-  source.commit({ label: 'Insert climb tunnel', nextMap: { ...inserted, editorTunnels: [recipe] } });
+  source.commit({ label: 'insert_climb_tunnel', nextMap: { ...inserted, editorTunnels: [recipe] } });
 
   const firstFile = saveProject(source);
   const opened = decodeProjectFile(firstFile);
@@ -56,7 +56,7 @@ test('a saved tunnel can be reopened, rebuilt at one bend, undone and exported w
   assert.equal(project.sections[middle - 1].bounce, null);
   const startMap = opened.map;
   const editMap = { ...preview.map, editorTunnels: [preview.project] };
-  doc.commit({ label: 'Rebuild tunnel section', nextMap: editMap });
+  doc.commit({ label: 'rebuild_tunnel_section', nextMap: editMap });
   assert.equal(doc.getSnapshot().undoStack.length, 1);
   assert.equal(doc.undo().map, startMap);
   assert.equal(doc.redo().map, editMap);

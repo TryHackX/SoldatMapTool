@@ -190,8 +190,10 @@ class Models:
         self.loaded = True
 
     def map_network(self, mode):
-        """The map network for a game mode: after its extra lessons in that mode (train_flow.py --focus) when it had some."""
-        weights = 'flow-%s.pt' % mode if mode in self.lessons else 'flow.pt'
+        """The map network for a game mode: after its extra lessons in that mode (train_flow.py --focus) when it had some, or else
+        after the lesson from corrected drawings (--pairs), which is one for all modes."""
+        lesson = next((of for of in (mode, 'corrections') if of in self.lessons), None)
+        weights = 'flow-%s.pt' % lesson if lesson else 'flow.pt'
         if weights != self.weights:
             self.flow.load_state_dict(torch.load(os.path.join(self.folder, weights), map_location='cpu', weights_only=True)['model'])
             self.weights = weights
@@ -636,7 +638,7 @@ def generate(models, request, progress=lambda done, total, stage: None):
         seed = (first + k) & 0x7fffffff
         rng = np.random.default_rng(seed)
         generator = torch.Generator(device=device).manual_seed(seed)
-        progress(k + 0 / 3, count, 'drawing the layout')
+        progress(k + 0 / 3, count, 'drawing_the_layout')
         # The library map whose broad layout this variant keeps, when the server sent one. Where the
         # ground lies at the scale of `coarse` cells comes from it, and so does the size; style,
         # colours and every shape are the drawing's own. A map too large for a canvas is not followed.
@@ -690,7 +692,7 @@ def generate(models, request, progress=lambda done, total, stage: None):
             if redrawn >= REDRAWS or not (bare or (distance < NEAR_COPY and not like and plan is None)):
                 break
             redrawn += 1
-            progress(k + 0 / 3, count, 'drawing the layout')
+            progress(k + 0 / 3, count, 'drawing_the_layout')
         repaint(planes[0], palette)
         entry = dict(left=left, top=top, width=w * 8, height=h * 8, mode=mode_name, seed=seed, index=k,
                      spawns=peaks(markers[0], left, top), props=[], colliders=[], globals=None,
@@ -702,7 +704,7 @@ def generate(models, request, progress=lambda done, total, stage: None):
         np.concatenate((planes[0].cpu().numpy(), painted.cpu().numpy(), texture[0].cpu().numpy())).tofile(path)
         entry['planes'] = path
         if models.objects is not None:
-            progress(k + 2 / 3, count, 'placing scenery')
+            progress(k + 2 / 3, count, 'placing_scenery')
             with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
                 memory, memory_mask = remember(models, z, mode, taste)
                 limits = dict(texture=(0, min(TEXTURES, len(models.vocabulary.textures)) - 1))
@@ -719,7 +721,7 @@ def generate(models, request, progress=lambda done, total, stage: None):
                 kind = planes[0, 0]
                 tokens = models.objects.generate(memory, memory_mask, temperature=TEMPERATURE,
                                                  progress=lambda done, total, k=k: progress(
-                                                     k + (2 + min(1., done / total)) / 3, count, 'placing scenery'),
+                                                     k + (2 + min(1., done / total)) / 3, count, 'placing_scenery'),
                                                  temperatures={field: GLOBAL_TEMPERATURE for field in GLOBAL_FIELDS + ('spawn',)},
                                                  limits=limits, generator=generator,
                                                  palette_end=models.vocabulary.palette_end, frame=(w * 32, h * 32),
@@ -770,7 +772,7 @@ def decorate(models, request, progress=lambda done, total, stage: None):
     device, item, mode_name = models.device, request['map'], request.get('mode', 'ctf')
     mode = MODES.index(mode_name) if mode_name in MODES else MODES.index('other')
     generator = torch.Generator(device=device).manual_seed(int(request.get('seed', 0)) & 0x7fffffff)
-    progress(0, 1, 'placing scenery')
+    progress(0, 1, 'placing_scenery')
     latents, raw = encode(models, item)
     if max(latents.shape[1:]) > SIDES[-1]:
         raise ValueError('The map is too large')
@@ -814,7 +816,7 @@ def decorate(models, request, progress=lambda done, total, stage: None):
             regions=regions if mode_name in ONE_REGION else None,
             layout=[quarters if k in wants else quarters[:0] for k in range(len(MARKERS))],
             never=[k for k in range(len(MARKERS)) if k not in wants], most=(models.most or {}).get(mode_name),
-            progress=lambda done, total: progress(min(1., done / total), 1, 'placing scenery'))
+            progress=lambda done, total: progress(min(1., done / total), 1, 'placing_scenery'))
     made = detokenise(voc, tokens, item['left'], item['top'])
     progress(1, 1, 'done')
     return dict(props=made['props'], colliders=made['colliders'], kits=made['spawns'][own:])
@@ -854,7 +856,7 @@ def redraw(models, request, progress=lambda done, total, stage: None):
     part = [(float(x), float(y)) for x, y in request['part']]
     count = max(1, min(8, int(request.get('count', 1))))
     first = int(request.get('seed', 0)) & 0x7fffffff
-    progress(0, count, 'drawing the layout')
+    progress(0, count, 'drawing_the_layout')
     latents, raw = encode(models, item)
     h, w = latents.shape[1:]
     if max(h, w) > SIDES[-1] or canvas_side(h) * canvas_side(w) > EXAMPLE_CELLS:
@@ -900,7 +902,7 @@ def redraw(models, request, progress=lambda done, total, stage: None):
     for k in range(count):
         seed = (first + k) & 0x7fffffff
         generator = torch.Generator(device=device).manual_seed(seed)
-        progress(k, count, 'drawing the layout')
+        progress(k, count, 'drawing_the_layout')
         z = sample(models.map_network(mode_name), canvas, torch.tensor([[h, w]], device=device), torch.full((1,), mode, device=device),
                    torch.full((1,), TASTES - 1, device=device), torch.zeros((1,), dtype=torch.long, device=device),
                    steps=max(8, min(200, int(request.get('steps', 48)))), guidance=float(request.get('guidance', 3.)), generator=generator,
@@ -918,7 +920,7 @@ def redraw(models, request, progress=lambda done, total, stage: None):
         path = os.path.join(request['out'], '%s-%d.planes' % (request.get('id', 'part'), k))
         np.concatenate((planes.cpu().numpy(), painted.cpu().numpy(), texture[0].cpu().numpy())).tofile(path)
 
-        progress(k + 2 / 3, count, 'placing scenery')
+        progress(k + 2 / 3, count, 'placing_scenery')
         kind = torch.where(within, planes[0], real[0])
         air, _ = played_air(kind, dict(item, spawns=others))
         # Where the usual places of a kind are not to be had, any place in the air of the part. Where it has no air at all, the
@@ -936,7 +938,7 @@ def redraw(models, request, progress=lambda done, total, stage: None):
                 given=head + sum(written, []) + [voc.token('spawn', SPAWNS_END)] + listed, palette_end=voc.palette_end, vocab=voc,
                 props=wanted > 0, pace=[wanted] * CELLS, frame=(w * 32, h * 32), standing=clear, places=places if wanted else None,
                 scenery=torch.where(within, painted, real[9:12]).float() / 255 if wanted else None,
-                progress=lambda done, total, k=k: progress(k + (2 + min(1., done / total)) / 3, count, 'placing scenery'))
+                progress=lambda done, total, k=k: progress(k + (2 + min(1., done / total)) / 3, count, 'placing_scenery'))
         made = detokenise(voc, tokens, item['left'], item['top'])
         maps.append(dict(planes=path, seed=seed, index=k, spawns=[s for s, here in zip(made['spawns'], moved) if here],
                          props=made['props'], colliders=made['colliders']))

@@ -1,13 +1,17 @@
-// Texts of the interface: languages/en.json holds every text in English, languages/<id>.json the words of another language.
-//   node scripts/texts.mjs set "Keep both" "Zostaw obie"
-//   node scripts/texts.mjs set "{n} map|{n} maps" "{n} mapa" "{n} mapy" "{n} map"     one form per plural group (Polish: 1, 2-4, 5+)
-//   node scripts/texts.mjs set --file texts.json                                       {"Keep both": "Zostaw obie", ...}
-//   node scripts/texts.mjs remove "Keep both"
+// Texts of the interface. The code names a text by a key; languages/en.json holds the English words of every key, languages/<id>.json those of another language.
+//   node scripts/texts.mjs new "Keep both"                                             a key for a text, or the one it has already
+//   node scripts/texts.mjs set keep_both "Keep both" "Zostaw obie"
+//   node scripts/texts.mjs set maps "{n} map|{n} maps" "{n} mapa" "{n} mapy" "{n} map"  a counted text: one|other, then a form per plural group (Polish: 1, 2-4, 5+)
+//   node scripts/texts.mjs set --file texts.json                                       {"keep_both": ["Keep both", "Zostaw obie"], ...}
+//   node scripts/texts.mjs remove keep_both
 //   node scripts/texts.mjs words "crate" "skrzynia, paczka"                            words to search English descriptions of pictures by; "" removes them
 //   node scripts/texts.mjs words --file words.json                                    {"crate": "skrzynia, paczka", ...}
-//   node scripts/texts.mjs find words                                                  entries that contain the words, in either language
-//   node scripts/texts.mjs check                                                       missing, damaged and unused entries, other words than the fixed ones
+//   node scripts/texts.mjs find words                                                  texts with the words in their key, in English or in the other language
+//   node scripts/texts.mjs check                                                       missing, damaged and unused texts, other words than the fixed ones
 // `fixed` in a language file holds the one word for a thing, the forms not to use for it and the English texts where they may stand.
+// `filters` holds what a filter of the map search can be called when it is typed, `folders` the names of the folders the program makes,
+// `marks` the words that mark a copy or a draft in the name of a file. These three short lists are changed in the files.
+// A sentence whose English words change stays in languages/earlier-keys.json: older data and translations of the owner are found by it.
 // --lang de works on another language file than the Polish one.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,17 +33,21 @@ function patiently(work) {
   }
 }
 
-/** The English words of a text: a counted one is called by both of its forms. */
-const englishOf = (key, counted) => { const [one, other = one] = counted ? key.split('|') : [key]; return counted ? { one, other } : key; };
+const EARLIER = 'earlier-keys';
+/** The English text in one line: of a counted one both forms */
+const lineOf = words => (typeof words === 'string' ? words : `${words.one}|${words.other}`);
 
 /** Changes the file in one step, also while others change it: a folder stands as a lock for the moment of writing. */
 function change(id, work) {
   const lock = fileOf(id) + '.lock';
   patiently(() => fs.mkdirSync(lock));
   try {
-    const language = readLanguage(id);
-    work(language.texts, language.locale, language.search ??= {});
-    for (const part of ['texts', 'search']) language[part] = Object.fromEntries(Object.entries(language[part]).sort(order));
+    let language = readLanguage(id);
+    const sorted = entries => Object.fromEntries(Object.entries(entries).sort(order));
+    if (id === EARLIER) { work(language); language = sorted(language); } else {
+      work(language.texts, language.locale, language.search ??= {});
+      for (const part of ['texts', 'search']) language[part] = sorted(language[part]);
+    }
     const next = fileOf(id) + '.tmp';
     fs.writeFileSync(next, JSON.stringify(language, null, 2) + '\n');
     patiently(() => fs.renameSync(next, fileOf(id)));
@@ -55,9 +63,28 @@ export const groupsOf = locale => {
 
 const named = text => [...new Set(text.match(/\{\w+\}/g) ?? [])];
 
+/** Words that only lead to the next one: a key that is cut short does not end in them */
+const SMALL = new Set('a an and are as at be but by for from has have if in into is it its of on or that the their this to was were which with you your'.split(' '));
+const KEY = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
+
+/** A key for an English text, made from its first words; the one it has when it is there already. */
+export function newKey(line, texts, earlier = {}) {
+  const known = Object.keys(texts).find(key => lineOf(texts[key]) === line);
+  if (known) return known;
+  const cut = text => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), text = line.split('|').at(-1);
+  const plain = cut(text.replace(/\{(?:n|count)\}/g, ' ').replace(/['’]/g, '').normalize('NFKD')), words = plain.length ? plain : cut(text), some = [];
+  for (const word of words) { if (some.length && some.join('_').length + 1 + word.length > 40) break; some.push(word); }
+  if (some.length < words.length) while (some.length > 2 && SMALL.has(some.at(-1))) some.pop();
+  const first = some.join('_').slice(0, 40) || 'text', others = new Set([...Object.values(texts).map(lineOf), ...Object.keys(earlier)]);
+  let key = first;
+  for (let n = 2; key in texts || (key !== line && others.has(key)); n++) key = `${first}_${n}`;
+  return key;
+}
+
 /** What is wrong with the words of one entry, or nothing. */
-export function faultOf(key, words, locale) {
-  const allowed = named(key);
+export function faultOf(english, words, locale) {
+  const allowed = named(lineOf(english));
+  if ((typeof english === 'object') !== (typeof words === 'object')) return typeof english === 'object' ? 'needs a form for each plural group' : 'needs one text';
   if (typeof words === 'string') {
     if (!words) return 'empty';
     const used = named(words);
@@ -70,91 +97,73 @@ export function faultOf(key, words, locale) {
 }
 
 /**
- * Every text the code hands to t, tr, tp, tText and tName, and every literal, because some texts travel through a
- * field (`label`, `messageKey`, `nameEn`) before they are translated.
+ * Every key the code hands to t, tr, tp and inEnglish, and every literal, because some keys travel through a constant.
+ * Their type (TextKey, CountedKey) says that they are in the English file; what a program in another language sends has none.
  */
 export async function readCode() {
   const { default: ts } = await import('typescript');
-  const calls = [], literals = new Set(), templates = [], byField = [];
-  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+  const calls = [], literals = new Set();
+  const walk = (dir, kind) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
-    return entry.isDirectory() ? walk(full) : /\.tsx?$/.test(entry.name) ? [full] : [];
+    return entry.isDirectory() ? walk(full, kind) : kind.test(entry.name) ? [full] : [];
   });
   const texts = node => {
     if (ts.isStringLiteralLike(node)) return [node.text];
     if (ts.isConditionalExpression(node)) return [...texts(node.whenTrue), ...texts(node.whenFalse)];
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return texts(node.expression);
-    if (ts.isBinaryExpression(node)) {
-      const sign = node.operatorToken.getText();
-      if (['??', '||', '&&'].includes(sign)) return [...texts(node.left), ...texts(node.right)];
-      if (sign === '+') { const a = texts(node.left), b = texts(node.right); if (a.length === 1 && b.length === 1) return [a[0] + b[0]]; }
-    }
-    return [];
+    return ts.isBinaryExpression(node) && ['??', '||', '&&'].includes(node.operatorToken.getText()) ? [...texts(node.left), ...texts(node.right)] : [];
   };
-  for (const full of walk(path.join(root, 'src'))) {
+  for (const full of walk(path.join(root, 'src'), /\.tsx?$/)) {
     const file = path.relative(root, full).replaceAll('\\', '/');
     const source = ts.createSourceFile(file, fs.readFileSync(full, 'utf8'), ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     const visit = node => {
-      const line = () => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
       if (ts.isStringLiteralLike(node)) literals.add(node.text);
-      if (ts.isTemplateExpression(node)) templates.push([node.head.text, ...node.templateSpans.map(span => span.literal.text)]);
-      if (ts.isPropertyAssignment(node) && /^(?:messageKey|labelEn|hintEn|nameEn|descriptionEn)$/.test(node.name.getText()))
-        for (const key of texts(node.initializer)) byField.push({ key, file, line: line() });
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        const [first, second, third] = node.arguments;
-        const name = node.expression.text;
-        if (['t', 'tr', 'tText', 'tName'].includes(name) && first) for (const key of texts(first)) calls.push({ key, file, line: line(), counted: false });
-        if (name === 'tp' && third) {
-          const one = texts(second), other = texts(third);
-          one.forEach((text, i) => calls.push({ key: `${text}|${other[i] ?? other[0]}`, file, line: line(), counted: true }));
-        }
-        if (name === 'commitMutation' && first) for (const key of texts(first)) byField.push({ key, file, line: line() });
+        const name = node.expression.text, key = node.arguments[name === 'tp' ? 1 : 0], line = () => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+        if (['t', 'tr', 'tp', 'inEnglish'].includes(name) && key) for (const text of texts(key)) calls.push({ key: text, file, line: line(), counted: name === 'tp' });
       }
-      // Errors whose text is translated where they are answered
-      if (ts.isNewExpression(node) && node.expression.getText() === 'LanguageError' && node.arguments?.[0])
-        for (const key of texts(node.arguments[0])) byField.push({ key, file, line: line() });
       ts.forEachChild(node, visit);
     };
     visit(source);
   }
-  // The steps the drawing program reports while a map is made
-  const worker = 'scripts/ai/mapgen/worker.py';
-  fs.readFileSync(path.join(root, worker), 'utf8').split('\n').forEach((text, i) => {
-    const step = /\bprogress\(.*'([^']+)'\)/.exec(text)?.[1];
-    if (step) byField.push({ key: step, file: worker, line: i + 1 });
+  // The steps the drawing program reports while a map is made, and why a training written in Python ends
+  for (const full of walk(path.join(root, 'scripts', 'ai'), /\.py$/)) fs.readFileSync(full, 'utf8').split('\n').forEach((text, i) => {
+    const key = (full.endsWith('worker.py') ? /\bprogress\(.*'([^']+)'\)/ : /\bin_english\('([^']+)'/).exec(text)?.[1];
+    if (key) calls.push({ key, file: path.relative(root, full).replaceAll('\\', '/'), line: i + 1, counted: false });
   });
-  return { calls: [...calls, ...byField.map(entry => ({ ...entry, counted: false }))].filter(call => /[A-Za-z]{2}/.test(call.key)), literals, templates };
+  return { calls, literals };
 }
 
 /** Entries that call a thing by another word than the one the language file fixes for it. */
-export function otherWords({ fixed = {}, texts }) {
+export function otherWords({ fixed = {}, texts }, english = {}) {
   return Object.entries(fixed).flatMap(([word, { not, except = [] }]) => {
     const wrong = new RegExp(not, 'iu');
-    return Object.entries(texts).filter(([key, entry]) => !except.includes(key) && Object.values(typeof entry === 'string' ? [entry] : entry).some(text => wrong.test(text.replace(/\{\w+\}/g, ''))))
+    return Object.entries(texts).filter(([key, entry]) => !except.includes(lineOf(english[key] ?? '')) && Object.values(typeof entry === 'string' ? [entry] : entry).some(text => wrong.test(text.replace(/\{\w+\}/g, ''))))
       .map(([key]) => `${JSON.stringify(key)}: say ${word}`);
   });
 }
 
 /** Compares the code with a language file: texts without words, damaged entries, entries nobody asks for, other words than the fixed ones. */
 export async function checkLanguage(id = 'pl') {
-  const { texts, locale, search = {}, fixed } = readLanguage(id);
-  const { calls, literals, templates } = await readCode();
-  const missing = calls.filter(({ key, counted }) => !(key in texts) || (typeof texts[key] === 'object') !== counted)
-    .map(({ key, file, line, counted }) => `${file}:${line} ${JSON.stringify(key)}${key in texts ? (counted ? ' needs forms' : ' needs one text') : ''}`);
-  const damaged = Object.entries(texts).flatMap(([key, words]) => { const fault = faultOf(key, words, locale); return fault ? [`${JSON.stringify(key)}: ${fault}`] : []; });
-  for (const [english, words] of Object.entries(search)) if (typeof words !== 'string' || !words.trim()) damaged.push(`${JSON.stringify(english)}: no words to search by`);
+  const language = readLanguage(id), pattern = readLanguage('en'), earlier = readLanguage(EARLIER);
+  const { texts, locale, search = {}, fixed } = language, { texts: english } = pattern;
+  const { calls, literals } = await readCode();
+  const missing = calls.filter(({ key, counted }) => !(key in english) || (typeof english[key] === 'object') !== counted)
+    .map(({ key, file, line, counted }) => `${file}:${line} ${key}${key in english ? (counted ? ' is no counted text' : ' is a counted text') : ''}`);
+  for (const key of Object.keys(texts)) if (!(key in english)) missing.push(`languages/en.json ${key}`);
+  for (const key of Object.keys(english)) if (!(key in texts)) missing.push(`languages/${id}.json ${key}`);
+  const damaged = Object.entries(texts).flatMap(([key, words]) => { const fault = key in english && faultOf(english[key], words, locale); return fault ? [`${key}: ${fault}`] : []; });
+  for (const [word, words] of Object.entries(search)) if (typeof words !== 'string' || !words.trim()) damaged.push(`${JSON.stringify(word)}: no words to search by`);
+  for (const part of ['filters', 'folders', 'marks']) for (const name of Object.keys(language[part] ?? {})) if (!(name in pattern[part])) damaged.push(`${part}: the program knows no ${name}`);
+  // Files with sentences as keys are still read, so a key must never be the sentence of another text
+  for (const [key, words] of Object.entries(english)) {
+    if (!KEY.test(key)) damaged.push(`${key}: not written like a key`);
+    if (lineOf(words) !== key && lineOf(words) in english) damaged.push(`${key}: its English text is the key of another one`);
+  }
+  for (const [sentence, key] of Object.entries(earlier)) if (!(key in english)) damaged.push(`languages/${EARLIER}.json ${JSON.stringify(sentence)}: no such key ${key}`);
   const asked = new Set(calls.map(call => call.key));
-  const built = key => templates.some(parts => {
-    if (parts.join('').trim().length < 4 || !key.startsWith(parts[0]) || !key.endsWith(parts.at(-1))) return false;
-    let from = 0;
-    return parts.every(part => { const at = key.indexOf(part, from); from = at + part.length; return at >= 0; });
-  });
-  const unused = Object.keys(texts).filter(key => !asked.has(key) && !literals.has(key) && !built(key));
-  // The English file is the pattern for every translation, so it has exactly the texts of the others
-  const pattern = readLanguage('en').texts;
-  for (const key of Object.keys(texts)) if (!(key in pattern)) missing.push(`languages/en.json ${JSON.stringify(key)}`);
-  for (const key of Object.keys(pattern)) if (!(key in texts)) missing.push(`languages/${id}.json ${JSON.stringify(key)}`);
-  return { missing: [...new Set(missing)], damaged, unused, other: otherWords({ fixed, texts }) };
+  const unused = Object.keys(english).filter(key => !asked.has(key) && !literals.has(key));
+  return { missing: [...new Set(missing)], damaged, unused, other: otherWords({ fixed, texts }, english) };
 }
 
 async function main(args) {
@@ -162,33 +171,42 @@ async function main(args) {
   const id = at >= 0 ? args.splice(at, 2)[1] : 'pl';
   const [command, ...rest] = args;
   if (command === 'set') {
-    const given = rest[0] === '--file' ? JSON.parse(fs.readFileSync(rest[1], 'utf8')) : { [rest[0]]: rest.length > 2 ? rest.slice(1) : rest[1] };
-    const refused = [];
-    change(id, (texts, locale) => {
-      const groups = groupsOf(locale);
-      for (const [key, words] of Object.entries(given)) {
-        const entry = Array.isArray(words) ? Object.fromEntries(groups.map((group, i) => [group, words[i]])) : words;
-        const fault = !key ? 'no English text' : faultOf(key, entry, locale);
-        if (fault) refused.push(`${JSON.stringify(key)}: ${fault}`); else texts[key] = entry;
+    const given = rest[0] === '--file' ? JSON.parse(fs.readFileSync(rest[1], 'utf8')) : { [rest[0]]: rest.slice(1) };
+    const refused = [], { locale, texts } = readLanguage(id), groups = groupsOf(locale), { texts: before } = readLanguage('en'), set = {}, own = {};
+    for (const [key, [line, ...words]] of Object.entries(given)) {
+      const [one, other] = (line ?? '').split('|'), english = other === undefined ? one : { one, other };
+      const entry = !words.length ? texts[key] : typeof english === 'object' ? Object.fromEntries(groups.map((group, i) => [group, words[i]])) : words[0];
+      const others = Object.entries(before).filter(([name]) => name !== key).map(([, text]) => lineOf(text));
+      const fault = !KEY.test(key) || key.length > 45 ? 'not written like a key' : others.includes(key) ? 'this is the English text of another key'
+        : line !== key && line in before ? 'the English text is the key of another one' : !line ? 'no English text' : entry === undefined ? 'no words' : faultOf(english, entry, locale);
+      if (fault) refused.push(`${key}: ${fault}`); else { set[key] = english; own[key] = entry; }
+    }
+    if (id !== 'en') change(id, entries => { Object.assign(entries, own); });
+    change('en', entries => { Object.assign(entries, set); });
+    change(EARLIER, earlier => {
+      for (const [key, english] of Object.entries(set)) {
+        const line = lineOf(english), first = Object.keys(before).find(name => name !== key && lineOf(before[name]) === line);
+        if (key in before && lineOf(before[key]) !== line) earlier[lineOf(before[key])] ??= key;
+        if (first) earlier[line] ??= first;
       }
     });
-    if (id !== 'en') {
-      const { texts: own } = readLanguage(id);
-      change('en', texts => { for (const key of Object.keys(given)) if (key in own) texts[key] ??= englishOf(key, typeof own[key] === 'object'); });
-    }
-    console.log(`${Object.keys(given).length - refused.length} written to languages/${id}.json`);
+    console.log(`${Object.keys(set).length} written to languages/en.json${id === 'en' ? '' : ` and languages/${id}.json`}`);
     if (refused.length) { console.error(refused.join('\n')); process.exitCode = 1; }
+  } else if (command === 'new') {
+    console.log(newKey(rest.join(' '), readLanguage('en').texts, readLanguage(EARLIER)));
   } else if (command === 'words') {
     const given = rest[0] === '--file' ? JSON.parse(fs.readFileSync(rest[1], 'utf8')) : { [rest[0]]: rest[1] };
     if (Object.entries(given).some(([english, words]) => !english || typeof words !== 'string')) throw Error('An English word and the words for it are needed');
     change(id, (_texts, _locale, search) => { for (const [english, words] of Object.entries(given)) if (words) search[english] = words; else delete search[english]; });
     console.log(`${Object.keys(given).length} written to languages/${id}.json`);
   } else if (command === 'remove') {
-    change(id, texts => { for (const key of rest) { if (key in texts) { delete texts[key]; console.log(`removed ${JSON.stringify(key)}`); } else { console.error(`not there: ${JSON.stringify(key)}`); process.exitCode = 1; } } });
-    if (id !== 'en') change('en', texts => { for (const key of rest) delete texts[key]; });
+    const { texts } = readLanguage('en');
+    for (const key of rest) if (key in texts) console.log(`removed ${key}`); else { console.error(`not there: ${key}`); process.exitCode = 1; }
+    for (const name of new Set([id, 'en'])) change(name, entries => { for (const key of rest) delete entries[key]; });
+    change(EARLIER, earlier => { for (const [sentence, key] of Object.entries(earlier)) if (rest.includes(key)) delete earlier[sentence]; });
   } else if (command === 'find') {
-    const words = rest.join(' ').toLowerCase();
-    for (const entry of Object.entries(readLanguage(id).texts)) if (JSON.stringify(entry).toLowerCase().includes(words)) console.log(JSON.stringify(entry[0]), '→', JSON.stringify(entry[1]));
+    const words = rest.join(' ').toLowerCase(), { texts } = readLanguage(id);
+    for (const [key, english] of Object.entries(readLanguage('en').texts)) if (JSON.stringify([key, english, texts[key]]).toLowerCase().includes(words)) console.log(key, '·', JSON.stringify(english), '→', JSON.stringify(texts[key]));
   } else if (command === 'check') {
     const { missing, damaged, unused, other } = await checkLanguage(id);
     for (const [title, list] of [['without words', missing], ['damaged', damaged], ['unused', unused], ['other words than the fixed ones', other]]) console.log(`${title}: ${list.length}${list.map(line => '\n  ' + line).join('')}`);

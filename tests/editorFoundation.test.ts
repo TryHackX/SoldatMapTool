@@ -224,7 +224,7 @@ test('EditorDocument: unlimited undo/redo, drag coalescing, history jump, and mu
   // Simulate 5 continuous drag frames with the same transactionId -> coalesces into 1 undo entry!
   for (let frame = 1; frame <= 5; frame++) {
     const moved = translateSelection(doc.getSnapshot().map, sel, 10, 4);
-    doc.commit({ label: 'Move selection', nextMap: moved, transactionId: 'drag_1' });
+    doc.commit({ label: 'move_selection', nextMap: moved, transactionId: 'drag_1' });
   }
   assert.equal(doc.getSnapshot().undoStack.length, 1, 'drag frames with shared transactionId coalesce');
   assert.equal(doc.getSnapshot().map.spawnpoints[0].x, initial.spawnpoints[0].x + 50);
@@ -232,18 +232,18 @@ test('EditorDocument: unlimited undo/redo, drag coalescing, history jump, and mu
 
   // Rotate selection 90 degrees around (0, 0)
   const rotated = rotateSelection(doc.getSnapshot().map, sel, Math.PI / 2, 0, 0);
-  doc.commit({ label: 'Rotate selection', nextMap: rotated });
+  doc.commit({ label: 'rotate_selection', nextMap: rotated });
   assert.equal(doc.getSnapshot().undoStack.length, 2);
 
   // Scale selection by 2x
   const scaled = scaleSelection(doc.getSnapshot().map, sel, 2, 2, 0, 0);
-  doc.commit({ label: 'Scale selection', nextMap: scaled });
+  doc.commit({ label: 'scale_selection', nextMap: scaled });
   assert.equal(doc.getSnapshot().undoStack.length, 3);
 
   // Align two spawns horizontally
   const spawnSel = { ...emptySelection(), spawns: [0, 1] };
   const aligned = alignSelection(doc.getSnapshot().map, spawnSel, 'left');
-  doc.commit({ label: 'Align at the left', nextMap: aligned, nextSelection: spawnSel });
+  doc.commit({ label: 'align_at_the_left', nextMap: aligned, nextSelection: spawnSel });
   assert.equal(
     doc.getSnapshot().map.spawnpoints[0].x,
     doc.getSnapshot().map.spawnpoints[1].x,
@@ -254,14 +254,14 @@ test('EditorDocument: unlimited undo/redo, drag coalescing, history jump, and mu
   // Duplicate selection
   const dup = duplicateSelection(doc.getSnapshot().map, sel, 32, 32);
   assert.ok(dup);
-  doc.commit({ label: 'Duplicate', nextMap: dup.nextMap, nextSelection: dup.nextSelection });
+  doc.commit({ label: 'duplicate', nextMap: dup.nextMap, nextSelection: dup.nextSelection });
   assert.equal(doc.getSnapshot().map.polygons.length, initial.polygons.length + 1);
   assert.equal(doc.getSnapshot().map.props.length, initial.props.length + 1);
   assert.equal(doc.getSnapshot().undoStack.length, 5);
 
   // Delete duplicated selection
   const afterDel = deleteSelection(doc.getSnapshot().map, doc.getSnapshot().selection);
-  doc.commit({ label: 'Delete', nextMap: afterDel, nextSelection: emptySelection() });
+  doc.commit({ label: 'delete', nextMap: afterDel, nextSelection: emptySelection() });
   assert.equal(doc.getSnapshot().map.polygons.length, initial.polygons.length);
   assert.equal(doc.getSnapshot().undoStack.length, 6);
 

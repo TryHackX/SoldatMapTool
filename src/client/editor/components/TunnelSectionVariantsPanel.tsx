@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Check, CircleHelp, CircleX, Dice5, LoaderCircle, Play } from 'lucide-react';
 import type { PmsMapData } from '@shared/pmsParser';
 import type { TunnelProject } from '@shared/tunnelProject';
-import { locale, t } from '../../i18n';
+import { locale, t, type TextKey } from '../../i18n';
 import { startSectionVariantTrials, type SectionVariantReport } from '../sectionVariantTrials';
 import type { TunnelTrialResult } from '../tunnelTrial';
 import { MAX_SEED, randomSeed } from './TunnelControls';
@@ -26,13 +26,13 @@ interface Batch {
 }
 
 const styles = {
-  chamber: 'Chamber', pinch: 'Pinch', step: 'Stepped landing', spring: 'Spring landing',
-} as const;
+  chamber: 'chamber', pinch: 'pinch', step: 'stepped_landing', spring: 'spring_landing',
+} as const satisfies Record<string, TextKey>;
 const rejections = {
-  clearance: 'Too little clearance', manual: 'Terrain changed by hand',
-  neighbour: 'Would cut into another passage', unchanged: 'Same geometry', invalid: 'Faulty shapes',
-  'no-landing': 'No editable landing',
-} as const;
+  clearance: 'too_little_clearance', manual: 'terrain_changed_by_hand',
+  neighbour: 'would_cut_into_another_passage', unchanged: 'same_geometry', invalid: 'faulty_shapes',
+  'no-landing': 'no_editable_landing',
+} as const satisfies Record<string, TextKey>;
 const field = 'mt-1 block w-full rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 focus:border-cyan-400 disabled:opacity-50';
 const secondary = 'rounded-md border border-zinc-700 px-2 py-1.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40';
 const time = new Intl.NumberFormat(locale, {minimumFractionDigits:2, maximumFractionDigits:2});
@@ -49,23 +49,23 @@ function differences(report: SectionVariantReport, project: TunnelProject, knotI
   const bend = change.point && Math.hypot(change.point.x - project.knots[knotIndex].x, change.point.y - project.knots[knotIndex].y);
   const signed = (v: number) => (v > 0 ? '+' : '') + number.format(v);
   const values: string[] = [];
-  if (width) values.push(t('Width {delta}', {delta:signed(width)}));
-  if (lift) values.push(t('Landing {delta}', {delta:signed(lift)}));
-  if (bend) values.push(t('Bend shift {n}', {n:number.format(bend)}));
+  if (width) values.push(t('width_delta', {delta:signed(width)}));
+  if (lift) values.push(t('landing_delta', {delta:signed(lift)}));
+  if (bend) values.push(t('bend_shift', {n:number.format(bend)}));
   if (change.bounce !== undefined && change.bounce !== original.bounce) {
-    values.push(change.bounce ? t('Bounce {n}×',{n:number.format(change.bounce)}) :
-      change.bounce === null ? t('Generated material') : t('Normal ground'));
+    values.push(change.bounce ? t('bounce_2',{n:number.format(change.bounce)}) :
+      change.bounce === null ? t('generated_material') : t('normal_ground'));
   }
   return values.join(' · ');
 }
 
 function trialStatus(trial?: TunnelTrialResult) {
-  if (!trial) return t('Awaiting trial');
-  if (trial.reached) return t('Pilot passed');
-  if (trial.reason === 'budget') return t('Unconfirmed · search limit');
-  if (trial.reason === 'no-run-up') return t('Unconfirmed · no safe start');
-  if (trial.reason === 'invalid-route' || trial.reason === 'missing-spawn' || trial.reason === 'missing-flag') return t('No valid trial');
-  return t('Unconfirmed · pilot stopped');
+  if (!trial) return t('awaiting_trial');
+  if (trial.reached) return t('pilot_passed');
+  if (trial.reason === 'budget') return t('unconfirmed_search_limit');
+  if (trial.reason === 'no-run-up') return t('unconfirmed_no_safe_start');
+  if (trial.reason === 'invalid-route' || trial.reason === 'missing-spawn' || trial.reason === 'missing-flag') return t('no_valid_trial');
+  return t('unconfirmed_pilot_stopped');
 }
 
 interface ResultRowProps {
@@ -102,10 +102,10 @@ function ResultRow({name,group,current,trial,rejection,summary,referenceTime,fas
         </span>
       </span>
       {elapsed !== undefined && <span id={description+'-time'} className="shrink-0 text-right font-mono tabular-nums">
-        {fastest && <span className="block text-[10px] font-sans text-emerald-300">{t('Fastest variant')}</span>}
-        <span className="text-zinc-100">{t('{s} s', {s:time.format(elapsed / 100)})}</span>
-        {delta !== undefined && <span className="block text-[10px] text-zinc-400" title={t('Difference from current section')}>
-          {delta ? t('{s} s', {s:(delta > 0 ? '+' : '−') + time.format(Math.abs(delta) / 100)}) : t('Same time')}
+        {fastest && <span className="block text-[10px] font-sans text-emerald-300">{t('fastest_variant')}</span>}
+        <span className="text-zinc-100">{t('s_s', {s:time.format(elapsed / 100)})}</span>
+        {delta !== undefined && <span className="block text-[10px] text-zinc-400" title={t('difference_from_current_section')}>
+          {delta ? t('s_s', {s:(delta > 0 ? '+' : '−') + time.format(Math.abs(delta) / 100)}) : t('same_time')}
         </span>}
       </span>}
     </span>
@@ -174,17 +174,17 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
   const selectedResult = selected && batch?.candidates.find(item => item === selected);
   const times = batch?.candidates.map(item => centiseconds(item.trial)).filter((v): v is number => v !== undefined) ?? [];
   const best = batch?.phase === 'complete' && times.length > 1 ? Math.min(...times) : undefined;
-  return <section aria-label={t('Compare section variants')} className="space-y-3 text-xs text-zinc-200">
-    {fromSplit && <h3 className="text-sm font-semibold text-cyan-200">{t('Variants for section {n}',{n:knotIndex})}</h3>}
-    <p className="text-[11px] leading-relaxed text-zinc-400">{t('The pilot times each section between the same entry and exit. The run-up is excluded.')}</p>
+  return <section aria-label={t('compare_section_variants')} className="space-y-3 text-xs text-zinc-200">
+    {fromSplit && <h3 className="text-sm font-semibold text-cyan-200">{t('variants_for_section',{n:knotIndex})}</h3>}
+    <p className="text-[11px] leading-relaxed text-zinc-400">{t('the_pilot_times_each_section_between')}</p>
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (validSeed) run(Number(seed)); }}>
       <div className="grid grid-cols-[minmax(4rem,0.7fr)_minmax(0,1fr)] gap-2">
-        <label>{t('Variant count')}
+        <label>{t('variant_count')}
           <select value={count} className={field} disabled={working} onChange={e=>{setCount(Number(e.target.value)); clearResults();}}>
             {[2,3,4].map(n=><option key={n} value={n}>{n}</option>)}
           </select>
         </label>
-        <label>{t('Seed')}
+        <label>{t('seed')}
           <input type="number" min={0} max={MAX_SEED} step={1} value={seed} className={field+' font-mono'} disabled={working}
             onChange={e=>{setSeed(e.target.value); clearResults();}}/>
         </label>
@@ -192,37 +192,37 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
       <div className="flex flex-wrap gap-1.5">
         <button type="submit" disabled={working || !validSeed} className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-cyan-400 px-2 py-2 font-semibold text-zinc-950 hover:bg-cyan-300 disabled:bg-zinc-800 disabled:text-zinc-500">
           {working ? <LoaderCircle size={13} aria-hidden="true" className="animate-spin"/> : <Play size={13} aria-hidden="true"/>}
-          {working ? t('Testing variants…') : t('Generate and test')}
+          {working ? t('testing_variants') : t('generate_and_test')}
         </button>
         {working
-          ? <button type="button" className={secondary} onClick={stop}>{t('Stop trials')}</button>
+          ? <button type="button" className={secondary} onClick={stop}>{t('stop_trials')}</button>
           : <button type="button" className={secondary+' inline-flex items-center gap-1'} onClick={reroll}
-              title={t('Generate and test with a new seed')}><Dice5 size={14} aria-hidden="true"/>{t('Try others')}</button>}
+              title={t('generate_and_test_with_a_new_seed')}><Dice5 size={14} aria-hidden="true"/>{t('try_others')}</button>}
       </div>
     </form>
     {batch && <>
       <div role="status" aria-live="polite" className="text-[11px] text-zinc-400">
-        {working ? t('Tested {n} of {total} variants.',{n:batch.candidates.length,total:count})
-          : batch.phase==='error' ? t('The trials could not be finished. You can run them again.')
-          : batch.phase==='stopped' ? t('Trials stopped. Completed results are available below.')
-          : t('Choose a result to preview its terrain on the map.')}
+        {working ? t('tested_of_total_variants',{n:batch.candidates.length,total:count})
+          : batch.phase==='error' ? t('the_trials_could_not_be_finished_you_can')
+          : batch.phase==='stopped' ? t('trials_stopped_completed_results')
+          : t('choose_a_result_to_preview_its_terrain')}
       </div>
       {(batch.baseline || batch.candidates.length > 0) && <fieldset className="min-w-0 space-y-1.5">
-        <legend className="sr-only">{t('Choose a section preview')}</legend>
-        {batch.baseline && <ResultRow name={t('Current section')} group={group} current={!selectedResult} trial={batch.baseline} onSelect={()=>onPreview(null)}/>}
+        <legend className="sr-only">{t('choose_a_section_preview')}</legend>
+        {batch.baseline && <ResultRow name={t('current_section')} group={group} current={!selectedResult} trial={batch.baseline} onSelect={()=>onPreview(null)}/>}
         {batch.candidates.map(item => <ResultRow key={item.style} name={t(styles[item.style])} group={group}
           current={item === selectedResult} trial={item.trial} rejection={item.reason} referenceTime={centiseconds(batch.baseline)}
           fastest={best !== undefined && centiseconds(item.trial) === best}
           summary={differences(item,project,knotIndex)} onSelect={()=>onPreview(item)}/>)}
       </fieldset>}
     </>}
-    {locked && <p className="text-[11px] text-amber-200">{t('Unlock polygons to rebuild this section.')}</p>}
+    {locked && <p className="text-[11px] text-amber-200">{t('unlock_polygons_to_rebuild_this_section')}</p>}
     <div className="sticky bottom-0 flex gap-2 bg-zinc-900 py-1">
-      <button type="button" className={secondary} onClick={onClose}>{fromSplit ? t('Back to splits') : t('Back to editing')}</button>
+      <button type="button" className={secondary} onClick={onClose}>{fromSplit ? t('back_to_splits') : t('back_to_editing')}</button>
       <button type="button" disabled={locked || !selectedResult || !!selectedResult.reason}
         onClick={()=>{if (!locked && selectedResult && !selectedResult.reason) onApply(selectedResult);}}
         className="flex-1 rounded-md bg-cyan-400 px-2 py-2 font-semibold text-zinc-950 hover:bg-cyan-300 disabled:bg-zinc-800 disabled:text-zinc-500">
-        {t('Apply selected variant')}
+        {t('apply_selected_variant')}
       </button>
     </div>
   </section>;

@@ -35,7 +35,7 @@ async function openChecks(map: PmsMapData) {
       createElement(EditorTopBar as unknown as FC<Record<string, unknown>>, { snapshot: new EditorDocument({ map: shown }).getSnapshot(),
         validationErrors: count('error'), validationWarnings: count('warning'), validationPending: result.pending }),
       panel && createElement(EditorChecksPanel, { issues: rows, pending: result.pending, hintsEnabled: false, onOpenPolyFixer() {}, onRemoveUnusedScenery() {}, onToggleHints() {},
-        findSafeRepairs: () => safeRepairs(shown, () => false), solidTexture: true, onRepairEverythingSafe: () => fixed.push('everything safe'),
+        findSafeRepairs: () => safeRepairs(shown, () => false), solidTexture: true, floors: { places: [], smoothing: false, smooth() {} }, onRepairEverythingSafe: () => fixed.push('everything safe'),
         onOpenIssue: issue => opened.push(issue.id), onFixIssue: issue => fixed.push(issue.id), onMark }));
   };
   const props = { map, documentId: 'a' };
@@ -77,7 +77,7 @@ test('while a map is checked again the last problems stay, cannot be used and no
 test('the ring of an opened problem goes with the next problem, a repair and the panel', async () => {
   const checks = await openChecks(broken('good'));
   await checks.checked();
-  const issue = (id: string, more: Partial<MapValidationIssue> = {}): MapValidationIssue => ({ id, severity: 'warning', messageKey: id, ...more });
+  const issue = (id: string, more: Partial<MapValidationIssue> = {}): MapValidationIssue => ({ id, severity: 'warning', messageKey: 'map_has_no_player_spawn_points_types_0_4', ...more });
   const point = { x: 5, y: 6, radius: 7 };
   await checks.show({ issues: [issue('here', { focusPoint: point, fix: { kind: 'delete_polygons', polygons: [0] } }), issue('elsewhere')] });
   await click(get('button', 'here'));

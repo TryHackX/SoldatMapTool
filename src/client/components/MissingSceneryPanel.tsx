@@ -78,7 +78,7 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
     try {
       const entries = action === 'batch' ? await resolve() : current ? [current] : [];
       const maps = exporting ? selection.map(({ id, review }) => ({ id, review })) : entries.map(({ id }) => ({ id }));
-      if (!maps.length) throw Error(t('No map selected'));
+      if (!maps.length) throw Error(t('no_map_selected'));
       const ask = (part: typeof maps) => postJob<MissingSceneryReport>('/api/workshop/missing-scenery/' + (exporting ? 'export' : 'scan'),
         { maps: part, maxLength, confirm: exporting } satisfies MissingSceneryRequest, scan.current?.signal);
       const map = action === 'current' ? current : null;
@@ -86,7 +86,7 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
         setResult({ ...shown!, report: await ask(maps), total: maps.length, saved: true });
       } else {
         const { answers, done } = await inPortions(maps, 500, ask,
-          (n, total) => setProgress(t('Checked {done} of {total}', { done: n, total })), scan.current!.signal);
+          (n, total) => setProgress(t('checked_done_of_total', { done: n, total })), scan.current!.signal);
         const found: MissingSceneryReport = { checked: done, rows: answers.flatMap(part => part.rows), errors: answers.flatMap(part => part.errors), folder: null };
         setResult({ report: found, total: maps.length, saved: false, maxLength, map, list: resolve });
         choose(new Set(map ? found.rows.filter(row => row.filename).map(row => row.id) : []));
@@ -104,53 +104,53 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
 
   return <section className="min-h-0 overflow-y-auto p-5 space-y-3 text-xs text-zinc-200">
     <div className="space-y-1">
-      <h3 className="text-sm font-bold">{t('Remove missing scenery from PMS copies')}</h3>
-      <p className="text-zinc-400">{t('The program looks in the game folder, the downloads and the sources that are on. Sceneries of the game, files with other letter case and PNG replacements are kept.')}</p>
-      <p>{t('Only the copies lose the listed entries and their objects. Original maps and images stay intact. Textures are reported separately.')}</p>
+      <h3 className="text-sm font-bold">{t('remove_missing_scenery_from_pms_copies')}</h3>
+      <p className="text-zinc-400">{t('the_program_looks_in_the_game_folder')}</p>
+      <p>{t('only_the_copies_lose_the_listed_entries')}</p>
     </div>
     <div className="flex flex-wrap gap-2">
       <button type="button" className={button} disabled={busy || !current} onClick={() => run('current')}>
-        <Search size={14}/>{current ? t('Check {name}', { name: current.fileName }) : t('No map selected')}
+        <Search size={14}/>{current ? t('check_name', { name: current.fileName }) : t('no_map_selected')}
       </button>
       <button type="button" className={button} disabled={busy || !batchCount} onClick={() => run('batch')}>
-        <Search size={14}/>{t('Check map list ({n})', { n: batchCount })} · {batchLabel}
+        <Search size={14}/>{t('check_map_list', { n: batchCount })} · {batchLabel}
       </button>
     </div>
     {busy && <div role="status" className="flex items-center gap-2 text-amber-300">
-      {scan.current ? progress || t('Scanning maps...') : t('Rechecking files and saving copies…')}
-      {scan.current && <button type="button" className={button} onClick={() => scan.current?.abort()}>{t('Stop')}</button>}
+      {scan.current ? progress || t('scanning_maps') : t('rechecking_files_and_saving_copies')}
+      {scan.current && <button type="button" className={button} onClick={() => scan.current?.abort()}>{t('stop')}</button>}
     </div>}
     {settings}
-    {result && !shown && <p role="status" className="text-amber-300">{t('The name length limit changed. Check the maps again to see the new names.')}</p>}
+    {result && !shown && <p role="status" className="text-amber-300">{t('the_name_length_limit_changed_check')}</p>}
     {error && <p role="alert" className="break-all text-rose-300">{error}</p>}
     {report && <>
       {earlier && <p className="text-amber-300">{shown.map
-        ? t('This result is for {name}, not for the map that is open now.', { name: shown.map.fileName })
-        : t('This result is for an earlier map list. Check the list again to see the present one.')}</p>}
+        ? t('this_result_is_for_name_not_for_the_map', { name: shown.map.fileName })
+        : t('this_result_is_for_an_earlier_map_list')}</p>}
       {!saved && report.checked < shown.total && <p className="text-amber-300">
-        {t('Stopped after {done} of {total} maps.', { done: report.checked, total: shown.total })}</p>}
+        {t('stopped_after_done_of_total_maps', { done: report.checked, total: shown.total })}</p>}
       <div role="status" className="flex flex-wrap items-center justify-between gap-2">
         <strong className={saved ? 'text-emerald-300' : 'text-zinc-200'}>
-          {saved ? t('Copies saved · {n}', { n: rows.length }) :
-            t('Checked · {total}   Missing scenery · {count}   Missing textures · {textures}', {
+          {saved ? t('copies_saved', { n: rows.length }) :
+            t('checked_total_missing_scenery_missing', {
               total: report.checked, count: available.length, textures: rows.filter(row => row.missingTexture).length,
             })}
         </strong>
       </div>
       {report.errors.length > 0 && <details open={report.errors.length < 4} className="text-rose-300">
-        <summary className="cursor-pointer">{t('Skipped maps ({n})', { n: report.errors.length })}</summary>
+        <summary className="cursor-pointer">{t('skipped_maps', { n: report.errors.length })}</summary>
         <pre className="mt-1 whitespace-pre-wrap break-all max-h-32 overflow-auto">{report.errors.map(e => e.id + ' — ' + e.error).join('\n')}</pre>
       </details>}
       {report.folder && <div className="space-y-1">
         <button type="button" className={button + ' break-all text-left'} onClick={() => openPathInExplorer(report.folder!)}>
-          <FolderOpen size={15}/>{t('Open the folder with the results')} · {report.folder}
+          <FolderOpen size={15}/>{t('open_the_folder_with_the_results')} · {report.folder}
         </button>
-        {report.reportError && <p role="alert" className="text-rose-300">{t('Could not save report.json')} · {report.reportError}</p>}
-        <p>{t('Only PMS files were copied. Add the other files to your server pack and test the copies in the game before you change the map list of the server.')}</p>
+        {report.reportError && <p role="alert" className="text-rose-300">{t('could_not_save_report_json')} · {report.reportError}</p>}
+        <p>{t('only_pms_files_were_copied_add_the_other')}</p>
       </div>}
       {rows.length > 1 && <div className="flex flex-wrap items-center gap-2">
         <input type="search" value={query} disabled={busy}
-          aria-label={t('Find a map or missing file')} placeholder={t('Find a map or missing file')}
+          aria-label={t('find_a_map_or_missing_file')} placeholder={t('find_a_map_or_missing_file')}
           className="min-w-[14rem] max-w-full flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2"
           onChange={event => { setQuery(event.target.value); setPage(0); setConfirmed(false); }}/>
         {term && <span>{matches.length} / {rows.length}</span>}
@@ -158,13 +158,13 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
           {withScenery.length > 0 && withScenery.length < matches.filter(row => row.filename).length &&
             <button type="button" className={button} disabled={busy}
               onClick={() => choose(new Set(withScenery.map(row => row.id)))}>
-              {t('Select copies with texture and active scenery ({n})', { n: withScenery.length })}
+              {t('select_copies_with_texture_and_active', { n: withScenery.length })}
             </button>}
           <button type="button" className={button} disabled={busy || !matches.some(row => row.filename)}
             onClick={() => choose(new Set(matches.filter(row => row.filename).map(row => row.id)))}>
-            {term ? t('Select matching maps only') : t('Select all')}
+            {term ? t('select_matching_maps_only') : t('select_all')}
           </button>
-          <button type="button" className={button} disabled={busy || !selection.length} onClick={() => choose(new Set())}>{t('Deselect all')}</button>
+          <button type="button" className={button} disabled={busy || !selection.length} onClick={() => choose(new Set())}>{t('deselect_all')}</button>
         </>}
       </div>}
       {matches.length > 0 && <div key={page + '/' + term} className="max-h-[34vh] overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950/60 divide-y divide-zinc-800">
@@ -182,40 +182,40 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
             <span className="text-zinc-400">{row.source}</span>
           </label>
           {row.filename && <>
-            <p>{t('Objects removed · {count}   Active · {active}   Active objects left · {left}', {
+            <p>{t('objects_removed_active_active_active', {
               count: row.removedProps, active: row.activeProps, left: row.remainingActiveProps,
             })}</p>
-            {row.activeProps > 0 && !row.remainingActiveProps && <p className="font-semibold text-amber-300">{t('The copy will have no visible scenery.')}</p>}
-            {row.madeSolid && <p>{t('Nothing was solid: players fell through the whole map. The copy has solid ground.')}</p>}
-            {!row.activeProps && <p className="text-zinc-400">{t('No active objects use these files.')}</p>}
+            {row.activeProps > 0 && !row.remainingActiveProps && <p className="font-semibold text-amber-300">{t('the_copy_will_have_no_visible_scenery')}</p>}
+            {row.madeSolid && <p>{t('nothing_was_solid_players_fell_through')}</p>}
+            {!row.activeProps && <p className="text-zinc-400">{t('no_active_objects_use_these_files')}</p>}
             <div className="flex flex-wrap gap-1">{row.missing.map(file => <span key={file.name} className="rounded bg-zinc-800 px-2 py-1 font-mono break-all">
               {file.name} × {file.activeProps}
             </span>)}</div>
           </>}
-          {row.missingTexture && <p className="text-orange-300">{t('Missing texture left unchanged · {name}', { name: row.missingTexture })}</p>}
+          {row.missingTexture && <p className="text-orange-300">{t('missing_texture_left_unchanged_name', { name: row.missingTexture })}</p>}
         </div>)}
       </div>}
       {pages > 1 && <nav className="flex items-center gap-3">
-        <button type="button" className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>{t('Previous page')}</button>
+        <button type="button" className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>{t('previous_page')}</button>
         {page + 1} / {pages}
-        <button type="button" className={button} disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>{t('Next page')}</button>
+        <button type="button" className={button} disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>{t('next_page')}</button>
       </nav>}
       {!saved && available.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3">
         {(allLost > 0 || texturesLeft > 0) && <p role="status" className="w-full rounded-md bg-amber-500/10 px-3 py-2 text-amber-300">
-          {t('Selected copies with no active scenery left · {empty}   Still missing a texture · {textures}', {
+          {t('selected_copies_with_no_active_scenery', {
             empty: allLost, textures: texturesLeft,
           })}
         </p>}
         {term && selection.length > matches.filter(row => selected.has(row.id)).length && <p className="w-full text-amber-300">
-          {t('The selection includes maps hidden by the search.')}
+          {t('the_selection_includes_maps_hidden')}
         </p>}
         <label className="flex items-center gap-2">
           <input type="checkbox" className="accent-amber-500" checked={confirmed} disabled={busy || !selection.length} onChange={e => setConfirmed(e.target.checked)}/>
-          {t('Remove the listed entries from the selected copies. Objects removed · {n}', { n: selection.reduce((sum, row) => sum + row.removedProps, 0) })}
+          {t('remove_the_listed_entries', { n: selection.reduce((sum, row) => sum + row.removedProps, 0) })}
         </label>
         <button type="button" className="rounded-md bg-amber-500 px-4 py-2 font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
-          disabled={busy || !confirmed || !selection.length} onClick={() => run('export')}>{t('Export *_m.pms copies ({n})', { n: selection.length })}</button>
-        <p className="w-full text-zinc-400">{t('The PMS files and report.json go to a new folder in exports/missing-scenery.')}</p>
+          disabled={busy || !confirmed || !selection.length} onClick={() => run('export')}>{t('export_m_pms_copies', { n: selection.length })}</button>
+        <p className="w-full text-zinc-400">{t('the_pms_files_and_report_json_go')}</p>
       </div>}
     </>}
   </section>;

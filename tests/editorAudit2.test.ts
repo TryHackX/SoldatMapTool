@@ -290,7 +290,7 @@ test('E-08: saving with edited scenery keeps the selection (and history selectio
   const tree = { ...emptySelection(), props: [1] };
   doc.setSelection(tree);
   const moved = { ...scene, props: scene.props.map((p, i) => (i === 1 ? { ...p, x: 101 } : p)) };
-  doc.commit({ label: 'Move selection', nextMap: moved, nextSelection: tree });
+  doc.commit({ label: 'move_selection', nextMap: moved, nextSelection: tree });
   const st = doc.getSnapshot();
   const prepared = prepareMapForSave(st.map, { geometryDirty: doc.isGeometryDirty(), sceneryDirty: doc.isSceneryDirty() });
   assert.equal(prepared.props.length, 2, 'the inactive placement is dropped');
@@ -341,11 +341,11 @@ test('E-11: a stamp that barely moves keeps both halves, and a prop dragged acro
   const start = doc.getSnapshot().map; // a@-100, a@100
   const stamp = (x: number) => ({ ...start, props: [...start.props, mprop(2, x, start.props.length)] });
   const tx = 'prop_stamp_size_1797000000000';
-  doc.commit({ label: 'Place scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
+  doc.commit({ label: 'place_scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   // The pointer moved less than the resize threshold: the same frame comes again, rebuilt from the start
-  let snap = doc.commit({ label: 'Place scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
+  let snap = doc.commit({ label: 'place_scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   assert.deepEqual(centres(snap.map), ['a.png@-100', 'a.png@100', 'b.png@-200', 'b.png@200']);
-  snap = doc.commit({ label: 'Place scenery', nextMap: stamp(-209), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
+  snap = doc.commit({ label: 'place_scenery', nextMap: stamp(-209), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   assert.deepEqual(centres(snap.map), ['a.png@-100', 'a.png@100', 'b.png@-199', 'b.png@199']);
   assert.equal(snap.undoStack.length, 1, 'one stamp');
 
@@ -357,8 +357,8 @@ test('E-11: a stamp that barely moves keeps both halves, and a prop dragged acro
   trees.setSelection(sel);
   const drag = (x: number) => ({ ...before, props: before.props.map((p, i) => (i === left ? { ...p, x: x - 10 } : p)) });
   const move = 'obj_move_1797000000001';
-  let moved = trees.commit({ label: 'Move selection', nextMap: drag(-60), transactionId: move, fromStart: true });
-  moved = trees.commit({ label: 'Move selection', nextMap: drag(50), transactionId: move, fromStart: true });
+  let moved = trees.commit({ label: 'move_selection', nextMap: drag(-60), transactionId: move, fromStart: true });
+  moved = trees.commit({ label: 'move_selection', nextMap: drag(50), transactionId: move, fromStart: true });
   assert.deepEqual(centres(moved.map), ['a.png@-50', 'a.png@50']);
   assert.equal(centreX(moved.map.props[moved.selection.props[0]]), 50, 'the dragged tree stays selected');
   assert.deepEqual(centres(trees.undo().map), ['a.png@-100', 'a.png@100']);
@@ -371,8 +371,8 @@ test('E-10: a mirrored stamp teaches two added props, a mirrored move two moves,
   const base = doc.getSnapshot().map;
   const tx = 'prop_stamp_size_1797000000002';
   const stamp = { ...base, props: [...base.props, mprop(2, -210, base.props.length)] };
-  doc.commit({ label: 'Place scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
-  const snap = doc.commit({ label: 'Place scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
+  doc.commit({ label: 'place_scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
+  const snap = doc.commit({ label: 'place_scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   const read = () => collectChoices([...doc.getSnapshot().undoStack], start, 'ctf').examples;
   assert.deepEqual(countChoices(read()), { added: 2, removed: 0, replaced: 0, moved: 0 });
   assert.deepEqual(read().map(e => e.after?.file), ['b.png', 'b.png']);
@@ -384,7 +384,7 @@ test('E-10: a mirrored stamp teaches two added props, a mirrored move two moves,
   // Moving the left a.png moves its mirror too: two moves
   const left = snap.map.props.findIndex(p => p.style === 1 && centreX(p) < 0);
   const moved = { ...doc.getSnapshot().map, props: doc.getSnapshot().map.props.map((p, i) => (i === left ? { ...p, y: p.y + 30 } : p)) };
-  doc.commit({ label: 'Move selection', nextMap: moved, nextSelection: { ...emptySelection(), props: [left] } });
+  doc.commit({ label: 'move_selection', nextMap: moved, nextSelection: { ...emptySelection(), props: [left] } });
   assert.deepEqual(countChoices(read()), { added: 2, removed: 0, replaced: 0, moved: 2 });
 });
 

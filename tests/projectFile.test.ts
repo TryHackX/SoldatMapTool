@@ -56,6 +56,8 @@ test('a portable project restores the editable sketch, local measurements and th
   const pmsBefore = serializePms(map);
   const encoded = encodeProjectFile('ctf_Łódź', map);
   const doc = await readProjectFile(new File([encoded], 'renamed.smaproj'));
+  assert.equal(decodeProjectFile(encodeProjectFile('ctf_ai', map, 'request-1-0')).drawing, 'request-1-0', 'the drawing it was made from');
+  assert.equal(doc.drawing, undefined);
   assert.equal(doc.baseName, 'ctf_Łódź');
   assert.deepEqual(doc.map.editorSketch, sketch);
   assert.equal(doc.map.editorTunnels, undefined);
@@ -165,10 +167,10 @@ test('a recovered draft is unsaved although nothing differs, and tunnel settings
   for (const startDirty of [false, true]) {
     const doc = new EditorDocument({ map, startDirty });
     assert.equal(doc.isDirty(), startDirty);
-    doc.commit({ label: 'Tunnel settings', nextMap: { ...map, editorSketch: idle } });
+    doc.commit({ label: 'tunnel_settings', nextMap: { ...map, editorSketch: idle } });
     assert.equal(doc.isDirty(), startDirty);
     assert.equal(doc.isGeometryDirty(), false);
-    doc.commit({ label: 'Rename', nextMap: { ...doc.getSnapshot().map, mapName: 'Changed' } });
+    doc.commit({ label: 'rename', nextMap: { ...doc.getSnapshot().map, mapName: 'Changed' } });
     assert.equal(doc.isDirty(), true);
     doc.markSaved(doc.getSnapshot().map, 'ctf_saved', 'ctf_saved');
     assert.equal(doc.isDirty(), false);
@@ -226,14 +228,14 @@ test('a project stays primary after exporting a plain PMS even with no sketch or
   const base = createEmptyMap();
   const doc = new EditorDocument({ map: base, initialBaseName: 'ctf_project', projectFile: true });
   const edited = { ...base, mapName: 'Changed' };
-  const before = doc.commit({ label: 'Rename', nextMap: edited });
+  const before = doc.commit({ label: 'rename', nextMap: edited });
   assert.equal(doc.markSaved({ ...edited }, 'different_export', 'game-id', edited, 'pms'), before);
   assert.equal(doc.getSnapshot().projectFile, true);
   assert.equal(doc.getSnapshot().currentBaseName, 'ctf_project');
   assert.ok(doc.isDirty());
 
   const ordinary = new EditorDocument({ map: base });
-  ordinary.commit({ label: 'Rename', nextMap: edited });
+  ordinary.commit({ label: 'rename', nextMap: edited });
   ordinary.markSaved(edited, 'game_file', 'game-id', edited);
   assert.equal(ordinary.getSnapshot().currentBaseName, 'game_file');
   assert.equal(ordinary.getSnapshot().projectFile, false);
@@ -250,8 +252,8 @@ test('saving a normalized revision preserves the clean state through Undo, Redo 
     const intermediate = { ...initial, editorSketch: sketch };
     const latest = { ...intermediate, mapName: 'Newest revision' };
     const prepared = { ...intermediate };
-    doc.commit({ label: 'Sketch', nextMap: intermediate });
-    doc.commit({ label: 'Rename', nextMap: latest });
+    doc.commit({ label: 'edit_tunnel_sketch', nextMap: intermediate });
+    doc.commit({ label: 'rename', nextMap: latest });
     if (finishWhileAtSavedRevision) doc.undo();
     doc.markSaved(prepared, 'ctf_saved', null, intermediate, 'project');
     if (finishWhileAtSavedRevision) {

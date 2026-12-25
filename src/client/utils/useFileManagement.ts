@@ -47,8 +47,8 @@ export function useFileManagement({ pages, selection, activeMapId, setActiveMapI
   const [undone, setUndone] = useState(0);
   const noteRemoval = useCallback((ids: string[], result: LibraryMoveResult) => {
     const { moved, undo } = result;
-    if (undo) note({ undo, text: [ids.length === 1 ? t('Deleted {name}', { name: ids[0].split(/[/:]/).at(-1)! })
-      : tp(moved, 'Deleted {n} map', 'Deleted {n} maps', { n: moved.toLocaleString(locale) }), renamedText(result)].filter(Boolean).join(' · ') });
+    if (undo) note({ undo, text: [ids.length === 1 ? t('deleted_name', { name: ids[0].split(/[/:]/).at(-1)! })
+      : tp(moved, 'deleted_maps', { n: moved.toLocaleString(locale) }), renamedText(result)].filter(Boolean).join(' · ') });
   }, [note]);
   /** Maps that got another name stay ticked and open; `gone` are ids of maps that left */
   const followNames = useCallback((renamed: RenamedMap[] = [], gone: string[] = []) => {
@@ -113,7 +113,7 @@ export function useFileManagement({ pages, selection, activeMapId, setActiveMapI
         noteRemoval([map.id], res);
       } catch (err) {
         gone.current.delete(map.id);
-        note({ text: t('{name} was not deleted: {reason}', { name: map.baseName, reason: err instanceof Error ? err.message : String(err) }) });
+        note({ text: t('name_was_not_deleted_reason', { name: map.baseName, reason: err instanceof Error ? err.message : String(err) }) });
       }
       if (!--running.current) showLatest();
     });
@@ -156,14 +156,14 @@ export function useFileManagement({ pages, selection, activeMapId, setActiveMapI
 
   const onAdded = useCallback(({ added, undo, meta }: AddedMaps) => {
     applyMetaUpdate(meta);
-    if (undo) note({ undo, text: added.length === 1 ? t('Added {name}', { name: added[0].name }) : tp(added.length, 'Added {n} map', 'Added {n} maps', { n: added.length.toLocaleString(locale) }) });
+    if (undo) note({ undo, text: added.length === 1 ? t('added_name', { name: added[0].name }) : tp(added.length, 'added_maps', { n: added.length.toLocaleString(locale) }) });
   }, [applyMetaUpdate, note]);
 
   const onSwapped = useCallback((result: LibrarySwapResult) => {
     applyMetaUpdate(result.meta);
     const { restored, undo } = result;
-    if (undo) note({ undo, text: [restored.length === 1 ? t('{name} is back, and its copy went to the backups', { name: restored[0].name })
-      : tp(restored.length, '{n} map is back, and its copy went to the backups', '{n} maps are back, and their copies went to the backups', { n: restored.length.toLocaleString(locale) }),
+    if (undo) note({ undo, text: [restored.length === 1 ? t('name_is_back_and_its_copy_went', { name: restored[0].name })
+      : tp(restored.length, 'maps_are_back_and_their_copies_went', { n: restored.length.toLocaleString(locale) }),
       takenText(result, restored.length === 1 ? restored[0].name : undefined), renamedText(result)].filter(Boolean).join(' · ') });
     // The map that came back can have the name of its copy, which then stays ticked and open
     if (restored.length) void onRemoved(restored.map(({ copy }) => copy), true);
@@ -175,7 +175,7 @@ export function useFileManagement({ pages, selection, activeMapId, setActiveMapI
     gone.current.add(map.id);
     if ((activeMapId ?? nextOpen.current) === map.id) nextOpen.current = after(map.id);
     followNames([], [map.id]);
-    note({ text: t('{name} excluded and deleted', { name: map.baseName }), undo: result.undo, revision: result.revision });
+    note({ text: t('name_excluded_and_deleted', { name: map.baseName }), undo: result.undo, revision: result.revision });
   };
 
   function onUndone(result: LibraryRestoreResult, undo: LibraryUndo) {

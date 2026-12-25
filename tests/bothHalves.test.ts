@@ -6,6 +6,7 @@ import { circle, FREE, mapOf, openEditor, picture, spawn, triangle } from './ope
 import { EditorSymmetryModal } from '../src/client/editor/components/EditorSymmetryModal';
 import { renderEditorOverlay } from '../src/client/editor/EditorOverlayPainter';
 import { deleteSelection, EditorDocument, emptySelection, reorderSelectedPolygons, reorderSelectedProps, toggleWaypointConnection, translateSelection } from '../src/client/editor/EditorDocument';
+import { ORDER_STEPS } from '../src/client/editor/choiceHistory';
 import { DEFAULT_EDITOR_LOCKS } from '../src/client/editor/types';
 import { subdividePolygons } from '../src/shared/terrainGenerator';
 import { compareHalves, cutAtAxis, editBothHalves, likelyAxis } from '../src/shared/bothHalves';
@@ -50,10 +51,10 @@ function document(map: PmsMapData, mirror = UPRIGHT) {
     get map() { return doc.getSnapshot().map; },
     get selection() { return doc.getSnapshot().selection; },
     get steps() { return doc.getSnapshot().undoStack.length; },
-    edit: (change: (map: PmsMapData) => PmsMapData, near?: { x: number; y: number }) => doc.commit({ label: 'edit', nextMap: change(doc.getSnapshot().map), near }).map,
+    edit: (change: (map: PmsMapData) => PmsMapData, near?: { x: number; y: number }) => doc.commit({ label: 'move_selection', nextMap: change(doc.getSnapshot().map), near }).map,
     move: (part: Chosen, dx: number, dy: number, near?: { x: number; y: number }) => {
       doc.setSelection(select(part));
-      return doc.commit({ label: 'Move selection', nextMap: translateSelection(doc.getSnapshot().map, select(part), dx, dy), nextSelection: select(part), near }).map;
+      return doc.commit({ label: 'move_selection', nextMap: translateSelection(doc.getSnapshot().map, select(part), dx, dy), nextSelection: select(part), near }).map;
     },
   };
 }
@@ -176,7 +177,7 @@ test('all corners of a polygon at the axis are moved and take the corners that a
   for (const side of [-1, 1]) for (const near of [undefined, { x: side * 60, y: 20 }]) {
     const work = document(map), polyIndex = map.polygons.findIndex((poly) => poly.vertices.every((v) => v.x * side >= 0));
     const chosen = { ...emptySelection(), vertices: ([0, 1, 2] as const).map((vertexIndex) => ({ polyIndex, vertexIndex })) };
-    const after = work.doc.commit({ label: 'Move selection', nextMap: translateSelection(map, chosen, side * 20, -5, { weldSharedVertices: true }), nextSelection: chosen, near }).map;
+    const after = work.doc.commit({ label: 'move_selection', nextMap: translateSelection(map, chosen, side * 20, -5, { weldSharedVertices: true }), nextSelection: chosen, near }).map;
     assert.equal(lonely(after, UPRIGHT), 0);
     // Two triangles on each half, and the side they share is still one
     const places = new Set(after.polygons.flatMap((poly) => corners(poly).map(String)));
@@ -217,7 +218,7 @@ test('the order in which things are drawn is the same on both halves', () => {
   const sides = (props: PmsProp[]) => (['left', 'right'] as const).map((side) => props.filter((p) => propSide(p, UPRIGHT) === side).map((p) => Math.abs(middle(p)[0])));
   for (const direction of ['front', 'back', 'forward', 'backward'] as const) for (const i of [0, 1, 2, 4]) {
     const work = document(map), made = reorderSelectedProps(map, [i], direction);
-    const next = work.doc.commit({ label: `Scenery order: ${direction}`, nextMap: made.nextMap, nextSelection: { ...emptySelection(), props: made.nextSelectedProps } });
+    const next = work.doc.commit({ label: ORDER_STEPS[direction], nextMap: made.nextMap, nextSelection: { ...emptySelection(), props: made.nextSelectedProps } });
     const [left, right] = sides(next.map.props);
     assert.deepEqual(left, right, `${direction} ${i}`);
     assert.deepEqual(sides(made.nextMap.props)[i < 3 ? 0 : 1], left, 'the half that was edited is as it was asked for');
@@ -231,13 +232,13 @@ test('the order in which things are drawn is the same on both halves', () => {
 test('a drag is one step for both halves, going back to the start leaves none, and the editing of both halves survives undo', () => {
   const work = document(whole(UPRIGHT)), start = work.map, chosen = { ...emptySelection(), polygons: [0, 1], props: [1] };
   work.doc.setSelection(chosen);
-  const frame = (dx: number, id = 'move_1797000000000') => work.doc.commit({ label: 'Move selection', nextMap: translateSelection(start, chosen, dx, 0), nextSelection: chosen, transactionId: id, fromStart: true });
+  const frame = (dx: number, id = 'move_1797000000000') => work.doc.commit({ label: 'move_selection', nextMap: translateSelection(start, chosen, dx, 0), nextSelection: chosen, transactionId: id, fromStart: true });
   for (const dx of [10, 180, 420, 30]) assert.equal(lonely(frame(dx).map, UPRIGHT), 0);
   assert.deepEqual([work.steps, work.map.polygons.length, work.map.props.length], [1, 6, 4]);
   assert.ok(has(work.map, [[-370, -200], [-170, -200]]) && has(work.map, [[370, -200], [170, -200]]));
   const once = work.map;
   // Keys go on from the last state
-  for (let i = 0; i < 3; i++) work.doc.commit({ label: 'Nudge selection', nextMap: translateSelection(work.map, work.selection, 0, 1), nextSelection: work.selection, transactionId: 'arrow_nudge' });
+  for (let i = 0; i < 3; i++) work.doc.commit({ label: 'nudge_selection', nextMap: translateSelection(work.map, work.selection, 0, 1), nextSelection: work.selection, transactionId: 'arrow_nudge' });
   assert.equal(work.steps, 2);
   assert.ok(has(work.map, [[-370, -197], [-170, -197]]) && has(work.map, [[370, -197], [170, -197]]));
   assert.equal(work.doc.undo().map, once);
@@ -320,7 +321,7 @@ test('a counterpart on a locked layer is neither moved, reordered nor deleted, a
 
   const doc = new EditorDocument({ map: mapOf({ props: pair }) }), [first, ...rest] = pair;
   doc.setMirror(UPRIGHT);
-  const { map } = doc.commit({ label: 'Scenery order: front', nextMap: mapOf({ props: [...rest, first] }), closed: (list, item) => list === 'props' && (item as PmsProp).level === 2 });
+  const { map } = doc.commit({ label: 'scenery_order_front', nextMap: mapOf({ props: [...rest, first] }), closed: (list, item) => list === 'props' && (item as PmsProp).level === 2 });
   assert.deepEqual(map.props.map((p) => middle(p)[0]), [300, -100, 100, -300], 'only the one he works on comes forward');
 });
 
@@ -332,7 +333,7 @@ test('too many new polygons are refused before the other half gets any, many new
   const map = rows(600), chosen = map.polygons.flatMap((poly, i) => (poly.vertices[0].x < 0 ? [i] : [])), doc = new EditorDocument({ map });
   doc.setMirror(UPRIGHT);
   const { nextMap } = subdividePolygons(map, chosen), seen: number[] = [];
-  const split = (most: number) => doc.commit({ label: 'Divide polygons', nextMap, fits: ({ polygons }) => { seen.push(polygons.length); return polygons.length <= most; } }).map;
+  const split = (most: number) => doc.commit({ label: 'divide_polygons', nextMap, fits: ({ polygons }) => { seen.push(polygons.length); return polygons.length <= most; } }).map;
   assert.equal(split(2900), map);
   assert.deepEqual(seen, [3000]);
   const start = performance.now(), { polygons } = split(5000);
@@ -362,18 +363,18 @@ test('a polygon that is its own mirror image follows the arrow keys and a brush 
   const editor = await bothHalves(t, mapOf({ polygons: [triangle([-50, 0], [50, 0], [0, 60])] }));
   const corner = (side: number) => editor.map.polygons[0].vertices.findIndex((v) => Math.sign(v.x) === side) as 0 | 1 | 2;
   await editor.act(() => editor.now.updateSelection({ ...emptySelection(), vertices: [{ polyIndex: 0, vertexIndex: corner(-1) }] }));
-  for (let i = 0; i < 3; i++) await editor.act(() => { const { map, selection } = editor.now.snapshot!; editor.now.commitMutation('Nudge selection', translateSelection(map, selection, -10, 0), selection, 'arrow_nudge'); });
+  for (let i = 0; i < 3; i++) await editor.act(() => { const { map, selection } = editor.now.snapshot!; editor.now.commitMutation('nudge_selection', translateSelection(map, selection, -10, 0), selection, 'arrow_nudge'); });
   assert.deepEqual([editor.map.polygons[0].vertices[corner(-1)].x, editor.map.polygons[0].vertices[corner(1)].x, editor.steps], [-80, 80, 1]);
   for (const [side, g] of [[-1, 10], [1, 20]]) await editor.act(() => {
     const { map } = editor.now.snapshot!, at = corner(side);
-    editor.now.commitMutation('Paint corner colours', { ...map, polygons: map.polygons.map((poly) => ({ ...poly, vertices: poly.vertices.map((v, k) => (k === at ? { ...v, color: { r: 0, g, b: 0, a: 255 } } : v)) as PmsPolygon['vertices'] })) }, undefined, 'brush_1797000000000');
+    editor.now.commitMutation('paint_corner_colours', { ...map, polygons: map.polygons.map((poly) => ({ ...poly, vertices: poly.vertices.map((v, k) => (k === at ? { ...v, color: { r: 0, g, b: 0, a: 255 } } : v)) as PmsPolygon['vertices'] })) }, undefined, 'brush_1797000000000');
   });
   assert.deepEqual([-1, 1].map((side) => editor.map.polygons[0].vertices[corner(side)].color.g), [20, 20]);
 });
 
 test('a shape drawn evenly across the axis is cut there instead of lying double, and points catch the axis', async (t) => {
   const editor = await bothHalves(t, mapOf({}), 1, { ...FREE, snapToEdges: true });
-  await editor.act(() => { editor.now.insertGeneratedPolygons(makeQuadPolys(-80, 0, 80, 40), 'Draw a rectangle'); });
+  await editor.act(() => { editor.now.insertGeneratedPolygons(makeQuadPolys(-80, 0, 80, 40), 'create_polygon'); });
   assert.ok(editor.map.polygons.every((poly) => poly.vertices.every((v) => v.x <= 0) || poly.vertices.every((v) => v.x >= 0)));
   assert.equal(lonely(editor.map, UPRIGHT), 0);
   const sum = editor.map.polygons.reduce((area, { vertices: [a, b, c] }) => area + Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2, 0);
@@ -387,7 +388,7 @@ test('a shape drawn evenly across the axis is cut there instead of lying double,
 test('an edit whose image would pass a limit of the game is refused before anything changes', async (t) => {
   const editor = await bothHalves(t, mapOf({ props: Array.from({ length: 499 }, (_, index) => picture(-300 - index, 900, 20, 20, { index })) }));
   const pasted = { ...editor.map, props: [...editor.map.props, picture(-90, 0, 20, 20, { index: 499 })] };
-  await editor.act(() => { editor.now.commitMutation('Place scenery', pasted); });
+  await editor.act(() => { editor.now.commitMutation('place_scenery', pasted); });
   assert.deepEqual([editor.map.props.length, editor.steps], [499, 0]);
   assert.match(editor.said.at(-1)!, /Sceneries placed: 501, at most 500/);
 });
@@ -421,7 +422,7 @@ test('the axis is drawn while both halves are edited, and an outline that is bei
     renderEditorOverlay(context as never, 200, 100, mapOf({}), { left: -100, right: 100, top: -50, bottom: 50 }, {
       activeTool: 'poly_shape', selection: emptySelection(), selectionSummary: { totalObjects: 0, vertexCount: 0, bounds: null }, gridSize: 16, showEditorGrid: false,
       cursorWorld: null, snapIndicator: null, smartGuides: [], marqueeBox: null, lassoPoints: null, laserPoints: null, laserPreview: [], draftPoints, brushRadius: null,
-      axis, bothHalves: !!axis, validationFocus: null, ghostBounds: null, blueprint: null, playtest: null,
+      axis, bothHalves: !!axis, validationFocus: null, ghostBounds: null, playtest: null,
     });
     return lines;
   };
