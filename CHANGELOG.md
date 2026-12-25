@@ -2,8 +2,7 @@
 
 ## 2.27.0 — 2026-12-25
 
-Two helpers of the Map AI in the editor, a gallery that draws over night, and many shorter ways through a large library. The first start looks
-once through the maps you deleted, in the background.
+Two helpers of the Map AI in the editor, a gallery that draws over night, and many shorter ways through a large library. The first start looks once through the maps you deleted, in the background.
 
 ### Map AI
 - **Gallery: many AI maps** in the New map window: order up to 200 maps and leave the computer. They are drawn one after another, also after a
