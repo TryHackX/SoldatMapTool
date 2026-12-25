@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { fork, type ChildProcess } from 'node:child_process';
 import { SoldatMapScanner } from '../../../src/server/soldatScanner';
 import { UserDataStore } from '../../../src/server/userDataStore';
 import { groupFamilies, auditKey, loadable } from '../../../src/server/climbCollections';
@@ -22,6 +22,7 @@ import { modeReader, sourceSuggestion } from '../../../src/server/trainingModes'
 import { normalizeConfig } from '../../../src/server/appConfig';
 import { trainingLibrary } from '../../../src/server/trainingStore';
 import { CopyDecisions } from '../../../src/server/copyDecisions';
+import { endChild, TSX_ARGS } from '../../../src/server/platform';
 import { lockForTraining } from '../pipeline';
 import { pictureOpacity } from '../../../src/server/mapAiExample';
 import { barredArtwork } from '../../../src/server/sceneryLabels';
@@ -160,24 +161,23 @@ export async function exportDataset(options:ExportOptions&{library:Pick<Awaited<
   const identity=createHash('sha256').update(String(DATASET_VERSION));
   const rowIdentity:(string|undefined)[]=Array.from({length:jobs.length});
   let cursor=0,done=0,exported=0,rated=0,heldOut=0;
-  const pool:Worker[]=[];
+  // Programs, not threads: Node now and then stands still or crashes as a whole when a thread that loads TypeScript ends
+  const pool:ChildProcess[]=[];
   try {
     await Promise.all(Array.from({length:count},(_,shard)=>new Promise<void>((resolve,reject)=>{
-      const worker=new Worker(new URL('./export-worker.mjs',import.meta.url),
-        {workerData:{file:path.join(out,'rasters-'+shard+'.bin'),shard,opacity,boxes,barred:[...options.barred??[]]}});
+      const worker=fork(fileURLToPath(new URL('./export-worker.ts',import.meta.url)),[],{execArgv:TSX_ARGS,serialization:'advanced',stdio:['ignore','ignore','inherit','ipc']});
+      worker.send({start:{file:path.join(out,'rasters-'+shard+'.bin'),shard,opacity,boxes,barred:[...options.barred??[]]}});
       pool.push(worker);
       // A worker holds one job at a time: this is the one its next answer belongs to.
       let current=-1;
       const next=()=>{
         if(signal?.aborted){reject(Error('Export cancelled'));return;}
         current=cursor<jobs.length?cursor++:-1;
-        worker.postMessage(current>=0?jobs[current]:null);
+        worker.send(current>=0?{job:jobs[current]}:null!,error=>{if(error)reject(error);});
       };
-      // A worker that is done ends by itself. Node sometimes crashes as a whole when a thread is ended from outside.
-      worker.on('error',reject).on('messageerror',reject)
-        .on('exit',()=>{if(current<0)resolve();else reject(Error('A thread of the export ended before its work was done'));});
-      worker.on('message',(message:null|{record:MapRecord}|{name:string;skipped:string})=>{
-        if(message===null)return;
+      worker.on('error',reject)
+        .on('exit',()=>{if(current<0)resolve();else reject(Error('A program of the export ended before its work was done'));});
+      worker.on('message',(message:{record:MapRecord}|{name:string;skipped:string})=>{
         done++;
         if('skipped' in message){skipped[message.skipped]=(skipped[message.skipped]??0)+1;}
         else{
@@ -202,7 +202,8 @@ export async function exportDataset(options:ExportOptions&{library:Pick<Awaited<
       next();
     })));
   } finally {
-    await Promise.all(pool.map(worker=>worker.terminate()));
+    await Promise.all(pool.map(worker=>worker.pid===undefined||worker.exitCode!==null||worker.signalCode!==null?undefined:
+      new Promise(done=>{worker.once('exit',done);endChild(worker);})));
   }
   const lines=fs.openSync(path.join(out,'maps.jsonl'),'w');
   try {
