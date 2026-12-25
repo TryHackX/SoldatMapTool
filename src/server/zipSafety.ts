@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { t } from './i18n';
 import { withZipMembers, type ZipMember } from './archiveZipReader';
+import { isInside, unusableSegment } from './diskPath';
+import { BackupSession } from './backupFolder';
 import { ZIP_LIMITS, type ZipLimits } from './zipLimits';
 
 export { ZIP_LIMITS, type ZipLimits };
@@ -123,6 +125,17 @@ async function moveFile(from: string, to: string): Promise<void> {
   }
 }
 
+export interface ExtractedArchive {
+  files: number;
+  bytes: number;
+  skippedLinks: number;
+  /** Members with a name this system cannot store; they are not extracted */
+  skippedNames: string[];
+  /** Files that were there with other content; their previous version is in `backupDir` */
+  replaced: number;
+  backupDir: string | null;
+}
+
 /**
  * Extracts every regular file of the archive into `destDir`. The archive is read through its central directory
  * and every member is inflated asynchronously, so a large pack neither blocks the server nor has to fit in memory:
@@ -130,20 +143,23 @@ async function moveFile(from: string, to: string): Promise<void> {
  * 2. decompresses everything into a hidden staging folder (CRC and size checked) — the destination is untouched
  *    until the whole archive has proven readable;
  * 3. moves the files into place, refusing to write through an existing link, and restores replaced files when
- *    a later one cannot be written.
+ *    a later one cannot be written. With `backupsRoot`, files that were changed since the last extraction are
+ *    copied there first.
  */
 export async function extractZipSafely(
   archivePath: string,
   destDir: string,
-  limits: ZipLimits = ZIP_LIMITS
-): Promise<{ files: number; bytes: number; skippedLinks: number }> {
+  limits: ZipLimits = ZIP_LIMITS,
+  backupsRoot?: string
+): Promise<ExtractedArchive> {
   const archiveSize = (await fs.promises.stat(archivePath)).size;
   const root = path.resolve(destDir);
-  let result: { files: number; bytes: number; skippedLinks: number } | undefined;
+  let result: ExtractedArchive | undefined;
   await withSafeZipMembers(archivePath, async (members) => {
     const plan: Array<{ member: ZipMember; rel: string }> = [];
     let totalBytes = 0;
     let skippedLinks = 0;
+    const skippedNames: string[] = [];
     for (const member of members) {
       if (member.directory) continue;
       if (member.problem === LINK_MEMBER) {
@@ -152,8 +168,12 @@ export async function extractZipSafely(
       }
       const target = path.resolve(root, member.name.replaceAll('\\', '/'));
       const relative = path.relative(root, target);
-      if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      if (!relative || !isInside(root, target)) {
         throw new ZipSafetyError(t('Unsafe path in the archive: {path}', { path: member.name }));
+      }
+      if (relative.split(path.sep).some(unusableSegment)) {
+        skippedNames.push(member.name);
+        continue;
       }
       const problem = memberProblem(member, limits);
       if (problem) throw new ZipSafetyError(problem);
@@ -171,12 +191,12 @@ export async function extractZipSafely(
         })
       );
     }
-    result = { ...(await writeExtracted(root, plan)), skippedLinks };
+    result = { ...(await writeExtracted(root, plan, backupsRoot)), skippedLinks, skippedNames };
   }, limits);
   return result!;
 }
 
-async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel: string }>) {
+async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel: string }>, backupsRoot?: string) {
   await fs.promises.mkdir(root, { recursive: true });
   const staging = await fs.promises.mkdtemp(path.join(root, '.sms-extract-'));
   const payload = path.join(staging, 'files'), backupDir = path.join(staging, 'originals');
@@ -184,6 +204,8 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
   let distinctBytes = 0;
   const written: Array<{ target: string; backup?: string }> = [];
   let keepBackups = false;
+  const changed = backupsRoot === undefined ? undefined : new BackupSession(backupsRoot);
+  let replaced = 0;
   try {
     for (const { member, rel } of plan) {
       const staged = path.join(payload, rel);
@@ -217,6 +239,10 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
         if (!(await fs.promises.stat(target)).isFile()) throw new ZipSafetyError(t('Unsafe path in the archive: {path}', { path: rel }));
         backup = path.join(backupDir, String(written.length));
         await fs.promises.copyFile(target, backup, fs.constants.COPYFILE_EXCL);
+        if (!(await fs.promises.readFile(target)).equals(await fs.promises.readFile(path.join(payload, rel)))) {
+          changed?.preserve(target);
+          replaced++;
+        }
       }
       await moveFile(path.join(payload, rel), target);
       written.push({ target, backup });
@@ -235,9 +261,10 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
       keepBackups = true;
       throw new AggregateError([error, ...failed], t('Could not finish restoring the extraction. Previous files are in {path}', { path: backupDir }));
     }
+    if (changed?.directory) await fs.promises.rm(changed.directory, { recursive: true, force: true });
     throw error;
   } finally {
     if (!keepBackups) await fs.promises.rm(staging, { recursive: true, force: true });
   }
-  return { files: distinct.length, bytes: distinctBytes };
+  return { files: distinct.length, bytes: distinctBytes, replaced, backupDir: changed?.directory ?? null };
 }

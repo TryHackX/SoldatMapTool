@@ -8,15 +8,15 @@ import {
   computeWorldAlignedUv,
   createPolygonFromPoints,
   earClipTriangulate,
-  ensureClockwiseWinding,
-  isClockwisePolygon,
   prepareMapForSave,
   polygonSignedArea2,
+  rebuildPolygonGeometry,
   splitPolygonEdge,
 } from '../src/shared/pmsCompiler';
-import { parsePmsFull } from '../src/shared/pmsParser';
+import { parsePmsFull, serializePms, type PmsMapData, type PmsPolygon } from '../src/shared/pmsParser';
 import { emptySelection, translateSelection } from '../src/client/editor/EditorDocument';
-import { buildSyntheticPms, findSoldatMapsDir } from './helpers';
+import { buildSyntheticPms, findRealMaps } from './helpers';
+import { fixtureMap } from './fixtures/maps';
 
 test('CW winding enforcement flips CCW triangles and preserves CW triangles in Y-down space', () => {
   // In Y-down (+X right, +Y down), (0,0) -> (100,0) -> (0,100) has signedArea2 = +10000 (CW)
@@ -25,7 +25,6 @@ test('CW winding enforcement flips CCW triangles and preserves CW triangles in Y
     { x: 100, y: 0 },
     { x: 0, y: 100 },
   ]);
-  assert.equal(isClockwisePolygon(cwPoly), true);
   assert.ok(polygonSignedArea2(cwPoly.vertices[0], cwPoly.vertices[1], cwPoly.vertices[2]) > 0);
 
   // Feed CCW order: (0,0) -> (0,100) -> (100,0)
@@ -33,17 +32,17 @@ test('CW winding enforcement flips CCW triangles and preserves CW triangles in Y
     ...cwPoly,
     vertices: [cwPoly.vertices[0], cwPoly.vertices[2], cwPoly.vertices[1]] as typeof cwPoly.vertices,
   };
-  assert.equal(isClockwisePolygon(ccwInput), false);
+  assert.equal(polygonSignedArea2(...(ccwInput.vertices as typeof cwPoly.vertices)) > 0, false);
 
-  const fixed = ensureClockwiseWinding(ccwInput);
-  assert.equal(isClockwisePolygon(fixed), true);
+  const fixed = rebuildPolygonGeometry(ccwInput, { enforceCw: true });
+  assert.equal(polygonSignedArea2(...fixed.vertices) > 0, true);
   for (const v of fixed.vertices) {
     assert.equal(v.z, 1);
     assert.equal(v.rhw, 1);
   }
 });
 
-test('inward edge normals and polyType === 18 bounciness match OpenSoldat conventions and real maps', (t) => {
+test('inward edge normals and polyType === 18 bounciness match OpenSoldat conventions and a saved fixture', () => {
   // Top horizontal edge of a floor: (0, 0) -> (100, 0), interior below (y > 0)
   // dx = 100, dy = 0 -> inward normal (-dy/len, dx/len) = (0, +1), z = 1!
   const normalFloor = createPolygonFromPoints(
@@ -73,39 +72,84 @@ test('inward edge normals and polyType === 18 bounciness match OpenSoldat conven
   assert.equal(bouncyFloor.normals[0].z, 1);
   assert.equal(bouncyFloor.bounciness, 2.75);
 
-  // Verify against real Soldat maps when available
-  const mapsDir = findSoldatMapsDir();
-  if (!mapsDir) {
-    t.skip('Soldat maps folder not available for real-map normal verification');
-    return;
-  }
+  // The same convention survives a full save and load of a fixture map: a floor's top edge points down into it
+  const saved = parsePmsFull(serializePms(fixtureMap('ctf')));
+  const edges = matchingNormalEdges(saved.polygons, 'ctf fixture');
+  assert.ok(edges >= saved.polygons.length * 3 - 3, `ctf fixture: checked ${edges} edges`);
+  const floorTop = saved.polygons.find((p) => p.vertices[0].y === 128 && p.vertices[1].y === 128);
+  assert.ok(floorTop, 'the lower floor of the fixture');
+  assert.ok(Math.abs(floorTop.normals[0].x) < 1e-6 && Math.abs(floorTop.normals[0].y - 1) < 1e-6);
+});
 
-  for (const mapFile of ['ctf_Ash.pms', 'ctf_Kampf.pms']) {
-    const fullPath = path.join(mapsDir, mapFile);
-    if (!fs.existsSync(fullPath)) continue;
-    const map = parsePmsFull(fs.readFileSync(fullPath));
-    let checkedEdges = 0;
-    for (const poly of map.polygons) {
-      if (!isClockwisePolygon(poly)) continue;
-      const recomputed = computePolygonNormals(poly);
-      for (let e = 0; e < 3; e++) {
-        const storedLen = Math.hypot(poly.normals[e].x, poly.normals[e].y);
-        if (storedLen < 0.5) continue;
-        // Dot product of unit directions must be +1 (pointing inward, never inverted!)
-        const reLen = Math.hypot(recomputed.normals[e].x, recomputed.normals[e].y);
-        const dot =
-          (poly.normals[e].x * recomputed.normals[e].x +
-            poly.normals[e].y * recomputed.normals[e].y) /
-          (storedLen * reLen);
-        assert.ok(dot > 0.999, `${mapFile}: edge normal direction matches Soldat inward normal (dot=${dot})`);
-        checkedEdges++;
-      }
+// Stored normal of each clockwise edge points the way OpenSoldat computes it (inward, never inverted)
+function matchingNormalEdges(polygons: PmsPolygon[], label: string): number {
+  let checkedEdges = 0;
+  for (const poly of polygons) {
+    if (polygonSignedArea2(...poly.vertices) <= 0) continue;
+    const recomputed = computePolygonNormals(poly);
+    for (let e = 0; e < 3; e++) {
+      const storedLen = Math.hypot(poly.normals[e].x, poly.normals[e].y);
+      if (storedLen < 0.5) continue;
+      const reLen = Math.hypot(recomputed.normals[e].x, recomputed.normals[e].y);
+      const dot =
+        (poly.normals[e].x * recomputed.normals[e].x + poly.normals[e].y * recomputed.normals[e].y) /
+        (storedLen * reLen);
+      assert.ok(dot > 0.999, `${label}: edge normal direction matches Soldat inward normal (dot=${dot})`);
+      checkedEdges++;
     }
+  }
+  return checkedEdges;
+}
+
+// Every colliding polygon's centroid must be listed in the sector it falls in after recompiling the sectors
+function assertSectorRecall(map: PmsMapData, label: string): number {
+  const recompiled = compileMapSectors(map.polygons, { sectorsNum: map.sectorsNum, fixedDivision: map.sectorsDivision });
+  assert.equal(recompiled.sectorsPolys.length, map.sectorsPolys?.length ?? 0, `${label}: sector count`);
+  const side = 2 * map.sectorsNum + 1;
+  let checked = 0;
+  for (let i = 0; i < map.polygons.length; i++) {
+    const p = map.polygons[i];
+    if (p.polyType === 3) continue;
+    const cx = (p.vertices[0].x + p.vertices[1].x + p.vertices[2].x) / 3;
+    const cy = (p.vertices[0].y + p.vertices[1].y + p.vertices[2].y) / 3;
+    const kx = Math.round(cx / map.sectorsDivision);
+    const ky = Math.round(cy / map.sectorsDivision);
+    if (Math.abs(kx) <= map.sectorsNum && Math.abs(ky) <= map.sectorsNum) {
+      const cell = recompiled.sectorsPolys[(kx + map.sectorsNum) * side + (ky + map.sectorsNum)];
+      assert.ok(
+        cell.includes(i + 1),
+        `${label}: polygon #${i + 1} centroid (${cx.toFixed(1)}, ${cy.toFixed(1)}) present in sector (${kx}, ${ky})`
+      );
+      checked++;
+    }
+  }
+  return checked;
+}
+
+// Optional: the game's own maps, when this computer has them. Skipped with the reason otherwise.
+const namedRealMaps = findRealMaps(['ctf_Ash.pms', 'ctf_Kampf.pms']);
+
+test('real maps (optional): stored edge normals match the inward normals', { skip: namedRealMaps.skip }, (t) => {
+  if (namedRealMaps.skip !== false) return;
+  for (const mapFile of namedRealMaps.files) {
+    const map = parsePmsFull(fs.readFileSync(path.join(namedRealMaps.dir, mapFile)));
+    const checkedEdges = matchingNormalEdges(map.polygons, mapFile);
     assert.ok(checkedEdges > 50, `${mapFile}: verified ${checkedEdges} real polygon edges`);
+    t.diagnostic(`${mapFile}: ${checkedEdges} edges compared`);
+  }
+  t.diagnostic(`maps checked: ${namedRealMaps.files.join(', ')}; not on this computer: ${namedRealMaps.missing.join(', ') || 'none'}`);
+});
+
+test('real maps (optional): every colliding polygon is in its sector after recompiling', { skip: namedRealMaps.skip }, (t) => {
+  if (namedRealMaps.skip !== false) return;
+  for (const mapFile of namedRealMaps.files) {
+    const checked = assertSectorRecall(parsePmsFull(fs.readFileSync(path.join(namedRealMaps.dir, mapFile))), mapFile);
+    assert.ok(checked > 0, `${mapFile}: no polygon was inside the sector grid`);
+    t.diagnostic(`${mapFile}: ${checked} polygons found in their sectors`);
   }
 });
 
-test('compileMapSectors: 51x51 grid, DOESNT_COLLIDE exclusion, hollow-giant-triangle fix, and real-map recall', (t) => {
+test('compileMapSectors: 51x51 grid, DOESNT_COLLIDE exclusion, hollow-giant-triangle fix, and fixture recall', () => {
   const solidSmall = createPolygonFromPoints(
     [
       { x: -20, y: -20 },
@@ -151,41 +195,9 @@ test('compileMapSectors: 51x51 grid, DOESNT_COLLIDE exclusion, hollow-giant-tria
     assert.ok(!Array.from(cell).includes(2), 'polyType === 3 never appears in any sector');
   }
 
-  // Real-map collision recall check against ctf_Ash & ctf_Kampf
-  const mapsDir = findSoldatMapsDir();
-  if (!mapsDir) {
-    t.skip('Soldat maps folder not available for real-map sector verification');
-    return;
-  }
-
-  for (const mapFile of ['ctf_Ash.pms', 'ctf_Kampf.pms']) {
-    const fullPath = path.join(mapsDir, mapFile);
-    if (!fs.existsSync(fullPath)) continue;
-    const map = parsePmsFull(fs.readFileSync(fullPath));
-    const recompiled = compileMapSectors(map.polygons, {
-      sectorsNum: map.sectorsNum,
-      fixedDivision: map.sectorsDivision,
-    });
-    assert.equal(recompiled.sectorsPolys.length, map.sectorsPolys?.length ?? 0);
-
-    // Every sample interior centroid of every non-DOESNT_COLLIDE polygon must be registered in its sector!
-    const side = 2 * map.sectorsNum + 1;
-    for (let i = 0; i < map.polygons.length; i++) {
-      const p = map.polygons[i];
-      if (p.polyType === 3) continue;
-      const cx = (p.vertices[0].x + p.vertices[1].x + p.vertices[2].x) / 3;
-      const cy = (p.vertices[0].y + p.vertices[1].y + p.vertices[2].y) / 3;
-      const kx = Math.round(cx / map.sectorsDivision);
-      const ky = Math.round(cy / map.sectorsDivision);
-      if (Math.abs(kx) <= map.sectorsNum && Math.abs(ky) <= map.sectorsNum) {
-        const cell = recompiled.sectorsPolys[(kx + map.sectorsNum) * side + (ky + map.sectorsNum)];
-        assert.ok(
-          cell.includes(i + 1),
-          `${mapFile}: polygon #${i + 1} centroid (${cx.toFixed(1)}, ${cy.toFixed(1)}) present in sector (${kx}, ${ky})`
-        );
-      }
-    }
-  }
+  // Collision recall on a saved and reloaded fixture map (the game's own maps are checked above when present)
+  const fixture = parsePmsFull(serializePms(fixtureMap('ctf')));
+  assert.equal(assertSectorRecall(fixture, 'ctf fixture'), fixture.polygons.length);
 });
 
 test('earClipTriangulate handles convex quads, concave L-shapes, and CCW rings with exact CW area conservation', () => {
@@ -271,7 +283,7 @@ test('computeWorldAlignedUv, welded shared-vertex translation, and shared-edge s
   );
   assert.equal(splitPolys.length, 4, 'both triangles sharing the split edge are subdivided');
   for (const sp of splitPolys) {
-    assert.equal(isClockwisePolygon(sp), true, 'subdivided triangles stay CW');
+    assert.equal(polygonSignedArea2(...sp.vertices) > 0, true, 'subdivided triangles stay CW');
   }
 });
 

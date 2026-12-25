@@ -39,7 +39,7 @@ test('same PMS bytes from two packages resolve their own HD/classic, edge, new s
     assert.equal(maps.length,3);assert.equal(new Set(maps.map(m=>m.crc32)).size,1);
     assert.deepEqual(scanner.getDuplicateEntryGroups(),[], 'a different package artwork is a different version');
     const crc=stock.crc32.toString(16),keys=maps.map(m=>scanner.thumbnailKey(crc,m.id)!);
-    assert.equal(new Set(keys).size,3);assert.equal(scanner.thumbnailKey(crc,stock.id),crc);
+    assert.equal(new Set(keys).size,3);assert.match(scanner.thumbnailKey(crc,stock.id)!,new RegExp('^'+crc+'-s[0-9a-f]{16}$'));
     for(const m of maps){
       const root=resolver.packageRootForMap(m.fullPath,m.sourceId),expected=path.dirname(path.dirname(m.fullPath));
       for(const category of ['textures','textures/edges','scenery-gfx'] as const){
@@ -66,7 +66,16 @@ test('same PMS bytes from two packages resolve their own HD/classic, edge, new s
     await fs.writeFile(path.join(twinRoot,'textures','edges','stone.png'),'different edge after scan');
     await assert.rejects(moveDuplicateMaps(scanner,[twin.id],path.join(base,'backups')),{status:409});
     assert.deepEqual(await fs.readFile(twin.fullPath),Buffer.from(bytes));
-  }finally{scanner['sqliteCache'].close();}
+    // Game-folder artwork: only a change to what this map draws gives it a new thumbnail
+    const stockKey=scanner.thumbnailKey(crc,stock.id)!;
+    await fs.writeFile(path.join(thumbs,stockKey+'.webp'),'stock thumb');
+    await fs.writeFile(path.join(game,'scenery-gfx','unrelated.png'),'another map uses this');
+    await scanner.scanAsync(true);
+    assert.equal(scanner.thumbnailKey(crc,stock.id),stockKey);assert.equal(scanner.getMapEntry(stock.id)?.hasThumbnail,true);
+    await fs.writeFile(path.join(game,'scenery-gfx','leaf.png'),'repaired scenery with another size');
+    await scanner.scanAsync(true);
+    assert.notEqual(scanner.thumbnailKey(crc,stock.id),stockKey);assert.equal(scanner.getMapEntry(stock.id)?.hasThumbnail,false);
+  }finally{scanner.close();}
 });
 test('client scoped assets survive editor copies, stay out of PMS/JSON and cannot cross decoded image caches',async t=>{
   clearClientMapCaches();clearSoldatAssetCache();const bytes=buildSyntheticPms({props:1});

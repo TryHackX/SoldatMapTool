@@ -1,17 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import { executePackBuild } from '../src/server/packBuilder';
-import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { extractZipSafely, ZIP_LIMITS, ZipSafetyError } from '../src/server/zipSafety';
 import { buildSyntheticPms } from './helpers';
-
-function tempDir(prefix: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
+import { openScanner, tempDir } from './scratch';
 
 function writeZip(build: (zip: AdmZip) => void): string {
   const zip = new AdmZip();
@@ -21,15 +16,13 @@ function writeZip(build: (zip: AdmZip) => void): string {
   return file;
 }
 
-test('extracting a pack restores replaced files when a later destination cannot be written', async t => {
+test('extracting a pack restores replaced files when a later destination cannot be written', async () => {
   const archive = writeZip(zip => {
     zip.addFile('a.pms', Buffer.from('replacement'));
     zip.addFile('b.pms', Buffer.from('new'));
     zip.addFile('c.pms', Buffer.from('last'));
   });
   const dest = tempDir('sms-restore-');
-  t.after(() => fs.rmSync(dest, {recursive:true, force:true}));
-  t.after(() => fs.rmSync(path.dirname(archive), {recursive:true, force:true}));
   fs.writeFileSync(path.join(dest,'a.pms'), 'original');
   fs.mkdirSync(path.join(dest,'c.pms'));
   await assert.rejects(extractZipSafely(archive,dest));
@@ -52,6 +45,46 @@ test('safe extraction writes regular files and skips symbolic links stored in th
   assert.ok(fs.existsSync(path.join(dest, 'maps', 'ctf_a.pms')));
   assert.equal(fs.readFileSync(path.join(dest, 'scenery-gfx', 'tree.png'), 'utf-8'), 'png-bytes');
   assert.equal(fs.existsSync(path.join(dest, 'maps', 'link.pms')), false);
+});
+
+test('members with names this system cannot store are left out and reported, the rest is extracted', async () => {
+  // No file system here stores a name of 300 letters; the others are only a problem for Windows
+  const unusable = ['maps/' + 'x'.repeat(300) + '.pms',
+    ...(process.platform === 'win32' ? ['maps/a?b.pms', 'maps/con.pms', 'maps/foo.pms.', 'maps/bar.pms ', 'dir /b.pms'] : [])];
+  const archive = writeZip((zip) => {
+    for (const name of [...unusable, 'maps/ok.pms', 'maps/ leading.pms']) zip.addFile(name, Buffer.from(name));
+  });
+  const dest = path.join(tempDir('sms-names-'), 'out');
+  const result = await extractZipSafely(archive, dest);
+  assert.equal(result.files, 2);
+  assert.deepEqual(result.skippedNames.sort(), unusable.sort());
+  assert.deepEqual(fs.readdirSync(dest), ['maps']);
+  assert.deepEqual(fs.readdirSync(path.join(dest, 'maps')).sort(), [' leading.pms', 'ok.pms']);
+});
+
+test('extracting the same archive again keeps the files changed since in the backups', async () => {
+  const archive = writeZip((zip) => {
+    zip.addFile('maps/a.pms', Buffer.from('from the archive'));
+    zip.addFile('maps/b.pms', Buffer.from('unchanged'));
+  });
+  const root = tempDir('sms-again-'), dest = path.join(root, 'out'), backups = path.join(root, 'backups');
+  const first = await extractZipSafely(archive, dest, ZIP_LIMITS, backups);
+  assert.deepEqual([first.replaced, first.backupDir], [0, null]);
+  assert.deepEqual([(await extractZipSafely(archive, dest, ZIP_LIMITS, backups)).replaced, fs.existsSync(backups)], [0, false]);
+  fs.writeFileSync(path.join(dest, 'maps', 'a.pms'), 'corrected by the user');
+  const again = await extractZipSafely(archive, dest, ZIP_LIMITS, backups);
+  assert.equal(again.replaced, 1);
+  assert.equal(fs.readFileSync(path.join(dest, 'maps', 'a.pms'), 'utf8'), 'from the archive');
+  assert.equal(fs.readFileSync(path.join(again.backupDir!, 'a.pms'), 'utf8'), 'corrected by the user');
+  assert.equal(fs.existsSync(path.join(again.backupDir!, 'b.pms')), false);
+  // An extraction that is undone leaves the file in its place and no backup of it.
+  fs.rmSync(backups, { recursive: true });
+  fs.writeFileSync(path.join(dest, 'maps', 'a.pms'), 'corrected again');
+  fs.rmSync(path.join(dest, 'maps', 'b.pms'));
+  fs.mkdirSync(path.join(dest, 'maps', 'b.pms'));
+  await assert.rejects(extractZipSafely(archive, dest, ZIP_LIMITS, backups));
+  assert.equal(fs.readFileSync(path.join(dest, 'maps', 'a.pms'), 'utf8'), 'corrected again');
+  assert.deepEqual(fs.readdirSync(backups), []);
 });
 
 test('safe extraction refuses zip-slip paths before writing anything', async () => {
@@ -103,7 +136,7 @@ test('ZIP pack build (archiver 8) contains the maps and every generated file', a
   fs.writeFileSync(path.join(root, 'maps', 'ctf_beta.pms'), buildSyntheticPms({ props: 1, title: 'Beta' }));
   const cache = path.join(base, 'cache');
   fs.mkdirSync(path.join(cache, 'thumbnails'), { recursive: true });
-  const scanner = new SoldatMapScanner(root, [], [], cache, path.join(cache, 'thumbnails'));
+  const scanner = openScanner(root, [], [], cache, path.join(cache, 'thumbnails'));
   await scanner.scanAsync(true);
 
   const result = await executePackBuild(

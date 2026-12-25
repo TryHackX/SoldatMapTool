@@ -1,31 +1,39 @@
-import { PmsMapData } from '@shared/pmsParser';
-import { t, tText } from '../i18n';
+import { categoryFolder, folderName } from '@shared/folderNames';
+import type { PmsMapData } from '@shared/pmsParser';
+import { screenshotFrame, type IfExists, type ScreenshotFolderCheck } from '@shared/screenshots';
+import { lang, t } from '../i18n';
+import type { CopiedPicture } from '../utils/copyPicture';
 import { loadSoldatObjectSprites } from './assetLoader';
 import { mapAssetSource, thumbnailUrl } from './mapAssetSource';
 import { renderMapOverlays } from './OverlayRenderer';
 import { SoldatWebGLRenderer } from './SoldatWebGLRenderer';
-import { DEFAULT_RENDER_LAYERS, FullSizeExportSettings } from './types';
+import { anyOverlay, DEFAULT_RENDER_LAYERS, FullSizeExportSettings } from './types';
 
 export interface ExportResultInfo {
   fileName: string;
   width: number;
   height: number;
   sizeBytes: number;
-  outputPath?: string;
+  outputPath: string;
   downloadUrl?: string;
   skipped?: boolean;
 }
 
 export interface ExportMapContext {
-  prefix?: string;
-  modeGroupName?: string;
+  prefix: string;
+  modeGroupId: string;
+  modeGroupName: string;
   signal?: AbortSignal;
+  /** The pictures of a batch are drawn in one graphics context, kept here and thrown away by the batch */
+  card?: { renderer?: SoldatWebGLRenderer };
 }
 
-const SINGLE_PASS_LIMIT = 4096;
+export const SINGLE_PASS_LIMIT = 4096;
 const TILE_SIZE = 2048;
+/** Of a JPG or WEBP picture, 1 to 100 */
+const PICTURE_QUALITY = 92;
 
-function canvasToBlob(
+export function canvasToBlob(
   canvas: HTMLCanvasElement,
   mimeType: string,
   quality?: number
@@ -42,55 +50,162 @@ function canvasToBlob(
   });
 }
 
-function hasAnyOverlayEnabled(layers: FullSizeExportSettings['layers']): boolean {
-  return (
-    layers.showFlags ||
-    layers.showSpawns ||
-    layers.showBonuses ||
-    layers.showColliders ||
-    layers.showPolyTypes ||
-    layers.showWireframe ||
-    layers.showWaypoints ||
-    layers.showGrid
-  );
-}
-
-// Folder names follow the UI language, so the Polish UI keeps writing into the folders it always used
 export function resolveScreenshotSubfolder(
-  settings: FullSizeExportSettings,
-  ctx?: ExportMapContext
+  settings: Pick<FullSizeExportSettings, 'subfolderMode'>,
+  map: Pick<ExportMapContext, 'prefix' | 'modeGroupId' | 'modeGroupName'>
 ): string | undefined {
-  if (settings.subfolderMode === 'prefix' && ctx?.prefix) {
-    const clean = ctx.prefix === '__none__' ? t('no_prefix') : ctx.prefix.replace(/_+$/, '');
-    return clean || t('other');
+  if (settings.subfolderMode === 'prefix' && map.prefix) {
+    if (map.prefix === '__none__') return folderName('noPrefix', lang);
+    return map.prefix.replace(/_+$/, '') || folderName('other', lang);
   }
-  if (settings.subfolderMode === 'mode' && ctx?.modeGroupName) {
-    return tText(ctx.modeGroupName).replace(/[<>:"/\\|?*]+/g, '').trim() || t('other');
+  if (settings.subfolderMode === 'mode' && map.modeGroupId) {
+    return categoryFolder({ id: map.modeGroupId, name: map.modeGroupName }, lang);
   }
   return undefined;
 }
 
-export function buildScreenshotFileName(mapBaseName: string, settings: FullSizeExportSettings): string {
-  const scaleTag = `${Math.round(settings.scale * 100)}pct`;
+export function buildScreenshotFileName(mapBaseName: string, settings: Pick<FullSizeExportSettings, 'scale' | 'width' | 'format'>): string {
+  const scaleTag = settings.width ? `${settings.width}px` : `${Math.round(settings.scale * 100)}pct`;
   const ext = settings.format === 'jpeg' ? 'jpg' : settings.format;
   return `${mapBaseName}_${scaleTag}.${ext}`;
 }
 
-export async function checkScreenshotAlreadyExists(
-  fileName: string,
-  subfolder?: string,
-  customFolder?: string
-): Promise<{ exists: boolean; outputPath?: string }> {
+/** Asks once for a whole batch which of its pictures exist, and how much room there is for the others. */
+export async function checkScreenshotFolder(
+  files: Array<{ fileName: string; subfolder?: string }>,
+  customFolder: string | undefined
+): Promise<ScreenshotFolderCheck> {
+  const resp = await fetch('/api/screenshots/check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ files, customFolder }),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !Array.isArray(data?.existing)) {
+    throw new Error(data?.error || t('Could not look into the folder for screenshots (HTTP {status}).', { status: resp.status }));
+  }
+  return data;
+}
+
+/** Puts a finished picture or film into the folder for screenshots. */
+export async function saveToScreenshots(
+  file: Blob,
+  { fileName, subfolder, customFolder, ifExists, signal }: {
+    fileName: string; subfolder?: string; customFolder?: string; ifExists: IfExists; signal?: AbortSignal;
+  }
+): Promise<Omit<ExportResultInfo, 'width' | 'height'>> {
+  const q = new URLSearchParams({ fileName, ifExists });
+  if (subfolder) q.set('subfolder', subfolder);
+  if (customFolder) q.set('customFolder', customFolder);
+  const resp = await fetch(`/api/screenshots/save-direct?${q.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': file.type.split(';')[0] },
+    body: file,
+    signal,
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(
+      data.error || t('Could not save the screenshot to disk (HTTP {status}).', { status: resp.status })
+    );
+  }
+  return data;
+}
+
+type PictureLook = Pick<FullSizeExportSettings, 'layers' | 'format' | 'outlineColor' | 'includeWatermark'>;
+
+/** A map without its background can be laid over anything, in a file format that knows see-through places */
+export const hasClearBackground = ({ layers, format }: Pick<PictureLook, 'layers' | 'format'>): boolean =>
+  !layers.showBackground && format !== 'jpeg';
+
+/** Puts a map on the graphics card. Without a `card` in the context the caller destroys the renderer. */
+async function prepare(map: PmsMapData, settings: PictureLook, { card, signal }: Pick<ExportMapContext, 'card' | 'signal'>) {
+  if (card?.renderer?.isContextLost()) {
+    card.renderer.destroy(true);
+    card.renderer = undefined;
+  }
+  const glRenderer = card?.renderer ??
+    new SoldatWebGLRenderer(document.createElement('canvas'), { transparentCanvas: hasClearBackground(settings), antialias: true });
+  if (card) card.renderer = glRenderer;
   try {
-    const resp = await fetch('/api/screenshots/check-exists', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileName, subfolder, customFolder }),
+    const sprites = anyOverlay(settings.layers) ? await loadSoldatObjectSprites() : null;
+    if (!(await glRenderer.loadMap(map, { preferClassicBmp: settings.layers.preferClassicBmp }))) {
+      throw new Error(t('Could not load the map onto the GPU (WebGL2 context lost).'));
+    }
+    if (signal?.aborted) {
+      throw new DOMException(t('Export cancelled.'), 'AbortError');
+    }
+    return {
+      glRenderer,
+      sprites,
+      // Asked after a picture was encoded too: a browser may report a lost context only after the running work has ended
+      requireContext: () => {
+        if (glRenderer.isContextLost()) {
+          throw new Error(t('WebGL2 context lost while rendering — the screenshot was not saved.'));
+        }
+      },
+    };
+  } catch (err) {
+    if (!card) glRenderer.destroy(true);
+    throw err;
+  }
+}
+
+/** Draws a picture of at most SINGLE_PASS_LIMIT pixels a side in one piece. */
+function drawWhole(
+  { glRenderer, sprites, requireContext }: Awaited<ReturnType<typeof prepare>>,
+  map: PmsMapData,
+  mapBaseName: string,
+  { world, width, height }: Pick<ReturnType<typeof screenshotFrame>, 'world' | 'width' | 'height'>,
+  settings: PictureLook
+): HTMLCanvasElement {
+  const glCanvas = glRenderer.getCanvas();
+  glCanvas.width = width;
+  glCanvas.height = height;
+  glRenderer.render(world, settings.layers);
+  requireContext();
+  if (!anyOverlay(settings.layers) && !settings.includeWatermark) return glCanvas;
+
+  const compCanvas = document.createElement('canvas');
+  compCanvas.width = width;
+  compCanvas.height = height;
+  const ctx = compCanvas.getContext('2d')!;
+  ctx.drawImage(glCanvas, 0, 0);
+
+  if (anyOverlay(settings.layers)) {
+    const ovCanvas = document.createElement('canvas');
+    ovCanvas.width = width;
+    ovCanvas.height = height;
+    const ovCtx = ovCanvas.getContext('2d')!;
+    renderMapOverlays(ovCtx, width, height, map, {
+      bounds: world,
+      layers: settings.layers,
+      sprites,
+      fixedWorldScale: true,
+      outlineColor: settings.outlineColor,
     });
-    if (!resp.ok) return { exists: false };
-    return await resp.json();
-  } catch {
-    return { exists: false };
+    ctx.drawImage(ovCanvas, 0, 0);
+  }
+
+  if (settings.includeWatermark) {
+    drawMapWatermark(ctx, width, height, mapBaseName, map.mapName);
+  }
+  return compCanvas;
+}
+
+/** The picture these settings give, for the clipboard: drawn anew and smaller when it has more than SINGLE_PASS_LIMIT pixels a side. */
+export async function drawPictureToCopy(map: PmsMapData, mapBaseName: string, settings: FullSizeExportSettings): Promise<CopiedPicture> {
+  const bounds = settings.boundsMode === 'full' ? map.fullBounds : map.polyBounds;
+  let frame = screenshotFrame(bounds, settings.paddingPx, settings.scale, settings.width);
+  const smaller = Math.max(frame.width, frame.height) > SINGLE_PASS_LIMIT;
+  if (smaller) frame = screenshotFrame(bounds, settings.paddingPx, SINGLE_PASS_LIMIT / Math.max(frame.worldWidth, frame.worldHeight));
+  const easel = await prepare(map, settings, {});
+  try {
+    const picture = await canvasToBlob(drawWhole(easel, map, mapBaseName, frame, settings), 'image/png');
+    easel.requireContext();
+    return { picture, width: frame.width, height: frame.height, smaller };
+  } finally {
+    easel.glRenderer.destroy(true);
   }
 }
 
@@ -103,104 +218,33 @@ export async function generateFullSizeScreenshot(
   map: PmsMapData,
   mapBaseName: string,
   settings: FullSizeExportSettings,
-  onProgress?: (progress0to1: number, statusText: string) => void,
-  context?: ExportMapContext
+  context: ExportMapContext,
+  onProgress?: (progress0to1: number, statusText: string) => void
 ): Promise<ExportResultInfo> {
-  if (context?.signal?.aborted) {
+  if (context.signal?.aborted) {
     throw new DOMException(t('Export cancelled.'), 'AbortError');
   }
 
   const srcBounds = settings.boundsMode === 'full' ? map.fullBounds : map.polyBounds;
-  const pad = Math.max(0, settings.paddingPx);
-
-  const worldLeft = Math.floor(srcBounds.left - pad);
-  const worldRight = Math.ceil(srcBounds.right + pad);
-  const worldTop = Math.floor(srcBounds.top - pad);
-  const worldBottom = Math.ceil(srcBounds.bottom + pad);
-
-  const worldWidth = Math.max(16, worldRight - worldLeft);
-  const worldHeight = Math.max(16, worldBottom - worldTop);
-
-  const outWidth = Math.max(16, Math.round(worldWidth * settings.scale));
-  const outHeight = Math.max(16, Math.round(worldHeight * settings.scale));
+  const { world, worldWidth, worldHeight, width: outWidth, height: outHeight } =
+    screenshotFrame(srcBounds, settings.paddingPx, settings.scale, settings.width);
 
   const fileName = buildScreenshotFileName(mapBaseName, settings);
   const subfolder = resolveScreenshotSubfolder(settings, context);
   const customFolder = settings.customFolder?.trim() || undefined;
 
-  if (settings.skipExisting && settings.saveToServerExports) {
-    const existing = await checkScreenshotAlreadyExists(fileName, subfolder, customFolder);
-    if (existing.exists) {
-      onProgress?.(1.0, t('Skipped (already exists): {file}', { file: fileName }));
-      return {
-        fileName,
-        width: outWidth,
-        height: outHeight,
-        sizeBytes: 0,
-        outputPath: existing.outputPath,
-        skipped: true,
-      };
-    }
-  }
-
   onProgress?.(0.05, t('Loading textures and sceneries of map {map}...', { map: mapBaseName }));
 
-  const glCanvas = document.createElement('canvas');
-  const glRenderer = new SoldatWebGLRenderer(glCanvas);
-
   let tileSessionId: string | null = null;
+  const easel = await prepare(map, settings, context);
+  const { glRenderer, sprites, requireContext } = easel;
+  const glCanvas = glRenderer.getCanvas();
   try {
-    const sprites = hasAnyOverlayEnabled(settings.layers) ? await loadSoldatObjectSprites() : null;
-    const loaded = await glRenderer.loadMap(map, { preferClassicBmp: settings.layers.preferClassicBmp });
-    if (!loaded) {
-      throw new Error(t('Could not load the map onto the GPU (WebGL2 context lost).'));
-    }
-
-    if (context?.signal?.aborted) {
-      throw new DOMException(t('Export cancelled.'), 'AbortError');
-    }
-
     // Case A: Single-pass GPU export (up to 4096 x 4096)
     if (outWidth <= SINGLE_PASS_LIMIT && outHeight <= SINGLE_PASS_LIMIT) {
       onProgress?.(0.45, t('Rendering the full view ({w} × {h} px)...', { w: outWidth, h: outHeight }));
 
-      glCanvas.width = outWidth;
-      glCanvas.height = outHeight;
-      glRenderer.render(
-        { left: worldLeft, right: worldRight, top: worldTop, bottom: worldBottom },
-        settings.layers
-      );
-      if (glRenderer.isContextLost()) {
-        throw new Error(t('WebGL2 context lost while rendering — the screenshot was not saved.'));
-      }
-
-      let finalCanvas = glCanvas;
-      if (hasAnyOverlayEnabled(settings.layers) || settings.includeWatermark) {
-        const compCanvas = document.createElement('canvas');
-        compCanvas.width = outWidth;
-        compCanvas.height = outHeight;
-        const ctx = compCanvas.getContext('2d')!;
-        ctx.drawImage(glCanvas, 0, 0);
-
-        if (hasAnyOverlayEnabled(settings.layers)) {
-          const ovCanvas = document.createElement('canvas');
-          ovCanvas.width = outWidth;
-          ovCanvas.height = outHeight;
-          const ovCtx = ovCanvas.getContext('2d')!;
-          renderMapOverlays(ovCtx, outWidth, outHeight, map, {
-            bounds: { left: worldLeft, right: worldRight, top: worldTop, bottom: worldBottom },
-            layers: settings.layers,
-            sprites,
-            fixedWorldScale: true,
-          });
-          ctx.drawImage(ovCanvas, 0, 0);
-        }
-
-        if (settings.includeWatermark) {
-          drawMapWatermark(ctx, outWidth, outHeight, mapBaseName, map.mapName, outWidth, outHeight);
-        }
-        finalCanvas = compCanvas;
-      }
+      const finalCanvas = drawWhole(easel, map, mapBaseName, { world, width: outWidth, height: outHeight }, settings);
 
       onProgress?.(0.8, t('Encoding the image file...'));
       const mime =
@@ -209,48 +253,14 @@ export async function generateFullSizeScreenshot(
           : settings.format === 'webp'
           ? 'image/webp'
           : 'image/png';
-      const blob = await canvasToBlob(finalCanvas, mime, settings.quality / 100);
+      const blob = await canvasToBlob(finalCanvas, mime, PICTURE_QUALITY / 100);
+      requireContext();
 
-      let outputPath: string | undefined;
-      let downloadUrl: string | undefined;
-
-      if (settings.saveToServerExports) {
-        const q = new URLSearchParams({ fileName });
-        if (subfolder) q.set('subfolder', subfolder);
-        if (customFolder) q.set('customFolder', customFolder);
-
-        const resp = await fetch(`/api/screenshots/save-direct?${q.toString()}`, {
-          method: 'POST',
-          headers: { 'Content-Type': mime },
-          body: blob,
-          signal: context?.signal,
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          throw new Error(
-            data.error || t('Could not save the screenshot to disk (HTTP {status}).', { status: resp.status })
-          );
-        }
-        outputPath = data.outputPath;
-        downloadUrl = data.downloadUrl;
-      }
-
-      if (settings.triggerBrowserDownload) {
-        triggerBlobDownload(blob, fileName);
-      }
-
-      onProgress?.(1.0, t('Done!'));
-      return {
-        fileName,
-        width: outWidth,
-        height: outHeight,
-        sizeBytes: blob.size,
-        outputPath,
-        downloadUrl,
-      };
+      const saved = await saveToScreenshots(blob, { fileName, subfolder, customFolder, ifExists: settings.ifExists, signal: context.signal });
+      return { ...saved, width: outWidth, height: outHeight };
     }
 
-    // Case B: Huge Map (> 4096px) -> Seamless Tiled GPU Rendering + Server Sharp Stitcher!
+    // Case B: Huge Map (> 4096px) -> Seamless Tiled GPU Rendering + Server Sharp Stitcher.
     const cols = Math.ceil(outWidth / TILE_SIZE);
     const rows = Math.ceil(outHeight / TILE_SIZE);
     const totalTiles = cols * rows;
@@ -272,11 +282,11 @@ export async function generateFullSizeScreenshot(
         width: outWidth,
         height: outHeight,
         format: settings.format,
-        quality: settings.quality,
+        quality: PICTURE_QUALITY,
         subfolder,
         customFolder,
       }),
-      signal: context?.signal,
+      signal: context.signal,
     });
     const startData = await startRes.json().catch(() => ({}));
     if (!startRes.ok) {
@@ -291,7 +301,7 @@ export async function generateFullSizeScreenshot(
 
     for (let ry = 0; ry < rows; ry++) {
       for (let cx = 0; cx < cols; cx++) {
-        if (context?.signal?.aborted) {
+        if (context.signal?.aborted) {
           throw new DOMException(t('Export cancelled.'), 'AbortError');
         }
 
@@ -300,10 +310,10 @@ export async function generateFullSizeScreenshot(
         const tileW = Math.min(TILE_SIZE, outWidth - pxLeft);
         const tileH = Math.min(TILE_SIZE, outHeight - pxTop);
 
-        const tileWorldLeft = worldLeft + (pxLeft / outWidth) * worldWidth;
-        const tileWorldRight = worldLeft + ((pxLeft + tileW) / outWidth) * worldWidth;
-        const tileWorldTop = worldTop + (pxTop / outHeight) * worldHeight;
-        const tileWorldBottom = worldTop + ((pxTop + tileH) / outHeight) * worldHeight;
+        const tileWorldLeft = world.left + (pxLeft / outWidth) * worldWidth;
+        const tileWorldRight = world.left + ((pxLeft + tileW) / outWidth) * worldWidth;
+        const tileWorldTop = world.top + (pxTop / outHeight) * worldHeight;
+        const tileWorldBottom = world.top + ((pxTop + tileH) / outHeight) * worldHeight;
 
         glCanvas.width = tileW;
         glCanvas.height = tileH;
@@ -316,9 +326,7 @@ export async function generateFullSizeScreenshot(
           },
           settings.layers
         );
-        if (glRenderer.isContextLost()) {
-          throw new Error(t('WebGL2 context lost while rendering a tile — the screenshot was not saved.'));
-        }
+        requireContext();
 
         let tileTargetCanvas = glCanvas;
         // The name label sits in the bottom-right corner of the whole image and can span several tiles (the last
@@ -326,13 +334,13 @@ export async function generateFullSizeScreenshot(
         const watermarkTile = settings.includeWatermark && outWidth >= 260 && outHeight >= 60 &&
           pxLeft + tileW > outWidth - WATERMARK_REACH_PX && pxTop + tileH > outHeight - 60;
 
-        if (hasAnyOverlayEnabled(settings.layers) || watermarkTile) {
+        if (anyOverlay(settings.layers) || watermarkTile) {
           compCanvas.width = tileW;
           compCanvas.height = tileH;
           const ctx = compCanvas.getContext('2d')!;
           ctx.drawImage(glCanvas, 0, 0);
 
-          if (hasAnyOverlayEnabled(settings.layers)) {
+          if (anyOverlay(settings.layers)) {
             ovCanvas.width = tileW;
             ovCanvas.height = tileH;
             const ovCtx = ovCanvas.getContext('2d')!;
@@ -346,6 +354,7 @@ export async function generateFullSizeScreenshot(
               layers: settings.layers,
               sprites,
               fixedWorldScale: true,
+              outlineColor: settings.outlineColor,
             });
             ctx.drawImage(ovCanvas, 0, 0);
           }
@@ -353,7 +362,7 @@ export async function generateFullSizeScreenshot(
           if (watermarkTile) {
             ctx.save();
             ctx.translate(-pxLeft, -pxTop);
-            drawMapWatermark(ctx, outWidth, outHeight, mapBaseName, map.mapName, outWidth, outHeight);
+            drawMapWatermark(ctx, outWidth, outHeight, mapBaseName, map.mapName);
             ctx.restore();
           }
 
@@ -361,13 +370,14 @@ export async function generateFullSizeScreenshot(
         }
 
         const tileBlob = await canvasToBlob(tileTargetCanvas, 'image/png');
+        requireContext();
         const tileRes = await fetch(
           `/api/screenshots/tile-session/${encodeURIComponent(sessionId)}/tile?left=${pxLeft}&top=${pxTop}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'image/png' },
             body: tileBlob,
-            signal: context?.signal,
+            signal: context.signal,
           }
         );
         if (!tileRes.ok) {
@@ -393,8 +403,8 @@ export async function generateFullSizeScreenshot(
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName, subfolder, customFolder }),
-        signal: context?.signal,
+        body: JSON.stringify({ fileName, subfolder, customFolder, ifExists: settings.ifExists }),
+        signal: context.signal,
       }
     );
     tileSessionId = null; // finalize always consumes the session on the server
@@ -402,28 +412,9 @@ export async function generateFullSizeScreenshot(
       const errJson = await finRes.json().catch(() => ({}));
       throw new Error(errJson.error || t('Failed to assemble the final 100% image.'));
     }
-    const finData = await finRes.json();
-
-    if (settings.triggerBrowserDownload && finData.downloadUrl) {
-      const a = document.createElement('a');
-      a.href = finData.downloadUrl;
-      a.download = finData.fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }
-
-    onProgress?.(1.0, t('Done!'));
-    return {
-      fileName: finData.fileName,
-      width: outWidth,
-      height: outHeight,
-      sizeBytes: finData.sizeBytes,
-      outputPath: finData.outputPath,
-      downloadUrl: finData.downloadUrl,
-    };
+    return { ...(await finRes.json()), width: outWidth, height: outHeight };
   } finally {
-    glRenderer.destroy(true);
+    if (!context.card) glRenderer.destroy(true);
     if (tileSessionId) {
       // Aborted or failed tiled export: drop the temporary tiles on the server right away
       fetch(`/api/screenshots/tile-session/${encodeURIComponent(tileSessionId)}`, { method: 'DELETE' }).catch(
@@ -433,58 +424,52 @@ export async function generateFullSizeScreenshot(
   }
 }
 
-/**
- * Generates and caches a crisp 320x192 WebP thumbnail for the map browser grid!
- * Returns the persistent server thumbnail URL so no Blob URLs leak in memory across 50,000 maps.
- */
+/** The part of the world a small picture of this shape needs to show the whole terrain of a map */
+export function wholeMap({ polyBounds: pb }: Pick<PmsMapData, 'polyBounds'>, aspect: number) {
+  const padX = Math.max(32, pb.width * 0.04), padY = Math.max(32, pb.height * 0.04);
+  const width = Math.max(16, pb.right - pb.left + 2 * padX), height = Math.max(16, pb.bottom - pb.top + 2 * padY);
+  const wide = Math.max(width, height * aspect), high = wide / aspect;
+  const x = (pb.left + pb.right) / 2, y = (pb.top + pb.bottom) / 2;
+  return { left: x - wide / 2, right: x + wide / 2, top: y - high / 2, bottom: y + high / 2 };
+}
+
 let sharedThumbRenderer: SoldatWebGLRenderer | null = null;
 
+/** Draws a small picture of the whole map, 320x192. All of them share one renderer, so only one may be drawn at a time (useMapThumbnail.ts). */
+export async function drawThumbnail(map: PmsMapData): Promise<Blob | null> {
+  if (!sharedThumbRenderer || sharedThumbRenderer.isContextLost()) {
+    const c = document.createElement('canvas');
+    c.width = 320;
+    c.height = 192;
+    sharedThumbRenderer = new SoldatWebGLRenderer(c, { textureCacheBudgetMB: 48 });
+  }
+  const canvas = sharedThumbRenderer.getCanvas();
+  canvas.width = 320;
+  canvas.height = 192;
+
+  if (!(await sharedThumbRenderer.loadMap(map))) return null;
+
+  sharedThumbRenderer.render(wholeMap(map, 320 / 192), DEFAULT_RENDER_LAYERS);
+
+  const blob = await canvasToBlob(canvas, 'image/webp', 0.82);
+  // An empty thumbnail would be stored and never drawn again; the next call starts with a new context
+  return sharedThumbRenderer.isContextLost() ? null : blob;
+}
+
+/**
+ * Draws the thumbnail of a map and stores it on the server. Returns the server address, or a blob address when saving
+ * failed, which the caller must revoke.
+ */
 export async function generateAndCacheThumbnail(
   map: PmsMapData,
-  crc32: number
+  crc32: number,
+  // The library map: game-folder thumbnails are stored under a key that includes the artwork this map resolves to
+  mapId?: string
 ): Promise<string | null> {
   try {
-    if (!sharedThumbRenderer || sharedThumbRenderer.isContextLost()) {
-      const c = document.createElement('canvas');
-      c.width = 320;
-      c.height = 192;
-      sharedThumbRenderer = new SoldatWebGLRenderer(c, { textureCacheBudgetMB: 48 });
-    }
-    const canvas = sharedThumbRenderer.getCanvas();
-    canvas.width = 320;
-    canvas.height = 192;
-
-    if (!(await sharedThumbRenderer.loadMap(map))) return null;
-
-    const pb = map.polyBounds;
-    const padX = Math.max(32, pb.width * 0.04);
-    const padY = Math.max(32, pb.height * 0.04);
-    let left = pb.left - padX;
-    let right = pb.right + padX;
-    let top = pb.top - padY;
-    let bottom = pb.bottom + padY;
-
-    // Fit aspect ratio 320:192
-    const targetAspect = 320 / 192;
-    const curW = Math.max(16, right - left);
-    const curH = Math.max(16, bottom - top);
-    const curAspect = curW / curH;
-    if (curAspect > targetAspect) {
-      const newH = curW / targetAspect;
-      const diff = (newH - curH) * 0.5;
-      top -= diff;
-      bottom += diff;
-    } else {
-      const newW = curH * targetAspect;
-      const diff = (newW - curW) * 0.5;
-      left -= diff;
-      right += diff;
-    }
-
-    sharedThumbRenderer.render({ left, right, top, bottom }, DEFAULT_RENDER_LAYERS);
-
-    const blob = await canvasToBlob(canvas, 'image/webp', 0.82);
-    const source=mapAssetSource(map),url=thumbnailUrl(crc32,source?.mapId,source?.key);
+    const blob = await drawThumbnail(map);
+    if (!blob) return null;
+    const source=mapAssetSource(map),url=source?thumbnailUrl(crc32,source.mapId,source.key):thumbnailUrl(crc32,mapId);
     const saveRes = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'image/webp' },
@@ -499,39 +484,26 @@ export async function generateAndCacheThumbnail(
   }
 }
 
-function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
 /** How far from the right edge the name label can reach in a tiled export (a long name and title, 13 px font) */
 const WATERMARK_REACH_PX = 1024;
 
 function drawMapWatermark(
   ctx: CanvasRenderingContext2D,
-  canvasW: number,
-  canvasH: number,
+  width: number,
+  height: number,
   mapBaseName: string,
-  mapTitle: string,
-  fullW: number,
-  fullH: number
+  mapTitle: string
 ): void {
   ctx.save();
   const titlePart = mapTitle && mapTitle.toLowerCase() !== mapBaseName.toLowerCase()
     ? `${mapBaseName}  •  ${mapTitle}`
     : mapBaseName;
-  const text = `${titlePart}  (${fullW} × ${fullH} px)`;
+  const text = `${titlePart}  (${width} × ${height} px)`;
   ctx.font = '600 13px "Inter", sans-serif';
   const tw = ctx.measureText(text).width + 24;
   const th = 28;
-  const x = canvasW - tw - 16;
-  const y = canvasH - th - 16;
+  const x = width - tw - 16;
+  const y = height - th - 16;
 
   ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
   ctx.beginPath();

@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { BuildingPreview } from './BuildingPreview';
 import {
   EditorAssetCatalogResponse,
   EditorAssetItem,
   EditorPrefabItem,
+  SceneryContent,
 } from '@shared/apiTypes';
-import { computePropAabb, PmsBounds, PmsMapData } from '@shared/pmsParser';
+import { computePropAabb, PmsBounds } from '@shared/pmsParser';
 import { POLY_TYPES, SPAWN_TYPES } from '@shared/soldatConstants';
 import {
   Boxes,
+  Sparkles,
   Eye,
   EyeOff,
   FolderKanban,
@@ -24,18 +27,25 @@ import {
   Trash2,
   Unlock,
 } from 'lucide-react';
-import { polyTypeName, t, tp } from '../../i18n';
-import { spawnTypeName } from '../../renderer/OverlayRenderer';
+import { polyTypeName, searchWords, spawnTypeName, t, tp } from '../../i18n';
 import { RenderLayerVisibility } from '../../renderer/types';
 import {
   emptySelection,
   extractSelectionBundle,
+  type EditorDocumentSnapshot,
 } from '../EditorDocument';
+import { useEditorLesson } from '../useEditorLesson';
+import { SceneryIndex } from '../scenerySearch';
+import { useSceneryContents } from '../useSceneryContents';
+import { nextSceneryReview } from '../choiceHistory';
+import { SceneryAssistant } from './SceneryAssistant';
 import { propsUsingScenery, sceneryStem, sceneryUsageCounts } from '../sceneryOps';
 import { mapAssetSource } from '../../renderer/mapAssetSource';
-import { mergeSelections } from '../spatialIndex';
+import { isPropVisibleAndUnlocked, mergeSelections } from '../spatialIndex';
 import { memoIgnoringCallbacks } from '../memoIgnoringCallbacks';
+import { AllObjectsButton, toggledObjects } from '../../components/OverlayLayerChips';
 import { NumberInput } from './EditorFields';
+import { FoldSection } from './EditorPanelCard';
 import {
   EditorBlueprintOverlay,
   EditorLayerLocks,
@@ -47,10 +57,12 @@ import {
 } from '../types';
 
 interface EditorLeftDockProps {
+  documentState: EditorDocumentSnapshot;
+  modeHint?: string;
+  onDeleteSelected: () => void;
+  onSelectSceneries: () => void;
   activeTab: LeftDockTab;
   onChangeTab: (tab: LeftDockTab) => void;
-  map: PmsMapData;
-  selection: EditorSelection;
   onUpdateSelection: (sel: EditorSelection) => void;
   onFocusBounds: (b: { left: number; right: number; top: number; bottom: number }) => void;
   layers: RenderLayerVisibility;
@@ -63,6 +75,7 @@ interface EditorLeftDockProps {
   onChangeBlueprint: (next: EditorBlueprintOverlay | null) => void;
   onOpenImageTrace: () => void;
   assetCatalog: EditorAssetCatalogResponse | null;
+  assetsFailed: boolean;
   onRefreshAssets: () => void;
   placement: EditorPlacementDefaults;
   onChangePlacement: (next: EditorPlacementDefaults) => void;
@@ -74,13 +87,20 @@ interface EditorLeftDockProps {
   recentSceneries: string[];
 }
 
+/** Names of the categories of the descriptions of the pictures (taxonomy.json) */
+const contentName = (category: string): string | undefined => ({
+  structure: t('Buildings and walls'), signage: t('Signs and lettering'), vegetation: t('Plants'), equipment: t('Equipment'),
+  backdrop: t('Backgrounds'), picture: t('Pictures and photos'), abstract: t('Shapes'), ground: t('Ground'), character: t('Characters'),
+  effect: t('Effects'), rock: t('Rocks'), vehicle: t('Vehicles'), sky: t('Sky'), decal: t('Marks and stains'), remains: t('Remains'),
+  water: t('Water'), weapon: t('Weapons'),
+} as Record<string, string>)[category];
+
 const GRID_SIZES = [4, 8, 16, 32, 64, 128];
 
 const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
+  documentState, modeHint, onDeleteSelected, onSelectSceneries,
   activeTab,
   onChangeTab,
-  map,
-  selection,
   onUpdateSelection,
   onFocusBounds,
   layers,
@@ -93,6 +113,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
   onChangeBlueprint,
   onOpenImageTrace,
   assetCatalog,
+  assetsFailed,
   onRefreshAssets,
   placement,
   onChangePlacement,
@@ -103,6 +124,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
   onReplaceSelectedScenery,
   recentSceneries,
 }) => {
+  const { map, selection } = documentState;
   // Outliner state
   const [outlinerQuery, setOutlinerQuery] = useState('');
   const [outlinerCategory, setOutlinerCategory] = useState<
@@ -111,28 +133,77 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
   const [outlinerLimit, setOutlinerLimit] = useState(250);
 
   // Asset browser state
-  const [assetCategory, setAssetCategory] = useState<'scenery-gfx' | 'textures'>('scenery-gfx');
+  const [category, setAssetCategory] = useState<'scenery-gfx' | 'textures'>('scenery-gfx');
+  const assistant=activeTab==='assistant';
+  const assetCategory=assistant?'scenery-gfx':category;
+  const lesson=useEditorLesson(documentState,assistant,modeHint);
+  const [swap,setSwap]=useState(true);
+  const replace=assistant&&swap&&!!selection.props.length;
+  const locked=selection.props.some(i=>!isPropVisibleAndUnlocked(map.props[i]?.level,layers,locks));
+  const mixed=!!(selection.polygons.length||selection.vertices.length||selection.spawns.length||selection.colliders.length||selection.waypoints.length);
+  function chooseImage(name:string){
+    if(replace){
+      if(!locked)onReplaceSelectedScenery(name);
+      return;
+    }
+    if(assistant)setSwap(false);
+    onChangePlacement({ ...placement, sceneryFilename: name });
+    onSelectTool('scenery');
+  }
+  function focus(index=selection.props[0]){
+    const prop=map.props[index];
+    if(!prop)return;
+    const b=computePropAabb(prop),padding=Math.max(60,b.width,b.height);
+    onFocusBounds({left:b.left-padding,right:b.right+padding,top:b.top-padding,bottom:b.bottom+padding});
+  }
+  const inspected=React.useRef(new Set<string>());
+  const [tip,setTip]=useState<{index:number;reason:string}>();
+  function inspect(){
+    const eligible=(i:number)=>!selection.props.includes(i)&&isPropVisibleAndUnlocked(map.props[i].level,layers,locks);
+    let found=nextSceneryReview(map,eligible,inspected.current);
+    if(!found){
+      inspected.current.clear();
+      found=nextSceneryReview(map,eligible,inspected.current);
+    }
+    if(!found){setTip({index:-1,reason:t('No other visible scenery. Check layer locks.')});return;}
+    inspected.current.add(found.key);
+    setTip({index:found.index,reason:found.reason==='marker'?t('Check visibility of the spawn or flag.'):
+      found.reason==='overlap'?t('The outlines overlap. Check the visible parts.'):t('Check the size and position in this setting.')});
+    setSwap(true);onSelectSceneries();
+    onUpdateSelection({...emptySelection(),props:[found.index]});
+    focus(found.index);
+  }
   const [assetQuery, setAssetQuery] = useState('');
   const [assetSourceFilter, setAssetSourceFilter] = useState<'all' | 'vanilla' | 'custom'>('all');
   const [assetLimit, setAssetLimit] = useState(120);
   const [assetUsedOnly, setAssetUsedOnly] = useState(false);
+  const [contentKind, setContentKind] = useState('');
   const [loadedDims, setLoadedDims] = useState<Record<string, string>>({});
   const assetSource = mapAssetSource(map);
+  const thumbUrl = (kind: 'scenery-gfx' | 'textures', name: string) =>
+    `/api/assets?category=${kind}&name=${encodeURIComponent(name)}&convert=png${kind === 'scenery-gfx' ? '&colorkey=1' : ''}${
+      assetSource ? '&mapId=' + encodeURIComponent(assetSource.mapId) + '&scope=' + encodeURIComponent(assetSource.key) : ''}`;
 
   // Prefabs state
   const [prefabs, setPrefabs] = useState<EditorPrefabItem[]>([]);
+  const [buildings,setBuildings]=useState<import('@shared/buildingPrefabs').BuildingPrefab[]>([]);
+  const [buildingQuery,setBuildingQuery]=useState('');
   const [prefabName, setPrefabName] = useState('');
   const [savingPrefab, setSavingPrefab] = useState(false);
   const [prefabError, setPrefabError] = useState('');
+  const [prefabList, setPrefabList] = useState<'loading' | 'failed' | 'ready'>('loading');
 
   const loadPrefabs = useCallback(async () => {
+    setPrefabList((now) => (now === 'failed' ? 'loading' : now));
     try {
       const res = await fetch('/api/editor/prefabs');
-      if (!res.ok) return;
-      const data = (await res.json()) as { prefabs: EditorPrefabItem[] };
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = (await res.json()) as { prefabs: EditorPrefabItem[];buildings?:typeof buildings };
       setPrefabs(data.prefabs ?? []);
+      setBuildings(data.buildings??[]);
+      setPrefabList('ready');
     } catch {
-      // Ignore
+      setPrefabList('failed');
     }
   }, []);
 
@@ -319,46 +390,48 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
     return list;
   }, [map, selection, outlinerQuery, outlinerCategory, activeTab]);
 
-  // Filtered Asset Browser items
-  // Distinct scenery images (a .bmp and its .png twin are one image) for the tab label
-  const sceneryImageCount = useMemo(
-    () => new Set((assetCatalog?.sceneries ?? []).map((item) => sceneryStem(item.name))).size,
-    [assetCatalog]
-  );
-
   // How many props of the open map draw each scenery (by stem: "x.bmp" and its "x.png" are one image in game)
   const sceneryUsage = useMemo(() => sceneryUsageCounts(map), [map.props, map.scenery]);
 
-  const filteredAssets = useMemo(() => {
-    let rawList: Array<EditorAssetItem & { hdTwin?: boolean }> =
-      assetCategory === 'scenery-gfx'
-        ? assetCatalog?.sceneries ?? []
-        : assetCatalog?.textures ?? [];
-    if (assetCategory === 'scenery-gfx') {
-      // One card per image: the .bmp name (what maps store; 1.7.1 then loads its .png twin), marked HD
-      const byStem = new Map<string, EditorAssetItem & { hdTwin?: boolean }>();
-      for (const item of rawList) {
-        const stem = sceneryStem(item.name);
-        const prev = byStem.get(stem);
-        if (!prev) {
-          byStem.set(stem, item);
-          continue;
-        }
-        const itemIsBmp = item.name.toLowerCase().endsWith('.bmp');
-        const keep = itemIsBmp ? item : prev;
-        byStem.set(stem, { ...keep, hdTwin: true });
+  // One card per image: the .bmp name (what maps store; 1.7.1 then loads its .png twin), marked HD
+  const sceneryCards = useMemo(() => {
+    const byStem = new Map<string, EditorAssetItem & { hdTwin?: boolean }>();
+    for (const item of assetCatalog?.sceneries ?? []) {
+      const stem = sceneryStem(item.name);
+      const prev = byStem.get(stem);
+      if (!prev) {
+        byStem.set(stem, item);
+        continue;
       }
-      rawList = Array.from(byStem.values());
+      const itemIsBmp = item.name.toLowerCase().endsWith('.bmp');
+      const keep = itemIsBmp ? item : prev;
+      byStem.set(stem, { ...keep, hdTwin: true });
     }
-    const q = assetQuery.trim().toLowerCase();
+    return Array.from(byStem.values());
+  }, [assetCatalog]);
+
+  const assetsShown = activeTab === 'assets' || assistant;
+  const { contents, ready: contentsReady, problem: contentsProblem } = useSceneryContents(assetsShown, assetCatalog);
+  const sceneryIndex = useMemo(() => (contentsReady ? new SceneryIndex(sceneryCards.map((card) => card.name), contents, searchWords()) : null),
+    [sceneryCards, contents, contentsReady]);
+  const contentKinds = useMemo(() => sceneryIndex?.categories(12).filter(contentName) ?? [], [sceneryIndex]);
+  const usedStems = assetUsedOnly ? sceneryUsage : null;
+  const filteredAssets = useMemo(() => {
+    if (!assetsShown) return [];
+    const indexed = assetCategory === 'scenery-gfx' && sceneryIndex;
+    const rawList: Array<EditorAssetItem & { hdTwin?: boolean; content?: SceneryContent }> = indexed
+      ? indexed.find(assetQuery).map((row) => ({ ...sceneryCards[row], content: indexed.contentOf(row) }))
+      : assetCategory === 'scenery-gfx' ? sceneryCards : assetCatalog?.textures ?? [];
+    const q = indexed ? '' : assetQuery.trim().toLowerCase();
     return rawList.filter((item) => {
+      if (indexed && contentKind && item.content?.category !== contentKind) return false;
       if (assetSourceFilter === 'vanilla' && !item.isVanilla) return false;
       if (assetSourceFilter === 'custom' && item.isVanilla) return false;
       if (q && !item.name.toLowerCase().includes(q)) return false;
-      if (assetUsedOnly && assetCategory === 'scenery-gfx' && !sceneryUsage.has(sceneryStem(item.name))) return false;
+      if (usedStems && assetCategory === 'scenery-gfx' && !usedStems.has(sceneryStem(item.name))) return false;
       return true;
     });
-  }, [assetCatalog, assetCategory, assetQuery, assetSourceFilter, assetUsedOnly, sceneryUsage]);
+  }, [assetsShown, sceneryCards, sceneryIndex, contentKind, assetCatalog, assetCategory, assetQuery, assetSourceFilter, usedStems]);
 
   const canSavePrefab =
     selection.polygons.length +
@@ -383,6 +456,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
           <button
             key={id}
             type="button"
+            aria-pressed={activeTab === id}
             onClick={() => onChangeTab(id)}
             className={`py-2 px-1 flex flex-col items-center justify-center gap-0.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === id
@@ -396,14 +470,25 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
         ))}
       </div>
 
+      <button type="button" className={'flex items-center justify-between gap-1 border-b border-zinc-800 px-3 py-2 text-[11px] font-semibold hover:bg-cyan-950/60 '+(assistant?'bg-cyan-950/70 text-cyan-100':'text-cyan-300')}
+        onClick={()=>{onChangeTab('assistant');if(!assistant){setSwap(true);onSelectSceneries();}}}
+        aria-pressed={assistant}>
+        <span className="flex items-center gap-1.5"><Sparkles size={14}/>{t('Scenery assistant')}</span>
+        <span className={lesson.active?'text-emerald-300':'rounded bg-cyan-950 px-1.5 text-cyan-200'}>
+          {lesson.status==='error'?t('Retry'):lesson.active?t('Learning · {n}',{n:lesson.total}):'AI'}
+        </span>
+      </button>
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3 text-xs space-y-4">
+      <div key={activeTab} className="flex-1 overflow-y-auto p-3 text-xs space-y-4">
         {activeTab === 'layers' && (
           <>
             {/* Object Layers: Show/Hide + Lock */}
             <div className="space-y-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                {t('Object Layers (Visibility & Lock)')}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  {t('Layers')}
+                </span>
+                <AllObjectsButton onClick={() => onChangeLayers(toggledObjects(layers))} />
               </div>
               <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg divide-y divide-zinc-800/70">
                 <LayerControlRow
@@ -458,6 +543,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                       min={10}
                       max={100}
                       step={5}
+                      aria-label={t('Front cover opacity')}
                       value={Math.round(layers.frontSceneryOpacity * 100)}
                       onChange={(e) =>
                         onChangeLayers({
@@ -528,50 +614,53 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   onChange={(v) => onChangeSnap({ ...snap, snapToGrid: v })}
                   label={`${t('Snap to grid')} [G]`}
                 />
-                <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center justify-between gap-2">
                   <span className="text-zinc-400 text-[11px]">{t('Grid size (units)')}</span>
-                  <div className="flex items-center gap-1">
-                    {GRID_SIZES.map((gs) => (
-                      <button
-                        key={gs}
-                        type="button"
-                        onClick={() => onChangeSnap({ ...snap, gridSize: gs })}
-                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] cursor-pointer ${
-                          snap.gridSize === gs
-                            ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-500/40'
-                            : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {gs}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <CheckboxRow
-                  checked={snap.snapToVertices}
-                  onChange={(v) => onChangeSnap({ ...snap, snapToVertices: v })}
-                  label={t('Snap to polygon vertices')}
-                />
-                <CheckboxRow
-                  checked={snap.snapToEdges}
-                  onChange={(v) => onChangeSnap({ ...snap, snapToEdges: v })}
-                  label={t('Snap to polygon edges')}
-                />
-                <CheckboxRow
-                  checked={snap.angleSnap}
-                  onChange={(v) => onChangeSnap({ ...snap, angleSnap: v })}
-                  label={t('Snap angles to 15° steps')}
-                />
-                <CheckboxRow
-                  checked={snap.smartGuides}
-                  onChange={(v) => onChangeSnap({ ...snap, smartGuides: v })}
-                  label={t('Smart alignment guides')}
-                />
-                <CheckboxRow
-                  checked={snap.weldSharedVertices}
-                  onChange={(v) => onChangeSnap({ ...snap, weldSharedVertices: v })}
-                  label={t('Move welded shared vertices together')}
-                />
+                  <select
+                    value={snap.gridSize}
+                    onChange={(e) => onChangeSnap({ ...snap, gridSize: Number(e.target.value) })}
+                    className="w-20 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-100"
+                  >
+                    {GRID_SIZES.map((gs) => <option key={gs} value={gs}>{gs}</option>)}
+                  </select>
+                </label>
+                <FoldSection title={t('More snapping')}>
+                  {snap.snapToGrid && (
+                    <p className="text-[10px] text-zinc-500 leading-snug">
+                      {t('Only a corner close to the pointer wins over the grid. Edges, guides and angle steps wait until you turn it off.')}
+                    </p>
+                  )}
+                  <CheckboxRow
+                    checked={snap.snapToVertices}
+                    onChange={(v) => onChangeSnap({ ...snap, snapToVertices: v })}
+                    label={t('Snap to polygon vertices')}
+                  />
+                  <CheckboxRow
+                    checked={snap.snapToEdges}
+                    onChange={(v) => onChangeSnap({ ...snap, snapToEdges: v })}
+                    label={t('Snap to polygon edges')}
+                  />
+                  <CheckboxRow
+                    checked={snap.angleSnap}
+                    onChange={(v) => onChangeSnap({ ...snap, angleSnap: v })}
+                    label={t('Snap angles to 15° steps')}
+                  />
+                  <CheckboxRow
+                    checked={snap.smartGuides}
+                    onChange={(v) => onChangeSnap({ ...snap, smartGuides: v })}
+                    label={t('Smart alignment guides')}
+                  />
+                  <CheckboxRow
+                    checked={snap.weldSharedVertices}
+                    onChange={(v) => onChangeSnap({ ...snap, weldSharedVertices: v })}
+                    label={t('Move welded shared vertices together')}
+                  />
+                  {!snap.weldSharedVertices && (
+                    <p className="text-[10px] text-zinc-500 leading-snug">
+                      {t('Only the corner of the polygon you press in moves.')}
+                    </p>
+                  )}
+                </FoldSection>
               </div>
             </div>
 
@@ -581,13 +670,13 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                   {t('Reference Blueprint')}
                 </div>
-                <button
+                {blueprint && <button
                   type="button"
                   onClick={onOpenImageTrace}
                   className="text-[10px] text-emerald-300 hover:text-emerald-200 font-semibold cursor-pointer"
                 >
-                  {blueprint ? t('Change...') : t('Load Image...')}
-                </button>
+                  {t('Change...')}
+                </button>}
               </div>
               {blueprint ? (
                 <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg p-2.5 space-y-2">
@@ -722,6 +811,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 <button
                   key={cat}
                   type="button"
+                  aria-pressed={outlinerCategory === cat}
                   onClick={() => {
                     setOutlinerCategory(cat);
                     setOutlinerLimit(250);
@@ -757,19 +847,17 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                 return (
                   <div
                     key={`${item.kind}-${item.index}`}
-                    onClick={(e) => {
-                      if (e.shiftKey) {
-                        onUpdateSelection(mergeSelections(selection, singleSel, 'toggle'));
-                      } else {
-                        onUpdateSelection(singleSel);
-                      }
-                    }}
-                    onDoubleClick={() => onFocusBounds(item.bounds)}
-                    className={`px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer ${
+                    className={`pr-2.5 flex items-center gap-2 ${
                       item.selected ? 'bg-cyan-500/15 text-cyan-100' : 'hover:bg-zinc-900'
                     }`}
                   >
-                    <div className="min-w-0 flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={item.selected}
+                      onClick={(e) => onUpdateSelection(e.shiftKey ? mergeSelections(selection, singleSel, 'toggle') : singleSel)}
+                      onDoubleClick={() => onFocusBounds(item.bounds)}
+                      className="flex-1 min-w-0 pl-2.5 py-1.5 flex items-center gap-2 text-left cursor-pointer"
+                    >
                       <span
                         className="w-2 h-2 rounded-full shrink-0"
                         style={{ backgroundColor: item.color }}
@@ -778,11 +866,10 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                         <div className="font-mono text-[11px] truncate">{item.label}</div>
                         <div className="text-[10px] text-zinc-500 truncate">{item.sub}</div>
                       </div>
-                    </div>
+                    </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         onUpdateSelection(singleSel);
                         onFocusBounds(item.bounds);
                       }}
@@ -815,9 +902,13 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
           </div>
         )}
 
-        {activeTab === 'assets' && (
+        {assetsShown && (
           <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-1 bg-zinc-950 p-1 rounded-lg border border-zinc-800">
+            {assistant?<SceneryAssistant lesson={lesson} map={map} props={selection.props} replace={replace} onPick={chooseImage}
+              onChange={value=>{setSwap(value);if(value)onSelectSceneries();}} onFocus={()=>focus()} onRemove={onDeleteSelected}
+              onInspect={inspect} tip={tip&&(tip.index===-1||selection.props[0]===tip.index)?tip.reason:undefined}
+              onChoose={()=>{setSwap(true);onSelectSceneries();}} locked={locked} mixed={mixed} brush={placement.sceneryFilename}/>
+              :<div className="grid grid-cols-2 gap-1 bg-zinc-950 p-1 rounded-lg border border-zinc-800">
               <button
                 type="button"
                 onClick={() => {
@@ -830,7 +921,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {t('Sceneries ({count})', { count: sceneryImageCount })}
+                {t('Sceneries ({count})', { count: sceneryCards.length })}
               </button>
               <button
                 type="button"
@@ -846,7 +937,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
               >
                 {t('Textures ({count})', { count: assetCatalog?.textures.length ?? 0 })}
               </button>
-            </div>
+            </div>}
 
             <div className="flex items-center gap-1.5">
               <div className="relative flex-1">
@@ -858,7 +949,8 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                     setAssetQuery(e.target.value);
                     setAssetLimit(120);
                   }}
-                  placeholder={t('Search files...')}
+                  placeholder={assetCategory === 'scenery-gfx' ? t('Name, or what it shows...') : t('Search files...')}
+                  aria-label={t('Search pictures')}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-md pl-8 pr-2 py-1.5 text-xs text-zinc-100 focus:border-cyan-500 focus:outline-none"
                 />
               </div>
@@ -910,7 +1002,31 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
               )}
             </div>
 
-            {assetCategory === 'scenery-gfx' && recentSceneries.length > 0 && (
+            {assetCategory === 'scenery-gfx' && contentKinds.length > 0 && (
+              <div role="group" aria-label={t('What the picture shows')} className="flex flex-wrap gap-1">
+                {contentKinds.map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={contentKind === kind}
+                    onClick={() => {
+                      setContentKind((now) => (now === kind ? '' : kind));
+                      setAssetLimit(120);
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] border cursor-pointer ${
+                      contentKind === kind
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                        : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                    }`}
+                  >
+                    {contentName(kind)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {assetCategory === 'scenery-gfx' && contentsProblem && <p role="alert" className="text-[11px] text-amber-200 break-words">{contentsProblem}</p>}
+
+            {!assistant && assetCategory === 'scenery-gfx' && recentSceneries.length > 0 && (
               <div className="space-y-1">
                 <div className="text-[10px] text-zinc-500">{t('Recently stamped')}</div>
                 <div className="flex flex-wrap gap-1">
@@ -930,7 +1046,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                       }`}
                     >
                       <img
-                        src={`/api/assets?category=scenery-gfx&name=${encodeURIComponent(name)}&convert=png&colorkey=1`}
+                        src={thumbUrl('scenery-gfx', name)}
                         alt={name}
                         loading="lazy"
                         className="max-w-full max-h-full object-contain"
@@ -941,41 +1057,42 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
               </div>
             )}
 
+            {assetsFailed ? (
+              <ListProblem text={t('Could not read the files.')} onRetry={onRefreshAssets} />
+            ) : filteredAssets.length === 0 && (
+              <div className="text-center text-zinc-500 text-[11px] py-4">{assetCatalog ? t('No files match') : t('Loading…')}</div>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               {filteredAssets.slice(0, assetLimit).map((item) => {
                 const isSelected =
                   assetCategory === 'scenery-gfx'
                     ? sceneryStem(placement.sceneryFilename) === sceneryStem(item.name)
                     : map.texture === item.name;
-                const thumbUrl = `/api/assets?category=${encodeURIComponent(
-                  assetCategory
-                )}&name=${encodeURIComponent(item.name)}&convert=png${
-                  assetCategory === 'scenery-gfx' ? '&colorkey=1' : ''
-                }${assetSource ? '&mapId=' + encodeURIComponent(assetSource.mapId) + '&scope=' + encodeURIComponent(assetSource.key) : ''}`;
-                const dimKey = thumbUrl;
-                const tooLongForPms = assetCategory === 'textures' && item.name.length > 24;
+                const dimKey = thumbUrl(assetCategory, item.name);
+                const tooLongForPms = assetCategory === 'textures' ? item.name.length > 24 : item.name.length>50;
                 const usedCount = assetCategory === 'scenery-gfx' ? sceneryUsage.get(sceneryStem(item.name)) ?? 0 : 0;
                 return (
                   <div key={item.name} className="relative group">
                   <button
                     type="button"
-                    disabled={tooLongForPms}
+                    disabled={tooLongForPms||replace&&locked}
                     onClick={() => {
                       if (assetCategory === 'scenery-gfx') {
-                        onChangePlacement({ ...placement, sceneryFilename: item.name });
-                        onSelectTool('scenery');
+                        chooseImage(item.name);
                       } else if (!tooLongForPms) {
                         onApplyMapTexture(item.name);
                       }
                     }}
                     title={
                       assetCategory === 'scenery-gfx'
-                        ? t('Select {name} for Scenery tool', { name: item.name })
+                        ? ('content' in item && item.content?.caption ? item.content.caption + '\n' : '') +
+                          (replace?t('Replace with {name}',{name:item.name}):t('Select {name} for Scenery tool', { name: item.name }))
                         : tooLongForPms
                         ? t('Texture file name exceeds PMS 24-character limit ({name})', { name: item.name })
                         : t('Set map main texture to {name}', { name: item.name })
                     }
-                    className={`p-1.5 rounded-lg border text-left transition-colors flex flex-col gap-1 ${
+                    className={`w-full p-1.5 rounded-lg border text-left transition-colors flex flex-col gap-1 ${
                       tooLongForPms
                         ? 'opacity-45 cursor-not-allowed bg-zinc-950/60 border-red-900/40 text-zinc-500'
                         : isSelected
@@ -985,7 +1102,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   >
                     <div className="h-16 rounded bg-zinc-900/90 flex items-center justify-center overflow-hidden">
                       <img
-                        src={thumbUrl}
+                        src={dimKey}
                         alt={item.name}
                         loading="lazy"
                         onLoad={(e) => {
@@ -1035,7 +1152,7 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                           <MousePointerClick className="w-3 h-3" />
                         </button>
                       )}
-                      {selection.props.length > 0 && (
+                      {selection.props.length > 0 && !assistant && (
                         <button
                           type="button"
                           onClick={() => onReplaceSelectedScenery(item.name)}
@@ -1110,6 +1227,22 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
               </div>
             )}
 
+            {!!buildings.length&&<details className="rounded border border-zinc-700 p-2">
+              <summary className="cursor-pointer text-xs text-cyan-200">{t('Buildings from maps · read only')} ({buildings.length})</summary>
+              <input className="my-2 w-full bg-zinc-950 p-1 text-xs" placeholder={t('Filter by map or building part')}
+                value={buildingQuery} onChange={e=>setBuildingQuery(e.target.value)}/>
+              <div className="max-h-72 overflow-y-auto">
+                {buildings.filter(p=>(p.name+' '+p.labels.join(' ')).toLowerCase().includes(buildingQuery.toLowerCase())).map(p=>
+                  <button type="button" className="flex items-center gap-2 w-full border-t border-zinc-800 px-1 py-2 text-left text-xs hover:bg-zinc-800 aria-pressed:bg-cyan-950"
+                    key={p.id} aria-pressed={activePrefab?.id===p.id} onClick={()=>onSelectPrefab(activePrefab?.id===p.id?null:p)}
+                    title={[p.source,...p.required].join('\n')}>
+                    <BuildingPreview item={p}/>
+                    <span className="min-w-0"><span className="block truncate">{p.name}</span>
+                      <span className="block text-[10px] text-zinc-400">{Math.round(p.bounds.width)} × {Math.round(p.bounds.height)} · {t('Custom files · {n}',{n:p.required.length})}</span>
+                    </span>
+                  </button>)}
+              </div>
+            </details>}
             <div className="space-y-1.5">
               {prefabs.map((pf) => {
                 const selected = activePrefab?.id === pf.id;
@@ -1148,9 +1281,11 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
                   </div>
                 );
               })}
-              {prefabs.length === 0 && (
+              {prefabList === 'failed' ? (
+                <ListProblem text={t('Could not read your prefabs.')} onRetry={() => void loadPrefabs()} />
+              ) : prefabs.length === 0 && (
                 <div className="text-center text-zinc-500 text-[11px] py-4">
-                  {t('Select any map elements and save them here for 1-click reuse across maps.')}
+                  {prefabList === 'loading' ? t('Loading…') : t('Select any map elements and save them here for 1-click reuse across maps.')}
                 </div>
               )}
             </div>
@@ -1160,6 +1295,15 @@ const EditorLeftDockPanel: React.FC<EditorLeftDockProps> = ({
     </aside>
   );
 };
+
+const ListProblem: React.FC<{ text: string; onRetry: () => void }> = ({ text, onRetry }) => (
+  <div role="alert" className="flex items-center justify-between gap-2 rounded border border-red-500/35 bg-red-500/10 px-2 py-1.5 text-[11px] text-red-200">
+    <span>{text}</span>
+    <button type="button" onClick={onRetry} className="shrink-0 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer">
+      {t('Try again')}
+    </button>
+  </div>
+);
 
 const LayerControlRow: React.FC<{
   label: string;
@@ -1180,6 +1324,8 @@ const LayerControlRow: React.FC<{
       <button
         type="button"
         onClick={onToggleVisible}
+        aria-pressed={visible}
+        aria-label={`${label}: ${visible ? t('Hide layer') : t('Show layer')}`}
         title={visible ? t('Hide layer') : t('Show layer')}
         className={`p-1 rounded cursor-pointer ${
           visible ? 'text-emerald-400 hover:bg-zinc-800' : 'text-zinc-600 hover:text-zinc-300'
@@ -1190,7 +1336,9 @@ const LayerControlRow: React.FC<{
       <button
         type="button"
         onClick={onToggleLocked}
-        title={locked ? t('Unlock layer') : t('Lock layer from selection')}
+        aria-pressed={locked}
+        aria-label={`${label}: ${locked ? t('Unlock layer') : t('Lock layer')}`}
+        title={locked ? t('Unlock layer') : t('Lock layer: nothing on it can be selected, changed or added')}
         className={`p-1 rounded cursor-pointer ${
           locked ? 'text-amber-400 bg-amber-500/15' : 'text-zinc-600 hover:text-zinc-300'
         }`}

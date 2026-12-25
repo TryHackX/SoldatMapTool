@@ -10,9 +10,10 @@ import {
 import { bakeTilesFor, MAX_BAKE_TILES, TILE_OVERLAP_WORLD } from '@shared/bakeTiling';
 import { cloneMapWithPropFixes, computePropAabb, PmsMapData } from '@shared/pmsParser';
 import { t, tp } from '../i18n';
+import { postJob } from '../utils/jobRequest';
 import { clearSoldatAssetCache, clearVirtualAssets, registerVirtualAsset } from './assetLoader';
 import { SoldatWebGLRenderer } from './SoldatWebGLRenderer';
-import { RenderLayerVisibility } from './types';
+import { DEFAULT_RENDER_LAYERS, RenderLayerVisibility } from './types';
 import { setMapAssetSource } from './mapAssetSource';
 
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -53,7 +54,7 @@ function makePngChunk(type: string, data: Uint8Array): Uint8Array {
 /**
  * Encodes straight (unpremultiplied) RGBA8888 directly into a lossless binary PNG without touching
  * HTML5 2D Canvas (`putImageData` + `toBlob`), completely eliminating Skia premultiply rounding
- * and monitor ICC profile color shifts!
+ * and monitor ICC profile color shifts.
  */
 async function rgbaRectToPng(
   fullRgba: Uint8ClampedArray,
@@ -239,22 +240,6 @@ function findNonEmptyBounds(
   return maxX >= minX ? { minX, minY, maxX, maxY } : null;
 }
 
-async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.error || `HTTP ${res.status}`) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-  return data as T;
-}
-
 export type SupersampleChoice = 'auto' | 1 | 2 | 3 | 4;
 
 // "Auto" picks the sharpest supersampling whose baked layers stay under this texture budget (~190 MB RGBA).
@@ -280,12 +265,7 @@ export async function fetchOptimizePlan(
   options: OptimizeMapOptions,
   signal?: AbortSignal
 ): Promise<MapOptimizePlanResponse> {
-  try {
-    return await postJson<MapOptimizePlanResponse>('/api/workshop/optimize-plan', { mapId, options }, signal);
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') throw err;
-    throw new Error((err as Error)?.message || t('Could not prepare the scenery optimization plan.'));
-  }
+  return postJob<MapOptimizePlanResponse>('/api/workshop/optimize-plan', { mapId, options }, signal);
 }
 
 export async function checkOptimizeTarget(
@@ -293,14 +273,9 @@ export async function checkOptimizeTarget(
   options: OptimizeMapOptions,
   signal?: AbortSignal
 ): Promise<OptimizeCheckResponse> {
-  return postJson<OptimizeCheckResponse>('/api/workshop/optimize-check', { mapId, options }, signal);
+  return postJob<OptimizeCheckResponse>('/api/workshop/optimize-check', { mapId, options }, signal);
 }
 
-/**
- * Bakes every planned layer group into lossless PNG tiles in memory (no disk I/O).
- * Rendering matches OpenSoldat (color key, premultiplied blending, atlas edge fade, PMS draw order)
- * and is composited in a float target at `supersample` texels per world unit.
- */
 /** The map as the plan sees it: with the 1.7.1 size fixes applied when the plan was made with `fixFirst` */
 export function applyPlanPropFixes(mapData: PmsMapData, plan: MapOptimizePlanResponse): PmsMapData {
   if (plan.sourceCrc32 !== undefined && plan.sourceCrc32 !== mapData.crc32) {
@@ -313,13 +288,21 @@ export function applyPlanPropFixes(mapData: PmsMapData, plan: MapOptimizePlanRes
   );
 }
 
+/** The upload metadata plus the PNG itself */
+export type BakedTile = BakedSceneryTileUpload & { png: Uint8Array<ArrayBuffer> };
+
+/**
+ * Bakes every planned layer group into lossless PNG tiles in memory (no disk I/O).
+ * Rendering matches OpenSoldat (color key, premultiplied blending, atlas edge fade, PMS draw order)
+ * and is composited in a float target at `supersample` texels per world unit.
+ */
 export async function bakeSceneryTiles(
   sourceMap: PmsMapData,
   plan: MapOptimizePlanResponse,
   options: OptimizeMapOptions,
   onProgress?: (progress0to1: number, statusText: string) => void,
   signal?: AbortSignal
-): Promise<Array<BakedSceneryTileUpload & { png: Uint8Array<ArrayBuffer> }>> {
+): Promise<BakedTile[]> {
   const mapData = { ...applyPlanPropFixes(sourceMap, plan) };
   if (plan.sourceGraphicsKey) setMapAssetSource(mapData,plan.mapId,plan.sourceGraphicsKey);
   const supersample = Math.max(1, Math.min(4, Math.round(options.supersample || 2)));
@@ -332,7 +315,7 @@ export async function bakeSceneryTiles(
   glCanvas.width = 1;
   glCanvas.height = 1;
   const glRenderer = new SoldatWebGLRenderer(glCanvas, { transparentCanvas: true, textureCacheBudgetMB: 0 });
-  const tiles: Array<BakedSceneryTileUpload & { png: Uint8Array<ArrayBuffer> }> = [];
+  const tiles: BakedTile[] = [];
   const throwIfAborted = () => {
     if (signal?.aborted) throw new DOMException(t('Optimization cancelled.'), 'AbortError');
   };
@@ -369,23 +352,14 @@ export async function bakeSceneryTiles(
       }
 
       const layerVis: RenderLayerVisibility = {
+        ...DEFAULT_RENDER_LAYERS,
         showBackground: false,
         showPolygons: false,
         showSmoothEdges: false,
         showSceneryBack: grp.level === 0,
         showSceneryMid: grp.level === 1,
         showSceneryFront: grp.level === 2,
-        frontSceneryOpacity: 1.0,
         preferClassicBmp: options.preferClassicBmp,
-        pixelatedFilter: false,
-        showColliders: false,
-        showSpawns: false,
-        showFlags: false,
-        showBonuses: false,
-        showWaypoints: false,
-        showPolyTypes: false,
-        showWireframe: false,
-        showGrid: false,
       };
 
       const propBounds = grp.propIndices.map((idx) => computePropAabb(mapData.props[idx]));
@@ -455,14 +429,15 @@ export async function bakeSceneryTiles(
 
       completedGroups++;
     }
+    // A browser may report a lost context only after the running work has ended
+    await new Promise((r) => setTimeout(r, 0));
+    if (glRenderer.isContextLost()) throw new Error(t('WebGL2 context lost while rendering a layer.'));
   } finally {
     glRenderer.destroy(true);
   }
 
   return tiles;
 }
-
-export type BakedTile = BakedSceneryTileUpload & { png: Uint8Array<ArrayBuffer> };
 
 /**
  * Builds the `_o` map in memory exactly as the server will write it (plan.layout order), with tile
@@ -575,25 +550,7 @@ export async function measureFidelity(
   const sampled = sampleFidelityWindows(areas);
   if (!sampled.length) return null;
 
-  const layers: RenderLayerVisibility = {
-    showBackground: true,
-    showPolygons: true,
-    showSmoothEdges: true,
-    showSceneryBack: true,
-    showSceneryMid: true,
-    showSceneryFront: true,
-    frontSceneryOpacity: 1,
-    preferClassicBmp,
-    pixelatedFilter: false,
-    showFlags: false,
-    showSpawns: false,
-    showBonuses: false,
-    showColliders: false,
-    showPolyTypes: false,
-    showWireframe: false,
-    showWaypoints: false,
-    showGrid: false,
-  };
+  const layers: RenderLayerVisibility = { ...DEFAULT_RENDER_LAYERS, preferClassicBmp };
 
   const makeRenderer = () => {
     const c = document.createElement('canvas');
@@ -719,6 +676,9 @@ export async function buildOptimizePreview(
   return { plan, tiles, previewMap, fidelity, optionsKey: optimizeOptionsKey(mapId, options) };
 }
 
+/** From this progress on the server writes the map: it finishes the save whatever the page does, so nothing can cancel it */
+export const SAVING_PROGRESS = 0.95;
+
 /**
  * Bakes static scenery layers on the GPU and writes `<map>_o.pms` + PNG tiles through a server session
  * (each tile is uploaded as its own binary request, so huge maps never hit a request size limit).
@@ -728,12 +688,12 @@ export async function executeSceneryOptimization(
   mapId: string,
   mapData: PmsMapData,
   options: OptimizeMapOptions,
-  overwrite: boolean,
   onProgress?: (progress0to1: number, statusText: string) => void,
   signal?: AbortSignal,
   prebaked?: { plan: MapOptimizePlanResponse; tiles: BakedTile[] },
-  // Batch runs replace only their own previous outputs and rescan once at the end
-  commit?: { overwritePolicy?: OverwritePolicy; skipRescan?: boolean }
+  // Batch runs replace only their own previous outputs and rescan once at the end; an approved overwrite names
+  // the file the owner saw, and the server refuses to start when the options now point elsewhere
+  commit?: { overwritePolicy?: OverwritePolicy; skipRescan?: boolean; expectedOutputPath?: string }
 ): Promise<{ result: OptimizeSaveResponse; meta: IndexMetaResponse }> {
   if (signal?.aborted) {
     throw new DOMException(t('Optimization cancelled.'), 'AbortError');
@@ -749,9 +709,9 @@ export async function executeSceneryOptimization(
     tiles = await bakeSceneryTiles(mapData, plan, options, onProgress, signal);
   }
 
-  const { sessionId } = await postJson<{ sessionId: string }>(
+  const { sessionId } = await postJob<{ sessionId: string }>(
     '/api/workshop/optimize-session',
-    { mapId, options },
+    { mapId, options, expectedOutputPath: commit?.expectedOutputPath },
     signal
   );
 
@@ -775,15 +735,14 @@ export async function executeSceneryOptimization(
     }
 
     onProgress?.(
-      0.95,
+      SAVING_PROGRESS,
       tp(tiles.length, 'Saving {name}.pms and {n} PNG layer...', 'Saving {name}.pms and {n} PNG layers...', {
         name: plan.derivedBaseName,
       })
     );
-    const saveData = await postJson<{ result: OptimizeSaveResponse; meta: IndexMetaResponse }>(
+    const saveData = await postJob<{ result: OptimizeSaveResponse; meta: IndexMetaResponse }>(
       `/api/workshop/optimize-session/${encodeURIComponent(sessionId)}/commit`,
       {
-        overwrite,
         overwritePolicy: commit?.overwritePolicy,
         skipRescan: commit?.skipRescan,
         expectedDerivedBaseName: plan.derivedBaseName,
@@ -791,11 +750,11 @@ export async function executeSceneryOptimization(
         expectedSourceGraphicsKey: plan.sourceGraphicsKey,
         expectedTileCount: tiles.length,
         expectedPropFixes: plan.appliedPropFixes ?? [],
-      },
-      signal
+      }
     );
 
-    if (options.destination === 'soldat_maps') {
+    // A batch does it once, after its last map
+    if (options.destination === 'soldat_maps' && !commit?.skipRescan) {
       clearSoldatAssetCache();
     }
     onProgress?.(1.0, t('Scenery optimization finished!'));

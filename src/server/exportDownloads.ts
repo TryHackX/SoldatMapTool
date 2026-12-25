@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { diskPathKey } from './diskPath';
+import { diskPathKey, isInside } from './diskPath';
 
-const extensions = new Set(['.zip','.smap','.png','.jpg','.jpeg','.webp']);
+const extensions = new Set(['.zip','.smap','.png','.jpg','.jpeg','.webp','.webm']);
 
 export class ExportDownloads {
   private key?: Buffer;
@@ -33,6 +33,10 @@ export class ExportDownloads {
 
   resolve(file: string, token: unknown): string | undefined {
     if (!path.isAbsolute(file) || !extensions.has(path.extname(file).toLowerCase())) return;
+    // A path on another machine (\\server\share, also written \\?\UNC\…) makes Windows sign in there
+    // with the owner's account as soon as the file is looked at, before anything is checked. Only a
+    // file that already lies under an export folder by its name may be such a path.
+    if (/^[\\/]{2}/.test(file) && !this.roots.some(root => isInside(path.resolve(root),path.resolve(file)))) return;
     const canonical = fs.realpathSync(file);
     const stat = fs.statSync(canonical);
     if (!extensions.has(path.extname(canonical).toLowerCase()) || !stat.isFile()) return;
@@ -43,8 +47,7 @@ export class ExportDownloads {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
         throw error;
       }
-      const rel = path.relative(directory,canonical);
-      return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+      return isInside(directory,canonical);
     })) return canonical;
     if (typeof token === 'string' && /^[a-f\d]{64}$/.test(token) &&
         timingSafeEqual(this.signature(canonical,stat),Buffer.from(token,'hex'))) return canonical;

@@ -1,4 +1,4 @@
-* text=auto
+* text=auto eol=lf
 # cmd.exe needs CRLF line endings in .bat files, and bash needs LF in .sh scripts
 *.bat text eol=crlf
 *.sh text eol=lf

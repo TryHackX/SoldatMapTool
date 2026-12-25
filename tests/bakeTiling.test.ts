@@ -1,18 +1,22 @@
+import { graphics } from './graphicsCard';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { bakeTilesFor, estimateTileCrop, MAX_BAKE_TILES, TILE_OVERLAP_WORLD } from '../src/shared/bakeTiling';
+import type { MapOptimizePlanResponse, OptimizeMapOptions } from '../src/shared/apiTypes';
+import { computePropAabb, parsePmsFull } from '../src/shared/pmsParser';
+import { clearSoldatAssetCache } from '../src/client/renderer/assetLoader';
+import { bakeSceneryTiles, composeOptimizedMap } from '../src/client/renderer/SceneryLayerBaker';
+import { SoldatWebGLRenderer } from '../src/client/renderer/SoldatWebGLRenderer';
+import { SoldatMapWorkshop } from '../src/server/mapFixerOptimizer';
+import { buildSyntheticPms } from './helpers';
+import { openScanner, soldatFolder } from './scratch';
 
 test('outlying legacy coordinates cannot stall tile indexing at the end of a sparse grid', () => {
   const huge = box(0,0,1e30,20);
   assert.equal(bakeTilesFor(huge,3,2048,[box(1e29,0,20,20)]),null);
 });
-import { OptimizeMapOptions } from '../src/shared/apiTypes';
-import { SoldatMapScanner } from '../src/server/soldatScanner';
-import { SoldatMapWorkshop } from '../src/server/mapFixerOptimizer';
-import { buildSyntheticPms } from './helpers';
 
 const box = (left: number, top: number, width: number, height: number) => ({
   left,
@@ -67,21 +71,50 @@ test('crop estimate keeps the seam band when content touches a shared edge', () 
   assert.equal(estimateTileCrop(tile, [prop(600, 200)]), null, 'a prop outside the tile adds nothing');
 });
 
+test('every layer group is baked with its own sceneries only, and the result draws each piece where they stood', async (t) => {
+  graphics(t);
+  t.after(clearSoldatAssetCache);
+  t.mock.method(globalThis, 'fetch', async () => new Response('image'));
+  const map = parsePmsFull(buildSyntheticPms({ props: 5, scenery: ['a.png', 'b.png'],
+    propPositions: [{ x: 0, y: 0 }, { x: 500, y: 300 }, { x: 900, y: 0 }, { x: 40, y: 0 }, { x: 540, y: 300 }] }));
+  const group = (groupId: string, level: number, propIndices: number[]) => {
+    const boxes = propIndices.map((i) => computePropAabb(map.props[i]));
+    const left = Math.min(...boxes.map((b) => b.left)), right = Math.max(...boxes.map((b) => b.right));
+    const top = Math.min(...boxes.map((b) => b.top)), bottom = Math.max(...boxes.map((b) => b.bottom));
+    return { groupId, level, runIndex: 1, insertOrderKey: propIndices[0], propIndices, worldBounds: { left, right, top, bottom, width: right - left, height: bottom - top } };
+  };
+  const plan = { mapId: 'x', derivedBaseName: 'x_o', appliedPropFixes: [], groups: [group('back', 0, [0, 3]), group('middle', 1, [1, 4])],
+    layout: [{ level: 0, groupId: 'back' }, { level: 1, groupId: 'middle' }, { level: 2, propIndex: 2 }] } as unknown as MapOptimizePlanResponse;
+  const drawn: Array<[number[], boolean[]]> = [];
+  let chosen: number[] = [];
+  const load = SoldatWebGLRenderer.prototype.loadMap, readBack = SoldatWebGLRenderer.prototype.renderOffscreenUnpremultiplied;
+  t.mock.method(SoldatWebGLRenderer.prototype, 'loadMap', function (this: SoldatWebGLRenderer, ...a: Parameters<typeof load>) {
+    chosen = map.props.map((_, i) => i).filter((i) => a[1]!.propFilter!(map.props[i], i));
+    return load.apply(this, a);
+  });
+  t.mock.method(SoldatWebGLRenderer.prototype, 'renderOffscreenUnpremultiplied', function (this: SoldatWebGLRenderer, ...a: Parameters<typeof readBack>) {
+    const l = a[1];
+    drawn.push([chosen, [l.showBackground, l.showPolygons, l.showSceneryBack, l.showSceneryMid, l.showSceneryFront]]);
+    return readBack.apply(this, a);
+  });
+  const tiles = await bakeSceneryTiles(map, plan, { supersample: 1, maxTilePx: 2048, preferClassicBmp: false } as OptimizeMapOptions);
+  assert.deepEqual(drawn, [[[0, 3], [false, false, true, false, false]], [[1, 4], [false, false, false, true, false]]]);
+  assert.deepEqual(tiles.map((tile) => [tile.tileFileName, tile.level]), [['x_o_b1.png', 0], ['x_o_m1.png', 1]]);
+  const result = composeOptimizedMap(map, plan, tiles, (tile) => tile.tileFileName);
+  assert.deepEqual(result.props.map((prop) => [result.scenery[prop.style - 1].filename, prop.level]), [['x_o_b1.png', 0], ['x_o_m1.png', 1], ['a.png', 2]]);
+  for (const [i, { worldBounds }] of plan.groups.entries()) {
+    const { left, right, top, bottom } = computePropAabb(result.props[i]);
+    assert.ok(left <= worldBounds.left && right >= worldBounds.right && top <= worldBounds.top && bottom >= worldBounds.bottom, 'the piece covers its sceneries');
+  }
+});
+
 async function planFor(name: string, propPositions: Array<{ x: number; y: number }>) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-tiling-test-'));
-  const root = path.join(base, 'Soldat');
-  fs.mkdirSync(path.join(root,'scenery-gfx'),{recursive:true});
+  const { base, root, cache, thumbs } = soldatFolder('sms-tiling-test-', { [name]: buildSyntheticPms({ props: propPositions.length, propPositions }) });
+  fs.mkdirSync(path.join(root,'scenery-gfx'));
   fs.writeFileSync(path.join(root,'scenery-gfx','a.png'),'indexed artwork for the planning fixture');
-  fs.mkdirSync(path.join(root, 'maps'), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, 'maps', `${name}.pms`),
-    buildSyntheticPms({ props: propPositions.length, propPositions })
-  );
-  const cache = path.join(base, 'cache');
-  fs.mkdirSync(path.join(cache, 'thumbnails'), { recursive: true });
-  const scanner = new SoldatMapScanner(root, [], [], cache, path.join(cache, 'thumbnails'));
+  const scanner = openScanner(root, [], [], cache, thumbs);
   await scanner.scanAsync(true);
-  const workshop = new SoldatMapWorkshop(scanner, path.join(base, 'exports'), cache, path.join(base, 'backups'));
+  const workshop = new SoldatMapWorkshop(scanner, path.join(base, 'exports'), cache, path.join(base, 'backups'), path.join(base, 'generator'));
   const options: OptimizeMapOptions = {
     mergeBack: true,
     mergeMid: false,

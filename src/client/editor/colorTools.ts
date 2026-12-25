@@ -36,6 +36,12 @@ export function hexToRgb(hex: string, alpha = 255): RgbaColor {
   return { ...c, a: clampByte(alpha) };
 }
 
+/** Opaque colour from hex text, or the given fallback when the text is not a colour (zero channels stay zero) */
+export function hexToRgbOr(hex: string, fallback: RgbaColor): RgbaColor {
+  const c = parseHexColor(hex);
+  return c ? { ...c, a: 255 } : { ...fallback };
+}
+
 export function rgbToHsv(c: Pick<RgbaColor, 'r' | 'g' | 'b'>): HsvColor {
   const r = clampByte(c.r) / 255;
   const g = clampByte(c.g) / 255;
@@ -92,18 +98,6 @@ export function lerpColor(a: RgbaColor, b: RgbaColor, t: number): RgbaColor {
     g: clampByte(a.g + (b.g - a.g) * k),
     b: clampByte(a.b + (b.b - a.b) * k),
     a: clampByte(a.a + (b.a - a.a) * k),
-  };
-}
-
-/** Small deterministic PRNG (mulberry32): the same seed gives the same "random" variation */
-export function mulberry32(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 

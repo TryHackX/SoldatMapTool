@@ -13,8 +13,10 @@ test('a keyboard-entered path with decimal commas builds and reopens with the or
   assert.ok(tunnel.validation.ok);
   const map=createTunnelMap(tunnel,DEFAULT_TUNNEL,{title:'Keyboard fixture',texture:'default.bmp'});
   const project=createTunnelProject(tunnel,DEFAULT_TUNNEL,parsed.points);
-  const saved=decodeProjectFile(encodeProjectFile('keyboard',map,[project]));
-  assert.deepEqual(saved.tunnels[0].sourcePath,parsed.points);
+  const saved=decodeProjectFile(encodeProjectFile('keyboard',{...map,editorTunnels:[project]}));
+  const turns=saved.map.editorTunnels![0].restKnots;
+  assert.deepEqual([turns[0],turns.at(-1)],[parsed.points[0],parsed.points[3]]);
+  assert.deepEqual(turns,project.restKnots);
 });
 
 test('an unfinished coordinate edit reports its offending line before replacing the sketch',()=>{

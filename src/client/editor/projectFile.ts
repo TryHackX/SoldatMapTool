@@ -1,7 +1,5 @@
 import { parsePmsFull, serializePms, soldatCrc32, type PmsMapData } from '@shared/pmsParser';
-import { readStudioProjectData } from '@shared/studioProjectData';
-import type { TunnelProject } from '@shared/tunnelProject';
-import type { TunnelSketch } from '@shared/tunnelSketch';
+import { readStudioProjectData, type StudioProjectData } from '@shared/studioProjectData';
 import { t } from '../i18n';
 import { mapAssetOriginId, rememberAssetOrigin, restoreAssetOrigin } from '../renderer/mapAssetSource';
 
@@ -16,8 +14,6 @@ const utf8 = new TextEncoder();
 export interface OpenedStudioProject {
   baseName: string;
   map: PmsMapData;
-  tunnels: TunnelProject[];
-  sketch?: TunnelSketch;
 }
 
 function validBaseName(value: unknown): value is string {
@@ -31,15 +27,35 @@ function checkSize(total: number, manifestSize: number) {
   }
 }
 
+function projectMetadata(source: Parameters<typeof readStudioProjectData>[0]) {
+  const data = readStudioProjectData(source);
+  if (!data) throw new Error(t('The tunnel editing data in this project is invalid.'));
+  return data;
+}
+
+/** What the open map holds beside the .pms, the same in a project file and in a recovery draft */
+export function projectDataOf(map: PmsMapData): StudioProjectData {
+  return { tunnels: map.editorTunnels, sketch: map.editorSketch, assetMapId: mapAssetOriginId(map) };
+}
+
+function attachProjectMetadata(map:PmsMapData, data:StudioProjectData) {
+  if (data.tunnels?.length) map.editorTunnels = data.tunnels;
+  if (data.sketch) map.editorSketch = data.sketch;
+  if (data.assetMapId) rememberAssetOrigin(map,data.assetMapId);
+  return map;
+}
+
+export function decodeDraftMap(bytes:Uint8Array, draft:StudioProjectData) {
+  const data = projectMetadata(draft);
+  return attachProjectMetadata(parsePmsFull(bytes),data);
+}
+
 export function encodeProjectFile(
   baseName: string,
   preparedMap: PmsMapData,
-  tunnels: TunnelProject[] = preparedMap.editorTunnels ?? [],
-  sketch: TunnelSketch | undefined = preparedMap.editorSketch,
 ): Uint8Array<ArrayBuffer> {
   if (!validBaseName(baseName)) throw new Error(t('The project needs a valid map file name.'));
-  const data = readStudioProjectData(tunnels, sketch, mapAssetOriginId(preparedMap));
-  if (!data) throw new Error(t('The tunnel editing data in this project is invalid.'));
+  const data = projectMetadata({ ...projectDataOf(preparedMap), tunnels: preparedMap.editorTunnels ?? [] });
   const manifest = utf8.encode(JSON.stringify({ baseName, ...data }));
   const pms = serializePms(preparedMap);
   const length = HEADER_SIZE + manifest.length + pms.length;
@@ -78,9 +94,7 @@ export function decodeProjectFile(bytes: Uint8Array): OpenedStudioProject {
   if (!manifest || typeof manifest !== 'object' || !('baseName' in manifest) || !validBaseName(manifest.baseName)) {
     throw new Error(t('The project needs a valid map file name.'));
   }
-  const data = readStudioProjectData('tunnels' in manifest ? manifest.tunnels : undefined, 'sketch' in manifest ? manifest.sketch : undefined,
-    'assetMapId' in manifest ? manifest.assetMapId : undefined);
-  if (!data) throw new Error(t('The tunnel editing data in this project is invalid.'));
+  const data = projectMetadata(manifest as Record<string, unknown>);
   let map: PmsMapData;
   try {
     // PMS records keep raw byte views. Keep only their backing bytes for the life of the open map.
@@ -90,10 +104,8 @@ export function decodeProjectFile(bytes: Uint8Array): OpenedStudioProject {
   } catch {
     throw new Error(t('The map stored inside the project is damaged.'));
   }
-  if (data.tunnels?.length) map.editorTunnels = data.tunnels;
-  if (data.sketch) map.editorSketch = data.sketch;
-  if (data.assetMapId) rememberAssetOrigin(map,data.assetMapId);
-  return { baseName: manifest.baseName, map, tunnels: data.tunnels ?? [], sketch: data.sketch };
+  attachProjectMetadata(map,data);
+  return { baseName: manifest.baseName, map };
 }
 
 export async function readProjectFile(file: File): Promise<OpenedStudioProject> {
@@ -104,6 +116,8 @@ export async function readProjectFile(file: File): Promise<OpenedStudioProject> 
 }
 
 interface ProjectSaveHandle {
+  name: string;
+  getFile(): Promise<{ lastModified: number }>;
   createWritable(): Promise<{
     write(data: Blob): Promise<void>;
     close(): Promise<void>;
@@ -116,42 +130,64 @@ type SavePicker = (options: {
   types: { description: string; accept: Record<string, string[]> }[];
 }) => Promise<ProjectSaveHandle>;
 
+/** The file a project was written to, and the time the disk gave it then. */
+export interface WrittenProject {
+  handle: ProjectSaveHandle;
+  baseName: string;
+  modified: number;
+}
+
+const savePicker = () => (window as Window & { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+/** Without the save window a project is only downloaded, and nobody can tell whether it arrived. */
+export const canWriteProjects = () => !!savePicker();
+
+const modifiedTime = (handle: ProjectSaveHandle) => handle.getFile().then(file => file.lastModified, () => NaN);
+
+/** Writes the project again to the file `last` names. Without one, or when that file changed or is gone, a window asks where. */
 export async function downloadProjectFile(
   baseName: string,
   preparedMap: PmsMapData,
-  tunnels?: TunnelProject[],
-  sketch?: TunnelSketch,
-): Promise<'written' | 'download-started' | false> {
-  const fileName = baseName + '.smaproj';
-  const blob = new Blob([encodeProjectFile(baseName, preparedMap, tunnels, sketch)], { type: 'application/octet-stream' });
-  const picker = (window as Window & { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
-  if (picker) {
-    let handle: ProjectSaveHandle;
+  last?: WrittenProject | null,
+): Promise<WrittenProject | 'download-started' | false> {
+  const content = (name: string) => new Blob([encodeProjectFile(name, preparedMap)], { type: 'application/octet-stream' });
+  const write = async (handle: ProjectSaveHandle, writable: Awaited<ReturnType<ProjectSaveHandle['createWritable']>>, name: string, data: Blob) => {
     try {
-      handle = await picker.call(window, {
-        suggestedName: fileName,
-        types: [{ description: 'Soldat Map Studio', accept: { 'application/octet-stream': ['.smaproj'] } }],
-      });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return false;
-      // Embedded browsers can expose the API while disabling pickers for this origin.
-      if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
-      return downloadBlob(blob, fileName);
-    }
-    const writable = await handle.createWritable();
-    try {
-      await writable.write(blob);
+      await writable.write(data);
       await writable.close();
     } catch (error) {
       await writable.abort().catch(() => {});
       throw error;
     }
-    return 'written';
+    return { handle, baseName: name, modified: await modifiedTime(handle) };
+  };
+  // Encoded before the window opens: a map that cannot be stored must not leave an empty file behind
+  const blob = content(baseName);
+  if (last && await modifiedTime(last.handle) === last.modified) {
+    const writable = await last.handle.createWritable().catch(() => null);
+    if (writable) return write(last.handle, writable, baseName, blob);
   }
-  return downloadBlob(blob, fileName);
+  const fileName = baseName + '.smaproj';
+  const picker = savePicker();
+  if (!picker) return downloadBlob(blob, fileName);
+  let handle: ProjectSaveHandle;
+  try {
+    handle = await picker.call(window, {
+      suggestedName: fileName,
+      types: [{ description: 'Soldat Map Studio', accept: { 'application/octet-stream': ['.smaproj'] } }],
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return false;
+    // Embedded browsers can expose the API while disabling pickers for this origin.
+    if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+    return downloadBlob(blob, fileName);
+  }
+  const typed = handle.name.replace(/\.smaproj$/i, '');
+  const chosen = validBaseName(typed) ? typed : baseName;
+  const data = chosen === baseName ? blob : content(chosen);
+  return write(handle, await handle.createWritable(), chosen, data);
 }
 
-export function downloadBlob(blob: Blob, fileName: string) {
+function downloadBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

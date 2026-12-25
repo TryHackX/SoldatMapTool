@@ -2,14 +2,13 @@ import { diskPathKey } from '../src/server/diskPath';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import { PackBuildOptions } from '../src/shared/apiTypes';
 import { computeCaseMismatches, renameCaseMismatches } from '../src/server/libraryTools';
 import { executePackBuild } from '../src/server/packBuilder';
-import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { buildSyntheticPms } from './helpers';
+import { openScanner, soldatFolder } from './scratch';
 
 test('physical map identities distinguish case on Linux and fold it on Windows', () => {
   assert.notEqual(diskPathKey('maps/Arena.pms', 'linux'), diskPathKey('maps/arena.pms', 'linux'));
@@ -18,17 +17,11 @@ test('physical map identities distinguish case on Linux and fold it on Windows',
 
 /** Soldat folder with the given maps and scenery files (scanned) */
 async function soldatWith(maps: Record<string, string[]>, sceneryFiles: string[]) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-case-test-'));
-  const root = path.join(base, 'Soldat');
-  fs.mkdirSync(path.join(root, 'maps'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'scenery-gfx'), { recursive: true });
-  for (const [name, scenery] of Object.entries(maps)) {
-    fs.writeFileSync(path.join(root, 'maps', `${name}.pms`), buildSyntheticPms({ props: scenery.length, scenery }));
-  }
+  const { base, root, cache, thumbs } = soldatFolder('sms-case-test-',
+    Object.fromEntries(Object.entries(maps).map(([name, scenery]) => [name, buildSyntheticPms({ props: scenery.length, scenery })])));
+  fs.mkdirSync(path.join(root, 'scenery-gfx'));
   for (const file of sceneryFiles) fs.writeFileSync(path.join(root, 'scenery-gfx', file), Buffer.from(file));
-  const cache = path.join(base, 'cache');
-  fs.mkdirSync(path.join(cache, 'thumbnails'), { recursive: true });
-  const scanner = new SoldatMapScanner(root, [], [], cache, path.join(cache, 'thumbnails'));
+  const scanner = openScanner(root, [], [], cache, thumbs);
   await scanner.scanAsync(true);
   return { base, root, scanner };
 }
@@ -69,7 +62,7 @@ test('Linux fix packs a scenery file under every spelling the maps use', async (
   assert.deepEqual(plainNames, ['scenery-gfx/palm.png']);
 });
 
-test('case report: a file every map spells one way is renamed, one spelled several ways is left to packs', async () => {
+test('case report: a file every map spells one way is renamed, one spelled several ways is left to packs', async (t) => {
   const env = await soldatWith(
     { ctf_a: ['Rock.png', 'Palm.png', 'tree.png'], ctf_b: ['Rock.png', 'palm.png'] },
     ['rock.png', 'palm.png', 'tree.png']
@@ -85,6 +78,10 @@ test('case report: a file every map spells one way is renamed, one spelled sever
   );
 
   const backups = path.join(env.base, 'backups');
+  const locked = t.mock.method(fs, 'renameSync', () => { throw new Error('EACCES: permission denied'); });
+  await assert.rejects(renameCaseMismatches(env.scanner, [{ category: 'scenery-gfx', diskName: 'rock.png' }], backups), /No file was touched/);
+  assert.ok(fs.readdirSync(path.join(env.root, 'scenery-gfx')).includes('rock.png'), 'no name is changed before the list of old names is written');
+  locked.mock.restore();
   const result = await renameCaseMismatches(
     env.scanner,
     [
@@ -108,9 +105,8 @@ test('case report: a file every map spells one way is renamed, one spelled sever
   );
 });
 
-test('Linux zip keeps two spellings from a single map for both the classic and HD file', async t=>{
+test('Linux zip keeps two spellings from a single map for both the classic and HD file', async()=>{
   const env=await soldatWith({ctf_palms:['Palm.bmp','palm.bmp']},['palm.bmp','PALM.png']);
-  t.after(()=>{env.scanner['sqliteCache'].close();fs.rmSync(env.base,{recursive:true,force:true});});
   const pack=await executePackBuild(packOptions(['ctf_palms'],true),env.scanner,path.join(env.base,'exports'));
   const files=new AdmZip(pack.outputPath).getEntries().map(f=>f.entryName).filter(n=>n.startsWith('scenery-gfx/')).sort();
   assert.deepEqual(files,['scenery-gfx/Palm.bmp','scenery-gfx/Palm.png','scenery-gfx/palm.bmp','scenery-gfx/palm.png']);

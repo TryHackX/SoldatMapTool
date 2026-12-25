@@ -1,5 +1,96 @@
 # Changelog
 
+## 2.26.0 — 2026-12-25
+
+Everything since 2.8.4; the versions between were never published.
+
+### Before you update
+- Unpack or pull the new version over the old folder: `data/` and `exports/` stay as they are ([updating](README.md#updating)).
+  The first start reads every map once more, about 15 seconds for 13,500 maps.
+- The earlier map generators are gone: Map from examples, Courses and arenas, Climb tunnel and Timed climb in the New map
+  window, the starter templates, the route time planner and the comparison with player runs. The Tunnel tool of the editor stays. In their place
+  comes the **Map AI**, which draws only after a training on your own maps.
+- `soldat_map_dots.py`, the SMA index and the additional artwork libraries of the clean archive are gone.
+- The program opens without a password. Only the page for the AI training asks for the login you made.
+
+### Map AI
+- **New map → AI map** draws a whole map for a game mode: terrain with its polygon types, colours, texture, sky, weather, starts,
+  flags, kits, colliders and scenery. It has learned from your own library, on your own computer: [MAP-AI.md](MAP-AI.md).
+- The layout follows a map you rated highly, any map of your choice, or nothing. Size, scenery, symmetry, polygon detail and
+  the seed can be chosen; the same seed with the same settings draws the same map again.
+- The last 20 drawings stay, also after the program is closed. Any of them gets another number of polygons in about a second, down to a few hundred **For editing
+  by hand**, and **More like this** draws new maps on its plan and in its style.
+- A training is started, watched, cancelled, finished later or thrown away under **Settings → AI training**. A new model is measured against the installed
+  one on maps neither has learned from, and a worse one is installed only when you say so. **Train further** adds to what the model knows,
+  **Completely from scratch** forgets excluded maps.
+- Signatures, logos, adverts, nudity and gore stay out of new maps, and so does every picture you mark **Never use this picture in generated maps**, where you see it.
+
+### Ratings and categories
+- **Rate and sort** above the map list: a category, half to five stars, or "excluded" for every map, with a full-screen preview, keys, queues,
+  lists of names and 32 steps of undo. A recogniser learns from your word and suggests the rest; the **AI** tab groups the library by it.
+- Your stars stand in every row, and above them what the AI thinks, also for maps you have rated. An arrow shows how it changes its mind while you rate.
+- Stars, category and exclusion follow a map that is edited, renamed, moved, deleted or brought back.
+- Ratings, categories, tags, corrections and settings are copied by themselves on every day you work, also to a second folder on another disk.
+  **Settings → Copies of your work** puts a copy back.
+
+### Copies, comparison and clean-up
+- **Clean-up → Near copies** finds the same map under another name by its content. Compare two maps side by side or with a slider,
+  keep one with ← or →, or keep both for good with **B**. The one that stays takes over stars and category it lacks, and the normal name
+  instead of a random ending when you like.
+- **Compare** does the same for 2 to 30 ticked maps, the older on the left. **Show changes** marks on both maps what differs, polygons, scenery, objects and bots
+  apart, and it is said which map has the newer scenery pictures and whether the two play differently.
+- **Deleted maps** (Clean-up → More) lists what was moved to the backups: the maps that had something their copy does not have come first, one key
+  puts a map back in the place of its copy. **Names with a random ending** gives maps the names they had before a clean archive cut them.
+- **Undo** at the bottom of the page takes back the last deletion or renaming, with ratings, tags and names.
+- Clean archive leaves clean maps alone, leaves out the maps you deleted or excluded, says how much room it needs and can be stopped.
+
+### Map library and view
+- The top bar holds the program itself; what can be done with ticked maps stands above the list. Every active filter stands there too, with a cross.
+- The search lists maps with the word in their name first, the list can be sorted in both directions, and it keeps its place after the editor and after a restart.
+- **Map management** (Settings, off at first): rename a map with F2, delete it with Del.
+- Details of a map: stars, category, exclusion, and the copies of this map with their ratings.
+- Rain, snow and sandstorms, moving GIF scenery with the timing of Soldat 1.7.1, an outline of the ground in the colours of the polygon types, and flags that
+  stand on one spot drawn apart. All of it can be switched off.
+
+### Map editor
+- Dragging is smooth on maps with thousands of polygons, picks what you clicked, lands on the grid, and Escape puts everything back.
+- Tidier: three buttons for the tools, short bars, one switch for each layer, and a locked layer that is really locked. The right button opens a list
+  at the pointer with what can be done there.
+- Scenery is found by what it shows ("wooden bridge", "crate"), in the language of the interface, and **Repair everything safe** cleans a map in one step.
+- **Where a soldier can get to** (View) colours the places each team reaches by running, jumping and with its jets, and says which flag is out of reach.
+- The brush also gives polygons a type, ground that is moved catches with any of its corners, and a click on the empty part of a picture takes what lies behind it.
+- The last ten saves of a map can be looked at and brought back.
+- **Symmetry → Make symmetric** and **Mirrored decorating** keep both halves of a map alike.
+- The tunnel tool is simpler: draw a route or take an automatic one, choose difficulty, colours and width, watch the soldier, insert. **Finish tunnel** turns it
+  into ordinary polygons.
+- The soldier of the playtest and of the tunnels jumps, runs and flies as measured on servers.
+- Saving names the map it would replace, always keeps a backup, refuses what the game could not load, and never writes over a file another tab has changed.
+- Large pictures are traced in full detail (Image → Polygons), a project is saved again without a question, and recovery drafts remember what they came from.
+
+### Workshop, packs and screenshots
+- The Workshop opens on what a map needs, shows its progress over many maps and can be stopped. The size repair no longer offers to enlarge good sceneries.
+- Merging a map again never changes another map that uses the earlier layers. **Missing scenery (_m)** writes copies without the entries nobody can load.
+- A new pack never replaces an earlier one, and the preview of large packs no longer freezes the program. Downloaded packs are opened in Settings, next to the map sources.
+- **Make ready for a server** repairs copies of the ticked maps, checks them and packs them with their pictures in one go, with one report.
+- Pictures of maps can be copied and pasted elsewhere, are 1920 px or 4K wide when you like, and can have a transparent background. Many maps fit on one sheet, and
+  a short film shows moving scenery and weather. A large batch says beforehand how much room it takes.
+
+### Starting, languages and safety
+- For Windows there is a download that needs nothing else installed.
+- Starting the program twice opens the running one, new libraries and the interface are put in place by themselves after an update, and a restart finishes files that are being written.
+- **Settings → Problems** says what is wrong now and what works on this computer, and restarts the program. **Ctrl+K** finds every command and any map by its name.
+- Languages are files: `languages/pl.json` holds the Polish words, read anew from the first to the last. Under **Settings → AI training** you add a language of your
+  own, and **Alt+Shift** with a click corrects a text where it stands.
+- Another website open in the same browser could read from the program (the check of foreign sites did not know `/API/`); that is closed. Folders with
+  textures and scenery serve pictures only, no page of the program can be shown inside another site, and a link to another computer is refused before Windows signs in there.
+- Settings, drafts and maps are on the disk completely before they replace the old file. Deleting stops when a backup cannot be written.
+- What fails is said in plain words, and an error in one panel no longer empties the page.
+
+### For developers
+- `npm run test:py` runs the Python tests, `scripts/ai/mapgen/rehearsal.ts` a whole small training. `node scripts/texts.mjs` keeps the texts of the languages,
+  `node scripts/portable.mjs` makes the download for Windows.
+- More than 1,500 tests, and a check on Windows and Linux for every push.
+
 ## 2.8.4 — 2026-11-25
 
 ### Wall protection

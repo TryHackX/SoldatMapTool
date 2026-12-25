@@ -1,5 +1,5 @@
 import type { TunnelPoint, TunnelResult } from '@shared/climbTunnel';
-import type { PmsMapData } from '@shared/pmsParser';
+import type { PmsMapData, PmsVertex } from '@shared/pmsParser';
 import type { TunnelTrialResult } from '../tunnelTrial';
 
 type TerrainPreview = Pick<TunnelResult, 'background' | 'centerline' | 'polygons' | 'spawnpoints'>;
@@ -26,13 +26,33 @@ export function drawTunnelPreview(canvas: HTMLCanvasElement, draft: TerrainPrevi
   }
   const k = Math.min((width - 40) / Math.max(1, right - left), (height - 36) / Math.max(1, bottom - top));
   const x = (n: number) => (n - (left + right) / 2) * k + width / 2, y = (n: number) => (n - (top + bottom) / 2) * k + height / 2;
-  for (const { vertices: [a, b, c] } of draft.polygons) {
-    if (axisPadding !== undefined && (Math.max(a.x,b.x,c.x) < left || Math.min(a.x,b.x,c.x) > right ||
-      Math.max(a.y,b.y,c.y) < top || Math.min(a.y,b.y,c.y) > bottom)) continue;
-    ctx.fillStyle = color({
+  const same = (a: PmsVertex, b: PmsVertex) => a.color.r === b.color.r && a.color.g === b.color.g && a.color.b === b.color.b;
+  // Generated rock faces have two equal-colour vertices. A gradient perpendicular to that
+  // edge reproduces the vertex interpolation in the editor without loading map textures.
+  const fill = (a: PmsVertex, b: PmsVertex, c: PmsVertex) => {
+    if (same(a, b) && same(a, c)) return color(a.color);
+    if (same(a, c)) [b, c] = [c, b];
+    else if (same(b, c)) [a, c] = [c, a];
+    if (same(a, b)) {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = ((c.x - a.x) * dx + (c.y - a.y) * dy) / (dx * dx + dy * dy || 1);
+      const px = x(a.x + t * dx), py = y(a.y + t * dy);
+      if (Math.hypot(px - x(c.x), py - y(c.y)) >= 1) {
+        const gradient = ctx.createLinearGradient(px, py, x(c.x), y(c.y));
+        gradient.addColorStop(0, color(a.color));
+        gradient.addColorStop(1, color(c.color));
+        return gradient;
+      }
+    }
+    return color({
       r: Math.round((a.color.r + b.color.r + c.color.r) / 3),
       g: Math.round((a.color.g + b.color.g + c.color.g) / 3), b: Math.round((a.color.b + b.color.b + c.color.b) / 3)
     });
+  };
+  for (const { vertices: [a, b, c] } of draft.polygons) {
+    if (axisPadding !== undefined && (Math.max(a.x,b.x,c.x) < left || Math.min(a.x,b.x,c.x) > right ||
+      Math.max(a.y,b.y,c.y) < top || Math.min(a.y,b.y,c.y) > bottom)) continue;
+    ctx.fillStyle = fill(a,b,c);
     ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.55;
     ctx.beginPath(); ctx.moveTo(x(a.x), y(a.y)); ctx.lineTo(x(b.x), y(b.y)); ctx.lineTo(x(c.x), y(c.y)); ctx.closePath(); ctx.fill(); ctx.stroke();
   }

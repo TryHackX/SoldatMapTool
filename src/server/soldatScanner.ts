@@ -1,9 +1,11 @@
-import { diskPathKey } from './diskPath';
+import { diskPathKey, portableSegment } from './diskPath';
 import { confirmedDuplicateGroups } from './duplicateMapContent';
 import { isDraftName } from '../shared/librarySimilarity';
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'crypto';
 import {
+  ResolvedAssetInfo,
   ExtraMapSource,
   IndexMetaResponse,
   MapCompactEntry,
@@ -26,7 +28,7 @@ import {
 } from '../shared/prefixUtils';
 import { compareNumber, parseSearchQuery, SearchNumericField, SearchTerm } from '../shared/searchQuery';
 import { SoldatAssetResolver } from './assetResolver';
-import { MapSqliteCache } from './mapDatabase';
+import { MapSqliteCache, type CachedSummary } from './mapDatabase';
 import { UserDataStore } from './userDataStore';
 
 interface InternalIndexedMap {
@@ -38,7 +40,15 @@ interface InternalIndexedMap {
   titleLower: string;
   textureLower: string;
   sceneryLower: string; // active scenery names joined with newlines
+  /** Digest of the pictures the map resolves to, part of its thumbnail key: those of its package, or its own ones in the game folder */
+  renderKey?: string;
+  /** What the record was built from: the same object as long as the file has not changed */
+  summary: PmsSummaryData;
 }
+
+type Word = Extract<SearchTerm, { kind: 'text' }>;
+/** A plain word that has to be there */
+const isWord = (term: SearchTerm): term is Word => term.kind === 'text' && !term.negate;
 
 interface DiscoveredPmsFile {
   sourceId: string;
@@ -49,6 +59,9 @@ interface DiscoveredPmsFile {
   fileName: string;
   baseName: string;
 }
+
+/** A thumbnail that fits no map any more may fit again soon: an exchanged picture put back, a map restored */
+const THUMBNAIL_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
 // One shared collator: localeCompare(…, options) per comparison is ~25x slower on 50k names
 const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -101,6 +114,18 @@ export function duplicateIdentityKey(crc32: number, fileSize: number): string | 
   return crc === 0 ? null : `${crc}:${fileSize}`;
 }
 
+/** Notes which other maps are the same one. Their ids are only listed when the details of a map ask for them. */
+function setCopies(item: InternalIndexedMap, group: MapIndexEntry[] = []): void {
+  const count = Math.max(1, group.length);
+  if (count === 1 && item.full.duplicateCount === 1) return;
+  item.full.duplicateCount = item.compact.duplicateCount = count;
+  Object.defineProperty(item.full, 'duplicateMapIds', { enumerable: true, configurable: true,
+    get: () => group.filter((other) => other.id !== item.full.id).map((other) => other.id) });
+}
+
+const sameGroups = (a: MapIndexEntry[][], b: MapIndexEntry[][]) =>
+  a.length === b.length && a.every((group, i) => group.length === b[i].length && group.every((entry, j) => entry === b[i][j]));
+
 function toCompact(entry: MapIndexEntry): MapCompactEntry {
   return {
     id: entry.id,
@@ -116,8 +141,6 @@ function toCompact(entry: MapIndexEntry): MapCompactEntry {
     fileSize: entry.fileSize,
     mtimeMs: entry.mtimeMs,
     isVanillaMap: entry.isVanillaMap,
-    isPureVanilla: entry.isPureVanilla,
-    hasCustomAssets: entry.hasCustomAssets,
     missingAssetsCount: entry.missingAssetsCount,
     caseMismatchCount: entry.caseMismatchCount,
     unusedSceneryCount: entry.unusedSceneryCount,
@@ -149,6 +172,14 @@ function toCompact(entry: MapIndexEntry): MapCompactEntry {
   };
 }
 
+/** Filter and sort data from outside the scanner, e.g. the training model's view of every map */
+export interface MapQueryLens {
+  /** Only these map ids pass */
+  allow?: ReadonlySet<string>;
+  /** Stars per map id for sortField 'rating' */
+  stars?: ReadonlyMap<string, number>;
+}
+
 export class SoldatMapScanner {
   private soldatPath: string;
   private extraSources: ExtraMapSource[];
@@ -160,15 +191,26 @@ export class SoldatMapScanner {
   private sqliteCache: MapSqliteCache;
   private resolver: SoldatAssetResolver;
 
-  private memorySummaryCache = new Map<
-    string,
-    { mtimeMs: number; fileSize: number; summary: PmsSummaryData }
-  >();
+  private memorySummaryCache = new Map<string, CachedSummary>();
+  /** What the last scan noted for files it could not read. They are tried again with every scan. */
+  private unreadable = new Map<string, CachedSummary>();
   private existingThumbs = new Set<string>(); // hex crc32 lowercase
 
   private indexedById = new Map<string, InternalIndexedMap>();
   private itemsByCrcHex = new Map<string, InternalIndexedMap[]>();
   private defaultSortedList: InternalIndexedMap[] = [];
+  /** Changes whenever the list of maps does (see getIndexStamp) */
+  private indexGeneration = 0;
+  private readonly startedAt = Date.now().toString(36);
+  /** The generation of the last scan with changes, and the ids taken out of its list since, one step after another */
+  private scannedGeneration = 0;
+  private removedIds: string[][] = [];
+  /** The first scan is finished: from then on there is always a complete index */
+  private indexReady = false;
+  /** The version of the resolver the records of the index were built with */
+  private indexPictures = 0;
+  /** Two files of one source have the same id but for a number, which is new in every scan */
+  private numberedIds = false;
   private cachedMeta: IndexMetaResponse | null = null;
   private userData: UserDataStore | null = null;
   private duplicateGroups: MapIndexEntry[][] = [];
@@ -181,13 +223,12 @@ export class SoldatMapScanner {
     phase: 'idle',
     scannedFiles: 0,
     totalFiles: 0,
-    cachedHits: 0,
     parsedFiles: 0,
     failedFiles: 0,
+    unavailableSources: [],
     currentFile: '',
     mapsPerSec: 0,
     startedAt: 0,
-    durationMs: 0,
   };
 
   constructor(
@@ -221,10 +262,6 @@ export class SoldatMapScanner {
     return this.extraSources;
   }
 
-  public getCustomRules(): CustomPrefixRule[] {
-    return this.customRules;
-  }
-
   public getScanStatus(): ScanProgressStatus {
     return { ...this.scanStatus };
   }
@@ -233,10 +270,41 @@ export class SoldatMapScanner {
     const hex=hexCrc.toLowerCase();
     if(!/^[a-f0-9]{1,8}$/.test(hex))return null;
     if(mapId===undefined)return hex;
-    const m=this.getMapEntry(mapId);
+    const item=this.indexedById.get(mapId),m=item?.full;
     if(!m||(m.crc32>>>0).toString(16)!==hex)return null;
     const pkg=this.resolver.packageRootForMap(m.fullPath,m.sourceId);
-    return pkg?hex+'-'+this.resolver.packageRenderKey(pkg):hex;
+    if(pkg)return hex+'-'+this.resolver.packageRenderKey(pkg);
+    return item.renderKey?hex+'-'+item.renderKey:hex;
+  }
+
+  private hasThumbnail({ crc32 }: PmsSummaryData, renderKey?: string): boolean {
+    const hex = crc32.toString(16).toLowerCase();
+    return this.existingThumbs.has(renderKey ? hex + '-' + renderKey : hex);
+  }
+
+  /**
+   * Game-folder maps share one set of artwork, so their thumbnails used to be keyed by the PMS checksum alone and a
+   * picture drawn while a scenery file was missing (or before an image was replaced) stayed after the fix. The key
+   * now also covers what this map's texture, edges and used sceneries resolve to: only maps whose artwork changed get
+   * a new thumbnail. `s` keeps these keys apart from package keys.
+   */
+  private stockArtworkKey(assets: ResolvedAssetInfo[]): string {
+    const hash = createHash('sha256');
+    const stamp = (category: 'textures' | 'textures/edges' | 'scenery-gfx', name?: string | null) => {
+      if (!name) return null;
+      const entry = this.resolver.getExactDiskEntry(category, name);
+      return entry ? [name, entry.size, entry.mtimeMs] : [name];
+    };
+    for (const a of assets) {
+      if (a.category === 'scenery-gfx' && a.usedCount === 0) continue;
+      const category = a.category === 'textures' ? 'textures' : 'scenery-gfx';
+      hash.update(JSON.stringify([
+        a.referencedName.toLowerCase(), a.status,
+        stamp(category, a.diskName), stamp(category, a.pngOverrideDiskName),
+        category === 'textures' ? stamp('textures/edges', a.edgeDiskName) : null,
+      ]));
+    }
+    return 's' + hash.digest('hex').slice(0, 16);
   }
 
   public markThumbnailCached(cacheKey: string): void {
@@ -265,6 +333,26 @@ export class SoldatMapScanner {
     }
   }
 
+  /**
+   * The name of a thumbnail changes with the artwork of its map, so pictures that no map uses stay behind. Nothing is
+   * removed while a source is turned off or could not be read: its maps are not in the index.
+   */
+  public removeOldThumbnails(): void {
+    if (this.scanStatus.unavailableSources.length || this.extraSources.some((source) => !source.enabled)) return;
+    const used = new Set(this.defaultSortedList.map(({ full }) => this.thumbnailKey((full.crc32 >>> 0).toString(16), full.id)));
+    for (const key of this.existingThumbs) {
+      const file = path.join(this.thumbDir, key + '.webp');
+      try {
+        if (used.has(key) || Date.now() - fs.statSync(file).mtimeMs < THUMBNAIL_KEEP_MS) continue;
+        fs.unlinkSync(file);
+        this.existingThumbs.delete(key);
+      } catch {
+        // Somebody has it open: the next start tries again
+      }
+    }
+  }
+
+  /** Takes effect with the next forced scan, which reads the folders. */
   public updateConfig(soldatPath: string, extraSources: ExtraMapSource[]): void {
     this.soldatPath = soldatPath;
     this.extraSources = extraSources;
@@ -272,15 +360,12 @@ export class SoldatMapScanner {
   }
 
   /**
-   * Normalized root folders (with trailing separator) that a scan walks right now.
+   * Normalized root folders (with trailing separator) whose maps the last scan has all seen.
    */
   private getScannedRootKeys(): string[] {
-    const roots = [path.join(this.soldatPath, 'maps'), path.join(this.soldatPath, 'downloads', 'maps')];
-    for (const src of this.extraSources) {
-      if (src.enabled && src.path && fs.existsSync(src.path)) roots.push(src.path);
-    }
-    return roots.map((r) => {
-      const abs = diskPathKey(r);
+    const unread = new Set(this.scanStatus.unavailableSources.map((source) => source.id));
+    return this.mapFolders().filter(({ id }) => !unread.has(id)).map(({ dir }) => {
+      const abs = diskPathKey(dir);
       return abs.endsWith(path.sep) ? abs : abs + path.sep;
     });
   }
@@ -289,6 +374,7 @@ export class SoldatMapScanner {
     list: InternalIndexedMap[],
     classifier: ReturnType<typeof createMapClassifier>
   ): void {
+    this.listChanged();
     for (const item of list) {
       const cls = classifier.classify(item.full.baseName);
       item.full.prefix = cls.prefix;
@@ -305,10 +391,6 @@ export class SoldatMapScanner {
     }
   }
 
-  /**
-   * Re-classifies all indexed maps in RAM in ~10ms when user creates/edits custom prefixes!
-   * Zero disk I/O required!
-   */
   /** The summary cache only speeds up the next start, so a failed write (full disk, locked file) must not abort a scan */
   private writeCache(write: () => void): void {
     try {
@@ -318,12 +400,18 @@ export class SoldatMapScanner {
     }
   }
 
+  /** Closes the summary cache; nothing may be scanned after it */
+  public close(): void {
+    this.sqliteCache.close();
+  }
+
+  /** Sorts the maps of the index into the groups of changed prefix rules. Reads no file. */
   public updateCustomRules(customRules: CustomPrefixRule[], overrides = this.builtinPrefixOverrides): IndexMetaResponse {
     this.classifier = createMapClassifier(customRules, overrides);
     this.customRules = customRules;
     this.builtinPrefixOverrides = overrides;
     this.applyClassification(this.defaultSortedList, this.classifier);
-    this.cachedMeta = this.buildMetaSnapshot(this.scanStatus.durationMs);
+    this.cachedMeta = this.buildMetaSnapshot(this.cachedMeta?.scanDurationMs ?? 0);
     return this.cachedMeta;
   }
 
@@ -345,9 +433,67 @@ export class SoldatMapScanner {
     return this.duplicateGroups;
   }
 
-  /** True once the first scan finished and no scan is running (library tools need a current index) */
+  /** Changes whenever the list of maps does, also with a restart: open pages and caches derived from all maps compare it */
+  public getIndexStamp(): string {
+    return this.startedAt + '/' + this.indexGeneration;
+  }
+
+  /** The maps that left the list since it had this stamp; nothing when anything else changed as well */
+  public removedSince(stamp: string): string[] | undefined {
+    const [startedAt, generation] = stamp.split('/');
+    if (startedAt !== this.startedAt || Number(generation) < this.scannedGeneration) return undefined;
+    return this.removedIds.slice(Number(generation) - this.scannedGeneration).flat();
+  }
+
+  private listChanged(): void {
+    this.scannedGeneration = ++this.indexGeneration;
+    this.removedIds = [];
+  }
+
+  /** True from the end of the first scan on. A later scan replaces the index in one step when it is finished. */
   public isIndexReady(): boolean {
-    return this.cachedMeta !== null && !this.scanStatus.scanning;
+    return this.indexReady;
+  }
+
+  /**
+   * Takes maps whose files were moved away out of the index, which then is what a new scan would find. The library is
+   * read again only when a scan is under way that may still have seen the files.
+   */
+  public async removeMaps(ids: Iterable<string>): Promise<IndexMetaResponse> {
+    if (this.activeScanPromise || this.numberedIds || !this.cachedMeta) return this.scanAsync(false);
+    const gone = new Map<string, InternalIndexedMap>();
+    for (const id of ids) {
+      const item = this.indexedById.get(id);
+      if (item && !fs.existsSync(item.full.fullPath)) gone.set(id, item);
+    }
+    if (!gone.size) return this.cachedMeta;
+    const stays = ({ id }: MapIndexEntry) => !gone.has(id);
+    const pathKeys: string[] = [];
+    for (const [id, { full }] of gone) {
+      this.indexedById.delete(id);
+      const hex = (full.crc32 >>> 0).toString(16), sameCrc = this.itemsByCrcHex.get(hex)!.filter((item) => stays(item.full));
+      if (sameCrc.length) this.itemsByCrcHex.set(hex, sameCrc);
+      else this.itemsByCrcHex.delete(hex);
+      pathKeys.push(diskPathKey(full.fullPath));
+    }
+    this.defaultSortedList = this.defaultSortedList.filter((item) => stays(item.full));
+    this.duplicateGroups = this.duplicateGroups.flatMap((group) => {
+      if (group.every(stays)) return [group];
+      const left = group.filter(stays);
+      for (const { id } of left) setCopies(this.indexedById.get(id)!, left);
+      return left.length > 1 ? [left] : [];
+    });
+    this.forgetSummaries(pathKeys);
+    this.indexGeneration++;
+    this.removedIds.push([...gone.keys()]);
+    this.cachedMeta = this.buildMetaSnapshot(this.cachedMeta.scanDurationMs);
+    return this.cachedMeta;
+  }
+
+  private forgetSummaries(pathKeys: string[]): void {
+    if (!pathKeys.length) return;
+    for (const key of pathKeys) this.memorySummaryCache.delete(key);
+    this.writeCache(() => this.sqliteCache.deleteKeys(pathKeys));
   }
 
   /** Map details for the client: the scanned entry plus favourite / tags */
@@ -399,11 +545,12 @@ export class SoldatMapScanner {
 
   /**
    * Discovers .pms files across Soldat maps/, Soldat downloads/maps/, and all extra sources
-   * (with optional subfolder recursion up to depth 8 for massive 50,000+ map archives).
+   * (with optional subfolder recursion up to depth 8).
    */
   private discoverAllPmsFiles(): DiscoveredPmsFile[] {
     const discovered: DiscoveredPmsFile[] = [];
     const seenPaths = new Set<string>();
+    const unread = new Set<string>();
 
     const walkDir = (
       sourceId: string,
@@ -417,7 +564,9 @@ export class SoldatMapScanner {
       let entries: fs.Dirent[];
       try {
         entries = fs.readdirSync(currentDir, { withFileTypes: true });
-      } catch {
+      } catch (err) {
+        // A folder that was removed during the scan has no maps; one that cannot be opened may have many.
+        if (depth === 0 || (err as NodeJS.ErrnoException).code !== 'ENOENT') unread.add(sourceId);
         return;
       }
 
@@ -443,6 +592,12 @@ export class SoldatMapScanner {
         } else if (recursive && entry.isDirectory()) {
           const lowerDir = entry.name.toLowerCase();
           if (
+            // Maps the owner deleted are kept in folders of this name (library tools). They must
+            // not come back through a source that happens to contain the application's data.
+            lowerDir.startsWith('deleted-maps-') ||
+            // Folders of Windows on every drive, which nobody can open or which hold what was thrown away
+            lowerDir === 'system volume information' ||
+            lowerDir === '$recycle.bin' ||
             lowerDir === 'node_modules' ||
             lowerDir === '.git' ||
             lowerDir === 'scenery-gfx' ||
@@ -465,35 +620,74 @@ export class SoldatMapScanner {
       }
     };
 
-    const mainMapsDir = path.join(this.soldatPath, 'maps');
-    if (fs.existsSync(mainMapsDir)) {
-      walkDir('soldat', 'Soldat (main)', mainMapsDir, mainMapsDir, false, 0);
-    }
-
-    const dlMapsDir = path.join(this.soldatPath, 'downloads', 'maps');
-    if (fs.existsSync(dlMapsDir)) {
-      walkDir('soldat_dl', 'Soldat (Downloads)', dlMapsDir, dlMapsDir, true, 0);
-    }
-
-    for (const src of this.extraSources) {
-      if (!src.enabled || !src.path || !fs.existsSync(src.path)) continue;
-      // If user pointed at a parent Soldat root that contains maps/, scan from its root if recursive or maps/
-      walkDir(
-        src.id,
-        src.label || path.basename(src.path) || src.path,
-        src.path,
-        src.path,
-        src.recursive !== false,
-        0
-      );
-    }
+    const folders = this.mapFolders(true);
+    for (const { id, label, dir, recursive } of folders) walkDir(id, label, dir, dir, recursive, 0);
+    this.scanStatus.unavailableSources = folders.filter(({ id }) => unread.has(id)).map(({ id, label, dir }) => ({ id, label, path: dir }));
 
     return discovered;
   }
 
+  /** The folders with the maps of the library, in the order a scan walks them; with `missing` also those that should be there and are not */
+  private mapFolders(missing = false): Array<{ id: string; label: string; dir: string; recursive: boolean }> {
+    return [
+      { id: 'soldat', label: 'Soldat (main)', dir: path.join(this.soldatPath, 'maps'), recursive: false },
+      { id: 'soldat_dl', label: 'Soldat (Downloads)', dir: path.join(this.soldatPath, 'downloads', 'maps'), recursive: true },
+      // A source that points into a folder of deleted maps itself is not scanned either: the walk
+      // only passes over such folders on its way down.
+      ...this.extraSources
+        .filter((src) => src.enabled && src.path &&
+          !path.resolve(src.path).split(/[\\/]+/).some((part) => part.toLowerCase().startsWith('deleted-maps-')))
+        .map((src) => ({ id: src.id, label: src.label || path.basename(src.path) || src.path, dir: src.path, recursive: src.recursive !== false })),
+    ].filter(({ id, dir }) => (missing && id !== 'soldat_dl') || fs.existsSync(dir));
+  }
+
+  /** The id a scan gives to an existing map file; nothing when the file lies outside the library */
+  public mapIdOf(file: string): string | undefined {
+    // With the letter case of the disk, which the ids have
+    return this.placeInLibrary(fs.realpathSync.native(file), fs.realpathSync.native)?.mapId;
+  }
+
+  /** The same for a place where the file is not any more, or not yet */
+  public mapIdAt(place: string): string | undefined {
+    return this.placeInLibrary(place)?.mapId;
+  }
+
+  /** The opposite of mapIdAt: where the map with this id lies, or lay */
+  public placeOf(mapId: string, ext = '.pms'): string | undefined {
+    const folder = this.mapFolders().find(({ id }) => id === 'soldat' ? !mapId.includes(':') : mapId.startsWith(id + ':'));
+    return folder && path.join(folder.dir, (folder.id === 'soldat' ? mapId : mapId.slice(folder.id.length + 1)) + ext);
+  }
+
+  /** The folder of the map source that has this folder name in the backups */
+  public mapFolderNamed(segment: string): string | undefined {
+    return this.mapFolders().find(({ id, label }) => portableSegment(label || id, 'source') === segment)?.dir;
+  }
+
+  private placeInLibrary(file: string, real = (dir: string) => dir) {
+    for (const folder of this.mapFolders()) {
+      const relative = path.relative(real(folder.dir), file).replace(/\\/g, '/');
+      if (relative.startsWith('../') || path.isAbsolute(relative) || (!folder.recursive && relative.includes('/'))) continue;
+      return { ...folder, mapId: (folder.id === 'soldat' ? '' : `${folder.id}:`) + relative.slice(0, -4) };
+    }
+  }
+
+  /** A map file that lies elsewhere, as the library would show it at `place`: with the pictures a map there gets */
+  public describeAt(place: string, file: string): MapIndexEntry {
+    const at = this.placeInLibrary(place), fileName = path.basename(place), baseName = fileName.slice(0, -4);
+    const { size, mtimeMs } = fs.statSync(file), bytes = fs.readFileSync(file);
+    let summary: PmsSummaryData;
+    try {
+      summary = parsePmsSummary(bytes);
+    } catch (err) {
+      summary = unreadableSummary(err instanceof Error ? err.message : String(err), soldatCrc32(bytes));
+    }
+    return this.buildInternalMapRecord(at?.mapId ?? baseName, {
+      sourceId: at?.id ?? 'soldat', sourceLabel: at?.label ?? '', rootDir: path.dirname(place), fullPath: place, relNoExt: baseName, fileName, baseName,
+    }, size, mtimeMs, summary, this.classifier).full;
+  }
+
   /**
-   * Asynchronous, non-blocking chunked scanner capable of indexing 50,000+ maps
-   * with live progress reporting and transactional SQLite WAL persistence.
+   * Reads the maps in chunks with live progress, so the server answers during a scan, and saves each chunk in the cache.
    *
    * When a scan is already running, exactly one follow-up scan is queued and its promise returned,
    * so a caller that just wrote a new map (e.g. `_f` / `_o`) always gets an index that contains it.
@@ -527,216 +721,211 @@ export class SoldatMapScanner {
   }
 
   private async runScan(forceReloadAssets: boolean): Promise<IndexMetaResponse> {
-    {
-      const t0 = performance.now();
-      this.scanStatus = {
-        scanning: true,
-        phase: 'discovering',
-        scannedFiles: 0,
-        totalFiles: 0,
-        cachedHits: 0,
+    const t0 = performance.now();
+    this.scanStatus = {
+      scanning: true,
+      phase: 'discovering',
+      scannedFiles: 0,
+      totalFiles: 0,
         parsedFiles: 0,
-        failedFiles: 0,
-        currentFile: '',
-        mapsPerSec: 0,
-        startedAt: Date.now(),
-        durationMs: 0,
-      };
+      failedFiles: 0,
+      unavailableSources: this.scanStatus.unavailableSources,
+      currentFile: '',
+      mapsPerSec: 0,
+      startedAt: Date.now(),
+    };
 
-      try {
-        if (forceReloadAssets) {
-          this.resolver.reload();
-          this.refreshExistingThumbsSet();
+    try {
+      if (forceReloadAssets) {
+        this.resolver.reload();
+        this.refreshExistingThumbsSet();
+      }
+
+      const discovered = this.discoverAllPmsFiles();
+      this.scanStatus.phase = 'indexing';
+      this.scanStatus.totalFiles = discovered.length;
+
+      const classifier = this.classifier;
+      const pictures = this.resolver.version;
+      const nextIndexed = new Map<string, InternalIndexedMap>();
+      const unreadable = new Map<string, CachedSummary>();
+      let reused = 0, numberedIds = false;
+      const pendingDbUpserts: Array<CachedSummary & {pathKey:string}> = [];
+
+      const TURN_MS = 20;
+      let turn = t0;
+      const DB_FLUSH_SIZE = 600;
+      const discoveredPathKeys = new Set<string>();
+
+      for (let i = 0; i < discovered.length; i++) {
+        const d = discovered[i];
+        const pathKey = diskPathKey(d.fullPath);
+        discoveredPathKeys.add(pathKey);
+
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(d.fullPath);
+        } catch {
+          continue;
         }
 
-        const discovered = this.discoverAllPmsFiles();
-        this.scanStatus.phase = 'indexing';
-        this.scanStatus.totalFiles = discovered.length;
-
-        const classifier = this.classifier;
-        const nextIndexed = new Map<string, InternalIndexedMap>();
-        const pendingDbUpserts: Array<{
-          pathKey: string;
-          mtimeMs: number;
-          fileSize: number;
-          summary: PmsSummaryData;
-        }> = [];
-
-        const CHUNK_SIZE = 300;
-        const DB_FLUSH_SIZE = 600;
-        const discoveredPathKeys = new Set<string>();
-
-        for (let i = 0; i < discovered.length; i++) {
-          const d = discovered[i];
-          const pathKey = diskPathKey(d.fullPath);
-          discoveredPathKeys.add(pathKey);
-
-          let stat: fs.Stats;
+        let summary: PmsSummaryData;
+        const cached = this.memorySummaryCache.get(pathKey);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.changeTimeMs === stat.ctimeMs && cached.fileSize === stat.size) {
+          summary = cached.summary;
+        } else {
+          let buf: Buffer | null = null;
           try {
-            stat = fs.statSync(d.fullPath);
-          } catch {
-            continue;
-          }
-
-          let summary: PmsSummaryData;
-          const cached = this.memorySummaryCache.get(pathKey);
-          if (cached && cached.mtimeMs === stat.mtimeMs && cached.fileSize === stat.size) {
-            summary = cached.summary;
-            this.scanStatus.cachedHits++;
-          } else {
-            let buf: Buffer | null = null;
-            try {
-              buf = fs.readFileSync(d.fullPath);
-              summary = parsePmsSummary(buf);
-              this.memorySummaryCache.set(pathKey, {
-                mtimeMs: stat.mtimeMs,
-                fileSize: stat.size,
-                summary,
-              });
-              pendingDbUpserts.push({
-                pathKey,
-                mtimeMs: stat.mtimeMs,
-                fileSize: stat.size,
-                summary,
-              });
-              this.scanStatus.parsedFiles++;
-            } catch (err) {
-              this.scanStatus.failedFiles++;
-              summary = unreadableSummary(
-                err instanceof Error ? err.message : String(err),
-                buf ? soldatCrc32(buf) : 0
-              );
-            }
-          }
-
-          if (pendingDbUpserts.length >= DB_FLUSH_SIZE) {
-            this.writeCache(() => this.sqliteCache.upsertBatch(pendingDbUpserts));
-            pendingDbUpserts.length = 0;
-          }
-
-          let mapId = d.sourceId === 'soldat' ? d.relNoExt : `${d.sourceId}:${d.relNoExt}`;
-          if (nextIndexed.has(mapId)) {
-            mapId = `${mapId}#${i}`;
-          }
-
-          const internal = this.buildInternalMapRecord(
-            mapId,
-            d,
-            stat.size,
-            stat.mtimeMs,
-            summary,
-            classifier
-          );
-          nextIndexed.set(mapId, internal);
-
-          this.scanStatus.scannedFiles = i + 1;
-          this.scanStatus.currentFile = d.fileName;
-          const elapsedSec = Math.max(0.001, (performance.now() - t0) / 1000);
-          this.scanStatus.mapsPerSec = Math.round((i + 1) / elapsedSec);
-
-          // Yield event loop every CHUNK_SIZE maps so HTTP status/UI stays responsive on 50k maps
-          if ((i + 1) % CHUNK_SIZE === 0) {
-            await new Promise<void>((r) => setImmediate(r));
+            buf = fs.readFileSync(d.fullPath);
+            summary = parsePmsSummary(buf);
+            this.memorySummaryCache.set(pathKey, {
+              mtimeMs: stat.mtimeMs,
+              changeTimeMs: stat.ctimeMs,
+              fileSize: stat.size,
+              summary,
+            });
+            pendingDbUpserts.push({
+              pathKey,
+              mtimeMs: stat.mtimeMs,
+              changeTimeMs: stat.ctimeMs,
+              fileSize: stat.size,
+              summary,
+            });
+            this.scanStatus.parsedFiles++;
+          } catch (err) {
+            this.scanStatus.failedFiles++;
+            summary = unreadableSummary(
+              err instanceof Error ? err.message : String(err),
+              buf ? soldatCrc32(buf) : 0
+            );
+            const known = this.unreadable.get(pathKey);
+            if (known && known.mtimeMs === stat.mtimeMs && known.fileSize === stat.size && known.summary.crc32 === summary.crc32 &&
+                known.summary.parseWarnings[0] === summary.parseWarnings[0]) summary = known.summary;
+            unreadable.set(pathKey, { mtimeMs: stat.mtimeMs, changeTimeMs: stat.ctimeMs, fileSize: stat.size, summary });
           }
         }
 
-        if (pendingDbUpserts.length > 0) {
+        if (pendingDbUpserts.length >= DB_FLUSH_SIZE) {
           this.writeCache(() => this.sqliteCache.upsertBatch(pendingDbUpserts));
           pendingDbUpserts.length = 0;
         }
 
-        this.scanStatus.phase = 'finalizing';
-
-        // CRC lookup also serves thumbnails; several packages may share this map CRC.
-        const byCrc = new Map<number, InternalIndexedMap[]>();
-        for (const item of nextIndexed.values()) {
-          let arr = byCrc.get(item.full.crc32);
-          if (!arr) {
-            arr = [];
-            byCrc.set(item.full.crc32, arr);
-          }
-          arr.push(item);
-        }
-        const nextByCrcHex = new Map<string, InternalIndexedMap[]>();
-        for (const [crc, group] of byCrc.entries()) {
-          nextByCrcHex.set((crc >>> 0).toString(16), group);
+        let mapId = d.sourceId === 'soldat' ? d.relNoExt : `${d.sourceId}:${d.relNoExt}`;
+        if (nextIndexed.has(mapId)) {
+          mapId = `${mapId}#${i}`;
+          numberedIds = true;
         }
 
-        // Verify the cheap CRC/size candidates against the PMS and resolved artwork before exposing duplicates.
-        const byIdentity = new Map<string, InternalIndexedMap[]>();
-        for (const item of nextIndexed.values()) {
-          item.full.duplicateCount = 1;
-          item.compact.duplicateCount = 1;
-          item.full.duplicateMapIds = [];
-          const key = duplicateIdentityKey(item.full.crc32, item.full.fileSize);
-          if (!key) continue;
-          let arr = byIdentity.get(key);
-          if (!arr) {
-            arr = [];
-            byIdentity.set(key, arr);
-          }
-          arr.push(item);
+        let internal = this.indexedById.get(mapId);
+        if (internal && pictures === this.indexPictures && this.isCurrent(internal, d, summary)) {
+          reused++;
+          if (forceReloadAssets) internal.full.hasThumbnail = internal.compact.hasThumbnail = this.hasThumbnail(summary, internal.renderKey);
+        } else {
+          internal = this.buildInternalMapRecord(mapId, d, stat.size, stat.mtimeMs, summary, classifier);
         }
-        const nextDuplicateGroups: MapIndexEntry[][] = [];
-        // Only files seen in this scan are kept for the next one, so the cache cannot grow without bound
-        const previousDigests = this.duplicateDigests, duplicateDigests = new Map<string,string>();
-        this.duplicateDigests = duplicateDigests;
-        for (const candidates of byIdentity.values()) {
-          if (candidates.length < 2) continue;
-          for (const group of await confirmedDuplicateGroups(candidates.map(g => g.full), this.resolver, duplicateDigests, previousDigests)) {
-            const ids = group.map(g => g.id);
-            for (const entry of group) {
-              entry.duplicateCount = group.length;
-              nextIndexed.get(entry.id)!.compact.duplicateCount = group.length;
-              // Materialise sibling IDs only when map details are requested.
-              Object.defineProperty(entry, 'duplicateMapIds', { enumerable: true,
-                get: () => ids.filter(id => id !== entry.id) });
-            }
-            nextDuplicateGroups.push(group);
-          }
+        nextIndexed.set(mapId, internal);
+
+        this.scanStatus.scannedFiles = i + 1;
+        this.scanStatus.currentFile = d.fileName;
+        const elapsedSec = Math.max(0.001, (performance.now() - t0) / 1000);
+        this.scanStatus.mapsPerSec = Math.round((i + 1) / elapsedSec);
+
+        // By time and not by number of maps: after an update every map is read again, and the page has to open meanwhile
+        if (performance.now() - turn > TURN_MS) {
+          await new Promise<void>((r) => setImmediate(r));
+          turn = performance.now();
         }
-        this.duplicateGroups = nextDuplicateGroups;
-
-        // Default natural A-Z sort
-        const sorted = Array.from(nextIndexed.values()).sort((a, b) =>
-          NAME_COLLATOR.compare(a.compact.baseName, b.compact.baseName)
-        );
-
-        // Prefix rules edited while this scan ran must win over the classifier captured at its start
-        if (this.classifier !== classifier) {
-          this.applyClassification(sorted, this.classifier);
-        }
-
-        this.indexedById = nextIndexed;
-        this.itemsByCrcHex = nextByCrcHex;
-        this.defaultSortedList = sorted;
-
-        // Forget cached summaries of files that no longer exist (renamed / deleted maps)
-        // (only inside folders that were actually scanned: a disabled or unplugged archive keeps its cache)
-        const scannedRoots = this.getScannedRootKeys();
-        const stalePathKeys: string[] = [];
-        for (const key of this.memorySummaryCache.keys()) {
-          if (!discoveredPathKeys.has(key) && scannedRoots.some((root) => key.startsWith(root))) {
-            stalePathKeys.push(key);
-          }
-        }
-        if (stalePathKeys.length > 0) {
-          for (const key of stalePathKeys) this.memorySummaryCache.delete(key);
-          this.writeCache(() => this.sqliteCache.deleteKeys(stalePathKeys));
-        }
-
-        const durationMs = Math.round((performance.now() - t0) * 10) / 10;
-        this.scanStatus.scanning = false;
-        this.scanStatus.phase = 'idle';
-        this.scanStatus.durationMs = durationMs;
-
-        this.cachedMeta = this.buildMetaSnapshot(durationMs);
-        return this.cachedMeta;
-      } finally {
-        this.scanStatus.scanning = false;
-        this.scanStatus.phase = 'idle';
       }
+
+      if (pendingDbUpserts.length > 0) {
+        this.writeCache(() => this.sqliteCache.upsertBatch(pendingDbUpserts));
+        pendingDbUpserts.length = 0;
+      }
+
+      this.scanStatus.phase = 'finalizing';
+
+      // CRC lookup also serves thumbnails; several packages may share this map CRC.
+      const byCrc = new Map<number, InternalIndexedMap[]>();
+      for (const item of nextIndexed.values()) {
+        let arr = byCrc.get(item.full.crc32);
+        if (!arr) {
+          arr = [];
+          byCrc.set(item.full.crc32, arr);
+        }
+        arr.push(item);
+      }
+      const nextByCrcHex = new Map<string, InternalIndexedMap[]>();
+      for (const [crc, group] of byCrc.entries()) {
+        nextByCrcHex.set((crc >>> 0).toString(16), group);
+      }
+
+      // Verify the cheap CRC/size candidates against the PMS and resolved artwork before exposing duplicates.
+      const byIdentity = new Map<string, InternalIndexedMap[]>();
+      for (const item of nextIndexed.values()) {
+        const key = duplicateIdentityKey(item.full.crc32, item.full.fileSize);
+        if (!key) continue;
+        let arr = byIdentity.get(key);
+        if (!arr) {
+          arr = [];
+          byIdentity.set(key, arr);
+        }
+        arr.push(item);
+      }
+      const nextDuplicateGroups: MapIndexEntry[][] = [];
+      // Only files seen in this scan are kept for the next one, so the cache cannot grow without bound
+      const previousDigests = this.duplicateDigests, duplicateDigests = new Map<string,string>();
+      this.duplicateDigests = duplicateDigests;
+      for (const candidates of byIdentity.values()) {
+        if (candidates.length < 2) continue;
+        nextDuplicateGroups.push(...await confirmedDuplicateGroups(candidates.map(g => g.full), this.resolver, duplicateDigests, previousDigests));
+      }
+
+      // Default natural A-Z sort
+      const sorted = Array.from(nextIndexed.values()).sort((a, b) =>
+        NAME_COLLATOR.compare(a.compact.baseName, b.compact.baseName)
+      );
+
+      // Prefix rules edited while this scan ran must win over the classifier captured at its start
+      if (this.classifier !== classifier) {
+        this.applyClassification(sorted, this.classifier);
+      }
+
+      // Records are shared with the index that was in use until here, so they change in the same step as it is replaced
+      const copies = new Map(nextDuplicateGroups.flatMap((group) => group.map((entry): [string, MapIndexEntry[]] => [entry.id, group])));
+      for (const [id, item] of nextIndexed) setCopies(item, copies.get(id));
+      if (!this.indexReady || reused < nextIndexed.size || reused < this.indexedById.size || !sameGroups(nextDuplicateGroups, this.duplicateGroups)) this.listChanged();
+      this.duplicateGroups = nextDuplicateGroups;
+      this.indexedById = nextIndexed;
+      this.itemsByCrcHex = nextByCrcHex;
+      this.defaultSortedList = sorted;
+      this.indexPictures = pictures;
+      this.numberedIds = numberedIds;
+      this.unreadable = unreadable;
+      this.indexReady = true;
+
+      // Forget cached summaries of files that no longer exist (renamed / deleted maps)
+      // (only inside folders that were actually scanned: a disabled or unplugged archive keeps its cache)
+      const scannedRoots = this.getScannedRootKeys();
+      this.forgetSummaries([...this.memorySummaryCache.keys()].filter((key) =>
+        !discoveredPathKeys.has(key) && scannedRoots.some((root) => key.startsWith(root))));
+
+      const durationMs = Math.round((performance.now() - t0) * 10) / 10;
+      this.scanStatus.scanning = false;
+      this.scanStatus.phase = 'idle';
+
+      this.cachedMeta = this.buildMetaSnapshot(durationMs);
+      return this.cachedMeta;
+    } finally {
+      this.scanStatus.scanning = false;
+      this.scanStatus.phase = 'idle';
     }
+  }
+
+  /** Whether a record of the index is what this file would give again. Its category follows the prefix rules by itself. */
+  private isCurrent({ full, renderKey, summary }: InternalIndexedMap, d: DiscoveredPmsFile, found: PmsSummaryData): boolean {
+    if (summary !== found || full.fullPath !== d.fullPath || full.sourceLabel !== d.sourceLabel) return false;
+    const packageRoot = this.resolver.packageRootForMap(d.fullPath, d.sourceId);
+    return !packageRoot || renderKey === this.resolver.packageRenderKey(packageRoot);
   }
 
   private buildInternalMapRecord(
@@ -787,11 +976,9 @@ export class SoldatMapScanner {
       if (!sc.isVanilla && sc.status !== 'missing') customAssetsCount++;
     }
 
-    const hasCustomAssets = customAssetsCount > 0;
-    const isPureVanilla = isVanillaMap && !hasCustomAssets;
     const cls = classifier.classify(d.baseName);
-    const hexCrc = summary.crc32.toString(16).toLowerCase();
-    const hasThumbnail = this.existingThumbs.has(packageRoot?hexCrc+'-'+this.resolver.packageRenderKey(packageRoot):hexCrc);
+    const renderKey = packageRoot ? this.resolver.packageRenderKey(packageRoot) : this.stockArtworkKey([textureInfo, ...sceneryAssets]);
+    const hasThumbnail = this.hasThumbnail(summary, renderKey);
 
     const polyWidth = Math.round(summary.polyBounds.width);
     const polyHeight = Math.round(summary.polyBounds.height);
@@ -822,8 +1009,6 @@ export class SoldatMapScanner {
       fileSize,
       mtimeMs,
       isVanillaMap,
-      isPureVanilla,
-      hasCustomAssets,
       missingAssetsCount,
       caseMismatchCount,
       unusedSceneryCount,
@@ -850,6 +1035,7 @@ export class SoldatMapScanner {
       steps: summary.steps,
       polygonCount: summary.polygonCount,
       polyTypeCounts: summary.polyTypeCounts,
+      ground: summary.ground,
       propCount: summary.propCount,
       activePropCount: summary.activePropCount,
       propLevelCounts: summary.propLevelCounts,
@@ -879,6 +1065,8 @@ export class SoldatMapScanner {
       titleLower: summary.mapName.toLowerCase(),
       textureLower: summary.texture.toLowerCase(),
       sceneryLower: activeSceneryNames.join('\n'),
+      renderKey,
+      summary,
     };
   }
 
@@ -887,7 +1075,6 @@ export class SoldatMapScanner {
       fs.existsSync(this.soldatPath) && fs.existsSync(path.join(this.soldatPath, 'maps'));
 
     const classifier = this.classifier;
-    const prefixCounts = new Map<string, number>();
     const groupPrefixCounts = new Map<string, Map<string, number>>();
     const subprefixCounts = new Map<string, { parentPrefix: string; count: number }>();
     const sourceCounts = new Map<string, { label: string; path: string; count: number }>();
@@ -901,7 +1088,6 @@ export class SoldatMapScanner {
 
     for (const item of this.defaultSortedList) {
       const m = item.compact;
-      prefixCounts.set(m.prefix, (prefixCounts.get(m.prefix) ?? 0) + 1);
 
       let gMap = groupPrefixCounts.get(m.modeGroupId);
       if (!gMap) {
@@ -937,13 +1123,6 @@ export class SoldatMapScanner {
       if (m.duplicateCount > 1) duplicateMapsCount++;
       if (m.limitViolationCount > 0 || m.parseWarningCount > 0) incompatibleMapsCount++;
     }
-
-    const prefixes: PrefixCountItem[] = Array.from(prefixCounts.entries())
-      .map(([prefix, count]) => ({
-        ...classifier.getPrefixMeta(prefix),
-        count,
-      }))
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 
     // Build ordered ModeGroups (including custom groups + built-in groups with >=1 map or top built-ins)
     const allGroupIds = new Set<string>([
@@ -993,8 +1172,7 @@ export class SoldatMapScanner {
         parentPrefix: v.parentPrefix,
         count: v.count,
       }))
-      .sort((a, b) => b.count - a.count || a.subprefix.localeCompare(b.subprefix))
-      .slice(0, 200);
+      .sort((a, b) => b.count - a.count || a.subprefix.localeCompare(b.subprefix));
 
     const sources: SourceCountItem[] = Array.from(sourceCounts.entries()).map(([id, v]) => ({
       id,
@@ -1016,6 +1194,7 @@ export class SoldatMapScanner {
       validSoldatDir,
       scanStatus: { ...this.scanStatus },
       scanDurationMs,
+      index: this.getIndexStamp(),
       totalMaps: this.defaultSortedList.length,
       vanillaMapsCount,
       customMapsCount,
@@ -1025,7 +1204,6 @@ export class SoldatMapScanner {
       incompatibleMapsCount,
       ...this.getUserDataSummary(),
       modeGroups,
-      prefixes,
       discoveredSubprefixes,
       sources,
       defaultMapId,
@@ -1035,7 +1213,8 @@ export class SoldatMapScanner {
   /**
    * Filters & sorts up to 100,000 maps in ~4ms and returns the requested virtual window.
    */
-  private filterAndSortInternal(req: MapQueryRequest): InternalIndexedMap[] {
+  private filterAndSortInternal(req: MapQueryRequest, lens?: MapQueryLens): InternalIndexedMap[] {
+    const allow = lens?.allow;
     const statusFilter = req.statusFilter || 'all';
     const modeSet =
       req.modeGroupIds && req.modeGroupIds.length > 0 ? new Set(req.modeGroupIds) : null;
@@ -1067,6 +1246,7 @@ export class SoldatMapScanner {
         continue;
       }
       if (statusFilter === 'in_pack' && (!packSet || !packSet.has(m.id))) continue;
+      if (allow && !allow.has(m.id)) continue;
       if (statusFilter === 'favorites' && !this.userData?.get(m.id)?.favorite) continue;
 
       // Categories, prefixes and sub-prefixes picked in the sidebar add up (Ctrl+click selects several)
@@ -1107,6 +1287,23 @@ export class SoldatMapScanner {
       if (sortDir === 'desc') {
         matched.reverse();
       }
+      // Maps called like the words come before those that only use a picture of that name
+      const words = searchTerms.filter(isWord);
+      if (words.length > 0) {
+        const named = matched.filter((item) => !this.wordOutsideName(item, words));
+        if (named.length < matched.length) {
+          return [...named, ...matched.filter((item) => this.wordOutsideName(item, words))];
+        }
+      }
+    } else if (sortField === 'rating') {
+      // Maps without a rating keep their name order after the rated ones
+      const stars = lens?.stars;
+      const value = (x: InternalIndexedMap) => stars?.get(x.compact.id) ?? -1;
+      matched.sort((a, b) => {
+        const va = value(a), vb = value(b);
+        if (va < 0 || vb < 0) return (va < 0 ? 1 : 0) - (vb < 0 ? 1 : 0);
+        return (va - vb) * dirMul;
+      });
     } else {
       matched.sort((a, b) => {
         const ma = a.compact;
@@ -1131,6 +1328,18 @@ export class SoldatMapScanner {
     }
 
     return matched;
+  }
+
+  /** The first word that is in neither the file name nor the title */
+  private wordOutsideName(item: InternalIndexedMap, words: Word[]): Word | undefined {
+    return words.find(({ value }) => !item.nameLower.includes(value) && !item.titleLower.includes(value));
+  }
+
+  private withFoundIn(item: InternalIndexedMap, words: Word[]): MapCompactEntry {
+    const entry = this.withUserData(item.compact), word = this.wordOutsideName(item, words);
+    if (!word) return entry;
+    const scenery = item.full.sceneryAssets.find((s) => s.usedCount > 0 && s.referencedName.toLowerCase().includes(word.value));
+    return { ...entry, foundIn: scenery ? { kind: 'scenery', name: scenery.referencedName } : { kind: 'texture', name: entry.texture } };
   }
 
   private numericFieldValue(m: MapCompactEntry, field: SearchNumericField): number {
@@ -1220,6 +1429,11 @@ export class SoldatMapScanner {
           case 'scenery':
             hit = item.sceneryLower.includes(v);
             break;
+          case 'uses': {
+            const picture = path.parse(v).name;
+            hit = item.sceneryLower.includes(picture) && item.sceneryLower.split('\n').some((name) => path.parse(name).name === picture);
+            break;
+          }
           case 'prefix':
             hit = item.nameLower.startsWith(v);
             break;
@@ -1243,29 +1457,29 @@ export class SoldatMapScanner {
     return term.negate ? !hit : hit;
   }
 
-  public queryMaps(req: MapQueryRequest): MapQueryResponse {
-    const t0 = performance.now();
-    const matched = this.filterAndSortInternal(req);
+  public queryMaps(req: MapQueryRequest, lens?: MapQueryLens): MapQueryResponse {
+    const matched = this.filterAndSortInternal(req, lens);
     const offset = Math.max(0, Math.floor(req.offset ?? 0));
     const limit = Math.max(1, Math.min(2000, Math.floor(req.limit ?? 300)));
 
-    const items = matched.slice(offset, offset + limit).map((x) => this.withUserData(x.compact));
-    const queryDurationMs = Math.round((performance.now() - t0) * 100) / 100;
+    const words = parseSearchQuery(req.searchQuery || '').terms.filter(isWord);
+    const items = matched.slice(offset, offset + limit).map((x) => this.withFoundIn(x, words));
 
     return {
       totalFiltered: matched.length,
       offset,
       limit,
       items,
-      queryDurationMs,
+      ...(req.locateId ? { locatedIndex: matched.findIndex((x) => x.compact.id === req.locateId) } : {}),
+      index: this.getIndexStamp(),
     };
   }
 
-  public queryMatchingIds(req: MapQueryRequest): string[] {
-    return this.filterAndSortInternal(req).map((x) => x.compact.id);
+  public queryMatchingIds(req: MapQueryRequest, lens?: MapQueryLens): string[] {
+    return this.filterAndSortInternal(req, lens).map((x) => x.compact.id);
   }
 
-  public queryMatchingCompacts(req: MapQueryRequest): MapCompactEntry[] {
-    return this.filterAndSortInternal(req).map((x) => this.withUserData(x.compact));
+  public queryMatchingCompacts(req: MapQueryRequest, lens?: MapQueryLens): MapCompactEntry[] {
+    return this.filterAndSortInternal(req, lens).map((x) => this.withUserData(x.compact));
   }
 }

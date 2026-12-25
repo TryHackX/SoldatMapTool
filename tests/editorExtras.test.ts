@@ -1,13 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   createPolygonFromPoints,
-  isClockwisePolygon,
   mirrorMapElements,
+  polygonSignedArea2,
 } from '../src/shared/pmsCompiler';
 import { validateMapDocument } from '../src/shared/mapValidator';
 import {
@@ -18,21 +16,20 @@ import {
   PmsSpawnpoint,
   PmsWaypoint,
 } from '../src/shared/pmsParser';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { createEmptyMap } from '../src/shared/emptyMap';
+import { fixtureMap } from './fixtures/maps';
 import {
   emptySelection,
   extractSelectionBundle,
   insertElementBundle,
 } from '../src/client/editor/EditorDocument';
-import { PL } from '../src/client/i18n/pl/index';
 import { SoldatMapEditorService } from '../src/server/editorService';
 import { GeneratedOutputRegistry } from '../src/server/safeFileWriter';
-import { SERVER_PL } from '../src/server/i18nPl';
-import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { buildSyntheticPms } from './helpers';
+import { openScanner, tempDir } from './scratch';
 
 test('mirrorMapElements: mirror_copy & flip_in_place preserve CW winding, reflect rotated props, swap teams, and remap bot links', () => {
-  const base = createMapFromTemplate('empty', { title: 'Mirror Test', texture: 'grass.bmp' });
+  const base = createEmptyMap({ title: 'Mirror Test', texture: 'grass.bmp' });
 
   // Alpha-bullet polygon (type 10) on the left side of X = 0
   const alphaPoly = createPolygonFromPoints(
@@ -136,7 +133,7 @@ test('mirrorMapElements: mirror_copy & flip_in_place preserve CW winding, reflec
   // Every polygon (original + mirrored) must remain strictly clockwise!
   for (const poly of copied.nextMap.polygons) {
     assert.equal(
-      isClockwisePolygon(poly),
+      polygonSignedArea2(...poly.vertices) > 0,
       true,
       'Mirrored polygon must have clockwise winding'
     );
@@ -226,7 +223,7 @@ test('mirrorMapElements: mirror_copy & flip_in_place preserve CW winding, reflec
 });
 
 test('validateMapDocument detects limits, geometry flaws, missing assets, CTF rules, buried spawns, and narrow soldier passages', () => {
-  const base = createMapFromTemplate('empty', { title: 'Validator Test', texture: 'missing_tex.bmp' });
+  const base = createEmptyMap({ title: 'Validator Test', texture: 'missing_tex.bmp' });
 
   // 1. Solid left wall [x: -40..0, y: 0..100] (2 CW triangles)
   const leftWallA = createPolygonFromPoints([
@@ -344,7 +341,7 @@ test('validateMapDocument detects limits, geometry flaws, missing assets, CTF ru
   // Collision is judged by the stored normals (the triangle at #7 carries normals from another triangle)
   assert.deepEqual(byId.get('poly_normals')?.fix, { kind: 'repair_normals', polygons: [6] });
   assert.equal(byId.get('poly_normals')?.severity, 'warning');
-  assert.deepEqual(byId.get('poly_dup')?.fix, { kind: 'delete_polygons', polygons: [4] }, 'only the later copy');
+  assert.deepEqual(byId.get('poly_dup')?.fix, { kind: 'delete_polygons', polygons: [0] }, 'only the copy that is drawn first, under the other one');
   assert.ok(byId.has('poly_giant'), 'Flags giant multi-sector 2D triangle');
   assert.ok(byId.has('spawn_inside_poly_2'), 'Flags spawn #3 buried inside solid polygon while ignoring air spawn #1');
   assert.ok(![...byId.keys()].some((id) => id.startsWith('narrow_passage_')), 'gap hints only on request');
@@ -363,8 +360,8 @@ test('validateMapDocument detects limits, geometry flaws, missing assets, CTF ru
   };
   assert.ok(!validateMapDocument(layered, options).some((i) => i.id === 'poly_dup'));
 
-  // Verify that widening the wall passage to 16 units clears narrow_passage_* and starter CTF template passes 100%!
-  const healthyCtf = createMapFromTemplate('ctf_symmetric', {
+  // The CTF fixture has enough room for the player to pass between the walls.
+  const healthyCtf = fixtureMap('ctf', {
     title: 'Healthy CTF',
     texture: 'grass.bmp',
   });
@@ -373,164 +370,84 @@ test('validateMapDocument detects limits, geometry flaws, missing assets, CTF ru
     knownSceneriesLower: new Set(['crate.png']),
     mapBaseName: 'ctf_healthy',
   });
-  assert.deepEqual(healthyIssues, [], 'CTF starter template passes all validation checks with 0 issues');
+  assert.deepEqual(healthyIssues, [], 'CTF fixture passes all validation checks with 0 issues');
+});
+
+test('the search for narrow gaps leaves out far away corners and still finds the gaps of the map', () => {
+  const triangle = (...corners: Array<[number, number]>) =>
+    createPolygonFromPoints(corners.map(([x, y]) => ({ x, y })) as Parameters<typeof createPolygonFromPoints>[0]);
+  const near = [triangle([0, 0], [100, 0], [100, 200]), triangle([105, 0], [205, 0], [105, 200])];
+  const gaps = (far: ReturnType<typeof triangle>[]) =>
+    validateMapDocument({ ...createEmptyMap(), polygons: [...near, ...far] }, { includeHints: true })
+      .filter((i) => i.id.startsWith('narrow_passage_')).map((i) => i.selection!.polygons);
+  assert.deepEqual(gaps([])[0], [0, 1]);
+  const started = performance.now();
+  assert.deepEqual(gaps([triangle([0, 1000], [5e7, 1000], [0, 5e7]), triangle([-9e5, 3000], [9e5, 3000], [0, 9e5])]), gaps([]));
+  assert.ok(performance.now() - started < 1500, 'no more than a moment');
 });
 
 test('SoldatMapEditorService: Prefabs CRUD and cross-map bundle instantiation', async () => {
-  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-editor-prefabs-'));
-  try {
-    const soldatRoot = path.join(baseDir, 'Soldat');
-    const mapsDir = path.join(soldatRoot, 'maps');
-    const exportsDir = path.join(baseDir, 'exports');
-    const dataDir = path.join(baseDir, 'data');
-    const cacheDir = path.join(dataDir, 'cache');
-    const thumbsDir = path.join(cacheDir, 'thumbnails');
-    const backupsDir = path.join(dataDir, 'backups');
-    fs.mkdirSync(mapsDir, { recursive: true });
-    fs.mkdirSync(thumbsDir, { recursive: true });
+  const baseDir = tempDir('sms-editor-prefabs-');
+  const soldatRoot = path.join(baseDir, 'Soldat');
+  const mapsDir = path.join(soldatRoot, 'maps');
+  const exportsDir = path.join(baseDir, 'exports');
+  const dataDir = path.join(baseDir, 'data');
+  const cacheDir = path.join(dataDir, 'cache');
+  const thumbsDir = path.join(cacheDir, 'thumbnails');
+  const backupsDir = path.join(dataDir, 'backups');
+  fs.mkdirSync(mapsDir, { recursive: true });
+  fs.mkdirSync(thumbsDir, { recursive: true });
 
-    const scanner = new SoldatMapScanner(soldatRoot, [], [], cacheDir, thumbsDir);
-    await scanner.scanAsync(true);
-    const registry = new GeneratedOutputRegistry(path.join(dataDir, 'generated-outputs.json'));
-    const service = new SoldatMapEditorService(scanner, exportsDir, dataDir, backupsDir, registry);
+  const scanner = openScanner(soldatRoot, [], [], cacheDir, thumbsDir);
+  await scanner.scanAsync(true);
+  const registry = new GeneratedOutputRegistry(path.join(dataDir, 'generated-outputs.json'));
+  const service = new SoldatMapEditorService(scanner, exportsDir, dataDir, backupsDir, registry);
 
-    assert.deepEqual(service.listPrefabs(), []);
+  assert.deepEqual(service.listPrefabs(), []);
 
-    const srcMap = parsePmsFull(
-      buildSyntheticPms({ props: 1, scenery: ['bunker.png'], colliders: 1, spawns: 1 })
-    );
-    const extracted = extractSelectionBundle(srcMap, {
-      ...emptySelection(),
-      polygons: [0],
-      props: [0],
-      colliders: [0],
-      spawns: [0],
-    });
-    assert.ok(extracted);
+  const srcMap = parsePmsFull(
+    buildSyntheticPms({ props: 1, scenery: ['bunker.png'], colliders: 1, spawns: 1 })
+  );
+  const extracted = extractSelectionBundle(srcMap, {
+    ...emptySelection(),
+    polygons: [0],
+    props: [0],
+    colliders: [0],
+    spawns: [0],
+  });
+  assert.ok(extracted);
 
-    // Create prefab
-    const saved = service.savePrefab({
-      name: 'Alpha Bunker',
-      bounds: extracted.bounds,
-      bundle: extracted.bundle,
-    });
-    assert.equal(saved.name, 'Alpha Bunker');
-    assert.equal(service.listPrefabs().length, 1);
+  // Create prefab
+  const saved = service.savePrefab({
+    name: 'Alpha Bunker',
+    bounds: extracted.bounds,
+    bundle: extracted.bundle,
+  });
+  assert.equal(saved.name, 'Alpha Bunker');
+  assert.equal(service.listPrefabs().length, 1);
 
-    // Update existing prefab by id
-    const updated = service.savePrefab({
-      id: saved.id,
-      name: 'Alpha Bunker v2',
-      bounds: extracted.bounds,
-      bundle: extracted.bundle,
-    });
-    assert.equal(updated.id, saved.id);
-    assert.equal(updated.name, 'Alpha Bunker v2');
-    assert.equal(service.listPrefabs().length, 1);
+  // Update existing prefab by id
+  const updated = service.savePrefab({
+    id: saved.id,
+    name: 'Alpha Bunker v2',
+    bounds: extracted.bounds,
+    bundle: extracted.bundle,
+  });
+  assert.equal(updated.id, saved.id);
+  assert.equal(updated.name, 'Alpha Bunker v2');
+  assert.equal(service.listPrefabs().length, 1);
 
-    // Stamp prefab onto a blank map
-    const targetBlank = createMapFromTemplate('empty', { title: 'Target', texture: 'grass.bmp' });
-    const stamped = insertElementBundle(targetBlank, updated.bundle, updated.bounds, 250, -80);
-    assert.equal(stamped.nextMap.polygons.length, 1);
-    assert.equal(stamped.nextMap.props.length, 1);
-    assert.equal(stamped.nextMap.scenery[0].filename, 'bunker.png');
-    assert.equal(stamped.nextMap.colliders.length, 1);
-    assert.equal(stamped.nextMap.spawnpoints.length, 1);
+  // Stamp prefab onto a blank map
+  const targetBlank = createEmptyMap({ title: 'Target', texture: 'grass.bmp' });
+  const stamped = insertElementBundle(targetBlank, updated.bundle, updated.bounds, 250, -80);
+  assert.equal(stamped.nextMap.polygons.length, 1);
+  assert.equal(stamped.nextMap.props.length, 1);
+  assert.equal(stamped.nextMap.scenery[0].filename, 'bunker.png');
+  assert.equal(stamped.nextMap.colliders.length, 1);
+  assert.equal(stamped.nextMap.spawnpoints.length, 1);
 
-    // Delete prefab
-    service.deletePrefab(saved.id);
-    assert.deepEqual(service.listPrefabs(), []);
-  } finally {
-    try {
-      fs.rmSync(baseDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-    } catch {
-      // Ignore Windows temp lock
-    }
-  }
+  // Delete prefab
+  service.deletePrefab(saved.id);
+  assert.deepEqual(service.listPrefabs(), []);
 });
 
-test('i18n completeness audit: every Map Editor UI string, validator key, template string & server error has a Polish translation', () => {
-  function walkTsFiles(dir: string): string[] {
-    const out: string[] = [];
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) out.push(...walkTsFiles(full));
-      else if (/\.(ts|tsx)$/.test(ent.name)) out.push(full);
-    }
-    return out;
-  }
-
-  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const clientFiles = [
-    ...walkTsFiles(path.join(rootDir, 'src/client/editor')),
-    path.join(rootDir, 'src/shared/mapValidator.ts'),
-    path.join(rootDir, 'src/shared/pmsCompiler.ts'),
-    path.join(rootDir, 'src/shared/editorTemplates.ts'),
-  ];
-
-  const missingClient: string[] = [];
-  const singlePatterns = [
-    /\b(?:t|tr)\(\s*'((?:\\'|[^'])+)'/g,
-    /\b(?:messageKey|labelEn|hintEn|nameEn|descriptionEn)\s*:\s*'((?:\\'|[^'])+)'/g,
-    /\bcommitMutation\(\s*'((?:\\'|[^'])+)'/g,
-    /\blabel\s*:\s*'((?:\\'|[^'])+)'/g,
-  ];
-
-  for (const file of clientFiles) {
-    const src = fs.readFileSync(file, 'utf8');
-    const rel = path.relative(rootDir, file);
-    for (const re of singlePatterns) {
-      re.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(src)) !== null) {
-        const key = m[1]?.replace(/\\'/g, "'");
-        if (key && !(key in PL)) {
-          missingClient.push(`${rel}: ${JSON.stringify(key)}`);
-        }
-      }
-    }
-    // messageKey chosen by a condition (`messageKey: n === 1 ? 'one…' : 'many…'`): every literal up to the next field
-    let mk = src.indexOf('messageKey:');
-    while (mk >= 0) {
-      const end = src.slice(mk).search(/\n\s*(messageParams|selection|fix|focusBounds|focusPoint)\b|\n\s*\}/);
-      const chunk = src.slice(mk, end > 0 ? mk + end : mk + 400);
-      for (const lit of chunk.matchAll(/'((?:\\'|[^'])+)'/g)) {
-        const key = lit[1].replace(/\\'/g, "'");
-        if (!(key in PL)) missingClient.push(`${rel}: ${JSON.stringify(key)}`);
-      }
-      mk = src.indexOf('messageKey:', mk + 11);
-    }
-    const tpRe = /\btp\(\s*[^,]+,\s*'((?:\\'|[^'])+)'\s*,\s*'((?:\\'|[^'])+)'/g;
-    let tm: RegExpExecArray | null;
-    while ((tm = tpRe.exec(src)) !== null) {
-      const pairKey = `${tm[1].replace(/\\'/g, "'")}|${tm[2].replace(/\\'/g, "'")}`;
-      if (!(pairKey in PL)) {
-        missingClient.push(`${rel}: tp(${JSON.stringify(pairKey)})`);
-      }
-    }
-  }
-
-  assert.deepEqual(
-    missingClient,
-    [],
-    `Missing client Polish translations:\n${missingClient.join('\n')}`
-  );
-
-  const serverFile = path.join(rootDir, 'src/server/editorService.ts');
-  const serverSrc = fs.readFileSync(serverFile, 'utf8');
-  const missingServer: string[] = [];
-  const serverRe = /\bt\(\s*(?:req\s*,\s*)?'((?:\\'|[^'])+)'/g;
-  let sm: RegExpExecArray | null;
-  while ((sm = serverRe.exec(serverSrc)) !== null) {
-    const key = sm[1].replace(/\\'/g, "'");
-    if (!(key in SERVER_PL)) {
-      missingServer.push(JSON.stringify(key));
-    }
-  }
-
-  assert.deepEqual(
-    missingServer,
-    [],
-    `Missing server Polish translations in editorService.ts:\n${missingServer.join('\n')}`
-  );
-});

@@ -1,40 +1,50 @@
 import { diskPathKey } from './diskPath';
 import { exportGuardedMap } from './wallProtectionExport';
+import { reviewMissingScenery } from './missingScenery';
 import { WALL_PLAN_VERSION } from '../shared/wallProtection';
 import { installLocalRestart } from './localRestart';
 import { createAdminRouter } from './adminRouter';
+import { GeneratorService } from './generatorService';
+import { repairInstall } from './mapAiRun';
 import { createArchiveJobs } from './archiveJobs';
 import { createLibrarySimilarityRouter } from './librarySimilarityJobs';
 import express from 'express';
 import { loadClimbProfile } from './courseProfile';
-import { collectExperimentData } from './climbExperimentData';
+import { aiCategorySummary, libraryLens, trainingLabelsRouter } from './trainingLabels';
+import { excludeCopies, labelledLibrary, mapTrainingKeys, modeTagsToCategories } from './trainingStore';
+import { BackedUpMaps } from './backedUpMaps';
+import { FirstNames } from './firstNames';
+import { createLibraryRouter } from './libraryRouter';
+import { recordCorrection, sceneryCorrectionsRouter } from './sceneryCorrections';
+import { activeVisual } from './visualService';
+import { countNewPictures, sceneryContents } from './sceneryDescriptions';
+import { sceneryLabelsRouter } from './sceneryLabelsRouter';
+import { editorChoicesRouter } from './editorChoices';
+import { editorSuggestions } from './editorSuggestions';
+import { mapAiRouter } from './mapAi';
+import { KeptDrawings } from './keptDrawings';
+import { validDrawingId } from '../shared/mapgen/api';
+import { buildingLibrary } from './buildingLibrary';
 import { climbFamilies, describeCollections } from './climbCollections';
-import { loadAuditLabels, reviewSample } from './climbReview';
-import { REVIEW_MODES, type ReviewMode } from '../shared/climbReview';
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
-import { extractZipSafely, withSafeZipMembers, ZIP_LIMITS, ZipSafetyError } from './zipSafety';
+import { fileURLToPath } from 'url';
+import { extractZipSafely, withSafeZipMembers, ZIP_LIMITS } from './zipSafety';
 import sharp from 'sharp';
 import { SoldatMapScanner } from './soldatScanner';
 import { AssetCategory } from './assetResolver';
-import { decodeBmpToRgba } from './bmpDecoder';
+import { ConvertedPictures, pictureAsPng } from './convertedPictures';
 import { SoldatMapEditorService } from './editorService';
-import { isBufferBmpMagic, OverwritePolicy, SoldatMapWorkshop, WorkshopError } from './mapFixerOptimizer';
+import { compareMaps } from './nearCopies';
+import { OverwritePolicy, SoldatMapWorkshop, WorkshopError } from './mapFixerOptimizer';
 import { GeneratedOutputRegistry, writeFileAtomic } from './safeFileWriter';
-import { readJsonStoreFile } from './jsonStoreFile';
+import { brokenStores, readJsonStoreFile } from './jsonStoreFile';
 import { ExportDownloads } from './exportDownloads';
-import { buildPackPreview, executePackBuild } from './packBuilder';
+import { buildPackPreview, executePackBuild, PackExistsError } from './packBuilder';
+import { cleanupOrphanedTileSessions } from './screenshotAssembler';
+import { createScreenshotRouter } from './screenshotRouter';
 import {
-  addSessionTile,
-  cancelTileSession,
-  cleanupOrphanedTileSessions,
-  createTileSession,
-  finalizeTileSession,
-  sanitizeScreenshotSubfolder,
-} from './screenshotAssembler';
-import {
-  ExtraMapSource,
+  EditorSaveDestination,
   FixMapRequest,
   IndexMetaResponse,
   MapQueryRequest,
@@ -43,24 +53,31 @@ import {
   OptimizeMapOptions,
   PackBuildOptions,
 } from '../shared/apiTypes';
-import { BuiltinPrefixOverrides, CustomPrefixRule, readBuiltinPrefixOverrides, sanitizeCustomRules } from '../shared/prefixUtils';
-import { makeDerivedMapName, parsePmsSummary } from '../shared/pmsParser';
+import { checkCustomRules, MAX_CUSTOM_RULES, readBuiltinPrefixOverrides } from '../shared/prefixUtils';
+import { normalizeConfig, normalizeSources, sourceIdOf, type AppConfig } from './appConfig';
+import { finishCarriedMap, type MapNotes } from './carriedRecords';
+import { logOnce, sendError } from './apiErrors';
+import { OwnWork } from './ownWork';
+import { ownWorkRouter } from './ownWorkRouter';
+import { parsePmsFull, parsePmsSummary } from '../shared/pmsParser';
 import { APP_VERSION } from '../shared/version';
-import { i18nMiddleware, t } from './i18n';
+import { i18nMiddleware, t, tp, useLanguages } from './i18n';
+import { LanguageStore } from './languages';
+import { languagesRouter } from './languagesRouter';
 import { installFileLogger } from './logger';
-import { DialogUnavailableError, findDefaultSoldatPath, openInFileManager, pickPathDialog } from './platform';
+import { openInFileManager, pickerOpen, pickPathDialog } from './platform';
+import { PythonCheck } from './pythonCheck';
+import { systemRouter } from './systemRouter';
 import { UserDataStore } from './userDataStore';
 import { PackPresetStore } from './packPresets';
-import {
-  computeCaseMismatches,
-  computeUnusedScenery,
-  LibraryError,
-  listDuplicateGroups,
-  moveDuplicateMaps,
-  moveUnusedScenery,
-  renameCaseMismatches,
-  runLibraryOperation,
-} from './libraryTools';
+import { extractionFolder, markExtracted } from './extractionFolder';
+import { leftOutRequest, RemovedMaps, type RemovedMap } from './leftOutMaps';
+import { recordFile } from './trainingCheckpoint';
+import { versionsOf } from '../shared/mapFamily';
+import { hasRandomEnding } from '../shared/mapNames';
+import { ServerMaps } from './serverMaps';
+import { serverMapsRouter } from './serverMapsRouter';
+import { requestGuard, sealAssetResponse, servableAsset } from './requestGuard';
 
 const PORT = Number(process.env.PORT || 4321);
 const WORKSPACE_ROOT = process.cwd();
@@ -70,7 +87,6 @@ const THUMB_DIR = path.join(CACHE_DIR, 'thumbnails');
 const EXPORTS_PACKS_DIR = path.join(WORKSPACE_ROOT, 'exports', 'packs');
 const EXPORTS_SCREENS_DIR = path.join(WORKSPACE_ROOT, 'exports', 'screenshots');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
-const DEFAULT_SOLDAT_PATH = findDefaultSoldatPath();
 
 installFileLogger(path.join(DATA_DIR, 'logs'));
 
@@ -79,45 +95,13 @@ fs.mkdirSync(EXPORTS_PACKS_DIR, { recursive: true });
 fs.mkdirSync(EXPORTS_SCREENS_DIR, { recursive: true });
 const downloads = new ExportDownloads([EXPORTS_PACKS_DIR, EXPORTS_SCREENS_DIR], path.join(DATA_DIR, 'runtime', 'export-download.key'));
 
-interface AppConfig {
-  soldatPath: string;
-  extraSources: ExtraMapSource[];
-  customRules: CustomPrefixRule[];
-  builtinPrefixOverrides: BuiltinPrefixOverrides;
-}
-
-function loadConfig(): AppConfig {
-  const parsed = readJsonStoreFile(CONFIG_FILE) as Partial<AppConfig> & {extraMapDirs?: unknown[]} | null;
-  const sources = Array.isArray(parsed?.extraSources) ? parsed.extraSources :
-    Array.isArray(parsed?.extraMapDirs) ? parsed.extraMapDirs.map((p, i) => ({path:p, id:'extra_' + i})) : [];
-  return {
-    soldatPath: typeof parsed?.soldatPath === 'string' && parsed.soldatPath.trim() || DEFAULT_SOLDAT_PATH,
-    extraSources: normalizeSources(sources),
-    customRules: sanitizeCustomRules(parsed?.customRules),
-    builtinPrefixOverrides: readBuiltinPrefixOverrides(parsed?.builtinPrefixOverrides, true),
-  };
-}
-
-function normalizeSources(sources: unknown[]): ExtraMapSource[] {
-  const used = new Set(['soldat','soldat_dl']);
-  return sources.flatMap((source, i) => {
-    if (!source || typeof source !== 'object' || !('path' in source) || typeof source.path !== 'string' || !source.path.trim()) return [];
-    const fullPath = path.resolve(source.path.trim());
-    const info = source as Partial<ExtraMapSource>;
-    let id = typeof info.id === 'string' && /^[\w-]{1,64}$/.test(info.id) ? info.id : 'extra_' + i;
-    for (let n = 1; used.has(id); n++) id = 'extra_' + i + '_' + n;
-    used.add(id);
-    const label = typeof info.label === 'string' && info.label.trim() || path.basename(fullPath) || `Folder #${i + 1}`;
-    return [{id, path: fullPath, label, recursive: info.recursive !== false, enabled: info.enabled !== false}];
-  });
-}
 
 function saveConfig(cfg: AppConfig): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   writeFileAtomic(CONFIG_FILE, Buffer.from(JSON.stringify(cfg, null, 2)));
 }
 
-let appConfig = loadConfig();
+let appConfig = normalizeConfig(readJsonStoreFile(CONFIG_FILE));
 const scanner = new SoldatMapScanner(
   appConfig.soldatPath,
   appConfig.extraSources,
@@ -126,127 +110,142 @@ const scanner = new SoldatMapScanner(
   THUMB_DIR,
   appConfig.builtinPrefixOverrides
 );
+const languages = new LanguageStore(path.join(DATA_DIR, 'languages'));
+useLanguages(languages);
 const userData = new UserDataStore(path.join(DATA_DIR, 'user-data.json'));
 const packPresets = new PackPresetStore(path.join(DATA_DIR, 'pack-presets.json'));
 scanner.setUserDataStore(userData);
+const backedUp = new BackedUpMaps(scanner, path.join(DATA_DIR, 'backups'));
 const outputRegistry = new GeneratedOutputRegistry(path.join(CACHE_DIR, 'generated-outputs.json'));
+process.once('exit', () => outputRegistry.flush());
+const firstNames = new FirstNames(path.join(DATA_DIR, 'first-names.json'));
+const notes: MapNotes = { userData, firstNames, lastDeleted: (id) => library.names.lastDeleted(id, deletedMaps) };
 const workshop = new SoldatMapWorkshop(
   scanner,
   path.join(WORKSPACE_ROOT, 'exports'),
   CACHE_DIR,
   path.join(DATA_DIR, 'backups'),
-  outputRegistry
+  path.join(DATA_DIR, 'generator'),
+  outputRegistry,
+  notes
 );
+const serverMaps = new ServerMaps({ scanner, workshop, packsDir: EXPORTS_PACKS_DIR, generatorDir: path.join(DATA_DIR, 'generator'), registry: outputRegistry, notes });
 const editorService = new SoldatMapEditorService(
   scanner,
   path.join(WORKSPACE_ROOT, 'exports'),
   DATA_DIR,
   path.join(DATA_DIR, 'backups'),
-  outputRegistry
+  outputRegistry,
+  notes
 );
 
-// The initial scan and temp-folder cleanup start only after app.listen() succeeded (see bottom), so a second
-// launch that fails with "port in use" never touches the running instance's files or database.
-let initialScanPromise: Promise<IndexMetaResponse> | null = null;
+/** After a scan: the maps he put back by hand have his stars, categories, favourite marks and tags again */
+const wordsReturn = () => library.names.returned().catch((err) => logOnce('What the owner said of maps put back by hand waits until the ratings can be read', err));
+
+function convertModeTags(): void {
+  try { modeTagsToCategories(path.join(DATA_DIR, 'generator'), userData, (id) => scanner.getMapEntry(id)); }
+  catch (err) { logOnce('The mode tags of the maps wait until the ratings can be read', err); }
+}
+
+/** Every change of the map folders goes this way: saved first, then used. The scan reads the maps and pictures of the new folders. */
+async function applySources(soldatPath: string, extraSources: AppConfig['extraSources']): Promise<IndexMetaResponse> {
+  const next = { ...appConfig, soldatPath, extraSources };
+  saveConfig(next);
+  appConfig = next;
+  scanner.updateConfig(soldatPath, extraSources);
+  workshop.invalidateCaches();
+  return scanner.scanAsync(true);
+}
+
+/** Adds a folder of maps to the library, or turns it on again, and gives its id */
+async function addMapSource(source: { path: string; label: string; recursive?: boolean }): Promise<string> {
+  const existing = appConfig.extraSources.find((s) => diskPathKey(s.path) === diskPathKey(source.path));
+  const extraSources = existing
+    ? appConfig.extraSources.map((s) => (s === existing ? { ...s, enabled: true } : s))
+    : normalizeSources([...appConfig.extraSources, source]);
+  await applySources(appConfig.soldatPath, extraSources);
+  return (existing ?? extraSources.at(-1)!).id;
+}
 
 const app = express();
 
-// Only this machine may talk to the server: reject foreign Host headers (DNS rebinding) and
-// cross-site Origins (a random web page must never read files, write files or open dialogs).
-const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
-app.use((req, res, next) => {
-  const hostHeader = String(req.headers.host || '').toLowerCase();
-  const hostName = hostHeader.replace(/:\d+$/, '');
-  if (!LOOPBACK_HOSTNAMES.has(hostName)) {
-    res.status(403).json({ error: t('Access is only allowed from this computer (127.0.0.1 / localhost).') });
-    return;
-  }
-  // Images, scripts and links from other pages send no Origin header, but browsers mark them with
-  // Sec-Fetch-Site. Requests without the header (typed URLs, scripts such as restart.mjs) stay allowed.
-  const fetchSite = req.headers['sec-fetch-site'];
-  if (req.path.startsWith('/api/') && (fetchSite === 'cross-site' || fetchSite === 'same-site')) {
-    res.status(403).json({ error: t('A request from a foreign site was blocked.') });
-    return;
-  }
-  const origin = req.headers.origin;
-  if (origin !== undefined) {
-    let originHost = '';
-    try {
-      originHost = new URL(origin).host.toLowerCase();
-    } catch {
-      originHost = '';
-    }
-    if (originHost !== hostHeader) {
-      res.status(403).json({ error: t('A request from a foreign site was blocked.') });
-      return;
-    }
-  }
-  next();
-});
+// Only this machine may talk to the server (requestGuard.ts): no foreign Host header, no request made by
+// another site, no page of the application inside a foreign frame.
+app.use(requestGuard(() => ({
+  foreign: t('Access is only allowed from this computer (127.0.0.1 / localhost).'),
+  blocked: t('A request from a foreign site was blocked.'),
+})));
 
 app.use(i18nMiddleware);
-app.use('/api/admin', createAdminRouter(path.join(DATA_DIR, 'admin')));
-app.use(express.json({ limit: '50mb' }));
-app.use('/api/archive-cleaner',createArchiveJobs(path.join(CACHE_DIR,'archive-cleaner'),path.join(WORKSPACE_ROOT,'exports','clean-archives'),()=>appConfig.soldatPath,
-  async(mapsPath,job)=>{
-    const existing=appConfig.extraSources.find(s=>diskPathKey(s.path)===diskPathKey(mapsPath));
-    if(existing?.enabled)return existing.id;
-    const source:ExtraMapSource=existing?{...existing,enabled:true}:{id:'archive_'+job.id,path:mapsPath,
-      label:path.basename(job.source)+' · '+job.id.slice(0,8),recursive:false,enabled:true};
-    const extraSources=existing?appConfig.extraSources.map(s=>s===existing?source:s):[...appConfig.extraSources,source];
-    const next={...appConfig,extraSources};
-    saveConfig(next);appConfig=next;
-    scanner.updateConfig(next.soldatPath,extraSources);workshop.invalidateCaches();
-    await scanner.scanAsync(true);
-    return source.id;
-  }));
-app.use('/api/library/similar',createLibrarySimilarityRouter(scanner));
-
-function sendError(res: express.Response, err: unknown, fallbackStatus = 500): void {
-  const status = err instanceof WorkshopError ? err.status : fallbackStatus;
-  if (status >= 500) console.error('[Soldat Map Studio] API error:', err);
-  res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
-}
-
-const climbAuditLabels = loadAuditLabels(path.join(DATA_DIR, 'climb-mode-review.json'));
-
-function profileEntries() {
-  return scanner.getAllEntries().map(e => {
-    const info = userData.get(e.id);
-    return info ? { ...e, ...info } : e;
-  });
-}
-
-app.get('/api/editor/climb-review', (_req, res) => {
-  if (!scanner.isIndexReady()) { res.status(503).json({ error: 'Map index is loading' }); return; }
-  res.json(reviewSample(profileEntries(), climbAuditLabels));
+const ownWork = new OwnWork(DATA_DIR);
+app.use('/api', (req, _res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') ownWork.beforeChange();
+  next();
 });
+const python = new PythonCheck(path.join(CACHE_DIR, 'python.json'));
+const generator = new GeneratorService(path.join(DATA_DIR, 'generator'), undefined, undefined, python);
+app.use('/api/admin', createAdminRouter(path.join(DATA_DIR, 'admin'), generator));
+app.use('/api/editor/scenery-corrections',sceneryCorrectionsRouter(path.join(DATA_DIR,'generator')));
+const drawings = new KeptDrawings(path.join(CACHE_DIR, 'map-ai'));
+app.use('/api/editor/map-ai',mapAiRouter(path.join(DATA_DIR,'generator'),scanner,path.join(DATA_DIR,'runtime','map-ai'),drawings,python));
+app.post('/api/editor/choices/suggestions',express.json({limit:'6kb'}),editorSuggestions(path.join(DATA_DIR,'generator'),()=>scanner.getResolver()));
+app.use('/api/editor/choices',editorChoicesRouter(path.join(DATA_DIR,'generator')));
+app.use('/api/editor/scenery-labels',sceneryLabelsRouter(path.join(DATA_DIR,'generator'),()=>scanner.getResolver()));
+let deletedMaps: RemovedMap[] = [];
+const training = trainingLabelsRouter(path.join(DATA_DIR,'generator'),scanner,undefined,()=>deletedMaps);
+app.use('/api/library/training',training);
+// "By AI" categories and the rating filter/order of the library list (see MapQueryRequest.aiCategories)
+const aiLens = (q: MapQueryRequest) => libraryLens(q.aiCategories?.length || q.aiMinStars || q.sortField === 'rating' ? training.libraryView() : undefined, q);
+app.get('/api/library/ai-categories', (req, res) => {
+  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('Map index is loading') }); return; }
+  try {
+    res.json(aiCategorySummary(training.libraryView(), { aiMinStars: Number(req.query.minStars) }));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+app.use(express.json({ limit: '50mb' }));
+app.use('/api/languages', languagesRouter(languages));
+const removedMaps = new RemovedMaps(path.join(DATA_DIR, 'removed-maps.json'), path.join(DATA_DIR, 'backups'));
+function rememberRemovedMaps(): void {
+  removedMaps.list().then(maps => { deletedMaps = maps; }).catch(err => console.error('[Soldat Map Studio] Could not remember the deleted maps:', err));
+}
+const archiveJobs=createArchiveJobs(path.join(CACHE_DIR,'archive-cleaner'),path.join(WORKSPACE_ROOT,'exports','clean-archives'),()=>appConfig.soldatPath,
+  (mapsPath,job)=>addMapSource({path:mapsPath,label:path.basename(job.source)+' · '+job.id.slice(0,8),recursive:false}),async()=>{
+    if(!scanner.isIndexReady())throw new Error(t('Map index is loading'));
+    const entries=scanner.getAllEntries();
+    const records=Object.values(labelledLibrary(path.join(DATA_DIR,'generator'),entries).keys).map(recordFile);
+    return leftOutRequest(entries,new Set(records.filter(r=>r.mode==='exclude').map(r=>r.key)),await removedMaps.list());
+  },copies=>excludeCopies(path.join(DATA_DIR,'generator'),copies),names=>firstNames.add(names));
+app.use('/api/archive-cleaner',archiveJobs);
+app.use('/api/library/similar',createLibrarySimilarityRouter(scanner,aiLens));
 
-app.post('/api/editor/climb-review/:mapId', (req, res) => {
-  if (!scanner.isIndexReady()) { res.status(503).json({ error: 'Map index is loading' }); return; }
-  const e = scanner.getMapEntry(req.params.mapId), label = req.body?.mode;
-  if (!e) { res.status(404).json({ error: 'Map not found' }); return; }
-  if (req.body?.crc32 !== e.crc32 || req.body?.fileSize !== e.fileSize) {
-    res.status(409).json({ error: 'Map changed since review' }); return;
+/** The climb maps the tunnel tool may measure: by the owner's category first, and without the maps he excluded
+ * from training and their identical copies. */
+function climbLibrary() {
+  const entries = scanner.getAllEntries().map(e => ({ ...e, ...userData.get(e.id) }));
+  const { excluded, labels } = labelledLibrary(path.join(DATA_DIR, 'generator'), entries);
+  return climbFamilies(entries.filter(e => !excluded(e)), labels);
+}
+
+app.get('/api/editor/course-scenery', async (_req, res) => {
+  if (!scanner.isIndexReady()) { res.sendStatus(503); return; }
+  try {
+    const visual=await activeVisual(path.join(DATA_DIR,'generator'),scanner.getResolver());
+    res.set('Cache-Control','no-store').json({visual});
   }
-  if (label !== null && !REVIEW_MODES.includes(label as ReviewMode)) {
-    res.status(400).json({ error: 'Invalid mode' }); return;
-  }
-  const existing = userData.get(e.id)?.tags ?? [];
-  const modeTags = existing.filter(t => /^mode:/i.test(t) && REVIEW_MODES.includes(t.slice(5).trim().toLowerCase() as ReviewMode));
-  if (label && existing.length - modeTags.length >= 20) { res.status(409).json({ error: 'Tag limit reached' }); return; }
-  userData.update(e.id, { removeTags: modeTags, addTags: label ? ['mode:' + label] : [] });
-  res.json(reviewSample(profileEntries(), climbAuditLabels));
+  catch(err) { sendError(res,err); }
 });
 
 app.get('/api/editor/climb-collections', (_req, res) => {
-  if (!scanner.isIndexReady()) { res.status(503).json({ error: 'Map index is loading' }); return; }
-  res.json(describeCollections(climbFamilies(profileEntries(), climbAuditLabels)));
+  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('Map index is loading') }); return; }
+  try { res.json(describeCollections(climbLibrary())); }
+  catch (err) { sendError(res, err); }
 });
 
 app.get('/api/editor/climb-profile', async (req, res) => {
   if (!scanner.isIndexReady()) {
-    res.status(503).json({ error: 'Map index is loading' });
+    res.status(503).json({ error: t('Map index is loading') });
     return;
   }
   const collection = req.query.collection ?? 'all', fold = req.query.fold ?? 'all';
@@ -255,35 +254,11 @@ app.get('/api/editor/climb-profile', async (req, res) => {
     res.status(400).json({ error: 'Invalid library selection' });
     return;
   }
-  try { res.json(await loadClimbProfile(profileEntries(), collection, fold, climbAuditLabels)); }
+  try { res.json(await loadClimbProfile(climbLibrary(), collection, fold)); }
   catch (err) { sendError(res, err); }
 });
 
-app.post('/api/editor/climb-experiment', async (req,res)=>{
-  if (!scanner.isIndexReady()) {res.status(503).json({error:'Map index is loading'});return;}
-  const collection=req.body?.collection;
-  if(typeof collection!=='string' || !collection.length || collection.length>256) {
-    res.status(400).json({error:'Invalid library selection'});return;
-  }
-  const controller=new AbortController();
-  res.on('close',()=>controller.abort());
-  try {
-    const families=climbFamilies(profileEntries(),climbAuditLabels);
-    if(!families.some(f=>f.keys.has(collection))) {res.status(404).json({error:'Collection unavailable'});return;}
-    const result=await collectExperimentData(families,collection,controller.signal);
-    if(!controller.signal.aborted) res.set('Cache-Control','no-store').json(result);
-  }catch(err){if(!controller.signal.aborted) sendError(res,err);}
-});
-
 // 1. Config, Prefix Rules & Scanning Endpoints
-app.get('/api/config', (_req, res) => {
-  res.json({
-    ...appConfig,
-    exportsPacksDir: EXPORTS_PACKS_DIR,
-    exportsScreensDir: EXPORTS_SCREENS_DIR,
-  });
-});
-
 app.post('/api/config', async (req, res) => {
   try {
     const soldatPath =
@@ -300,14 +275,15 @@ app.post('/api/config', async (req, res) => {
     }
 
     const extraSources = Array.isArray(req.body?.extraSources) ? normalizeSources(req.body.extraSources) : appConfig.extraSources;
-    const next = { ...appConfig, soldatPath, extraSources };
-    saveConfig(next);
-    appConfig = next;
-    scanner.updateConfig(soldatPath, extraSources);
-    workshop.invalidateCaches();
-
-    // Trigger scan; wait up to 1.5s so normal scans return immediately, while 50k scans stream status!
-    const scanProm = scanner.scanAsync(true);
+    // Only a folder that is new here: one of a drive that is not connected now stays in the list
+    const known = new Set(appConfig.extraSources.map((s) => diskPathKey(s.path)));
+    const missing = extraSources.find((s) => !known.has(diskPathKey(s.path)) && !fs.statSync(s.path, { throwIfNoEntry: false })?.isDirectory());
+    if (missing) {
+      res.status(400).json({ error: t('Folder does not exist: {path}', { path: missing.path }) });
+      return;
+    }
+    // A short scan is awaited here; a long one goes on and the client asks for its status
+    const scanProm = applySources(soldatPath, extraSources);
     scanProm.catch(() => {});
     await Promise.race([scanProm, new Promise((r) => setTimeout(r, 1500))]);
     res.json(scanner.getMeta());
@@ -316,14 +292,61 @@ app.post('/api/config', async (req, res) => {
   }
 });
 
-app.get('/api/prefix-rules', (_req, res) => {
-  res.json({ customRules: appConfig.customRules, builtinPrefixOverrides: appConfig.builtinPrefixOverrides });
+/** What the owner has said about the maps of a source, before he takes it off the list */
+app.get('/api/sources/:id/records', (req, res) => {
+  try {
+    const source = appConfig.extraSources.find((s) => s.id === req.params.id);
+    if (!source) { res.json({ count: 0, returns: true }); return; }
+    const known = [...Object.keys(mapTrainingKeys(path.join(DATA_DIR, 'generator'))), ...userData.entriesList().map(([id]) => id)];
+    res.json({ count: new Set(known.filter((id) => id.startsWith(source.id + ':'))).size, returns: source.id === sourceIdOf(source.path) });
+  } catch (err) {
+    sendError(res, err);
+  }
 });
+
+app.use('/api/own-work', ownWorkRouter(ownWork, {
+  useFolder(copyFolder) {
+    const next = { ...appConfig, copyFolder };
+    saveConfig(next);
+    appConfig = next;
+  },
+  async restored() {
+    appConfig = normalizeConfig(readJsonStoreFile(CONFIG_FILE));
+    userData.load();
+    packPresets.load();
+    languages.version++;
+    scanner.updateCustomRules(appConfig.customRules, appConfig.builtinPrefixOverrides);
+    scanner.updateConfig(appConfig.soldatPath, appConfig.extraSources);
+    workshop.invalidateCaches();
+    await scanner.scanAsync(true);
+    convertModeTags();
+    return scanner.getMeta();
+  },
+}));
 
 app.post('/api/prefix-rules', (req, res) => {
   try {
     const previous = appConfig;
-    const rules = req.body?.customRules === undefined ? previous.customRules : sanitizeCustomRules(req.body.customRules);
+    let rules = previous.customRules;
+    if (req.body?.customRules !== undefined) {
+      // The save replaces every rule on disk: a list that would lose a rule or a pattern is refused, not trimmed
+      if (!Array.isArray(req.body.customRules)) throw new WorkshopError(t('The prefix rules must be a list.'), 400);
+      const checked = checkCustomRules(req.body.customRules);
+      if (req.body.customRules.length > MAX_CUSTOM_RULES) {
+        throw new WorkshopError(t('Not saved: at most {max} rules are allowed. Remove some rules first.', { max: MAX_CUSTOM_RULES }), 400);
+      }
+      if (checked.dropped > 0 || checked.patternsLost > 0) {
+        throw new WorkshopError(
+          tp(
+            checked.dropped + checked.patternsLost,
+            'Not saved: {n} rule has an invalid name, prefix or pattern. Correct it first.',
+            'Not saved: {n} rules have an invalid name, prefix or pattern. Correct them first.'
+          ),
+          400
+        );
+      }
+      rules = checked.rules;
+    }
     const overrides = req.body?.builtinPrefixOverrides === undefined ? previous.builtinPrefixOverrides :
       readBuiltinPrefixOverrides(req.body.builtinPrefixOverrides);
     const next = { ...previous, customRules: rules, builtinPrefixOverrides: overrides };
@@ -348,19 +371,19 @@ app.get('/api/scan/status', (_req, res) => {
 app.get('/api/index/meta', async (req, res) => {
   const force = req.query.refresh === '1' || req.query.refresh === 'true';
   if (force) {
-    const scanProm = scanner.scanAsync(true);
+    const scanProm = scanner.scanAsync(true).then(wordsReturn);
     scanProm.catch(() => {});
     await Promise.race([scanProm, new Promise((r) => setTimeout(r, 1200))]);
   }
   res.json(scanner.getMeta());
 });
 
-// 2. Scalable Virtualized Map Queries (50,000+ maps ready!)
+// 2. The map list, page by page
 app.post('/api/maps/query', (req, res) => {
   try {
     const queryReq = (req.body || {}) as MapQueryRequest;
-    const result = scanner.queryMaps(queryReq);
-    res.json(result);
+    const result = scanner.queryMaps(queryReq, aiLens(queryReq));
+    res.json({ ...result, items: training.withRatings(result.items) });
   } catch (err) {
     sendError(res, err, 400);
   }
@@ -369,7 +392,7 @@ app.post('/api/maps/query', (req, res) => {
 app.post('/api/maps/query-ids', (req, res) => {
   try {
     const queryReq = (req.body || {}) as MapQueryRequest;
-    const ids = scanner.queryMatchingIds(queryReq);
+    const ids = scanner.queryMatchingIds(queryReq, aiLens(queryReq));
     res.json({ ids, count: ids.length });
   } catch (err) {
     sendError(res, err, 400);
@@ -379,7 +402,7 @@ app.post('/api/maps/query-ids', (req, res) => {
 app.post('/api/maps/query-compacts', (req, res) => {
   try {
     const queryReq = (req.body || {}) as MapQueryRequest;
-    const items = scanner.queryMatchingCompacts(queryReq);
+    const items = training.withRatings(scanner.queryMatchingCompacts(queryReq, aiLens(queryReq)));
     res.json({ items, count: items.length });
   } catch (err) {
     sendError(res, err, 400);
@@ -396,6 +419,12 @@ app.get('/api/maps/:mapId/details', (req, res) => {
 });
 
 // Favourite flag and user tags of one map (stored in data/user-data.json, independent of the index)
+/** The other versions of a map (_f, _o and so on), for the comparison */
+app.get('/api/maps/:mapId/versions', (req, res) => {
+  const entry = scanner.getMapEntry(req.params.mapId);
+  res.json({ items: entry ? versionsOf(entry.baseName, scanner.getAllEntries()).filter((e) => e.id !== entry.id).map(({ id, baseName }) => ({ id, baseName })) : [] });
+});
+
 app.post('/api/maps/:mapId/user-data', (req, res) => {
   try {
     const mapId = req.params.mapId;
@@ -423,41 +452,27 @@ app.post('/api/maps/:mapId/user-data', (req, res) => {
 
 app.get('/api/maps/:mapId/raw', (req, res) => {
   const mapId = req.params.mapId;
-  const fullPath = scanner.getMapFilePath(mapId);
-  if (!fullPath || !fs.existsSync(fullPath)) {
+  const map = backedUp.find(mapId);
+  if (!map || !fs.existsSync(map.file)) {
     res.status(404).json({ error: t('Map not found: {id}', { id: mapId }) });
     return;
   }
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Cache-Control', 'no-cache');
-  const record=scanner.getMapEntry(mapId);
-  const pkg=record?scanner.getResolver().packageRootForMap(fullPath,record.sourceId):undefined;
+  const pkg=scanner.getResolver().packageRootForMap(map.entry.fullPath,map.entry.sourceId);
   if(pkg)res.setHeader('X-Soldat-Asset-Scope',scanner.getResolver().packageRenderKey(pkg));
-  res.sendFile(fullPath, { dotfiles: 'allow' });
+  res.sendFile(map.file, { dotfiles: 'allow' });
 });
 
 // 3. Asset Serving Endpoint (handles HD .png override, Classic .bmp, and native BMP->PNG conversion!)
-// Converted PNGs keyed by file path + mtime + size + options, bounded by total bytes
-const convertedAssetCache = new Map<string, Buffer>();
-let convertedAssetCacheBytes = 0;
-const CONVERTED_ASSET_CACHE_MAX_BYTES = 96 * 1024 * 1024;
-
-function rememberConvertedAsset(key: string, png: Buffer): void {
-  if (png.length > CONVERTED_ASSET_CACHE_MAX_BYTES / 4) return;
-  convertedAssetCache.set(key, png);
-  convertedAssetCacheBytes += png.length;
-  for (const [oldKey, oldPng] of convertedAssetCache) {
-    if (convertedAssetCacheBytes <= CONVERTED_ASSET_CACHE_MAX_BYTES) break;
-    convertedAssetCache.delete(oldKey);
-    convertedAssetCacheBytes -= oldPng.length;
-  }
-}
+const convertedPictures = new ConvertedPictures(96 * 1024 * 1024);
 
 const ALLOWED_ASSET_CATEGORIES = new Set<string>([
   'textures',
   'textures/edges',
   'textures/objects',
   'scenery-gfx',
+  'sparks-gfx',
   'objects-gfx',
   'interface-gfx',
   'weapons-gfx',
@@ -470,69 +485,36 @@ app.get('/api/assets', async (req, res) => {
   const applyColorKey = req.query.colorkey === '1';
   const preferClassicBmp = req.query.classic === '1' || req.query.classic === 'true';
 
-  if (!ALLOWED_ASSET_CATEGORIES.has(category) || !name) {
+  if (!ALLOWED_ASSET_CATEGORIES.has(category) || !name ||
+      (category === 'sparks-gfx' && !/^(?:rain|sand|snow)\.png$/i.test(name))) {
     res.status(400).json({ error: 'Invalid asset category or name' });
     return;
   }
 
   const mapId = req.query.mapId;
-  const map=typeof mapId==='string'?scanner.getMapEntry(mapId):null;
+  const map=typeof mapId==='string'?backedUp.find(mapId)?.entry:null;
   if(mapId!==undefined&&!map){res.status(404).end();return;}
   const resolver=scanner.getResolver(),pkg=map?resolver.packageRootForMap(map.fullPath,map.sourceId):undefined;
-  const entry = resolver.findBestRenderFile(category as AssetCategory,name,preferClassicBmp,pkg);
+  const entry = resolver.findExistingRenderFile(category as AssetCategory,name,preferClassicBmp,pkg);
 
-  if (!entry || (pkg && !/\.(?:bmp|png|gif|jpe?g|webp|tga|dds)$/i.test(entry.diskName)) || !fs.existsSync(entry.fullPath)) {
+  // Pictures only, from the game folder as from a map pack: see servableAsset
+  if (!entry || !servableAsset(entry.diskName)) {
     res.status(404).end();
     return;
   }
+  sealAssetResponse(res);
 
   const isExtBmp = entry.fullPath.toLowerCase().endsWith('.bmp');
 
   // Always convert 1-row/tiny RLE edge BMPs, disguised BMPs, or explicit convert=png requests!
   if (forcePng || (isExtBmp && category === 'textures/edges')) {
-    let cacheKey = '';
     try {
       const st = fs.statSync(entry.fullPath);
-      cacheKey = `${entry.fullPath}|${st.mtimeMs}|${st.size}|${applyColorKey ? 'ck' : 'raw'}`;
-    } catch {
-      cacheKey = '';
-    }
-    const cached = cacheKey ? convertedAssetCache.get(cacheKey) : undefined;
-    if (cached) {
+      const png = await convertedPictures.get(`${entry.fullPath}|${st.mtimeMs}|${st.size}|${applyColorKey ? 'ck' : 'raw'}`,
+        () => pictureAsPng(entry.fullPath, applyColorKey));
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Cache-Control', 'no-cache');
-      res.send(cached);
-      return;
-    }
-    try {
-      const rawBuf = fs.readFileSync(entry.fullPath);
-      let rgba: Buffer;
-      let width: number;
-      let height: number;
-      if (isExtBmp || isBufferBmpMagic(rawBuf)) {
-        const decoded = decodeBmpToRgba(rawBuf);
-        rgba = decoded.rgba;
-        width = decoded.width;
-        height = decoded.height;
-      } else {
-        const out = await sharp(rawBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-        rgba = out.data;
-        width = out.info.width;
-        height = out.info.height;
-      }
-      if (applyColorKey) {
-        // Same rule as OpenSoldat Gfx.pas: only fully opaque pure #00FF00 becomes transparent
-        for (let i = 0; i < rgba.length; i += 4) {
-          if (rgba[i] === 0 && rgba[i + 1] === 255 && rgba[i + 2] === 0 && rgba[i + 3] === 255) {
-            rgba[i + 3] = 0;
-          }
-        }
-      }
-      const pngBuf = await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
-      if (cacheKey) rememberConvertedAsset(cacheKey, pngBuf);
-      res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.send(pngBuf);
+      res.send(png);
       return;
     } catch {
       // Fallback to raw sendFile below
@@ -571,11 +553,8 @@ app.post(
       const thumbPath = path.join(THUMB_DIR, `${safeCrc}.webp`);
       const buf = req.body as Buffer;
       if (Buffer.isBuffer(buf) && buf.length > 0) {
-        if (req.headers['content-type'] === 'image/webp') {
-          fs.writeFileSync(thumbPath, buf);
-        } else {
-          await sharp(buf).webp({ quality: 82 }).toFile(thumbPath);
-        }
+        const webp = req.headers['content-type'] === 'image/webp' ? buf : await sharp(buf).webp({ quality: 82 }).toBuffer();
+        writeFileAtomic(thumbPath, webp, false);
         scanner.markThumbnailCached(safeCrc);
       }
       res.json({ ok: true });
@@ -585,95 +564,28 @@ app.post(
   }
 );
 
-// 5. Map Pack Preview, Build & Archive Inspector/Extractor (MPA Pro v2)
-// Library tidy-up: duplicates (C2) and unused sceneries (C3). Files are moved into data/backups, never deleted.
-const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
-
-// Library reports and moves always work on an index that matches the disk: a quick (cached) rescan first,
-// which also waits for a scan that is still running (e.g. right after start-up or a Soldat path change)
-app.get('/api/library/duplicates', async (_req, res) => {
-  try {
-    await scanner.scanAsync(false);
-    res.json(listDuplicateGroups(scanner));
-  } catch (err) {
-    sendError(res, err);
-  }
+// 5. Library tidy-up, near copies and map management
+const library = createLibraryRouter({
+  scanner, userData, generatorDir: path.join(DATA_DIR, 'generator'), cacheDir: CACHE_DIR, backupsDir: path.join(DATA_DIR, 'backups'),
+  decisionsFile: path.join(DATA_DIR, 'copy-decisions.json'), firstNames,
+  management: {
+    enabled: () => appConfig.mapManagement,
+    set: (mapManagement) => {
+      const next = { ...appConfig, mapManagement };
+      saveConfig(next);
+      appConfig = next;
+    },
+  },
+  onDeleted: rememberRemovedMaps,
+  removedMaps: () => removedMaps.list(),
+  onRenamed: (from, to) => {
+    try { editorService.versions.renamed(from, to); }
+    catch (err) { logOnce('The earlier saves of a renamed map could not follow', err); }
+  },
 });
+app.use('/api/library', library);
 
-app.post('/api/library/duplicates/move', async (req, res) => {
-  try {
-    const mapIds = Array.isArray(req.body?.mapIds) ? req.body.mapIds.map(String) : [];
-    if (mapIds.length === 0) throw new LibraryError(t('No files selected.'));
-    const response = await runLibraryOperation(async () => {
-      await scanner.scanAsync(false);
-      const result = await moveDuplicateMaps(scanner, mapIds, BACKUPS_DIR);
-      console.log(`[Soldat Map Studio] Duplicates: moved ${result.moved} files to ${result.backupDir}`);
-      return { ...result, meta: await scanner.scanAsync(true) };
-    });
-    res.json(response);
-  } catch (err) {
-    sendError(res, err, err instanceof LibraryError ? err.status : 500);
-  }
-});
-
-app.get('/api/library/unused-scenery', async (_req, res) => {
-  try {
-    await scanner.scanAsync(false);
-    const { allUnusedNames: _all, ...report } = computeUnusedScenery(scanner);
-    res.json(report);
-  } catch (err) {
-    sendError(res, err, err instanceof LibraryError ? err.status : 500);
-  }
-});
-
-app.post('/api/library/unused-scenery/move', async (req, res) => {
-  try {
-    const names = Array.isArray(req.body?.names) ? req.body.names.map(String) : [];
-    if (names.length === 0) throw new LibraryError(t('No files selected.'));
-    const response = await runLibraryOperation(async () => {
-      await scanner.scanAsync(false);
-      const result = await moveUnusedScenery(scanner, names, BACKUPS_DIR);
-      console.log(`[Soldat Map Studio] Unused sceneries: moved ${result.moved} files to ${result.backupDir}`);
-      return { ...result, meta: await scanner.scanAsync(true) };
-    });
-    res.json(response);
-  } catch (err) {
-    sendError(res, err, err instanceof LibraryError ? err.status : 500);
-  }
-});
-
-// Letter case of scenery / texture names (C4): checked against a fresh asset index (files renamed in Explorer)
-app.get('/api/library/case-mismatches', async (_req, res) => {
-  try {
-    await scanner.scanAsync(true);
-    res.json(computeCaseMismatches(scanner));
-  } catch (err) {
-    sendError(res, err, err instanceof LibraryError ? err.status : 500);
-  }
-});
-
-app.post('/api/library/case-mismatches/rename', async (req, res) => {
-  try {
-    const files = Array.isArray(req.body?.files)
-      ? (req.body.files as Array<{ category?: unknown; diskName?: unknown }>).map((f) => ({
-          category: String(f?.category ?? ''),
-          diskName: String(f?.diskName ?? ''),
-        }))
-      : [];
-    if (files.length === 0) throw new LibraryError(t('No files selected.'));
-    const response = await runLibraryOperation(async () => {
-      await scanner.scanAsync(true);
-      const result = await renameCaseMismatches(scanner, files, BACKUPS_DIR);
-      console.log(`[Soldat Map Studio] Letter case: renamed ${result.moved} files (${result.backupDir})`);
-      return { ...result, meta: await scanner.scanAsync(true) };
-    });
-    res.json(response);
-  } catch (err) {
-    sendError(res, err, err instanceof LibraryError ? err.status : 500);
-  }
-});
-
-// Saved pack option sets
+// Map packs: saved option sets, preview, build, and what an archive holds
 app.get('/api/pack-presets', (_req, res) => {
   res.json({ presets: packPresets.list() });
 });
@@ -694,19 +606,20 @@ app.delete('/api/pack-presets/:name', (req, res) => {
   }
 });
 
-app.post('/api/packs/preview', (req, res) => {
+app.post('/api/packs/preview', async (req, res) => {
+  const gone = new AbortController();
+  res.on('close', () => gone.abort());
   try {
-    const options = req.body as PackBuildOptions;
-    const preview = buildPackPreview(options, scanner);
-    res.json(preview);
+    res.json(await buildPackPreview(req.body as PackBuildOptions, scanner, gone.signal));
   } catch (err) {
-    sendError(res, err, 400);
+    if (!gone.signal.aborted) sendError(res, err, 400);
   }
 });
 
 app.post('/api/packs/build', async (req, res) => {
   try {
     const options = req.body as PackBuildOptions;
+    await scanner.scanAsync(false);
     const result = await executePackBuild(options, scanner, EXPORTS_PACKS_DIR);
     res.json({
       ...result,
@@ -718,7 +631,8 @@ app.post('/api/packs/build', async (req, res) => {
           : null,
     });
   } catch (err) {
-    sendError(res, err);
+    if (err instanceof PackExistsError) res.status(err.status).json({ error: err.message, existingFile: err.file });
+    else sendError(res, err);
   }
 });
 
@@ -737,6 +651,8 @@ app.post('/api/packs/inspect-archive', async (req, res) => {
       texture: string;
     }> = [];
     const files: Array<{ path: string; size: number }> = [];
+    // Every map file of the archive, also those that are not previewed (too large, past the preview budget, broken)
+    let mapFiles = 0;
 
     // The central directory is read in place (no copy of the archive in memory) and the reader rejects overlapping
     // records. Only plausible map files are decompressed for the preview: a crafted archive may declare gigabytes or
@@ -746,6 +662,7 @@ app.post('/api/packs/inspect-archive', async (req, res) => {
       for (const member of members) {
         if (member.directory || member.problem === 'Link or special ZIP member') continue;
         files.push({ path: member.name, size: member.size });
+        if (member.name.toLowerCase().endsWith('.pms')) mapFiles++;
         if (
           member.name.toLowerCase().endsWith('.pms') &&
           !member.problem &&
@@ -773,175 +690,55 @@ app.post('/api/packs/inspect-archive', async (req, res) => {
       archivePath,
       fileName: path.basename(archivePath),
       totalFiles: files.length,
+      mapFiles,
       maps,
       files: files.slice(0, 5000),
-    });
-  } catch (err) {
-    sendError(res, err, err instanceof ZipSafetyError ? err.status : 500);
-  }
-});
-
-app.post('/api/packs/extract-archive', async (req, res) => {
-  try {
-    const archivePath = String(req.body?.archivePath || '').trim();
-    const targetFolderRaw = String(req.body?.targetFolder || '').trim();
-    const registerAsSource = Boolean(req.body?.registerAsSource);
-
-    if (!archivePath || !fs.existsSync(archivePath)) {
-      res.status(404).json({ error: t('The archive to extract was not found.') });
-      return;
-    }
-
-    const baseArchiveName = path.basename(archivePath, path.extname(archivePath));
-    const destDir = targetFolderRaw
-      ? path.resolve(targetFolderRaw)
-      : path.join(EXPORTS_PACKS_DIR, 'extracted', baseArchiveName);
-
-    // Validates every entry first (zip-slip, sizes), skips symbolic links, never writes through a link
-    const extracted = await extractZipSafely(archivePath, destDir);
-    console.log(
-      `[Soldat Map Studio] Extracted ${extracted.files} files from ${path.basename(archivePath)} to ${destDir}` +
-        (extracted.skippedLinks > 0 ? ` (skipped links: ${extracted.skippedLinks})` : '')
-    );
-
-    if (registerAsSource) {
-      const mapsSub = fs.existsSync(path.join(destDir, 'maps'))
-        ? path.join(destDir, 'maps')
-        : destDir;
-      const already = appConfig.extraSources.some(
-        (s) => diskPathKey(s.path) === diskPathKey(mapsSub)
-      );
-      if (!already) {
-        const nextSources: ExtraMapSource[] = [
-          ...appConfig.extraSources,
-          {
-            id: `extra_${crypto.randomUUID().slice(0, 8)}`,
-            path: mapsSub,
-            label: t('Map pack: {name}', { name: baseArchiveName }),
-            recursive: true,
-            enabled: true,
-          },
-        ];
-        appConfig = { ...appConfig, extraSources: nextSources };
-        saveConfig(appConfig);
-        scanner.updateConfig(appConfig.soldatPath, nextSources);
-      }
-    }
-    await scanner.scanAsync(true);
-
-    res.json({ outputPath: destDir, meta: scanner.getMeta() });
-  } catch (err) {
-    sendError(res, err, err instanceof ZipSafetyError ? err.status : 500);
-  }
-});
-
-// 6. Full-Size 100% Screenshot Saving & Tiled Giant Screenshot Assembly
-app.post('/api/screenshots/check-exists', (req, res) => {
-  const rawName = String(req.body?.fileName || '').replace(/[<>:"/\\|?*\x00-\x1F]/g, '_');
-  const subfolder = sanitizeScreenshotSubfolder(req.body?.subfolder);
-  const customFolder = req.body?.customFolder ? String(req.body.customFolder).trim() : '';
-  const baseDir = customFolder ? path.resolve(customFolder) : EXPORTS_SCREENS_DIR;
-  const fullDir = subfolder ? path.join(baseDir, subfolder) : baseDir;
-  const outPath = path.join(fullDir, rawName);
-  res.json({ exists: Boolean(rawName) && fs.existsSync(outPath), outputPath: outPath });
-});
-
-app.post(
-  '/api/screenshots/save-direct',
-  express.raw({
-    type: ['image/png', 'image/jpeg', 'image/webp', 'application/octet-stream'],
-    limit: '250mb',
-  }),
-  (req, res) => {
-    try {
-      const rawName = String(req.query.fileName || 'map_100pct.png');
-      const customFolder = String(req.query.customFolder || req.query.folder || '').trim();
-      const subfolder = sanitizeScreenshotSubfolder(
-        req.query.subfolder ? String(req.query.subfolder) : undefined
-      );
-      const safeName = rawName.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_');
-      if (!/\.(png|jpe?g|webp)$/i.test(safeName)) {
-        res.status(400).json({ error: t('Only .png, .jpg and .webp files are allowed.') });
-        return;
-      }
-      const baseDir = customFolder ? path.resolve(customFolder) : EXPORTS_SCREENS_DIR;
-      const targetDir = subfolder ? path.join(baseDir, subfolder) : baseDir;
-      fs.mkdirSync(targetDir, { recursive: true });
-
-      const buf = req.body as Buffer;
-      if (!Buffer.isBuffer(buf) || buf.length === 0) {
-        res.status(400).json({ error: t('Empty image file.') });
-        return;
-      }
-      const outPath = path.join(targetDir, safeName);
-      writeFileAtomic(outPath, buf);
-
-      res.json({
-        outputPath: outPath,
-        fileName: safeName,
-        sizeBytes: buf.length,
-        downloadUrl: downloads.link(outPath),
-      });
-    } catch (err) {
-      sendError(res, err);
-    }
-  }
-);
-
-app.post('/api/screenshots/tile-session/start', (req, res) => {
-  try {
-    const { mapName, width, height, format, quality } = req.body;
-    const sessionId = createTileSession({
-      mapName: String(mapName || 'map'),
-      width: Number(width),
-      height: Number(height),
-      format: format || 'png',
-      quality: quality ? Number(quality) : 92,
-      cacheRoot: CACHE_DIR,
-    });
-    res.json({ sessionId });
-  } catch (err) {
-    sendError(res, err, 400);
-  }
-});
-
-app.post(
-  '/api/screenshots/tile-session/:sessionId/tile',
-  express.raw({ type: ['image/png', 'application/octet-stream'], limit: '100mb' }),
-  (req, res) => {
-    try {
-      const { sessionId } = req.params;
-      const left = Number(req.query.left);
-      const top = Number(req.query.top);
-      addSessionTile(sessionId, left, top, req.body as Buffer);
-      res.json({ ok: true });
-    } catch (err) {
-      sendError(res, err, 400);
-    }
-  }
-);
-
-app.post('/api/screenshots/tile-session/:sessionId/finalize', async (req, res) => {
-  try {
-    const { sessionId } = req.params;
-    const customFolder = req.body?.customFolder ? String(req.body.customFolder).trim() : '';
-    const subfolder = req.body?.subfolder ? String(req.body.subfolder) : undefined;
-    const fileName = req.body?.fileName ? String(req.body.fileName).trim() : undefined;
-    const targetDir = customFolder ? path.resolve(customFolder) : EXPORTS_SCREENS_DIR;
-    const result = await finalizeTileSession(sessionId, targetDir, fileName, subfolder);
-    res.json({
-      ...result,
-      downloadUrl: downloads.link(result.outputPath),
     });
   } catch (err) {
     sendError(res, err);
   }
 });
 
-app.delete('/api/screenshots/tile-session/:sessionId', (req, res) => {
-  cancelTileSession(req.params.sessionId);
-  res.json({ ok: true });
+app.post('/api/packs/extract-archive', async (req, res) => {
+  try {
+    const archivePath = String(req.body?.archivePath || '').trim();
+    if (!archivePath || !fs.existsSync(archivePath)) {
+      res.status(404).json({ error: t('The archive to extract was not found.') });
+      return;
+    }
+
+    // Every archive gets its own folder: two packs that share a file name are not merged
+    const destDir = extractionFolder(path.join(EXPORTS_PACKS_DIR, 'extracted'), archivePath);
+
+    // Validates every entry first (zip-slip, sizes), skips symbolic links, never writes through a link
+    const extracted = await extractZipSafely(archivePath, destDir, ZIP_LIMITS, path.join(DATA_DIR, 'backups'));
+    markExtracted(destDir, archivePath);
+    console.log(
+      `[Soldat Map Studio] Extracted ${extracted.files} files from ${path.basename(archivePath)} to ${destDir}` +
+        (extracted.skippedLinks > 0 ? ` (skipped links: ${extracted.skippedLinks})` : '') +
+        (extracted.skippedNames.length > 0 ? ` (skipped names: ${extracted.skippedNames.join(', ')})` : '') +
+        (extracted.backupDir ? ` (changed files kept in ${extracted.backupDir})` : '')
+    );
+
+    await addMapSource({
+      path: fs.existsSync(path.join(destDir, 'maps')) ? path.join(destDir, 'maps') : destDir,
+      label: t('Map pack: {name}', { name: path.basename(destDir) }),
+    });
+
+    const { skippedNames, replaced, backupDir } = extracted;
+    res.json({ outputPath: destDir, meta: scanner.getMeta(), skippedNames, replaced, backupDir });
+  } catch (err) {
+    sendError(res, err);
+  }
 });
+
+// Maps made ready for a game server: repaired copies in one pack
+app.use('/api/server-maps', serverMapsRouter(serverMaps, { downloadLink: (file) => downloads.link(file), meta: () => scanner.getMeta() }));
+
+// 6. Screenshots of maps
+app.use('/api/screenshots', createScreenshotRouter({
+  screensDir: EXPORTS_SCREENS_DIR, cacheDir: CACHE_DIR, downloadLink: (file) => downloads.link(file),
+}));
 
 // Only finished exports (packs / screenshots) may be downloaded through the browser
 app.get('/api/exports/download', (req, res) => {
@@ -956,6 +753,17 @@ app.get('/api/exports/download', (req, res) => {
 });
 
 // 7. Map Workshop Endpoints: Soldat 1.7.1 Scenery Fixer (_f.pms) & Layer Optimizer (_o.pms)
+app.post('/api/workshop/missing-scenery/scan', async (req, res) => {
+  try {
+    res.json(await reviewMissingScenery(scanner, req.body, undefined, () => res.destroyed));
+  } catch (error) { sendError(res, error, 400); }
+});
+app.post('/api/workshop/missing-scenery/export', async (req, res) => {
+  try {
+    res.json(await reviewMissingScenery(scanner, req.body, path.join(WORKSPACE_ROOT, 'exports', 'missing-scenery')));
+  } catch (error) { sendError(res, error, 400); }
+});
+
 app.get('/api/workshop/wall-protection', (_req,res)=>res.json({version:WALL_PLAN_VERSION}));
 app.post('/api/workshop/wall-protection/:mapId', async (req,res)=>{
   const file = scanner.getMapFilePath(req.params.mapId);
@@ -989,9 +797,32 @@ app.post('/api/workshop/fix-check', (req, res) => {
   }
 });
 
+// An overwrite approval names one file: when the same request now resolves elsewhere (destination, folder or
+// name length changed in between), refuse instead of replacing a file the owner never saw
+function assertApprovedTarget(expected: unknown, actual: string): void {
+  if (typeof expected !== 'string' || !expected) return;
+  if (diskPathKey(expected) !== diskPathKey(actual)) {
+    throw new WorkshopError(
+      t('The target changed after you approved replacing {file}. Check the target again.', { file: expected }),
+      409
+    );
+  }
+}
+
 app.post('/api/workshop/fix-apply', async (req, res) => {
   try {
     const fixReq = req.body as FixMapRequest;
+    if (fixReq?.overwriteExisting) {
+      assertApprovedTarget(
+        fixReq.expectedOutputPath,
+        workshop.checkFixTarget(
+          String(fixReq.mapId || ''),
+          Number(fixReq.maxBaseLength || 24),
+          (fixReq.destination || 'soldat_maps') as FixMapRequest['destination'],
+          fixReq.customOutputFolder ? String(fixReq.customOutputFolder) : undefined
+        ).outputMapPath
+      );
+    }
     const result = await workshop.fixMap171(fixReq, false);
     res.json({ result, meta: scanner.getMeta() });
   } catch (err) {
@@ -1007,8 +838,7 @@ app.post('/api/workshop/fix-batch-scan', async (req, res) => {
     const customOutputFolder = req.body?.customOutputFolder
       ? String(req.body.customOutputFolder)
       : undefined;
-    const items = await workshop.scanBatchFor171Issues(mapIds, maxBaseLength, destination, customOutputFolder);
-    res.json({ items, scannedCount: mapIds.length });
+    res.json(await workshop.scanBatchFor171Issues(mapIds, maxBaseLength, destination, customOutputFolder, Boolean(req.body?.skipResults)));
   } catch (err) {
     sendError(res, err);
   }
@@ -1017,72 +847,13 @@ app.post('/api/workshop/fix-batch-scan', async (req, res) => {
 app.post('/api/workshop/fix-batch-apply', async (req, res) => {
   try {
     const mapIds = Array.isArray(req.body?.mapIds) ? (req.body.mapIds as string[]) : [];
-    const removeUnusedScenery = Boolean(req.body?.removeUnusedScenery);
-    const maxBaseLength = Number(req.body?.maxBaseLength || 24);
-    const destination = (req.body?.destination || 'soldat_maps') as FixMapRequest['destination'];
-    const overwriteExisting = Boolean(req.body?.overwriteExisting);
-    const customOutputFolder = req.body?.customOutputFolder
-      ? String(req.body.customOutputFolder)
-      : undefined;
-
-    let fixedMapsCount = 0;
-    let totalFixedProps = 0;
-    let skippedExistingCount = 0;
-    const failed: Array<{ mapId: string; error: string }> = [];
-    let lastOutputPath = '';
-    // Several sources can truncate to the same derived name: the first one wins, the rest are reported
-    const claimedNames = new Map<string, string>();
-
-    for (const mapId of mapIds) {
-      const entry = scanner.getMapEntry(mapId);
-      if (entry) {
-        const derivedKey = makeDerivedMapName(entry.baseName, '_f', maxBaseLength).toLowerCase();
-        const owner = claimedNames.get(derivedKey);
-        if (owner) {
-          failed.push({ mapId, error: t('Same output name as {owner} — skipped', { owner }) });
-          continue;
-        }
-        claimedNames.set(derivedKey, entry.baseName);
-      }
-      try {
-        const out = await workshop.fixMap171(
-          {
-            mapId,
-            removeUnusedScenery,
-            maxBaseLength,
-            destination,
-            customOutputFolder,
-            overwriteExisting,
-          },
-          true,
-          // Batch runs only ever replace their own unchanged previous outputs, never someone else's map
-          overwriteExisting ? 'own' : 'never'
-        );
-        fixedMapsCount++;
-        totalFixedProps += out.fixedPropCount;
-        lastOutputPath = out.outputPath;
-      } catch (e) {
-        if (e instanceof WorkshopError && e.status === 409) {
-          skippedExistingCount++;
-        } else {
-          failed.push({ mapId, error: e instanceof Error ? e.message : String(e) });
-        }
-      }
-    }
-
-    workshop.flushRegistry();
-    if (destination === 'soldat_maps' && fixedMapsCount > 0) {
-      await scanner.scanAsync(true);
-    }
-
-    res.json({
-      fixedMapsCount,
-      totalFixedProps,
-      skippedExistingCount,
-      failed: failed.slice(0, 200),
-      outputDir: lastOutputPath ? path.dirname(lastOutputPath) : null,
-      meta: scanner.getMeta(),
-    });
+    res.json(await workshop.fixBatch(mapIds, {
+      removeUnusedScenery: Boolean(req.body?.removeUnusedScenery),
+      maxBaseLength: Number(req.body?.maxBaseLength || 24),
+      destination: (req.body?.destination || 'soldat_maps') as FixMapRequest['destination'],
+      customOutputFolder: req.body?.customOutputFolder ? String(req.body.customOutputFolder) : undefined,
+      overwriteExisting: Boolean(req.body?.overwriteExisting),
+    }, () => res.destroyed));
   } catch (err) {
     sendError(res, err);
   }
@@ -1109,10 +880,14 @@ app.post('/api/workshop/optimize-check', async (req, res) => {
   }
 });
 
-app.post('/api/workshop/optimize-session', (req, res) => {
+app.post('/api/workshop/optimize-session', async (req, res) => {
   try {
     const mapId = String(req.body?.mapId || '');
     const options = req.body?.options as OptimizeMapOptions;
+    // The session keeps these options to the end, so the approved file is compared once, here
+    if (typeof req.body?.expectedOutputPath === 'string') {
+      assertApprovedTarget(req.body.expectedOutputPath, (await workshop.checkOptimizeTarget(mapId, options)).outputMapPath);
+    }
     res.json({ sessionId: workshop.startOptimizeSession(mapId, options) });
   } catch (err) {
     sendError(res, err, 400);
@@ -1142,12 +917,7 @@ app.post(
 app.post('/api/workshop/optimize-session/:sessionId/commit', async (req, res) => {
   try {
     const rawPolicy = req.body?.overwritePolicy;
-    const policy: OverwritePolicy =
-      rawPolicy === 'never' || rawPolicy === 'own' || rawPolicy === 'always'
-        ? rawPolicy
-        : req.body?.overwrite
-        ? 'always'
-        : 'never';
+    const policy: OverwritePolicy = rawPolicy === 'own' || rawPolicy === 'always' ? rawPolicy : 'never';
     const expected =
       typeof req.body?.expectedDerivedBaseName === 'string'
         ? {
@@ -1184,6 +954,24 @@ app.get('/api/editor/assets', (req, res) => {
   }
 });
 
+// Apart from the list of files: it is large, and only the tab with the pictures needs it
+app.get('/api/editor/scenery-contents', (_req, res) => {
+  try {
+    res.json(sceneryContents(path.join(DATA_DIR, 'generator')));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.get('/api/editor/scenery-contents/new', (_req, res) => {
+  try {
+    const files = editorService.listAssets().sceneries.map((item) => item.name);
+    res.json({ count: countNewPictures(path.join(DATA_DIR, 'generator'), files) });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 app.post('/api/editor/save-check', (req, res) => {
   try {
     res.json(
@@ -1193,6 +981,7 @@ app.post('/api/editor/save-check', (req, res) => {
         customOutputFolder:
           typeof req.body?.customOutputFolder === 'string' ? req.body.customOutputFolder : undefined,
         sourceMapId: typeof req.body?.sourceMapId === 'string' ? req.body.sourceMapId : null,
+        documentId: typeof req.body?.documentId === 'string' ? req.body.documentId : undefined,
       })
     );
   } catch (err) {
@@ -1210,8 +999,17 @@ app.post('/api/editor/save', async (req, res) => {
       sourceMapId: typeof req.body?.sourceMapId === 'string' ? req.body.sourceMapId : null,
       confirmOverwrite: Boolean(req.body?.confirmOverwrite),
       documentId: typeof req.body?.documentId === 'string' ? req.body.documentId : undefined,
+      expectedCrc32: Number.isInteger(req.body?.expectedCrc32) ? req.body.expectedCrc32 : undefined,
       pmsBase64: String(req.body?.pmsBase64 || ''),
     });
+    // A saved map that keeps a generated terrain but not its scenery is a lesson for the generator.
+    try {
+      const bytes = Buffer.from(String(req.body?.pmsBase64 || ''), 'base64');
+      if (recordCorrection(path.join(DATA_DIR, 'generator'), parsePmsFull(bytes), bytes, result.baseName) === 'full') result.correctionsFull = true;
+    } catch (e) { console.warn('[scenery] Cannot record the correction', e); }
+    if (validDrawingId(req.body?.drawing)) {
+      try { drawings.change(req.body.drawing, { savedAs: result.baseName }); } catch { /* It is not among the kept ones any more */ }
+    }
     res.json(result);
   } catch (err) {
     sendError(res, err, 400);
@@ -1226,9 +1024,9 @@ app.get('/api/editor/drafts', (_req, res) => {
   }
 });
 
-app.get('/api/editor/drafts/:draftId', (req, res) => {
+app.post('/api/editor/drafts/:draftId/claim', (req, res) => {
   try {
-    res.json(editorService.getDraft(req.params.draftId));
+    res.json(editorService.claimDraft(req.params.draftId));
   } catch (err) {
     sendError(res, err, 404);
   }
@@ -1240,7 +1038,11 @@ app.post('/api/editor/drafts/:draftId', (req, res) => {
       tunnels: req.body?.tunnels,
       sketch: req.body?.sketch,
       projectFile: req.body?.projectFile === true,
+      openedMapId: req.body?.openedMapId,
       sourceMapId: typeof req.body?.sourceMapId === 'string' ? req.body.sourceMapId : null,
+      sourceBaseName: typeof req.body?.sourceBaseName === 'string' ? req.body.sourceBaseName : null,
+      mapAiMode: req.body?.mapAiMode,
+      drawing: req.body?.drawing,
       assetMapId: req.body?.assetMapId,
       baseName: String(req.body?.baseName || 'untitled'),
       pmsBase64: String(req.body?.pmsBase64 || ''),
@@ -1253,16 +1055,56 @@ app.post('/api/editor/drafts/:draftId', (req, res) => {
 
 app.delete('/api/editor/drafts/:draftId', (req, res) => {
   try {
-    editorService.deleteDraft(req.params.draftId);
+    if (req.query.discard) editorService.discardDraft(req.params.draftId);
+    else editorService.deleteDraft(req.params.draftId);
     res.json({ ok: true });
   } catch (err) {
-    sendError(res, err, 500);
+    sendError(res, err);
+  }
+});
+
+const textOf = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+app.get('/api/editor/versions', (req, res) => {
+  try {
+    const { baseName, destination, folder, mapId, openedMapId } = req.query;
+    res.json(editorService.listVersions({
+      save: textOf(baseName) ? { baseName: String(baseName), destination: destination as EditorSaveDestination, customOutputFolder: textOf(folder) } : undefined,
+      mapIds: [mapId, openedMapId].flatMap((id) => textOf(id) ?? []),
+    }));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+/** The map of an earlier save, or of a discarded draft */
+app.get('/api/editor/versions/:id/map', (req, res) => {
+  try {
+    const bytes = req.query.draft ? Buffer.from(editorService.getDraft(req.params.id).pmsBase64, 'base64') : editorService.versions.open(req.params.id).bytes;
+    res.type('application/octet-stream').send(bytes);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post('/api/editor/versions/:id/compare', (req, res) => {
+  try {
+    res.json(compareMaps(editorService.versions.open(req.params.id).bytes, Buffer.from(String(req.body?.pmsBase64 || ''), 'base64')));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post('/api/editor/versions/:id/put-back', async (req, res) => {
+  try {
+    res.json(await editorService.putBackVersion(req.params.id, textOf(req.body?.documentId)));
+  } catch (err) {
+    sendError(res, err);
   }
 });
 
 app.get('/api/editor/prefabs', (_req, res) => {
   try {
-    res.json({ prefabs: editorService.listPrefabs() });
+    res.json({ prefabs: editorService.listPrefabs(),buildings:buildingLibrary(path.join(DATA_DIR,'generator')) });
   } catch (err) {
     sendError(res, err);
   }
@@ -1307,7 +1149,7 @@ async function answerPick(res: express.Response, pick: Promise<string | null>): 
   try {
     res.json({ path: await pick });
   } catch (err) {
-    sendError(res, err, err instanceof DialogUnavailableError ? 501 : 500);
+    sendError(res, err);
   }
 }
 
@@ -1316,14 +1158,22 @@ app.post('/api/system/pick-folder', (req, res) => {
   void answerPick(res, pickPathDialog('folder', description));
 });
 
-app.post('/api/system/pick-file', (req, res) => {
-  const filter = String(
-    req.body?.filter || t('Map archives (*.zip;*.smap)|*.zip;*.smap|All files (*.*)|*.*')
-  ).slice(0, 300);
-  void answerPick(res, pickPathDialog('file', filter));
+app.post('/api/system/pick-file', (_req, res) => {
+  void answerPick(res, pickPathDialog('file', t('Map archives (*.zip;*.smap)|*.zip;*.smap|All files (*.*)|*.*')));
 });
 
-const enableRestart = installLocalRestart(app, DATA_DIR, PORT);
+const enableRestart = installLocalRestart(app, DATA_DIR, PORT, () => [generator.atWork(), archiveJobs.atWork(), serverMaps.atWork(), pickerOpen()].filter((work) => work !== undefined));
+const clientDist = path.join(WORKSPACE_ROOT, 'dist', 'client');
+app.use('/api/system', systemRouter({
+  dataDir: DATA_DIR,
+  clientDir: clientDist,
+  packageFile: fileURLToPath(new URL('../../package.json', import.meta.url)),
+  canRestart: () => process.env.SMS_MANAGED_RESTART === '1',
+  meta: () => scanner.getMeta(),
+  failures: () => generator.failures(),
+  copies: () => ({ copy: ownWork.notice(), broken: brokenStores, needsSecond: ownWork.needsSecond() }),
+  python,
+}));
 
 // Unknown API routes answer JSON (instead of the SPA index.html fallback)
 app.use('/api', (_req, res) => {
@@ -1331,7 +1181,6 @@ app.use('/api', (_req, res) => {
 });
 
 // Serve built frontend in production
-const clientDist = path.join(WORKSPACE_ROOT, 'dist', 'client');
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));
   app.get('/{*splat}', (req, res, next) => {
@@ -1347,38 +1196,58 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
     next(err);
     return;
   }
-  const status = Number((err as { status?: unknown })?.status);
-  const code = Number.isInteger(status) && status >= 400 && status < 600 ? status : 500;
-  if (code >= 500) console.error('[Soldat Map Studio] Unhandled error:', err);
-  res.status(code).json({ error: err instanceof Error ? err.message : t('Unexpected server error.') });
+  sendError(res, err);
 });
 
+/** What a clean archive of before this list knows, for the maps with a random ending in the library and in the backups */
+async function learnFirstNames(): Promise<void> {
+  if (!scanner.isIndexReady()) return;
+  await firstNames.learn(path.join(CACHE_DIR, 'archive-cleaner'), async () =>
+    [...scanner.getAllEntries().map((entry) => entry.fullPath), ...(await removedMaps.list()).map((map) => map.path)]
+      .filter((file) => hasRandomEnding(path.basename(file, path.extname(file)))), !scanner.getMeta().scanStatus.unavailableSources.length);
+}
+
+// The initial scan and the clean-up of the cache start only now, so a second launch that fails with
+// "port in use" never changes the index of the running instance.
 const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`[Soldat Map Studio v${APP_VERSION}] Server running on http://127.0.0.1:${PORT}`);
   enableRestart(server);
+  ownWork.saveAtExit();
   process.send?.('ready');
+  try { repairInstall(path.join(DATA_DIR, 'generator')); }
+  catch (err) { console.error('[Soldat Map Studio] The installed Map AI could not be repaired:', err); }
+  try { finishCarriedMap(scanner, path.join(DATA_DIR, 'generator'), notes); }
+  catch (err) { console.error('[Soldat Map Studio] The rating of the last written map could not follow:', err); }
+  try { library.names.finish(); }
+  catch (err) { console.error('[Soldat Map Studio] The rating of the last renamed map could not follow:', err); }
   cleanupOrphanedTileSessions(CACHE_DIR);
   workshop.cleanupLeftoverSessions();
-  initialScanPromise = scanner.scanAsync(true);
-  initialScanPromise
+  try { serverMaps.removeLeftovers(); }
+  catch (err) { console.error('[Soldat Map Studio] The copies of an unfinished pack for a server could not be removed:', err); }
+  scanner.scanAsync(true)
     .then((meta) => {
+      scanner.removeOldThumbnails();
       console.log(
-        `[Soldat Map Studio] SQLite WAL Index ready: ${meta.totalMaps} maps (${meta.modeGroups.length} mode groups, ${meta.prefixes.length} prefixes) in ${meta.scanDurationMs}ms` +
+        `[Soldat Map Studio] SQLite WAL Index ready: ${meta.totalMaps} maps (${meta.modeGroups.length} mode groups) in ${meta.scanDurationMs}ms` +
           (meta.scanStatus.failedFiles > 0 ? `, ${meta.scanStatus.failedFiles} unreadable` : '')
       );
+      return wordsReturn().then(convertModeTags);
     })
     .catch((err) => {
       console.error('[Soldat Map Studio] Initial map scan failed:', err);
-    });
+    })
+    .finally(rememberRemovedMaps)
+    .then(learnFirstNames).catch((err) => console.error('[Soldat Map Studio] The first names of maps could not be read from the clean archives:', err));
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') {
     console.error(
-      `[Soldat Map Studio] Port ${PORT} is already in use — the app is probably running already. Open http://127.0.0.1:${PORT} or close the previous server window.`
+      `[Soldat Map Studio] Port ${PORT} is already in use. Open http://127.0.0.1:${PORT}: when it is not Soldat Map Studio, close that program or start with another PORT.`
     );
   } else {
     console.error('[Soldat Map Studio] Server error:', err);
   }
-  process.exit(1);
+  // scripts/serve.mjs opens the running application on 76
+  process.exit(err.code === 'EADDRINUSE' ? 76 : 1);
 });

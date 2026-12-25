@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { fixtureMap } from './fixtures/maps';
 import { parsePmsSummary, serializePms } from '../src/shared/pmsParser';
 import { completeWaypointTail } from '../src/server/archiveWaypointTail';
 
 const complete = (bytes: Buffer) => completeWaypointTail(bytes, parsePmsSummary(bytes, {inspectSectorReferences:true}));
 test('a uniquely determined empty waypoint section can be completed from its two low bytes', () => {
-  const map = createMapFromTemplate('arena');
+  const map = fixtureMap('arena');
   map.waypoints = [];
   const original = Buffer.from(serializePms(map));
   assert.deepEqual(complete(original.subarray(0,-2)),original);
@@ -17,7 +17,7 @@ test('a uniquely determined empty waypoint section can be completed from its two
   assert.equal(complete(nonempty),nonempty);
 });
 test('only unused slots in the last waypoint can be padded; missing active links and whole rows remain blocked', () => {
-  const map = createMapFromTemplate('arena');
+  const map = fixtureMap('arena');
   map.waypoints = [];
   const empty = Buffer.from(serializePms(map));
   const bytes = Buffer.concat([empty,Buffer.alloc(112)]);

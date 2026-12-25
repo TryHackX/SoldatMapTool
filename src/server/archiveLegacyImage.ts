@@ -1,4 +1,5 @@
-type ImageInfo = {ext:string;width:number;height:number};
+import type { ImageInfo } from './archiveBindings';
+
 function dimensions(width:number,height:number){
   return width>0 && height>0 && width<=32767 && height<=32767 && width*height<=64*1024*1024;
 }

@@ -3,11 +3,13 @@ export interface ArchiveCleanerIssue {
   reason: string;
 }
 
+/** Why a map of the source is not in the clean copy: deleted in the program, or in the Exclude category */
+export type LeftOutReason = 'removed' | 'excluded';
+
 export interface ArchiveCleanerProgress {
   phase?: string;
   entries?: number;
   maps?: number;
-  current?: string;
 }
 
 export interface ArchiveCleanerSummary {
@@ -16,6 +18,7 @@ export interface ArchiveCleanerSummary {
   incompleteMaps?: number;
   unresolvedMaps: number;
   duplicateMaps: number;
+  leftOutMaps?: number;
   assets: number;
   duplicateAssets: number;
   renamedAssets: number;
@@ -25,19 +28,9 @@ export interface ArchiveCleanerSummary {
   repairedSectorMaps?: number;
   rewrittenReferences?: number;
   removedUnusedScenery?: number;
-  recovery?: ArchiveRecoverySummary;
-  artworkRecovery?: ArchiveRecoverySummary;
-}
-
-export interface ArchiveRecoverySummary {
-  baseline: string;
-  reviewed: number;
-  withCandidates: number;
-  recovered: number;
-  recoveredWithCandidates: number;
-  newOutputs: number;
-  matchedPreviousOutputs: number;
-  changedOrAbsent: number;
+  /** Bytes the analysis keeps on the disk, and bytes the export writes */
+  storedBytes?: number;
+  exportBytes?: number;
 }
 
 export type ArchiveCleanerStatus = 'scanning' | 'ready' | 'exporting' | 'complete' | 'cancelled' | 'failed';
@@ -47,18 +40,24 @@ export interface ArchiveCleanerJob {
   source: string;
   includeMissing?: boolean;
   includeInstalledMaps?: boolean;
+  /** Also the maps the user deleted or excluded; otherwise they are left out and counted */
+  includeRemoved?: boolean;
   versionsReport?: boolean;
   includeLoose: boolean;
   includeArchives: boolean;
-  useCollectionIndex: boolean;
   portableAssetNames?: boolean;
   shortMapNames?: boolean;
-  artworkRoots?: string[];
   status: ArchiveCleanerStatus;
+  /** The user asked to stop, and the job has not ended yet */
+  cancelling?: boolean;
   progress?: ArchiveCleanerProgress;
   summary?: ArchiveCleanerSummary;
   examples?: ArchiveCleanerIssue[];
+  /** Maps of the Soldat installation that could not be read and are not in the clean copy */
+  skippedInstalled?: ArchiveCleanerIssue[];
   outputPath?: string;
+  /** The exported folder is no longer where it was written */
+  outputMissing?: boolean;
   error?: string;
 }
 

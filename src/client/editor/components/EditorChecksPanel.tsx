@@ -1,17 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Lightbulb, LocateFixed, Loader2, Wrench, XCircle } from 'lucide-react';
 import { t } from '../../i18n';
+import type { SafeRepairs } from '../safeRepairs';
 import type { EditorValidationIssueUI } from './EditorRightDock';
 
 interface EditorChecksPanelProps {
   issues: EditorValidationIssueUI[];
   onOpenPolyFixer: () => void;
   onRemoveUnusedScenery: () => void;
+  findSafeRepairs: () => SafeRepairs | null;
+  /** The texture is loaded and nowhere see-through: more can be repaired without a trace */
+  solidTexture: boolean;
+  onRepairEverythingSafe: () => void;
   pending: boolean;
   hintsEnabled: boolean;
   onToggleHints: (enabled: boolean) => void;
   onOpenIssue: (issue: EditorValidationIssueUI) => void;
   onFixIssue: (issue: EditorValidationIssueUI) => void;
+  onMark: (point: { x: number; y: number; radius?: number } | null) => void;
 }
 
 const SEVERITY_STYLE: Record<EditorValidationIssueUI['severity'], { box: string; icon: string }> = {
@@ -29,12 +35,13 @@ const IssueRow: React.FC<{
   const style = SEVERITY_STYLE[issue.severity];
   const Icon = issue.severity === 'error' ? XCircle : issue.severity === 'warning' ? AlertTriangle : Lightbulb;
   return (
-    <div className={`w-full rounded-lg border flex items-start gap-2 p-2.5 transition-colors ${style.box}`}>
+    <div className={`w-full rounded-lg border flex items-start gap-2 p-2.5 transition-colors ${style.box} ${disabled ? 'opacity-50' : ''}`}>
       <button
         type="button"
+        disabled={disabled}
         onClick={onOpen}
         title={t('Select it and show it on the map')}
-        className="min-w-0 flex-1 flex items-start gap-2 text-left cursor-pointer"
+        className="min-w-0 flex-1 flex items-start gap-2 text-left cursor-pointer disabled:cursor-default"
       >
         <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${style.icon}`} />
         <span className="text-xs leading-snug flex-1">{issue.message}</span>
@@ -66,8 +73,20 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
   onFixIssue,
   onOpenPolyFixer,
   onRemoveUnusedScenery,
+  findSafeRepairs,
+  solidTexture,
+  onRepairEverythingSafe,
+  onMark,
 }) => {
   const [hintsOpen, setHintsOpen] = useState(false);
+  useEffect(() => () => onMark(null), [onMark]);
+  // Counted after each check, not while the map is being changed
+  const [safe, setSafe] = useState(0);
+  useEffect(() => {
+    if (pending) return;
+    const found = findSafeRepairs();
+    setSafe(found ? found.normals + found.empty + found.copies + found.scenery : 0);
+  }, [pending, issues, solidTexture, findSafeRepairs]);
   const errors = issues.filter((i) => i.severity === 'error');
   const warnings = issues.filter((i) => i.severity === 'warning');
   const hints = issues.filter((i) => i.severity === 'hint');
@@ -77,13 +96,33 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
       key={issue.id}
       issue={issue}
       disabled={pending}
-      onOpen={() => onOpenIssue(issue)}
-      onFix={() => onFixIssue(issue)}
+      onOpen={() => {
+        onMark(issue.focusPoint ?? null);
+        onOpenIssue(issue);
+      }}
+      onFix={() => {
+        onMark(null);
+        onFixIssue(issue);
+      }}
     />
   );
 
   return (
     <div className="space-y-2">
+      {safe > 0 && (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => {
+            onMark(null);
+            onRepairEverythingSafe();
+          }}
+          title={t('Recomputes wrong collision edges and deletes polygons without area, double polygons and unused entries of missing pictures. The picture of the map stays the same: polygons whose loss would show at the edges of the ground stay under Hints.')}
+          className="w-full flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-left text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-default"
+        >
+          <Wrench size={14}/>{t('Repair everything safe ({n})', { n: safe })}
+        </button>
+      )}
       <button type="button" onClick={onOpenPolyFixer} className="w-full flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-xs font-semibold text-amber-200 hover:bg-amber-500/20">
         <Wrench size={14}/>{t('Poly Fixer')}<ChevronRight size={14} className="ml-auto"/>
       </button>
@@ -97,19 +136,19 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
         </span>
       </div>
 
-      {pending ? null : errors.length === 0 && warnings.length === 0 ? (
-        <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-4 text-center space-y-1.5 text-emerald-200">
-          <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
-          <div className="font-semibold">{t('All validation checks passed')}</div>
-          <div className="text-[11px] text-emerald-300/80">
-            {t('Engine limits, polygon winding, assets, and gameplay entities look healthy.')}
-          </div>
-        </div>
-      ) : (
+      {errors.length > 0 || warnings.length > 0 ? (
         <>
           {errors.map(row)}
           {warnings.map(row)}
         </>
+      ) : pending ? null : (
+        <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-4 text-center space-y-1.5 text-emerald-200">
+          <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
+          <div className="font-semibold">{t('All validation checks passed')}</div>
+          <div className="text-[11px] text-emerald-300/80">
+            {t('Engine limits, collision normals, assets, and gameplay entities look healthy.')}
+          </div>
+        </div>
       )}
 
       <div className="pt-1 border-t border-zinc-800/80 space-y-1.5">

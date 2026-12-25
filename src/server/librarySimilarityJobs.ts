@@ -9,7 +9,10 @@ interface SearchJob {
   id:string; status:'running'|'complete'|'cancelled'|'failed'; done:number; total:number;
   results:LibraryPair[]; approximate:boolean; truncated:boolean; error?:string; controller:AbortController;
 }
-export function createLibrarySimilarityRouter(scanner:SoldatMapScanner){
+/** `lens`: the maps a library filter with AI categories or a least rating lets through, as the map
+ * list itself asks for them. Without it "the whole current filter" was wider than the list shown. */
+export function createLibrarySimilarityRouter(scanner:SoldatMapScanner,
+  lens?:(query:Parameters<SoldatMapScanner['queryMatchingIds']>[0])=>Parameters<SoldatMapScanner['queryMatchingIds']>[1]){
   const router=express.Router();
   let current:SearchJob|undefined;
   const snapshot=(job:SearchJob)=>({id:job.id,status:job.status,done:job.done,total:job.total,resultCount:job.results.length,
@@ -17,8 +20,7 @@ export function createLibrarySimilarityRouter(scanner:SoldatMapScanner){
   router.post('/jobs',(req,res)=>{
     if(!scanner.isIndexReady()){res.status(409).json({error:'The map library is still indexing.'});return;}
     const body=req.body??{};
-    // Honor requests made by a Studio tab opened before the three-way filter was added.
-    const draftFilter:DraftFilter=body.draftFilter??(body.draftsOnly===true?'only':'all');
+    const draftFilter:DraftFilter=body.draftFilter??'all';
     if(!['all','only','exclude'].includes(draftFilter)){
       res.status(400).json({error:'Invalid draft filter.'});return;
     }
@@ -34,7 +36,7 @@ export function createLibrarySimilarityRouter(scanner:SoldatMapScanner){
       if(body.ids?.length){
         if(!Array.isArray(body.ids)||body.ids.some((s:unknown)=>typeof s!=='string'))throw Error();
         ids=Array.from(new Set<string>(body.ids));
-      }else if(body.query && typeof body.query==='object' && !Array.isArray(body.query))ids=scanner.queryMatchingIds(body.query);
+      }else if(body.query && typeof body.query==='object' && !Array.isArray(body.query))ids=scanner.queryMatchingIds(body.query,lens?.(body.query));
       else {res.status(400).json({error:'Choose maps or the current library filter.'});return;}
     }catch {res.status(400).json({error:'Invalid map selection.'});return;}
     if(!ids.length){res.status(400).json({error:'No maps in this selection.'});return;}

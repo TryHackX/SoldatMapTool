@@ -1,4 +1,4 @@
-import { MAX_TUNNEL_DECORATIONS, MAX_TUNNEL_ROUTE_LENGTH, TUNNEL_PALETTES, type TunnelPoint, type TunnelSettings } from './climbTunnel';
+import { MAX_TUNNEL_DECORATIONS, TUNNEL_PALETTES, type TunnelPoint, type TunnelSettings } from './climbTunnel';
 import type { ClimbGeometryProfile, JumpSample } from './climbSamples';
 import { isLibrarySnapshot } from './climbLibrary';
 
@@ -39,12 +39,10 @@ export function isTunnelSettings(value: unknown): value is TunnelSettings {
   if (!record(value)) return false;
   return Number.isInteger(value.seed) && numberIn(value.seed, 0, 2147483647) &&
     typeof value.length === 'string' && ['short','medium','long'].includes(value.length) &&
-    (value.automaticLength === undefined || numberIn(value.automaticLength, 150, MAX_TUNNEL_ROUTE_LENGTH)) &&
-    (value.terrainProgression === undefined || value.terrainProgression === 'progressive' ||
-      value.terrainProgression === 'steady' || value.terrainProgression === 'hard-start') &&
     typeof value.difficulty === 'string' && ['relaxed','race','expert'].includes(value.difficulty) &&
     typeof value.direction === 'string' && ['across','up','down','winding'].includes(value.direction) && typeof value.palette === 'string' &&
     Object.hasOwn(TUNNEL_PALETTES,value.palette) && numberIn(value.clearance,80,220) &&
+    (value.rockStyle === undefined || value.rockStyle === 'classic' || value.rockStyle === 'karst') &&
     (value.chamberLayout === undefined || value.chamberLayout === 'classic' || value.chamberLayout === 'varied') &&
     (value.decorationBudget === undefined || Number.isInteger(value.decorationBudget) && numberIn(value.decorationBudget, 0, MAX_TUNNEL_DECORATIONS)) &&
     ['roughness','deadly','hurt','bounce'].every(key=>numberIn(value[key],0,100)) &&

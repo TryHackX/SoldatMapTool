@@ -1,34 +1,10 @@
-import { PmsMapData } from '@shared/pmsParser';
-import { POLY_TYPES, SPAWN_TYPES, SpawnTypeMeta } from '@shared/soldatConstants';
-import { lang, t } from '../i18n';
+import { PmsMapData, PmsPolygon } from '@shared/pmsParser';
+import { POLY_TYPES, SPAWN_TYPES } from '@shared/soldatConstants';
+import { t } from '../i18n';
 import { ObjectSpritesBundle } from './assetLoader';
+import { drawChangeRing, drawChanges, type ChangeMarks } from './changeMarks';
+import { terrainOutline } from './terrainOutline';
 import { RenderLayerVisibility } from './types';
-
-// English names of the spawn / object types (SPAWN_TYPES in shared code only carries the Polish ones)
-const SPAWN_TYPE_NAMES_EN: Record<number, string> = {
-  0: 'General Spawn (DM/PM/RM)',
-  1: 'Alpha Spawn (Red)',
-  2: 'Bravo Spawn (Blue)',
-  3: 'Charlie Spawn (Yellow)',
-  4: 'Delta Spawn (Green)',
-  5: 'Alpha Flag (Red)',
-  6: 'Bravo Flag (Blue)',
-  7: 'Grenade Kit',
-  8: 'Medikit',
-  9: 'Cluster Grenades',
-  10: 'Vest',
-  11: 'Flame God (Flamer)',
-  12: 'Berserker',
-  13: 'Predator (Invisibility)',
-  14: 'Yellow Flag (PM / HTF)',
-  15: 'Rambo Bow',
-  16: 'Stationary Gun (M2)',
-};
-
-/** Name of a spawn / flag / bonus type in the active language (viewport hover hint, map details drawer) */
-export function spawnTypeName(meta: SpawnTypeMeta): string {
-  return lang === 'pl' ? meta.namePl : SPAWN_TYPE_NAMES_EN[meta.team] ?? meta.namePl;
-}
 
 export interface RulerMeasurement {
   x1: number;
@@ -37,7 +13,7 @@ export interface RulerMeasurement {
   y2: number;
 }
 
-export interface OverlayRenderOptions {
+interface OverlayRenderOptions {
   bounds: { left: number; right: number; top: number; bottom: number };
   layers: RenderLayerVisibility;
   sprites: ObjectSpritesBundle | null;
@@ -45,6 +21,81 @@ export interface OverlayRenderOptions {
   fixedWorldScale?: boolean; // True when baking 100% tiled screenshots so markers have deterministic world size
   highlightOutline?: number[] | null; // World-space polygon [x0, y0, x1, y1, ...] of the inspected object
   issueOutlines?: number[][] | null; // World-space quads of props with 1.7.1 size problems (amber)
+  mirrorX?: boolean; // Places turned over left to right, for a picture shown mirrored; icons and labels still read normally
+  exactPlaces?: boolean; // True while editing: every marker stays exactly on its point, also when another one covers it
+  solidMesh?: boolean; // The wireframe leaves out faces that are only for show: background and those without collision
+  outlinePolygons?: readonly PmsPolygon[]; // Outlined instead of the map's own while a drag on a heavy map runs
+  outlineColor?: string; // One colour for the whole outline; without it every side has the colour of its polygon type
+  changes?: ChangeMarks; // Marks what differs from another map and dims the rest; a marker that differs shows even while its layer is off
+}
+
+interface MarkerSpot {
+  x: number;
+  y: number;
+  kind: number;
+}
+
+/**
+ * Where to draw markers so that none hides another of a different kind. Markers closer to the first of their
+ * group than 0.6 of a marker stand in a row centred on the group, one place per kind, in the order they have
+ * from left to right. A group of one kind stays where it is: equal markers on each other hide nothing.
+ */
+export function spreadMarkers(spots: MarkerSpot[], size: number): Array<{ x: number; y: number }> {
+  const reach = size * 0.6;
+  const groups: Array<{ x: number; y: number; members: number[] }> = [];
+  spots.forEach((spot, i) => {
+    const group = groups.find((g) => Math.abs(g.x - spot.x) < reach && Math.abs(g.y - spot.y) < reach);
+    if (group) group.members.push(i);
+    else groups.push({ x: spot.x, y: spot.y, members: [i] });
+  });
+  const places = spots.map((spot) => ({ x: spot.x, y: spot.y }));
+  for (const { members } of groups) {
+    const middle = (pick: (spot: MarkerSpot) => number, of = members) => of.reduce((sum, i) => sum + pick(spots[i]), 0) / of.length;
+    const kinds = [...new Set(members.map((i) => spots[i].kind))];
+    if (kinds.length < 2) continue;
+    const left = new Map(kinds.map((kind) => [kind, middle((spot) => spot.x, members.filter((i) => spots[i].kind === kind))]));
+    kinds.sort((a, b) => left.get(a)! - left.get(b)! || a - b);
+    const cx = middle((spot) => spot.x), cy = middle((spot) => spot.y);
+    for (const i of members) places[i] = { x: cx + (kinds.indexOf(spots[i].kind) - (kinds.length - 1) / 2) * size, y: cy };
+  }
+  return places;
+}
+
+interface FlagPlace {
+  side: 1 | -1; // The cloth flies to the right, or to the left
+  lift: number; // How many name badges stand under this one
+  ring: number; // How many rings of other flags lie inside the ring at its foot
+}
+
+/**
+ * How flags that stand close together are drawn, so that each can be told at a glance: the leftmost flies to
+ * the left and the others to the right, the names stand one above the other, and flags on the very same spot
+ * get rings of growing size at the foot. A flag with no other near it is drawn as always.
+ */
+export function arrangeFlags(flags: Array<{ x: number; y: number; team: number }>, scale: number): FlagPlace[] {
+  const places: FlagPlace[] = flags.map(() => ({ side: 1, lift: 0, ring: 0 }));
+  const within = (a: number, b: number, dx: number, dy: number) =>
+    Math.abs(flags[a].x - flags[b].x) < dx * scale && Math.abs(flags[a].y - flags[b].y) < dy * scale;
+  const grouped = new Set<number>();
+  flags.forEach((_, first) => {
+    if (grouped.has(first)) return;
+    // Every flag reached from this one through close neighbours: their cloths or names would cover each other
+    const group = [first];
+    grouped.add(first);
+    for (let at = 0; at < group.length; at++) {
+      flags.forEach((__, other) => {
+        if (grouped.has(other) || !within(group[at], other, 46, 30)) return;
+        grouped.add(other);
+        group.push(other);
+      });
+    }
+    if (group.length < 2) return;
+    group.sort((a, b) => flags[a].x - flags[b].x || flags[a].team - flags[b].team);
+    group.forEach((flag, slot) => {
+      places[flag] = { side: slot === 0 ? -1 : 1, lift: slot, ring: group.slice(0, slot).filter((other) => within(flag, other, 4, 4)).length };
+    });
+  });
+  return places;
 }
 
 export function renderMapOverlays(
@@ -56,7 +107,7 @@ export function renderMapOverlays(
 ): void {
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
-  const { bounds, layers, sprites, ruler, fixedWorldScale } = opts;
+  const { bounds, layers, sprites, ruler, fixedWorldScale, outlinePolygons = map.polygons, outlineColor, changes } = opts;
   const worldW = bounds.right - bounds.left;
   const worldH = bounds.bottom - bounds.top;
   if (worldW <= 0 || worldH <= 0) return;
@@ -65,13 +116,23 @@ export function renderMapOverlays(
   const pxPerWorldY = canvasHeight / worldH;
   const zoom = (pxPerWorldX + pxPerWorldY) * 0.5;
 
-  const toScreenX = (wx: number) => (wx - bounds.left) * pxPerWorldX;
+  const toScreenX = opts.mirrorX
+    ? (wx: number) => canvasWidth - (wx - bounds.left) * pxPerWorldX
+    : (wx: number) => (wx - bounds.left) * pxPerWorldX;
   const toScreenY = (wy: number) => (wy - bounds.top) * pxPerWorldY;
 
   // Marker scale factor: in interactive mode, clamp slightly so icons remain readable when zoomed way out
   const markerScale = fixedWorldScale
     ? Math.max(0.75, zoom)
     : Math.max(0.65, Math.min(1.5, Math.pow(zoom, 0.35)));
+
+  // First of all, on the empty canvas: it cuts holes into what it drew
+  if (changes) drawChanges(ctx, canvasWidth, canvasHeight, map, changes, toScreenX, toScreenY);
+  const isShown = (layer: boolean, record: object) => layer || !!changes?.has(record);
+  const ring = (record: object, x: number, y: number, radius: number) => {
+    const color = changes?.get(record);
+    if (color) drawChangeRing(ctx, color, x, y, radius);
+  };
 
   // 1. Sectors Grid & Map Bounds
   if (layers.showGrid) {
@@ -120,7 +181,7 @@ export function renderMapOverlays(
     ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(
-      toScreenX(pb.left),
+      Math.min(toScreenX(pb.left), toScreenX(pb.left + pb.width)),
       toScreenY(pb.top),
       pb.width * pxPerWorldX,
       pb.height * pxPerWorldY
@@ -131,17 +192,30 @@ export function renderMapOverlays(
   // 2. Wireframe
   if (layers.showWireframe) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
     ctx.lineWidth = 1;
-    ctx.beginPath();
+    // One path for each colour, the plain one first, so a special type shows on the sides it shares with plain terrain
+    const plain = 'rgba(255, 255, 255, 0.25)';
+    const meshes = new Map<string, PmsPolygon[]>([[plain, []]]);
     for (const poly of map.polygons) {
-      const [v1, v2, v3] = poly.vertices;
-      ctx.moveTo(toScreenX(v1.x), toScreenY(v1.y));
-      ctx.lineTo(toScreenX(v2.x), toScreenY(v2.y));
-      ctx.lineTo(toScreenX(v3.x), toScreenY(v3.y));
-      ctx.closePath();
+      const meta = POLY_TYPES[poly.polyType];
+      if (opts.solidMesh && (meta?.isBackground || meta?.key === 'DOESNT_COLLIDE')) continue;
+      const color = meta?.isSpecial ? hexToRgba(meta.color, 0.6) : plain;
+      const mesh = meshes.get(color);
+      if (mesh) mesh.push(poly);
+      else meshes.set(color, [poly]);
     }
-    ctx.stroke();
+    for (const [color, mesh] of meshes) {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      for (const poly of mesh) {
+        const [v1, v2, v3] = poly.vertices;
+        ctx.moveTo(toScreenX(v1.x), toScreenY(v1.y));
+        ctx.lineTo(toScreenX(v2.x), toScreenY(v2.y));
+        ctx.lineTo(toScreenX(v3.x), toScreenY(v3.y));
+        ctx.closePath();
+      }
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -189,14 +263,45 @@ export function renderMapOverlays(
     ctx.restore();
   }
 
-  // 4. Colliders
-  if (layers.showColliders) {
+  // 4. Outline of the terrain that stops a soldier
+  if (layers.showOutline) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    const outline = terrainOutline(outlinePolygons);
+    const strokeLines = (parts: Iterable<number[]>, color: string, lineWidth: number) => {
+      ctx.beginPath();
+      for (const lines of parts) {
+        for (let i = 0; i < lines.length; i += 4) {
+          const x1 = toScreenX(lines[i]);
+          const y1 = toScreenY(lines[i + 1]);
+          const x2 = toScreenX(lines[i + 2]);
+          const y2 = toScreenY(lines[i + 3]);
+          if (Math.max(x1, x2) < -8 || Math.min(x1, x2) > canvasWidth + 8 || Math.max(y1, y2) < -8 || Math.min(y1, y2) > canvasHeight + 8) continue;
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+        }
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    };
+    // A dark edge under all the lines keeps them readable on pale terrain
+    const width = 2.2 * Math.max(1, markerScale);
+    strokeLines(outline.values(), 'rgba(9, 9, 11, 0.8)', width + 1.8);
+    if (outlineColor) strokeLines(outline.values(), outlineColor, width);
+    // Normal terrain is white, like its wireframe, and comes first: a special type shows on the sides it shares with it
+    else for (const [type, lines] of outline) strokeLines([lines], POLY_TYPES[type].isSpecial ? POLY_TYPES[type].color : '#ffffff', width);
+    ctx.restore();
+  }
+
+  // 5. Colliders
+  if (layers.showColliders || changes) {
     ctx.save();
     for (const col of map.colliders) {
-      if (!col.active) continue;
+      if (!col.active || !isShown(layers.showColliders, col)) continue;
       const sx = toScreenX(col.x);
       const sy = toScreenY(col.y);
-      // Editor / player radius = diameter / 2; bullet collision radius = diameter / 1.7
+      // The size as it is saved, and the ring at which bullets stop: diameter / 1.7
       const editorR = Math.max(2, (col.radius * 0.5) * zoom);
       const bulletR = Math.max(2, (col.radius / 1.7) * zoom);
 
@@ -228,12 +333,13 @@ export function renderMapOverlays(
       ctx.strokeStyle = '#67e8f9';
       ctx.lineWidth = 1.2;
       ctx.stroke();
+      ring(col, sx, sy, bulletR + 5);
     }
     ctx.restore();
   }
 
-  // 5. Bot Waypoints & Connections
-  if (layers.showWaypoints && map.waypoints.length > 0) {
+  // 6. Bot Waypoints & Connections
+  if ((layers.showWaypoints || changes) && map.waypoints.length > 0) {
     ctx.save();
     // Soldat copies waypoints into BotPath.Waypoint[1..N] and connections address that 1-based array index
     const byId = new Map<number, (typeof map.waypoints)[0]>();
@@ -243,7 +349,7 @@ export function renderMapOverlays(
 
     // Connections first
     ctx.lineWidth = Math.max(1, 1.2 * markerScale);
-    for (const wp of map.waypoints) {
+    for (const wp of layers.showWaypoints ? map.waypoints : []) {
       if (!wp.active) continue;
       const x1 = toScreenX(wp.x);
       const y1 = toScreenY(wp.y);
@@ -286,7 +392,7 @@ export function renderMapOverlays(
     // Waypoint nodes
     const r = Math.max(2.5, 3.5 * markerScale);
     for (const wp of map.waypoints) {
-      if (!wp.active) continue;
+      if (!wp.active || !isShown(layers.showWaypoints, wp)) continue;
       const sx = toScreenX(wp.x);
       const sy = toScreenY(wp.y);
       ctx.beginPath();
@@ -303,57 +409,37 @@ export function renderMapOverlays(
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
       ctx.lineWidth = 1;
       ctx.stroke();
+      ring(wp, sx, sy, r + 4);
     }
     ctx.restore();
   }
 
-  // 6. Player Spawns (Teams 0..4)
-  if (layers.showSpawns) {
-    ctx.save();
-    for (const sp of map.spawnpoints) {
-      if (!sp.active || sp.team < 0 || sp.team > 4) continue;
-      const meta = SPAWN_TYPES[sp.team];
-      if (!meta) continue;
-
-      const sx = toScreenX(sp.x);
-      const sy = toScreenY(sp.y);
-      const rad = 9.5 * markerScale;
-
-      // Outer dark halo
-      ctx.beginPath();
-      ctx.arc(sx, sy, rad + 1.5, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(9, 9, 11, 0.82)';
-      ctx.fill();
-
-      // Team ring
-      ctx.beginPath();
-      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
-      ctx.fillStyle = hexToRgba(meta.color, 0.28);
-      ctx.fill();
-      ctx.strokeStyle = meta.color;
-      ctx.lineWidth = Math.max(1.5, 2 * markerScale);
-      ctx.stroke();
-
-      // Label
-      ctx.font = `700 ${Math.max(8, Math.round(9 * markerScale))}px "Inter", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(meta.shortLabel, sx, sy + 0.5);
-    }
-    ctx.restore();
+  // Spawn points and bonuses on nearly the same spot would hide each other: there they stand side by side
+  const isSpawn = (team: number) => team >= 0 && team <= 4;
+  const isBonus = (team: number) => SPAWN_TYPES[team]?.category === 'bonus' || SPAWN_TYPES[team]?.category === 'weapon';
+  const spotOf = new Map<number, { x: number; y: number }>();
+  if (!opts.exactPlaces && (layers.showSpawns || layers.showBonuses || changes)) {
+    const shown: number[] = [];
+    map.spawnpoints.forEach((sp, i) => {
+      if (sp.active && SPAWN_TYPES[sp.team] && (isSpawn(sp.team) ? isShown(layers.showSpawns, sp) : isBonus(sp.team) && isShown(layers.showBonuses, sp))) shown.push(i);
+    });
+    const spots = spreadMarkers(
+      shown.map((i) => ({ x: toScreenX(map.spawnpoints[i].x), y: toScreenY(map.spawnpoints[i].y), kind: map.spawnpoints[i].team })),
+      24 * markerScale
+    );
+    shown.forEach((i, at) => spotOf.set(i, spots[at]));
   }
+  const markerSpot = (i: number) => spotOf.get(i) ?? { x: toScreenX(map.spawnpoints[i].x), y: toScreenY(map.spawnpoints[i].y) };
 
   // 7. Bonuses, Medikits, Grenades & Special Weapons (Teams 7..13, 15, 16)
-  if (layers.showBonuses) {
+  if (layers.showBonuses || changes) {
     ctx.save();
-    for (const sp of map.spawnpoints) {
-      if (!sp.active) continue;
+    for (const [i, sp] of map.spawnpoints.entries()) {
+      if (!sp.active || !isShown(layers.showBonuses, sp)) continue;
       const meta = SPAWN_TYPES[sp.team];
-      if (!meta || (meta.category !== 'bonus' && meta.category !== 'weapon')) continue;
+      if (!meta || !isBonus(sp.team)) continue;
 
-      const sx = toScreenX(sp.x);
-      const sy = toScreenY(sp.y);
+      const { x: sx, y: sy } = markerSpot(i);
       const boxSize = Math.round(20 * markerScale);
       const half = boxSize / 2;
 
@@ -401,33 +487,78 @@ export function renderMapOverlays(
         ctx.fillStyle = meta.color;
         ctx.fillText(meta.shortLabel, sx, labelY);
       }
+      ring(sp, sx, sy, half * 1.42 + 5);
     }
     ctx.restore();
   }
 
-  // 8. Flags (Alpha = 5, Bravo = 6, Yellow PM/HTF = 14)
-  if (layers.showFlags) {
+  // 8. Player Spawns (Teams 0..4), above the bonuses: a map may have dozens of kits around one spawn point,
+  // and a kit under the smaller spawn circle still shows at its corners
+  if (layers.showSpawns || changes) {
     ctx.save();
-    for (const sp of map.spawnpoints) {
-      if (!sp.active) continue;
-      if (sp.team !== 5 && sp.team !== 6 && sp.team !== 14) continue;
+    for (const [i, sp] of map.spawnpoints.entries()) {
+      if (!sp.active || !isSpawn(sp.team) || !isShown(layers.showSpawns, sp)) continue;
       const meta = SPAWN_TYPES[sp.team];
       if (!meta) continue;
 
-      const sx = toScreenX(sp.x);
-      const sy = toScreenY(sp.y);
+      const { x: sx, y: sy } = markerSpot(i);
+      const rad = 9.5 * markerScale;
+
+      // Outer dark halo
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad + 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.82)';
+      ctx.fill();
+
+      // Team ring
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(meta.color, 0.28);
+      ctx.fill();
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = Math.max(1.5, 2 * markerScale);
+      ctx.stroke();
+
+      // Label
+      ctx.font = `700 ${Math.max(8, Math.round(9 * markerScale))}px "Inter", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(meta.shortLabel, sx, sy + 0.5);
+      ring(sp, sx, sy, rad + 4);
+    }
+    ctx.restore();
+  }
+
+  // 9. Flags (Alpha = 5, Bravo = 6, Yellow PM/HTF = 14)
+  if (layers.showFlags || changes) {
+    ctx.save();
+    const flags = map.spawnpoints.filter((sp) => sp.active && (sp.team === 5 || sp.team === 6 || sp.team === 14) && SPAWN_TYPES[sp.team] && isShown(layers.showFlags, sp));
+    const feet = flags.map((sp) => ({ x: toScreenX(sp.x), y: toScreenY(sp.y), team: sp.team }));
+    // Flags that stand close together fly to different sides and carry their names one above the other
+    const places = opts.exactPlaces ? feet.map((): FlagPlace => ({ side: 1, lift: 0, ring: 0 })) : arrangeFlags(feet, markerScale);
+    // The wider rings first, so the ring inside them stays in view
+    const order = flags.map((_, i) => i).sort((a, b) => places[b].ring - places[a].ring);
+    for (const i of order) {
+      const sp = flags[i];
+      const place = places[i];
+      const meta = SPAWN_TYPES[sp.team];
+
+      const sx = feet[i].x;
+      const sy = feet[i].y;
       const poleH = 30 * markerScale;
       const flagW = 22 * markerScale;
       const flagH = 14 * markerScale;
 
       // Glowing base ring at exact spawn coordinate
       ctx.beginPath();
-      ctx.arc(sx, sy, 6 * markerScale, 0, Math.PI * 2);
+      ctx.arc(sx, sy, (6 + 3.5 * place.ring) * markerScale, 0, Math.PI * 2);
       ctx.fillStyle = hexToRgba(meta.color, 0.35);
       ctx.fill();
       ctx.strokeStyle = meta.color;
       ctx.lineWidth = 2 * markerScale;
       ctx.stroke();
+      ring(sp, sx, sy, (6 + 3.5 * place.ring) * markerScale + 4);
 
       // Flagpole shadow & pole
       ctx.beginPath();
@@ -452,12 +583,18 @@ export function renderMapOverlays(
           ? sprites?.bravoFlag
           : sprites?.yellowFlag;
 
-      if (flagSprite) {
+      if (flagSprite && place.side < 0) {
+        ctx.save();
+        ctx.translate(sx - 1, sy - poleH);
+        ctx.scale(-1, 1);
+        ctx.drawImage(flagSprite, 0, 0, flagW, flagH * 1.25);
+        ctx.restore();
+      } else if (flagSprite) {
         ctx.drawImage(flagSprite, sx + 1, sy - poleH, flagW, flagH * 1.25);
       } else {
         ctx.beginPath();
         ctx.moveTo(sx, sy - poleH);
-        ctx.lineTo(sx + flagW, sy - poleH + flagH * 0.5);
+        ctx.lineTo(sx + place.side * flagW, sy - poleH + flagH * 0.5);
         ctx.lineTo(sx, sy - poleH + flagH);
         ctx.closePath();
         ctx.fillStyle = meta.color;
@@ -473,7 +610,7 @@ export function renderMapOverlays(
       const tw = ctx.measureText(badgeText).width + 10 * markerScale;
       const th = 15 * markerScale;
       const bx = sx - tw / 2;
-      const by = sy - poleH - th - 4 * markerScale;
+      const by = sy - poleH - th - 4 * markerScale - place.lift * (th + 3 * markerScale);
 
       drawRoundedRect(ctx, bx, by, tw, th, 4 * markerScale);
       ctx.fillStyle = 'rgba(9, 9, 11, 0.88)';
@@ -490,7 +627,7 @@ export function renderMapOverlays(
     ctx.restore();
   }
 
-  // 9. Inspected object outline (prop quad or polygon triangle)
+  // 10. Inspected object outline (prop quad or polygon triangle)
   const issues = opts.issueOutlines;
   if (issues && issues.length > 0) {
     ctx.save();
@@ -531,7 +668,7 @@ export function renderMapOverlays(
     ctx.restore();
   }
 
-  // 10. Interactive Ruler Measurement
+  // 11. Interactive Ruler Measurement
   if (ruler) {
     ctx.save();
     const sx1 = toScreenX(ruler.x1);
@@ -564,7 +701,7 @@ export function renderMapOverlays(
     const dx = Math.round(ruler.x2 - ruler.x1);
     const dy = Math.round(ruler.y2 - ruler.y1);
     const dist = Math.round(Math.hypot(dx, dy));
-    const label = `${dist} px  (ΔX: ${dx}, ΔY: ${dy})`;
+    const label = `${t('{n} units', { n: dist })}  (ΔX: ${dx}, ΔY: ${dy})`;
 
     const mx = (sx1 + sx2) * 0.5;
     const my = (sy1 + sy2) * 0.5 - 14;

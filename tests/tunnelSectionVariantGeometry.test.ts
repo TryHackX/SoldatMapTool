@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { decodeProjectFile, encodeProjectFile } from '../src/client/editor/projectFile';
-import { loadTestedTunnel } from '../src/client/editor/testedTunnels';
+import { loadTestedTunnel } from './fixtures/tunnels';
 import { createTunnelMap, generateClimbTunnel, type TunnelPoint } from '../src/shared/climbTunnel';
 import { prepareMapForSave } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms, type PmsPolygon } from '../src/shared/pmsParser';
@@ -13,20 +13,20 @@ function spiral() {
   const draft = generateClimbTunnel(settings,path);
   const map = createTunnelMap(draft,settings,{title:'Portal test',texture:'default.bmp'});
   const project = createTunnelProject(draft,settings,path);
-  return decodeProjectFile(encodeProjectFile('spiral',map,[project]));
+  return decodeProjectFile(encodeProjectFile('spiral',{...map,editorTunnels:[project]}));
 }
 
 test('seeded section designs differ in PMS and keep the incoming and outgoing physical gates of an edited spiral', () => {
   const original = spiral(), k = 32;
   // The older, freely deformed project already has a chamber, so a gate can be
   // somewhere other than the location you would get by regenerating the initial map.
-  const widened = rebuildTunnelSection(original.map,original.tunnels[0],k,{widthOffset:22});
+  const widened = rebuildTunnelSection(original.map,original.map.editorTunnels![0],k,{widthOffset:22});
   assert.ok(widened.ok);
   const before = widened.project.knots[k-1];
   const movedEntry = rebuildTunnelSection(widened.map,widened.project,k-1,{point:{x:before.x+2,y:before.y-2}});
   assert.ok(movedEntry.ok);
-  const file = encodeProjectFile('widened',prepareMapForSave(movedEntry.map,{geometryDirty:true}),[movedEntry.project]);
-  const {map,tunnels:[project]} = decodeProjectFile(file);
+  const file = encodeProjectFile('widened',{...prepareMapForSave(movedEntry.map,{geometryDirty:true}),editorTunnels:[movedEntry.project]});
+  const {map,map:{editorTunnels:[project]=[]}} = decodeProjectFile(file);
   const candidates = generateSectionVariants(map,project,k,240);
   assert.equal(new Set(candidates.map(v=>v.style)).size,4);
   assert.deepEqual(generateSectionVariants(map,project,k,240,2).map(v=>v.change), candidates.slice(0,2).map(v=>v.change));
@@ -62,23 +62,23 @@ test('seeded section designs differ in PMS and keep the incoming and outgoing ph
     }
     assert.ok(edit.changedPolygons > 0 && edit.changedPolygons < map.polygons.length/5);
     meshes.add(edit.project.faces.map(f=>f.key).join(''));
-    const encoded = encodeProjectFile('chosen',prepareMapForSave(edit.map,{geometryDirty:true}),[edit.project]);
+    const encoded = encodeProjectFile('chosen',{...prepareMapForSave(edit.map,{geometryDirty:true}),editorTunnels:[edit.project]});
     const chosen = decodeProjectFile(encoded);
-    assert.ok(isTunnelProject(chosen.tunnels[0]));
+    assert.ok(isTunnelProject(chosen.map.editorTunnels![0]));
     for (let i=0;i<map.polygons.length;i++) {
       if (!inSection(map.polygons[i])) assert.deepEqual(chosen.map.polygons[i].raw, map.polygons[i].raw, 'unchanged PMS gate and outside faces');
     }
     assert.deepEqual(chosen.map.spawnpoints,map.spawnpoints);
-    const next = generateSectionVariants(chosen.map,chosen.tunnels[0],k,242)[0];
+    const next = generateSectionVariants(chosen.map,chosen.map.editorTunnels![0],k,242)[0];
     assert.equal(next.result.ok,true, 'new choices are available after saving and reopening');
     assert.deepEqual(serializePms(prepareMapForSave(chosen.map,{})),serializePms(parsePmsFull(serializePms(chosen.map))));
   }
   assert.equal(meshes.size,4, 'different candidates have genuinely different terrain or collision materials');
-  assert.deepEqual(encodeProjectFile('widened',map,[project]),file,'sampling leaves the editor document untouched');
+  assert.deepEqual(encodeProjectFile('widened',{...map,editorTunnels:[project]}),file,'sampling leaves the editor document untouched');
 });
 
 test('rerolls detect edits to owned interior terrain and reject malformed requests', () => {
-  const {map,tunnels:[project]} = spiral(), k = 32;
+  const {map} = spiral(), project = map.editorTunnels![0], k = 32;
   const proposed = generateSectionVariants(map,project,k,240).find(v=>v.result.ok);
   assert.ok(proposed?.result.ok);
   const i = proposed.result.changedIndices[0], replacement = structuredClone(map.polygons[i]);

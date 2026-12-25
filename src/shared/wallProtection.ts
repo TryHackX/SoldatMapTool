@@ -1,11 +1,10 @@
 import C from 'clipper-lib';
 import earcut from 'earcut';
-import { simplifyPolylineRdp } from './imageTracer';
 import {joinWallRuns,straightenWallRuns} from './wallRuns';
 import {bridgeWallParts,medialWallSegments} from './wallMedialAxis';
-import { pointInTriInclusive } from './polygonGeometry';
+import { pointInTriInclusive, simplifyPolylineRdp } from './polygonGeometry';
 import { compileMapSectors, createPolygonFromPoints, hasInwardNormals, triangleOverlapsBox } from './pmsCompiler';
-import { checkSoldatMapLimits, SOLDAT_MAP_LIMITS, type PmsMapData, type PmsPolygon } from './pmsParser';
+import { checkSoldatMapLimits, mapLimitCounts, SOLDAT_MAP_LIMITS, type PmsMapData, type PmsPolygon } from './pmsParser';
 
 export type WallPoint = { x: number; y: number };
 export type WallStroke = { mode: 'include' | 'exclude' | 'guide'; radius: number; points: WallPoint[] };
@@ -37,8 +36,7 @@ export function wallSourceProblem(map:PmsMapData) {
     map.sectorsNum>25 || map.sectorsPolys?.length!==(map.sectorsNum*2+1)**2 ||
     map.sectorsPolys.some(list=>list.some(id=>id<1 || id>map.polygons.length)))
     return 'Requires a complete version 11 PMS with collision sectors.';
-  if (checkSoldatMapLimits({polygonCount:map.polygons.length,sectorsNum:map.sectorsNum,propCount:map.props.length,
-    sceneryCount:map.scenery.length,colliderCount:map.colliders.length,spawnCount:map.spawnpoints.length}).length)
+  if (checkSoldatMapLimits(mapLimitCounts(map)).length)
     return 'Source exceeds Soldat map limits.';
 }
 

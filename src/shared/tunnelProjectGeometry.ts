@@ -1,5 +1,5 @@
 import type { TunnelPoint as Point } from './climbTunnel';
-import { simplifyPolylineRdp } from './imageTracer';
+import { simplifyPolylineRdp } from './polygonGeometry';
 
 // Gate vertices retain this knot's previous width and landing height during local rerolls.
 export type KnotWeight = [knotIndex: number, bend: number, lift: number] |

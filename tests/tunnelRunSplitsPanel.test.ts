@@ -3,11 +3,6 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TunnelRunSplits } from '../src/client/editor/components/TunnelRunSplits';
-import { TunnelPaceReport } from '../src/client/editor/components/TunnelPaceReport';
-import { loadTestedTunnel } from '../src/client/editor/testedTunnels';
-import { generateClimbTunnel } from '../src/shared/climbTunnel';
-import { createTunnelProject } from '../src/shared/tunnelProject';
-import type { PaceResult } from '../src/client/editor/tunnelPacePlanner';
 import type { TunnelRunSplit, TunnelTrialResult } from '../src/client/editor/tunnelTrial';
 
 function completed(ticks:number[]):TunnelTrialResult {
@@ -53,20 +48,4 @@ test('failed and grouped intervals list only observed timings and keep incompara
   assert.doesNotMatch(html,/Compare variants for section 4|Largest time loss|Finish time change/);
   assert.doesNotMatch(render(trial,undefined,false),/Compare variants for section \d/);
   assert.equal(render({reached:false,ticks:0,progress:0,trace:[],reason:'missing-flag'}),'');
-});
-
-test('planning previews allow variant actions only on the source map until a proposal is applied',()=>{
-  const {settings,path} = loadTestedTunnel('hills');
-  const project = createTunnelProject(generateClimbTunnel(settings,path),settings,path);
-  const pace = {targetSeconds:60,profile:'progressive' as const,seed:123};
-  const result:PaceResult = {baseline:completed([40,60]),trial:completed([70,25]),changes:[
-    {knotIndex:1,style:'chamber',change:{widthOffset:10},localSeconds:1,difficulty:0.4},
-  ], checkedSections:2,checkedVariants:4,fullRuns:2,toleranceSeconds:1.8,withinTarget:false,usesSketchEnds:false};
-  const report = ()=> renderToStaticMarkup(createElement(TunnelPaceReport,{project,result,settings:pace,onReviewCurrent:()=>{}}));
-  const [proposed,source] = report().split('Splits on the current map');
-  assert.doesNotMatch(proposed,/aria-label="[^"]*Compare variants for section/);
-  assert.match(source,/Longest completed section\. Compare variants for section 2/);
-  result.changes=[];
-  result.trial=result.baseline;
-  assert.match(report(),/Longest completed section\. Compare variants for section 2/);
 });

@@ -4,7 +4,7 @@ import { findTunnelVariant, type TunnelVariantProgress, type TunnelVariantReques
 import { runTunnelTrial } from '../src/client/editor/tunnelTrial';
 import { createDraftTrialMap } from '../src/client/editor/tunnelBlueprint';
 import { createTunnelMap, DEFAULT_TUNNEL, generateClimbTunnel } from '../src/shared/climbTunnel';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { parsePmsFull, serializePms, SOLDAT_MAP_LIMITS } from '../src/shared/pmsParser';
 
 const settings = { ...DEFAULT_TUNNEL, seed: 42 };
@@ -27,8 +27,8 @@ test('automatic variants stop at the first physical completion, reproducible fro
   }
 });
 
-test('drawn variants retain the stroke and options and test the actual existing polygons and colliders', () => {
-  const contextMap = createMapFromTemplate('empty');
+test('drawn variants retain the stroke and options and test the polygons that are there, which colliders are not', () => {
+  const contextMap = createEmptyMap();
   const request: TunnelVariantRequest = { kind: 'find-variant', settings, path, contextMap };
   const original = structuredClone(request);
   const offered = findTunnelVariant(request);
@@ -39,23 +39,20 @@ test('drawn variants retain the stroke and options and test the actual existing 
   assert.deepEqual(runTunnelTrial(parsePmsFull(serializePms(map)), draft.centerline, draft.footholds), offered.trial);
   assert.deepEqual(original, request);
 
-  const failures = [
-    { ...contextMap, polygons: makeQuadPolys(-8, -450, 8, 450) },
-    { ...contextMap, colliders: [{ index: 0, x: 0, y: 0, radius: 180, active: true }] },
-  ];
-  for (const obstacle of failures) {
-    const progress: TunnelVariantProgress[] = [];
-    const exhausted = findTunnelVariant({ ...request, contextMap: obstacle }, e => progress.push(e));
-    assert.deepEqual(exhausted, { kind: 'variant-result', attempted: 4 });
-    assert.deepEqual(progress.map(e => e.attempted), [1, 2, 3, 4]);
-    assert.ok(progress.every(e => e.total === 4 && e.seed !== settings.seed));
-    assert.equal(new Set(progress.map(e => e.seed)).size, 4);
-  }
+  const progress: TunnelVariantProgress[] = [];
+  const exhausted = findTunnelVariant({ ...request, contextMap: { ...contextMap, polygons: makeQuadPolys(-8, -450, 8, 450) } }, e => progress.push(e));
+  assert.deepEqual(exhausted, { kind: 'variant-result', attempted: 4 });
+  assert.deepEqual(progress.map(e => e.attempted), [1, 2, 3, 4]);
+  assert.ok(progress.every(e => e.total === 4 && e.seed !== settings.seed));
+  assert.equal(new Set(progress.map(e => e.seed)).size, 4);
+
+  const collider = { ...contextMap, colliders: [{ index: 0, x: 0, y: 0, radius: 180, active: true }] };
+  assert.ok(findTunnelVariant({ ...request, contextMap: collider }).trial?.reached);
 });
 
 test('a sketch trial uses the fuel saved by insertion, existing terrain and its own endpoints', () => {
   const draft = generateClimbTunnel(settings, path);
-  const blank = { ...createMapFromTemplate('empty'), startJet: 99 };
+  const blank = { ...createEmptyMap(), startJet: 99 };
   assert.equal(createDraftTrialMap(draft, settings, blank)!.startJet, 0);
   const oldFlags = [{ x: -2400, y: -80, team: 6, active: true, index: 0 }];
   const occupied = { ...blank, spawnpoints: oldFlags, polygons: makeQuadPolys(-1500, 150, -1100, 180) };
@@ -70,7 +67,7 @@ test('a sketch trial uses the fuel saved by insertion, existing terrain and its 
 });
 
 test('candidate limits include the existing map and only count new markers when inserting them', () => {
-  const map = createMapFromTemplate('empty');
+  const map = createEmptyMap();
   const request: TunnelVariantRequest = { kind: 'find-variant', settings, path, contextMap: map };
   const spawn = { x: -1100, y: 20, team: 1, active: true, index: 0 };
   map.spawnpoints = Array(SOLDAT_MAP_LIMITS.maxSpawnpoints).fill(spawn);

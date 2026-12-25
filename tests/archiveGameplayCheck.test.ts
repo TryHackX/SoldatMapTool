@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { analyzeCleanArchive, exportCleanArchive } from '../src/server/archiveCleaner';
 import { checkArchiveGameplay, clearInvalidWaypointTargets } from '../src/server/archiveGameplayCheck';
 import { normalizeConfirmedDormantRecords } from '../src/server/archiveDormantRecords';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { fixtureMap } from './fixtures/maps';
 import { parsePmsSummary, serializePms, type PmsProp, type PmsWaypoint } from '../src/shared/pmsParser';
 
 function waypoint(index: number, extra: Partial<PmsWaypoint> = {}): PmsWaypoint {
@@ -16,7 +16,7 @@ function waypoint(index: number, extra: Partial<PmsWaypoint> = {}): PmsWaypoint 
 }
 
 function fixture(waypoints: PmsWaypoint[], props: Partial<PmsProp>[] = []) {
-  const map = createMapFromTemplate('arena', {});
+  const map = fixtureMap('arena', {});
   map.spawnpoints = [];
   map.waypoints = waypoints;
   map.scenery = [{ index: 1, filename: 'box.bmp', date: 0, usedCount: 1 }];

@@ -1,15 +1,17 @@
 import { earClipTriangulate } from '@shared/pmsCompiler';
-import { computePropCorners, PmsBounds, PmsMapData } from '@shared/pmsParser';
+import { computePropCorners, PmsBounds, PmsMapData, PmsPolygon } from '@shared/pmsParser';
+import { PICTURE_CORNERS, type PlacedPicture } from './placedPicture';
 import { SoldierPlaytestState } from './soldierPlaytest';
+import { HANDLE_HALF_PX, ROTATE_RADIUS_PX, transformGizmo } from './transformGizmo';
 import type { tunnelGateAt } from '@shared/tunnelSectionGates';
 import { t } from '../i18n';
 import { sectionWidthMask } from './sectionWidthMask';
 import type { TunnelTrialResult } from './tunnelTrial';
+import type { ReachOverlay } from './useReach';
 import {
   EditorBlueprintOverlay,
   EditorSelection,
   EditorToolId,
-  GizmoHandleKind,
   SelectionSummary,
   SmartGuideLine,
   SnapIndicator,
@@ -28,6 +30,8 @@ export interface EditorOverlayRenderState {
   lassoPoints: Array<{ x: number; y: number }> | null;
   laserPoints: Array<{ x: number; y: number }> | null;
   laserPreview: PmsMapData['polygons'];
+  /** Shifts the drawn line and its preview: an automatic tunnel stays in the middle of the view until it is inserted. */
+  laserOffset?: Corner;
   draftPoints: Array<{ x: number; y: number }>;
   closedDraft?: boolean;
   closeLaser?: boolean;
@@ -39,181 +43,27 @@ export interface EditorOverlayRenderState {
     originalTriangles?: readonly PmsMapData['polygons'][number][];
     preview: boolean;
     invalid: boolean;
-    trial?: TunnelTrialResult;
-    stop?: {x:number;y:number};
     gates?: readonly ReturnType<typeof tunnelGateAt>[];
   };
+  /** The way of the simulated soldier through the tunnel, and where he stopped. */
+  tunnelRun?: { trial: TunnelTrialResult; stop?: Corner };
   brushRadius: number | null;
   symmetryAxisX: number | null;
   validationFocus: { x: number; y: number; radius?: number } | null;
   ghostBounds: PmsBounds | null;
   ghostPropQuad?: [number, number, number, number, number, number, number, number] | null;
   blueprint: EditorBlueprintOverlay | null;
+  /** The picture that becomes polygons, with what it becomes; `place` says where a corner of them lies on the map */
+  picture?: { picture: PlacedPicture; polygons: readonly PmsPolygon[]; place: (corner: Corner) => Corner } | null;
   playtest: SoldierPlaytestState | null;
+  /** Colours of the places soldiers get to, one pixel for each cell */
+  reach?: ReachOverlay | null;
 }
 
-const HANDLE_HALF_PX = 4.5;
-const ROTATE_STEM_PX = 26;
-const ROTATE_RADIUS_PX = 6;
-
-interface SinglePropObbGizmo {
-  corners: [number, number, number, number, number, number, number, number];
-  center: { x: number; y: number };
-  topMid: { x: number; y: number };
-  rot: { x: number; y: number };
-  handles: Array<[GizmoHandleKind, number, number]>;
-}
-
-function getSinglePropObbGizmo(
-  map: PmsMapData,
-  selection: EditorSelection,
-  summary: SelectionSummary,
-  safeZoom: number
-): SinglePropObbGizmo | null {
-  if (
-    selection.props.length !== 1 ||
-    summary.totalObjects !== 1 ||
-    summary.vertexCount !== 0
-  ) {
-    return null;
-  }
-  const prop = map.props[selection.props[0]];
-  if (!prop) return null;
-  const w = prop.width !== 0 ? prop.width : 64;
-  const h = prop.height !== 0 ? prop.height : 64;
-  const c = computePropCorners(prop.x, prop.y, w, h, prop.scaleX, prop.scaleY, prop.rotation);
-
-  const nw = { x: c[0], y: c[1] };
-  const ne = { x: c[2], y: c[3] };
-  const se = { x: c[4], y: c[5] };
-  const sw = { x: c[6], y: c[7] };
-
-  const n = { x: (nw.x + ne.x) * 0.5, y: (nw.y + ne.y) * 0.5 };
-  const e = { x: (ne.x + se.x) * 0.5, y: (ne.y + se.y) * 0.5 };
-  const s = { x: (se.x + sw.x) * 0.5, y: (se.y + sw.y) * 0.5 };
-  const wMid = { x: (sw.x + nw.x) * 0.5, y: (sw.y + nw.y) * 0.5 };
-  const center = { x: (nw.x + se.x) * 0.5, y: (nw.y + se.y) * 0.5 };
-
-  let ux = n.x - center.x;
-  let uy = n.y - center.y;
-  const uLen = Math.hypot(ux, uy);
-  if (uLen > 1e-4) {
-    ux /= uLen;
-    uy /= uLen;
-  } else {
-    ux = Math.sin(-prop.rotation);
-    uy = -Math.cos(-prop.rotation);
-  }
-  const rotDist = ROTATE_STEM_PX / safeZoom;
-  const rot = { x: n.x + ux * rotDist, y: n.y + uy * rotDist };
-
-  return {
-    corners: c,
-    center,
-    topMid: n,
-    rot,
-    handles: [
-      ['scale_nw', nw.x, nw.y],
-      ['scale_ne', ne.x, ne.y],
-      ['scale_se', se.x, se.y],
-      ['scale_sw', sw.x, sw.y],
-      ['scale_n', n.x, n.y],
-      ['scale_e', e.x, e.y],
-      ['scale_s', s.x, s.y],
-      ['scale_w', wMid.x, wMid.y],
-    ],
-  };
-}
-
-export function hitTestTransformGizmo(
-  wx: number,
-  wy: number,
-  zoom: number,
-  summary: SelectionSummary,
-  map: PmsMapData,
-  selection: EditorSelection
-): GizmoHandleKind | null {
-  const safeZoom = Math.max(0.02, zoom || 0.5);
-  const hitTol = 8 / safeZoom;
-
-  // Single collider rim handle for quick interactive diameter resizing
-  if (
-    selection.colliders.length === 1 &&
-    selection.polygons.length === 0 &&
-    selection.props.length === 0 &&
-    selection.spawns.length === 0 &&
-    selection.waypoints.length === 0
-  ) {
-    const col = map.colliders[selection.colliders[0]];
-    if (col) {
-      const rimX = col.x + Math.max(2, Math.abs(col.radius) * 0.5);
-      const rimY = col.y;
-      if (Math.hypot(wx - rimX, wy - rimY) <= hitTol * 1.2) {
-        return 'collider_rim';
-      }
-    }
-  }
-
-  // Oriented quad gizmo when a single scenery prop is selected
-  const obb = getSinglePropObbGizmo(map, selection, summary, safeZoom);
-  if (obb) {
-    if (Math.hypot(wx - obb.rot.x, wy - obb.rot.y) <= (ROTATE_RADIUS_PX + 5) / safeZoom) {
-      return 'rotate';
-    }
-    for (const [kind, hx, hy] of obb.handles) {
-      if (Math.hypot(wx - hx, wy - hy) <= hitTol * 1.15) {
-        return kind;
-      }
-    }
-    if (Math.hypot(wx - obb.center.x, wy - obb.center.y) <= hitTol * 1.4) {
-      return 'move';
-    }
-    return null;
-  }
-
-  const b = summary.bounds;
-  if (!b || (summary.totalObjects === 0 && summary.vertexCount === 0)) return null;
-
-  const cx = (b.left + b.right) * 0.5;
-  const hasExtent =
-    b.width > 1 ||
-    b.height > 1 ||
-    selection.props.length > 0 ||
-    selection.polygons.length > 0 ||
-    summary.vertexCount > 1;
-
-  // Rotate handle sits ROTATE_STEM_PX above top-center
-  if (hasExtent) {
-    const rotX = cx;
-    const rotY = b.top - ROTATE_STEM_PX / safeZoom;
-    if (Math.hypot(wx - rotX, wy - rotY) <= (ROTATE_RADIUS_PX + 4) / safeZoom) {
-      return 'rotate';
-    }
-
-    const handles: Array<[GizmoHandleKind, number, number]> = [
-      ['scale_nw', b.left, b.top],
-      ['scale_ne', b.right, b.top],
-      ['scale_se', b.right, b.bottom],
-      ['scale_sw', b.left, b.bottom],
-      ['scale_n', cx, b.top],
-      ['scale_s', cx, b.bottom],
-      ['scale_w', b.left, (b.top + b.bottom) * 0.5],
-      ['scale_e', b.right, (b.top + b.bottom) * 0.5],
-    ];
-    for (const [kind, hx, hy] of handles) {
-      if (Math.abs(wx - hx) <= hitTol && Math.abs(wy - hy) <= hitTol) {
-        return kind;
-      }
-    }
-  }
-
-  // Center move handle or inside gizmo box when already selected
-  const cy = (b.top + b.bottom) * 0.5;
-  if (Math.hypot(wx - cx, wy - cy) <= hitTol * 1.4) {
-    return 'move';
-  }
-  return null;
-}
+type Corner = { x: number; y: number };
+/** The ticks that show where a polygon faces: on at most this many at once, and only where the polygon is this large */
+const MAX_TICKED = 300;
+const MIN_TICKED_PX = 20;
 
 export function renderEditorOverlay(
   ctx: CanvasRenderingContext2D,
@@ -232,8 +82,67 @@ export function renderEditorOverlay(
   const zoom = (pxPerX + pxPerY) * 0.5;
   const sx = (wx: number) => (wx - bounds.left) * pxPerX;
   const sy = (wy: number) => (wy - bounds.top) * pxPerY;
+  const inView = (points: readonly Corner[]) => {
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const { x, y } of points) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+    return right >= bounds.left && left <= bounds.right && bottom >= bounds.top && top <= bounds.bottom;
+  };
+  /** Draws many shapes, twenty in a path: a path for each of thousands is slow, and one path for all of them even more */
+  const inShortPaths = <T>(shapes: readonly T[], trace: (shape: T) => void, paint: () => void) => {
+    for (let from = 0; from < shapes.length; from += 20) {
+      ctx.beginPath();
+      shapes.slice(from, from + 20).forEach(trace);
+      paint();
+    }
+  };
+  const strokeLines = (lines: ReadonlyArray<readonly [Corner, Corner]>) =>
+    inShortPaths(lines, ([a, b]) => {
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }, () => ctx.stroke());
+  /** Fills and outlines shapes given in world units. All turn the same way: opposite turns would leave holes where they overlap */
+  const paintShapes = (shapes: ReadonlyArray<readonly Corner[]>) =>
+    inShortPaths(shapes, (points) => {
+      const [a, b, c] = points;
+      const turned = (b.x - a.x) * (c.y - a.y) < (b.y - a.y) * (c.x - a.x);
+      (turned ? [...points].reverse() : points).forEach((p, i) => (i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y))));
+      ctx.closePath();
+    }, () => {
+      ctx.fill();
+      ctx.stroke();
+    });
 
   ctx.save();
+
+  // The places soldiers get to
+  if (state.reach) {
+    const { picture, left, top, width, height, from } = state.reach;
+    if (picture) {
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(picture, sx(left), sy(top), width * pxPerX, height * pxPerY);
+      ctx.restore();
+    }
+    if (from) {
+      ctx.beginPath();
+      ctx.arc(sx(from.x), sy(from.y), 8, 0, Math.PI * 2);
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+  }
 
   // 1. Fine Editor Snap Grid (when enabled and zoomed close enough so cells >= 9 px)
   if (state.showEditorGrid && state.gridSize > 0) {
@@ -302,35 +211,39 @@ export function renderEditorOverlay(
     state.activeTool === 'light';
 
   if (showAllVertices) {
+    // Triangles share corners and sides: each place gets one square and one line
+    const corners = new Map<number, number>();
+    const squares: Corner[] = [];
+    const cornerAt = (v: Corner) => {
+      const at = { x: sx(v.x), y: sy(v.y) };
+      const place = Math.round(at.y) * 1e7 + Math.round(at.x);
+      let corner = corners.get(place);
+      if (corner === undefined) {
+        corners.set(place, (corner = squares.length));
+        squares.push(at);
+      }
+      return corner;
+    };
+    const known = new Set<number>();
+    const sides: Array<[Corner, Corner]> = [];
+    for (const { vertices } of map.polygons) {
+      if (!inView(vertices)) continue;
+      const ids = vertices.map(cornerAt);
+      for (let e = 0; e < 3; e++) {
+        const a = ids[e];
+        const b = ids[(e + 1) % 3];
+        const side = Math.min(a, b) * 65536 + Math.max(a, b);
+        if (known.has(side)) continue;
+        known.add(side);
+        sides.push([squares[a], squares[b]]);
+      }
+    }
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
     ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let i = 0; i < map.polygons.length; i++) {
-      const [v0, v1, v2] = map.polygons[i].vertices;
-      if (
-        Math.max(v0.x, v1.x, v2.x) < bounds.left ||
-        Math.min(v0.x, v1.x, v2.x) > bounds.right ||
-        Math.max(v0.y, v1.y, v2.y) < bounds.top ||
-        Math.min(v0.y, v1.y, v2.y) > bounds.bottom
-      ) {
-        continue;
-      }
-      ctx.moveTo(sx(v0.x), sy(v0.y));
-      ctx.lineTo(sx(v1.x), sy(v1.y));
-      ctx.lineTo(sx(v2.x), sy(v2.y));
-      ctx.closePath();
-    }
-    ctx.stroke();
-
+    strokeLines(sides);
     ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-    for (let i = 0; i < map.polygons.length; i++) {
-      const vs = map.polygons[i].vertices;
-      for (let vi = 0; vi < 3; vi++) {
-        const vx = vs[vi].x;
-        const vy = vs[vi].y;
-        if (vx < bounds.left || vx > bounds.right || vy < bounds.top || vy > bounds.bottom) continue;
-        ctx.fillRect(sx(vx) - 2.5, sy(vy) - 2.5, 5, 5);
-      }
+    for (const { x, y } of squares) {
+      if (x >= 0 && x <= canvasWidth && y >= 0 && y <= canvasHeight) ctx.fillRect(x - 2.5, y - 2.5, 5, 5);
     }
   }
 
@@ -339,35 +252,27 @@ export function renderEditorOverlay(
     ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
     ctx.strokeStyle = '#34d399';
     ctx.lineWidth = 2;
-    for (const idx of state.selection.polygons) {
-      const poly = map.polygons[idx];
-      if (!poly) continue;
-      const [v0, v1, v2] = poly.vertices;
-      ctx.beginPath();
-      ctx.moveTo(sx(v0.x), sy(v0.y));
-      ctx.lineTo(sx(v1.x), sy(v1.y));
-      ctx.lineTo(sx(v2.x), sy(v2.y));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    const shown = state.selection.polygons.map((idx) => map.polygons[idx]).filter((poly) => poly && inView(poly.vertices));
+    paintShapes(shown.map((poly) => poly.vertices));
 
-      // Draw edge normal ticks so winding / bounciness direction is unmistakable
+    // Edge normal ticks, so winding / bounciness direction is unmistakable. In a crowd of triangles nobody can read them
+    const ticks: Array<[Corner, Corner]> = [];
+    for (const poly of shown.length <= MAX_TICKED ? shown : []) {
+      const xs = poly.vertices.map((v) => v.x);
+      const ys = poly.vertices.map((v) => v.y);
+      if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * zoom < MIN_TICKED_PX) continue;
       for (let e = 0; e < 3; e++) {
         const va = poly.vertices[e];
         const vb = poly.vertices[(e + 1) % 3];
-        const mx = sx((va.x + vb.x) * 0.5);
-        const my = sy((va.y + vb.y) * 0.5);
+        const x = sx((va.x + vb.x) * 0.5);
+        const y = sy((va.y + vb.y) * 0.5);
         const n = poly.normals[e];
         const nLen = Math.hypot(n.x, n.y) || 1;
         // Outward direction is -normal
-        const ox = (-n.x / nLen) * 9;
-        const oy = (-n.y / nLen) * 9;
-        ctx.beginPath();
-        ctx.moveTo(mx, my);
-        ctx.lineTo(mx + ox, my + oy);
-        ctx.stroke();
+        ticks.push([{ x, y }, { x: x + (-n.x / nLen) * 9, y: y + (-n.y / nLen) * 9 }]);
       }
     }
+    strokeLines(ticks);
   }
 
   // 5. Selected Vertices
@@ -390,21 +295,17 @@ export function renderEditorOverlay(
     ctx.strokeStyle = '#38bdf8';
     ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
     ctx.lineWidth = 2;
+    const shapes: Corner[][] = [];
     for (const idx of state.selection.props) {
       const p = map.props[idx];
       if (!p) continue;
       const w = p.width !== 0 ? p.width : 64;
       const h = p.height !== 0 ? p.height : 64;
       const c = computePropCorners(p.x, p.y, w, h, p.scaleX, p.scaleY, p.rotation);
-      ctx.beginPath();
-      ctx.moveTo(sx(c[0]), sy(c[1]));
-      ctx.lineTo(sx(c[2]), sy(c[3]));
-      ctx.lineTo(sx(c[4]), sy(c[5]));
-      ctx.lineTo(sx(c[6]), sy(c[7]));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      const corners = [0, 2, 4, 6].map((i) => ({ x: c[i], y: c[i + 1] }));
+      if (inView(corners)) shapes.push(corners);
     }
+    paintShapes(shapes);
   }
 
   // 7. Selected Spawns
@@ -420,7 +321,7 @@ export function renderEditorOverlay(
     }
   }
 
-  // 8. Selected Colliders (showing player d/2 and bullet d/1.7 circles + rim handle)
+  // 8. Selected Colliders (their size d/2 and the ring at d/1.7 that stops bullets)
   if (state.selection.colliders.length > 0) {
     for (const idx of state.selection.colliders) {
       const col = map.colliders[idx];
@@ -444,16 +345,6 @@ export function renderEditorOverlay(
       ctx.arc(cx, cy, bulletR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-
-      if (state.selection.colliders.length === 1 && state.selectionSummary.totalObjects === 1) {
-        ctx.fillStyle = '#fb7185';
-        ctx.strokeStyle = '#09090b';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(cx + playerR, cy, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
     }
   }
 
@@ -482,150 +373,71 @@ export function renderEditorOverlay(
   }
 
   // 10. Transform Gizmo (in Select / Lasso / Vertex / Scenery tools)
-  const showGizmo =
-    (state.activeTool === 'select' ||
-      state.activeTool === 'lasso' ||
-      state.activeTool === 'vertex' ||
-      state.activeTool === 'scenery') &&
-    state.selectionSummary.bounds &&
-    (state.selectionSummary.totalObjects > 0 || state.selectionSummary.vertexCount > 0);
+  const gizmo =
+    state.activeTool === 'select' ||
+    state.activeTool === 'lasso' ||
+    state.activeTool === 'vertex' ||
+    state.activeTool === 'scenery'
+      ? transformGizmo(map, state.selection, state.selectionSummary.bounds, zoom)
+      : null;
 
-  if (showGizmo && state.selectionSummary.bounds) {
-    const singlePropObb = getSinglePropObbGizmo(
-      map,
-      state.selection,
-      state.selectionSummary,
-      Math.max(0.02, zoom || 0.5)
-    );
+  if (gizmo) {
+    const single = gizmo.singleProp;
+    const cx = sx(gizmo.center.x);
+    const cy = sy(gizmo.center.y);
 
-    if (singlePropObb) {
-      const c = singlePropObb.corners;
-      const cx = sx(singlePropObb.center.x);
-      const cy = sy(singlePropObb.center.y);
-      const topMidX = sx(singlePropObb.topMid.x);
-      const topMidY = sy(singlePropObb.topMid.y);
-      const rotX = sx(singlePropObb.rot.x);
-      const rotY = sy(singlePropObb.rot.y);
-
+    if (gizmo.rotate) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = single ? 'rgba(56, 189, 248, 0.95)' : 'rgba(52, 211, 153, 0.9)';
+      ctx.lineWidth = single ? 1.5 : 1.25;
       ctx.setLineDash([5, 3]);
       ctx.beginPath();
-      ctx.moveTo(sx(c[0]), sy(c[1]));
-      ctx.lineTo(sx(c[2]), sy(c[3]));
-      ctx.lineTo(sx(c[4]), sy(c[5]));
-      ctx.lineTo(sx(c[6]), sy(c[7]));
+      gizmo.box.forEach((p, i) => (i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y))));
       ctx.closePath();
       ctx.stroke();
       ctx.restore();
 
-      // Rotate stem & handle along local oriented top edge
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.75;
+      // Rotate stem & circle
+      const rotX = sx(gizmo.rotate.x);
+      const rotY = sy(gizmo.rotate.y);
+      ctx.strokeStyle = single ? '#38bdf8' : '#34d399';
+      ctx.lineWidth = single ? 1.75 : 1.5;
       ctx.beginPath();
-      ctx.moveTo(topMidX, topMidY);
+      ctx.moveTo(sx(gizmo.topMid.x), sy(gizmo.topMid.y));
       ctx.lineTo(rotX, rotY);
       ctx.stroke();
 
-      ctx.fillStyle = '#0ea5e9';
+      ctx.fillStyle = single ? '#0ea5e9' : '#10b981';
       ctx.strokeStyle = '#09090b';
       ctx.beginPath();
       ctx.arc(rotX, rotY, ROTATE_RADIUS_PX, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    }
 
-      // 8 Oriented Stretch / Scale handles
-      ctx.fillStyle = '#f8fafc';
-      ctx.strokeStyle = '#0284c7';
-      ctx.lineWidth = 1.6;
-      for (const [, hxW, hyW] of singlePropObb.handles) {
-        const hx = sx(hxW);
-        const hy = sy(hyW);
-        ctx.fillRect(hx - HANDLE_HALF_PX, hy - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
-        ctx.strokeRect(hx - HANDLE_HALF_PX, hy - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
-      }
-
-      // Center move crosshair
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.75;
+    for (const [kind, wx, wy] of gizmo.handles) {
+      const hx = sx(wx);
+      const hy = sy(wy);
+      ctx.fillStyle = kind === 'collider_rim' ? '#fb7185' : '#f8fafc';
+      ctx.strokeStyle = single ? '#0284c7' : '#09090b';
+      ctx.lineWidth = single ? 1.6 : 1.5;
       ctx.beginPath();
-      ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-      ctx.moveTo(cx - 8, cy);
-      ctx.lineTo(cx + 8, cy);
-      ctx.moveTo(cx, cy - 8);
-      ctx.lineTo(cx, cy + 8);
-      ctx.stroke();
-    } else {
-      const b = state.selectionSummary.bounds;
-      const x1 = sx(b.left);
-      const y1 = sy(b.top);
-      const x2 = sx(b.right);
-      const y2 = sy(b.bottom);
-      const cx = (x1 + x2) * 0.5;
-      const cy = (y1 + y2) * 0.5;
-      const hasExtent =
-        b.width > 1 ||
-        b.height > 1 ||
-        state.selection.props.length > 0 ||
-        state.selection.polygons.length > 0 ||
-        state.selectionSummary.vertexCount > 1;
-
-      if (hasExtent) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([5, 3]);
-        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-        ctx.restore();
-
-        // Rotate stem & circle
-        const rotY = y1 - ROTATE_STEM_PX;
-        ctx.strokeStyle = '#34d399';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(cx, y1);
-        ctx.lineTo(cx, rotY);
-        ctx.stroke();
-
-        ctx.fillStyle = '#10b981';
-        ctx.strokeStyle = '#09090b';
-        ctx.beginPath();
-        ctx.arc(cx, rotY, ROTATE_RADIUS_PX, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // 8 Scale handles
-        const pts: Array<[number, number]> = [
-          [x1, y1],
-          [cx, y1],
-          [x2, y1],
-          [x2, cy],
-          [x2, y2],
-          [cx, y2],
-          [x1, y2],
-          [x1, cy],
-        ];
-        ctx.fillStyle = '#f8fafc';
-        ctx.strokeStyle = '#09090b';
-        ctx.lineWidth = 1.5;
-        for (const [hx, hy] of pts) {
-          ctx.fillRect(hx - HANDLE_HALF_PX, hy - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
-          ctx.strokeRect(hx - HANDLE_HALF_PX, hy - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
-        }
-      }
-
-      // Center pivot crosshair
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = 1.75;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-      ctx.moveTo(cx - 8, cy);
-      ctx.lineTo(cx + 8, cy);
-      ctx.moveTo(cx, cy - 8);
-      ctx.lineTo(cx, cy + 8);
+      if (kind === 'collider_rim') ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+      else ctx.rect(hx - HANDLE_HALF_PX, hy - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
+      ctx.fill();
       ctx.stroke();
     }
+
+    // Center move crosshair
+    ctx.strokeStyle = single ? '#38bdf8' : '#34d399';
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+    ctx.moveTo(cx - 8, cy);
+    ctx.lineTo(cx + 8, cy);
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx, cy + 8);
+    ctx.stroke();
   }
 
   // 11. Smart Alignment Guides
@@ -772,6 +584,43 @@ export function renderEditorOverlay(
     ctx.restore();
   }
 
+  // 14b. The picture that becomes polygons
+  if (state.picture) {
+    const { picture, polygons, place } = state.picture;
+    const left = sx(picture.x - picture.width / 2), top = sy(picture.y - picture.height / 2);
+    const width = picture.width * pxPerX, height = picture.height * pxPerY;
+    ctx.save();
+    ctx.globalAlpha = 0.3;
+    ctx.drawImage(picture.source.canvas, left, top, width, height);
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
+    for (const { vertices } of polygons) {
+      const [a, b, c] = vertices.map((corner) => { const at = place(corner); return { x: sx(at.x), y: sy(at.y) }; });
+      const { r, g, b: blue } = vertices[0].color;
+      ctx.fillStyle = `rgba(${r}, ${g}, ${blue}, 0.7)`;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(c.x, c.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash(picture.set ? [] : [5, 3]);
+    ctx.strokeRect(left, top, width, height);
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#f8fafc';
+    if (picture.set) for (const [cx, cy] of PICTURE_CORNERS) {
+      const x = left + (cx + 1) / 2 * width, y = top + (cy + 1) / 2 * height;
+      ctx.fillRect(x - HANDLE_HALF_PX, y - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
+      ctx.strokeRect(x - HANDLE_HALF_PX, y - HANDLE_HALF_PX, HANDLE_HALF_PX * 2, HANDLE_HALF_PX * 2);
+    }
+    ctx.restore();
+  }
+
   // 15. Box Marquee Selection
   if (state.marqueeBox) {
     const mx1 = sx(Math.min(state.marqueeBox.x1, state.marqueeBox.x2));
@@ -810,6 +659,8 @@ export function renderEditorOverlay(
   if (state.laserPoints && state.laserPoints.length >= 2) {
     ctx.save();
     const tunnel=state.activeTool==='climb_tunnel';
+    const {x:dx,y:dy}=state.laserOffset ?? {x:0,y:0};
+    const lx=(x:number)=>sx(x+dx), ly=(y:number)=>sy(y+dy);
     if (state.laserPreview.length) {
       ctx.fillStyle = 'rgba(244, 63, 94, 0.18)';
       ctx.strokeStyle = 'rgba(251, 113, 133, 0.45)';
@@ -817,9 +668,9 @@ export function renderEditorOverlay(
       for (const { vertices: [a, b, c] } of state.laserPreview) {
         if (tunnel) ctx.fillStyle=`rgba(${a.color.r},${a.color.g},${a.color.b},0.85)`;
         ctx.beginPath();
-        ctx.moveTo(sx(a.x), sy(a.y));
-        ctx.lineTo(sx(b.x), sy(b.y));
-        ctx.lineTo(sx(c.x), sy(c.y));
+        ctx.moveTo(lx(a.x), ly(a.y));
+        ctx.lineTo(lx(b.x), ly(b.y));
+        ctx.lineTo(lx(c.x), ly(c.y));
         ctx.closePath();
         ctx.fill();
         if (!tunnel) ctx.stroke();
@@ -832,9 +683,9 @@ export function renderEditorOverlay(
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(sx(state.laserPoints[0].x), sy(state.laserPoints[0].y));
+    ctx.moveTo(lx(state.laserPoints[0].x), ly(state.laserPoints[0].y));
     for (let i = 1; i < state.laserPoints.length; i++) {
-      ctx.lineTo(sx(state.laserPoints[i].x), sy(state.laserPoints[i].y));
+      ctx.lineTo(lx(state.laserPoints[i].x), ly(state.laserPoints[i].y));
     }
     if (!tunnel && state.closeLaser) ctx.closePath();
     ctx.stroke();
@@ -842,12 +693,12 @@ export function renderEditorOverlay(
     ctx.lineWidth = tunnel ? 1.5 : 2;
     if(tunnel) ctx.setLineDash([6,4]);
     ctx.stroke();
-    if(tunnel && state.laserPoints.length<150) {
+    if(tunnel && !state.laserOffset && state.laserPoints.length<150) {
       ctx.setLineDash([]);
       ctx.fillStyle='#0f172a';
       for(const p of state.laserPoints) {
         ctx.beginPath();
-        ctx.arc(sx(p.x),sy(p.y),3,0,Math.PI*2);
+        ctx.arc(lx(p.x),ly(p.y),3,0,Math.PI*2);
         ctx.fill();
         ctx.stroke();
       }
@@ -873,14 +724,6 @@ export function renderEditorOverlay(
       }
       ctx.fill();
     }
-    const trial = state.tunnelSection.trial;
-    if (trial?.trace.length) {
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = trial.reached ? '#a7f3d0' : '#ffcf86';
-      ctx.beginPath();
-      trial.trace.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
-      ctx.stroke();
-    }
     const at=(i:number)=>i===index ? handle : knots[i];
     ctx.strokeStyle='rgba(165,243,252,.8)';
     ctx.lineWidth=1;
@@ -904,14 +747,6 @@ export function renderEditorOverlay(
       ctx.fillStyle=i===index?'#fef3c7':i===0||i===knots.length-1?'#64748b':'#155e75';
       ctx.fill();ctx.stroke();
     });
-    const stop = state.tunnelSection.stop;
-    if (stop) {
-      const x = sx(stop.x), y = sy(stop.y);
-      ctx.beginPath(); ctx.arc(x,y,8,0,Math.PI*2);
-      ctx.strokeStyle = '#18181b'; ctx.lineWidth = 5; ctx.stroke();
-      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5; ctx.stroke();
-      ctx.fillStyle = '#fbbf24'; ctx.fillRect(x-2,y-2,4,4);
-    }
     state.tunnelSection.gates?.forEach(({center,tangent}, i) => {
       const x = sx(center.x), y = sy(center.y);
       const dx = tangent.x * pxPerX, dy = tangent.y * pxPerY;
@@ -930,6 +765,24 @@ export function renderEditorOverlay(
       ctx.strokeText(label,x,y-17);
       ctx.fillStyle = colour; ctx.fillText(label,x,y-17);
     });
+    ctx.restore();
+  }
+
+  if (state.tunnelRun) {
+    const { trial, stop } = state.tunnelRun, by = state.laserOffset ?? { x: 0, y: 0 };
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    trial.trace.forEach((p, i) => i ? ctx.lineTo(sx(p.x + by.x), sy(p.y + by.y)) : ctx.moveTo(sx(p.x + by.x), sy(p.y + by.y)));
+    ctx.strokeStyle = '#18181b'; ctx.lineWidth = 4.5; ctx.stroke();
+    ctx.strokeStyle = trial.reached ? '#a7f3d0' : '#ffcf86'; ctx.lineWidth = 2.5; ctx.stroke();
+    if (stop) {
+      const x = sx(stop.x + by.x), y = sy(stop.y + by.y);
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.strokeStyle = '#18181b'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.fillStyle = '#fbbf24'; ctx.fillRect(x - 2, y - 2, 4, 4);
+    }
     ctx.restore();
   }
 

@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { t } from '../../i18n';
 
 type InputPassThrough = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'>;
 
@@ -46,7 +47,7 @@ const toNumber = (v: unknown): number | null => {
  * Drop-in replacement for `<input type="number">` in the editor docks. Typing is free (a lone "-" or "0." is
  * fine, nothing snaps back while typing); the value is applied when leaving the field (Enter does that too) and
  * on each arrow-key step (Shift = ×10), so one edit is one undo step. Escape restores the current value.
- * `mixed`: the selected objects differ, so the field shows "—" and a typed value is applied to all of them even when
+ * `mixed`: the selected objects differ, so the field says so and a typed value is applied to all of them even when
  * it equals the value of the first one.
  */
 export const NumberInput: React.FC<
@@ -80,7 +81,7 @@ export const NumberInput: React.FC<
       type="text"
       inputMode="decimal"
       value={draft ?? (mixed ? '' : String(value))}
-      placeholder={mixed ? '—' : placeholder}
+      placeholder={mixed ? t('mixed') : placeholder}
       onFocus={(e) => {
         typedRef.current = false;
         setDraft(mixed ? '' : String(value));
@@ -124,34 +125,43 @@ export const NumberInput: React.FC<
 /**
  * Text field that applies its value when leaving the field (Enter does that too), not on every keystroke.
  * Escape restores the current value. For names whose intermediate states would be bad edits
- * (scenery file, texture, map description).
+ * (scenery file, texture, map description). A name picked from the suggestions is complete and applies at once.
+ * `mixed` as in NumberInput; an emptied field then changes nothing.
  */
 export const CommitTextInput: React.FC<
   InputPassThrough & {
     value: string;
     onChange: (e: FieldChange) => void;
+    mixed?: boolean;
   }
-> = ({ value, onChange, onFocus, onBlur, onKeyDown, ...rest }) => {
+> = ({ value, onChange, onFocus, onBlur, onKeyDown, mixed = false, placeholder, ...rest }) => {
   const [draft, setDraft] = useState<string | null>(null);
   const cancelRef = useRef(false);
   const typedRef = useRef(false);
+  const commit = (text: string) => {
+    typedRef.current = false;
+    if (mixed ? text : text !== value) onChange({ target: { value: text } });
+  };
   return (
     <input
       {...rest}
       type="text"
-      value={draft ?? value}
+      value={draft ?? (mixed ? '' : value)}
+      placeholder={mixed ? t('mixed') : placeholder}
       onFocus={(e) => {
         typedRef.current = false;
-        setDraft(value);
+        setDraft(mixed ? '' : value);
         onFocus?.(e);
       }}
       onChange={(e) => {
+        const text = e.target.value;
         typedRef.current = true;
-        setDraft(e.target.value);
+        setDraft(text);
+        if (Array.from(e.target.list?.options ?? []).some((option) => option.value === text)) commit(text);
       }}
       onBlur={(e) => {
         if (cancelRef.current) cancelRef.current = false;
-        else if (draft !== null && typedRef.current && draft !== value) onChange({ target: { value: draft } });
+        else if (draft !== null && typedRef.current) commit(draft);
         typedRef.current = false;
         setDraft(null);
         onBlur?.(e);

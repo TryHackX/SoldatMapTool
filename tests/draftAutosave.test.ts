@@ -7,7 +7,7 @@ import { DraftAutosave } from '../src/client/editor/draftAutosave';
 import { EditorDocument } from '../src/client/editor/EditorDocument';
 import { appendTunnel } from '../src/client/editor/tunnelBlueprint';
 import { DEFAULT_TUNNEL, generateClimbTunnel } from '../src/shared/climbTunnel';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { createEmptyMap } from '../src/shared/emptyMap';
 import { serializePms } from '../src/shared/pmsParser';
 import { SoldatMapEditorService } from '../src/server/editorService';
 import { GeneratedOutputRegistry } from '../src/server/safeFileWriter';
@@ -20,7 +20,7 @@ function pausedRequest() {
 }
 
 test('undoing the tunnel and closing the clean map removes only its recovery file, after its in-flight write', async t => {
-  const base=createMapFromTemplate('empty');
+  const base=createEmptyMap();
   const doc=new EditorDocument({map:base,initialBaseName:'ctf_trial',draftId:'draft_a'});
   const sibling=new EditorDocument({map:base,initialBaseName:'ctf_trial',draftId:'draft_b',startDirty:true});
   const tunnel=generateClimbTunnel(DEFAULT_TUNNEL,[{x:0,y:0},{x:450,y:10}]);
@@ -75,7 +75,7 @@ test('undoing the tunnel and closing the clean map removes only its recovery fil
 });
 
 test('redo autosaves the restored revision after a pending delete, and a failed delete can be retried', async t => {
-  const base=createMapFromTemplate('empty'), edited={...base,mapName:'New edits'};
+  const base=createEmptyMap(), edited={...base,mapName:'New edits'};
   const sync=new DraftAutosave(), calls:string[]=[];
   const {response,finishAndRespond}=pausedRequest();
   let failOnce=true;

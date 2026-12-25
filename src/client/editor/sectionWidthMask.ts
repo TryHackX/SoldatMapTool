@@ -1,4 +1,5 @@
 import type { PmsMapData, PmsPolygon } from '@shared/pmsParser';
+import { polygonSignedArea2 } from '@shared/polygonGeometry';
 import { doesPolyCollideSoldier } from '@shared/soldatConstants';
 
 interface WidthMask {
@@ -36,7 +37,7 @@ export function sectionWidthMask(map: PmsMapData, before: readonly PmsPolygon[],
     if (!ctx || !doesPolyCollideSoldier(poly.polyType, 1, false)) return;
     const [a, b, c] = poly.vertices;
     // A manually flipped face still covers the same ground.
-    const clockwise = (b.x-a.x)*(c.y-a.y) >= (b.y-a.y)*(c.x-a.x);
+    const clockwise = polygonSignedArea2(a, b, c) >= 0;
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(clockwise ? b.x : c.x, clockwise ? b.y : c.y);
     ctx.lineTo(clockwise ? c.x : b.x, clockwise ? c.y : b.y);
@@ -52,7 +53,7 @@ export function sectionWidthMask(map: PmsMapData, before: readonly PmsPolygon[],
   ctx.fillStyle = '#fbbf24';
   ctx.fill();
 
-  // An overlapping unchanged wall or active collider still occupies this area.
+  // An overlapping unchanged wall still occupies this area.
   const edited = new Set(before);
   ctx.globalCompositeOperation = 'destination-out';
   ctx.beginPath();
@@ -62,11 +63,6 @@ export function sectionWidthMask(map: PmsMapData, before: readonly PmsPolygon[],
     if (Math.max(a.x,b.x,c.x) < left || Math.min(a.x,b.x,c.x) > right ||
         Math.max(a.y,b.y,c.y) < top || Math.min(a.y,b.y,c.y) > bottom) continue;
     triangle(poly);
-  }
-  for (const collider of map.colliders) {
-    if (!collider.active || collider.radius <= 0) continue;
-    ctx.moveTo(collider.x + collider.radius/2, collider.y);
-    ctx.arc(collider.x, collider.y, collider.radius/2, 0, Math.PI*2);
   }
   ctx.fill();
   const mask = { canvas, left, top, right: left + canvas.width / scale, bottom: top + canvas.height / scale };

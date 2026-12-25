@@ -149,19 +149,32 @@ export interface MapLimitViolation {
   label: string;
 }
 
-/**
- * Lists every Soldat engine limit a map exceeds (counts are the raw table sizes, exactly as the game checks them).
- */
-export function checkSoldatMapLimits(counts: {
+export interface MapLimitCounts {
   polygonCount: number;
   sectorsNum: number;
   propCount: number;
   sceneryCount: number;
   colliderCount: number;
   spawnCount: number;
-  /** Checked when given (callers that only count geometry may leave it out) */
-  waypointCount?: number;
-}): MapLimitViolation[] {
+  waypointCount: number;
+}
+
+export function mapLimitCounts(map: PmsMapData): MapLimitCounts {
+  return {
+    polygonCount: map.polygons.length,
+    sectorsNum: map.sectorsNum,
+    propCount: map.props.length,
+    sceneryCount: map.scenery.length,
+    colliderCount: map.colliders.length,
+    spawnCount: map.spawnpoints.length,
+    waypointCount: map.waypoints.length,
+  };
+}
+
+/**
+ * Lists every Soldat engine limit a map exceeds (counts are the raw table sizes, exactly as the game checks them).
+ */
+export function checkSoldatMapLimits(counts: MapLimitCounts): MapLimitViolation[] {
   const out: MapLimitViolation[] = [];
   const push = (key: keyof typeof SOLDAT_MAP_LIMITS, value: number, label: string) => {
     const limit = SOLDAT_MAP_LIMITS[key];
@@ -174,8 +187,14 @@ export function checkSoldatMapLimits(counts: {
   push('maxScenery', counts.sceneryCount, 'Scenery entries');
   push('maxColliders', counts.colliderCount, 'Colliders');
   push('maxSpawnpoints', counts.spawnCount, 'Spawn points');
-  if (counts.waypointCount !== undefined) push('maxWaypoints', counts.waypointCount, 'Bot waypoints');
+  push('maxWaypoints', counts.waypointCount, 'Bot waypoints');
   return out;
+}
+
+/** The limits a change of a map newly exceeds, or exceeds by more than before. */
+export function worsenedMapLimits(before: MapLimitCounts, after: MapLimitCounts): MapLimitViolation[] {
+  const already = checkSoldatMapLimits(before);
+  return checkSoldatMapLimits(after).filter((v) => v.value > (already.find((a) => a.key === v.key)?.value ?? v.limit));
 }
 
 export interface PmsSummaryData {
@@ -195,11 +214,13 @@ export interface PmsSummaryData {
   sectorsNum: number;
   polygonCount: number;
   polyTypeCounts: Record<number, number>;
+  /** Equal for maps with the same ground: type and rounded corners of every polygon. None without polygons. */
+  ground?: string;
   propCount: number;
   activePropCount: number;
   invalidActivePropStyles?: number;
   invalidSectorReferences?: number;
-  gameplayOffsets?: { props: number; waypoints: number; waypointCount: number };
+  gameplayOffsets?: { props: number; colliders: number; waypoints: number; waypointCount: number };
   propLevelCounts: [number, number, number];
   scenery: PmsSceneryDef[];
   colliderCount: number;
@@ -614,6 +635,56 @@ function waypointMatchesRawRecord(wp: PmsWaypoint): boolean {
   return true;
 }
 
+/** Where a polygon record holds the x and y of its corners and of its collision normals */
+export const POLYGON_COLLISION_OFFSETS = [0, 4, 28, 32, 56, 60, 84, 88, 96, 100, 108, 112];
+/** Where a collider record holds its position and size */
+export const COLLIDER_FLOAT_OFFSETS = [4, 8, 12];
+
+/**
+ * Untouched records are written back byte for byte, so what the parser tidied on reading (a non-finite number
+ * read as 0, a declared link count above 20) goes back to disk unchanged. These are the rows the game cannot use:
+ * a polygon, an active collider or an active, drawn prop with a non-finite number and an active waypoint declaring
+ * an impossible link count. Row numbers are 0-based slots in the lists of the map.
+ */
+export function unusableRawRecords(map: Pick<PmsMapData, 'polygons' | 'colliders' | 'props' | 'scenery' | 'waypoints'>): {
+  polygons: number[]; colliders: number[]; props: number[]; waypointCounts: number[];
+} {
+  const polygons: number[] = [], colliders: number[] = [], props: number[] = [], waypointCounts: number[] = [];
+  const broken = (raw: Uint8Array, offsets: readonly number[]) => {
+    const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    return offsets.some((off) => !Number.isFinite(view.getFloat32(off, true)));
+  };
+  map.polygons.forEach((p, i) => {
+    if (p.raw?.byteLength === POLYGON_RECORD_SIZE && broken(p.raw, POLYGON_COLLISION_OFFSETS) && polygonMatchesRawRecord(p)) polygons.push(i);
+  });
+  map.colliders.forEach((c, i) => {
+    if (c.active && colliderMatchesRawRecord(c) && broken(c.raw!, COLLIDER_FLOAT_OFFSETS)) colliders.push(i);
+  });
+  map.props.forEach((p, i) => {
+    if (!isPropRenderable(p, map.scenery.length) || !propMatchesRawRecord(p)) return;
+    const view = new DataView(p.raw!.buffer, p.raw!.byteOffset, 44);
+    for (let off = 12; off <= 28; off += 4) if (!Number.isFinite(view.getFloat32(off, true))) return void props.push(i);
+  });
+  map.waypoints.forEach((wp, i) => {
+    if (!wp.active || !waypointMatchesRawRecord(wp)) return;
+    const count = new DataView(wp.raw!.buffer, wp.raw!.byteOffset, 112).getInt32(28, true);
+    if (count < 0 || count > 20) waypointCounts.push(i);
+  });
+  return { polygons, colliders, props, waypointCounts };
+}
+
+/**
+ * True when the game can use the sector table: it divides positions by the cell size, holds at most 25 cells to each
+ * side and indexes polygons directly with the entries (1-based).
+ */
+export function sectorTableUsable(map: Pick<PmsMapData, 'polygons' | 'sectorsDivision' | 'sectorsNum' | 'sectorsPolys'>): boolean {
+  const { sectorsDivision, sectorsNum, sectorsPolys } = map;
+  if (!(sectorsDivision >= 1 && sectorsNum >= 1 && sectorsNum <= SOLDAT_MAP_LIMITS.maxSectorsNum)) return false;
+  if (sectorsPolys?.length !== (2 * sectorsNum + 1) ** 2) return false;
+  for (const cell of sectorsPolys) for (const ref of cell) if (ref === 0 || ref > map.polygons.length) return false;
+  return true;
+}
+
 class BinaryReader {
   private view: DataView;
   private bytes: Uint8Array;
@@ -693,16 +764,6 @@ class BinaryReader {
     return text;
   }
 
-  /**
-   * PMS stores D3DCOLOR little-endian: [B, G, R, A]
-   */
-  readColor(): RgbaColor {
-    const b = this.readUint8();
-    const g = this.readUint8();
-    const r = this.readUint8();
-    const a = this.readUint8();
-    return { r, g, b, a };
-  }
 }
 
 /**
@@ -797,13 +858,50 @@ export function isPropAabbOnMap(b: PmsBounds): boolean {
   );
 }
 
-function finalizeBounds(left: number, right: number, top: number, bottom: number): PmsBounds {
-  if (!Number.isFinite(left) || !Number.isFinite(right) || !Number.isFinite(top) || !Number.isFinite(bottom)) {
-    return { left: -320, right: 320, top: -240, bottom: 240, width: 640, height: 480 };
+/** The box around the terrain, the drawn scenery and the active spawns, in this order. What lies absurdly far out does not count. */
+export class MapBounds {
+  private left = Infinity;
+  private right = -Infinity;
+  private top = Infinity;
+  private bottom = -Infinity;
+
+  private add(x: number, y: number) {
+    if (x < this.left) this.left = x;
+    if (x > this.right) this.right = x;
+    if (y < this.top) this.top = y;
+    if (y > this.bottom) this.bottom = y;
   }
-  const w = Math.max(1, right - left);
-  const h = Math.max(1, bottom - top);
-  return { left, right, top, bottom, width: w, height: h };
+
+  vertex(x: number, y: number) {
+    if (Math.abs(x) < 1e6 && Math.abs(y) < 1e6) this.add(x, y);
+  }
+
+  prop(p: Pick<PmsProp, 'x' | 'y' | 'width' | 'height' | 'scaleX' | 'scaleY' | 'rotation'>) {
+    if (Math.abs(p.x) >= PROP_COORD_LIMIT || Math.abs(p.y) >= PROP_COORD_LIMIT) return;
+    const w = p.width > 0 ? p.width : 64;
+    const h = p.height > 0 ? p.height : 64;
+    const corners = computePropCorners(p.x, p.y, w, h, p.scaleX, p.scaleY, p.rotation);
+    for (let c = 0; c < 8; c += 2) {
+      if (Math.abs(corners[c]) < PROP_COORD_LIMIT && Math.abs(corners[c + 1]) < PROP_COORD_LIMIT) this.add(corners[c], corners[c + 1]);
+    }
+  }
+
+  spawn(x: number, y: number) {
+    this.add(x, y);
+  }
+
+  /** What was added so far; an empty map gets one screen around the origin */
+  box(): PmsBounds {
+    const { left, right, top, bottom } = this;
+    if (left > right) return { left: -320, right: 320, top: -240, bottom: 240, width: 640, height: 480 };
+    return { left, right, top, bottom, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+  }
+}
+
+function readHeader(br: BinaryReader) {
+  if (br.length < HEADER_SIZE) throw new Error(`Truncated PMS file: the header needs ${HEADER_SIZE} bytes`);
+  br.skip(HEADER_SIZE);
+  return decodeHeaderRecord(br.rawBytes);
 }
 
 /**
@@ -812,17 +910,7 @@ function finalizeBounds(left: number, right: number, top: number, bottom: number
 export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
   const br = new BinaryReader(input);
 
-  const version = br.readInt32();
-  const mapName = br.readString(38);
-  const texture = br.readString(24);
-  const bgColorTop = br.readColor();
-  const bgColorBtm = br.readColor();
-  const startJet = br.readInt32();
-  const grenadePacks = br.readUint8();
-  const medikits = br.readUint8();
-  const weather = br.readUint8();
-  const steps = br.readUint8();
-  const randomId = br.readInt32();
+  const header = readHeader(br);
 
   const polyCount = br.readInt32();
   if (polyCount < 0 || polyCount > 100000) {
@@ -832,51 +920,18 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
     throw new Error(`Truncated PMS file: polygon table needs ${polyCount * POLYGON_RECORD_SIZE} bytes`);
   }
 
-  let pLeft = Infinity;
-  let pRight = -Infinity;
-  let pTop = Infinity;
-  let pBottom = -Infinity;
+  const bounds = new MapBounds();
   const parseWarnings: string[] = [];
 
   const polygons: PmsPolygon[] = new Array(polyCount);
   for (let i = 0; i < polyCount; i++) {
-    const polyOff = br.pos;
-    const v1 = readVertex(br);
-    const v2 = readVertex(br);
-    const v3 = readVertex(br);
-    const n1 = readVec3(br);
-    const n2 = readVec3(br);
-    const n3 = readVec3(br);
-    const polyType = br.readUint8();
-    const bounciness = Math.hypot(n3.x, n3.y);
-
-    if (Math.abs(v1.x) < 1e6 && Math.abs(v1.y) < 1e6) {
-      if (v1.x < pLeft) pLeft = v1.x;
-      if (v1.x > pRight) pRight = v1.x;
-      if (v1.y < pTop) pTop = v1.y;
-      if (v1.y > pBottom) pBottom = v1.y;
-    }
-    if (Math.abs(v2.x) < 1e6 && Math.abs(v2.y) < 1e6) {
-      if (v2.x < pLeft) pLeft = v2.x;
-      if (v2.x > pRight) pRight = v2.x;
-      if (v2.y < pTop) pTop = v2.y;
-      if (v2.y > pBottom) pBottom = v2.y;
-    }
-    if (Math.abs(v3.x) < 1e6 && Math.abs(v3.y) < 1e6) {
-      if (v3.x < pLeft) pLeft = v3.x;
-      if (v3.x > pRight) pRight = v3.x;
-      if (v3.y < pTop) pTop = v3.y;
-      if (v3.y > pBottom) pBottom = v3.y;
-    }
-
-    polygons[i] = {
-      vertices: [v1, v2, v3],
-      normals: [n1, n2, n3],
-      polyType,
-      bounciness,
-      raw: br.rawBytes.subarray(polyOff, polyOff + POLYGON_RECORD_SIZE),
-    };
+    const polygon: PmsPolygon = decodePolygonRecord(br.dataView, br.pos);
+    polygon.raw = br.rawBytes.subarray(br.pos, br.pos + POLYGON_RECORD_SIZE);
+    for (const v of polygon.vertices) bounds.vertex(v.x, v.y);
+    polygons[i] = polygon;
+    br.skip(POLYGON_RECORD_SIZE);
   }
+  const polyBounds = bounds.box();
 
   // Sectors
   const sectorsDivision = br.readInt32();
@@ -939,166 +994,62 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
     };
   }
 
-  let fLeft = pLeft;
-  let fRight = pRight;
-  let fTop = pTop;
-  let fBottom = pBottom;
-
   // NOTE: invalid props keep their original `active` flag so a later lossless re-save never alters them;
   // every consumer must check isPropRenderable() instead of relying on `active` alone.
-  for (let i = 0; i < propCount; i++) {
-    const p = props[i];
+  for (const p of props) {
     if (!isPropRenderable(p, sceneryCount)) continue;
     scenery[p.style - 1].usedCount++;
-    if (Math.abs(p.x) < PROP_COORD_LIMIT && Math.abs(p.y) < PROP_COORD_LIMIT) {
-      const w = p.width > 0 ? p.width : 64;
-      const h = p.height > 0 ? p.height : 64;
-      const corners = computePropCorners(p.x, p.y, w, h, p.scaleX, p.scaleY, p.rotation);
-      for (let c = 0; c < 8; c += 2) {
-        const cx = corners[c];
-        const cy = corners[c + 1];
-        if (Math.abs(cx) < PROP_COORD_LIMIT && Math.abs(cy) < PROP_COORD_LIMIT) {
-          if (cx < fLeft) fLeft = cx;
-          if (cx > fRight) fRight = cx;
-          if (cy < fTop) fTop = cy;
-          if (cy > fBottom) fBottom = cy;
-        }
-      }
-    }
+    bounds.prop(p);
   }
 
   // Colliders
   const colliderCount = readTailSectionCount(br, COLLIDER_RECORD_SIZE, 10000, 'colliders', parseWarnings);
   const colliders: PmsCollider[] = [];
-  if (colliderCount > 0) {
-    for (let i = 0; i < colliderCount; i++) {
-      const colOff = br.pos;
-      const active = br.readUint8() !== 0;
-      br.skip(3);
-      const x = br.readFloat32();
-      const y = br.readFloat32();
-      const radius = br.readFloat32();
-      colliders.push({
-        index: i,
-        active,
-        x,
-        y,
-        radius,
-        raw: br.rawBytes.subarray(colOff, colOff + COLLIDER_RECORD_SIZE),
-      });
-    }
+  for (let i = 0; i < colliderCount; i++) {
+    colliders.push({
+      index: i,
+      ...decodeColliderRecord(br.dataView, br.pos),
+      raw: br.rawBytes.subarray(br.pos, br.pos + COLLIDER_RECORD_SIZE),
+    });
+    br.skip(COLLIDER_RECORD_SIZE);
   }
 
   // Spawnpoints
   const spawnCount =
     colliderCount < 0 ? -1 : readTailSectionCount(br, SPAWN_RECORD_SIZE, 10000, 'spawn points', parseWarnings);
   const spawnpoints: PmsSpawnpoint[] = [];
-  if (spawnCount > 0) {
-    for (let i = 0; i < spawnCount; i++) {
-      const spOff = br.pos;
-      let active = br.readUint8() !== 0;
-      br.skip(3);
-      const x = br.readInt32();
-      const y = br.readInt32();
-      const team = br.readInt32();
-      if (Math.abs(x) >= 2000000 || Math.abs(y) >= 2000000) {
-        active = false;
-      }
-      if (active) {
-        if (x < fLeft) fLeft = x;
-        if (x > fRight) fRight = x;
-        if (y < fTop) fTop = y;
-        if (y > fBottom) fBottom = y;
-      }
-      spawnpoints.push({
-        index: i,
-        active,
-        x,
-        y,
-        team,
-        raw: br.rawBytes.subarray(spOff, spOff + SPAWN_RECORD_SIZE),
-      });
-    }
+  for (let i = 0; i < spawnCount; i++) {
+    const spawn = decodeSpawnRecord(br.dataView, br.pos);
+    if (spawn.active) bounds.spawn(spawn.x, spawn.y);
+    spawnpoints.push({ index: i, ...spawn, raw: br.rawBytes.subarray(br.pos, br.pos + SPAWN_RECORD_SIZE) });
+    br.skip(SPAWN_RECORD_SIZE);
   }
 
   // Waypoints
   const waypointCount =
     spawnCount < 0 ? -1 : readTailSectionCount(br, WAYPOINT_RECORD_SIZE, 20000, 'bot waypoints', parseWarnings);
   const waypoints: PmsWaypoint[] = [];
-  if (waypointCount > 0) {
-    for (let i = 0; i < waypointCount; i++) {
-      const wpOff = br.pos;
-      let active = br.readUint8() !== 0;
-      br.skip(3);
-      const id = br.readInt32();
-      const x = br.readInt32();
-      const y = br.readInt32();
-      const left = br.readUint8() !== 0;
-      const right = br.readUint8() !== 0;
-      const up = br.readUint8() !== 0;
-      const down = br.readUint8() !== 0;
-      const jetpack = br.readUint8() !== 0;
-      const pathNum = br.readUint8();
-      const action = br.readUint8();
-      const c2 = br.readUint8();
-      const c3 = br.readUint8();
-      br.skip(3);
-      const connectionsNum = br.readInt32();
-      const connections: number[] = [];
-      for (let j = 0; j < 20; j++) {
-        const conn = br.readInt32();
-        if (j < connectionsNum && conn > 0) {
-          connections.push(conn);
-        }
-      }
-      if (Math.abs(x) >= 2000000 || Math.abs(y) >= 2000000) {
-        active = false;
-      }
-      waypoints.push({
-        index: i + 1,
-        active,
-        id,
-        x,
-        y,
-        left,
-        right,
-        up,
-        down,
-        jetpack,
-        pathNum,
-        action,
-        c2,
-        c3,
-        connections,
-        raw: br.rawBytes.subarray(wpOff, wpOff + WAYPOINT_RECORD_SIZE),
-      });
-    }
+  for (let i = 0; i < waypointCount; i++) {
+    waypoints.push({
+      index: i + 1,
+      ...decodeWaypointRecord(br.dataView, br.pos),
+      raw: br.rawBytes.subarray(br.pos, br.pos + WAYPOINT_RECORD_SIZE),
+    });
+    br.skip(WAYPOINT_RECORD_SIZE);
   }
 
-  const polyBounds = finalizeBounds(pLeft, pRight, pTop, pBottom);
-  const fullBounds = finalizeBounds(fLeft, fRight, fTop, fBottom);
   // Only a fully parsed file has a meaningful tail (after a damaged section the rest is unread data)
   const tailBytes = br.length - br.pos;
   const rawTail =
-    waypointCount >= 0 && tailBytes > 0 && tailBytes <= MAX_RAW_TAIL_BYTES
+    waypointCount >= 0 && tailBytes > 0
       ? br.rawBytes.subarray(br.pos, br.length)
       : undefined;
   registerSectorTable(sectorsPolys, polygons);
 
   return {
-    version,
-    mapName,
-    texture,
-    bgColorTop,
-    bgColorBtm,
-    startJet,
-    startJetGame: Math.floor((119 * startJet) / 100),
-    grenadePacks,
-    medikits,
-    weather,
-    steps,
-    randomId,
-    rawHeader: br.length >= 88 ? br.rawBytes.subarray(0, 88) : undefined,
+    ...header,
+    startJetGame: Math.floor((119 * header.startJet) / 100),
+    rawHeader: br.rawBytes.subarray(0, HEADER_SIZE),
     rawTail,
     sectorsDivision,
     sectorsNum,
@@ -1110,19 +1061,19 @@ export function parsePmsFull(input: ArrayBuffer | Uint8Array): PmsMapData {
     spawnpoints,
     waypoints,
     polyBounds,
-    fullBounds,
+    fullBounds: bounds.box(),
     crc32: soldatCrc32(br.rawBytes),
     parseWarnings,
   };
 }
 
+const HEADER_SIZE = 88;
 const POLYGON_RECORD_SIZE = 121;
 const PROP_RECORD_SIZE = 44;
 const SCENERY_RECORD_SIZE = 55;
 const COLLIDER_RECORD_SIZE = 16;
 const SPAWN_RECORD_SIZE = 16;
 const WAYPOINT_RECORD_SIZE = 112;
-const MAX_RAW_TAIL_BYTES = 4 * 1024 * 1024;
 
 /**
  * True when Soldat actually draws the prop (MapGraphics.pas: Active, Level <= 2, valid 1-based Style).
@@ -1155,23 +1106,16 @@ function readTailSectionCount(
   return n;
 }
 
+/** Whether a warning of the parser is about a table it could not read, which a save would leave out. */
+export const isDamagedSection = (warning: string): boolean => warning.startsWith('Damaged section: ');
+
 /**
  * Fast, low-allocation summary parser for indexing hundreds of PMS maps in milliseconds.
  */
 export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { inspectSectorReferences?: boolean }): PmsSummaryData {
   const br = new BinaryReader(input);
 
-  const version = br.readInt32();
-  const mapName = br.readString(38);
-  const texture = br.readString(24);
-  const bgColorTop = br.readColor();
-  const bgColorBtm = br.readColor();
-  const startJet = br.readInt32();
-  const grenadePacks = br.readUint8();
-  const medikits = br.readUint8();
-  const weather = br.readUint8();
-  const steps = br.readUint8();
-  const randomId = br.readInt32();
+  const header = readHeader(br);
 
   const polygonCount = br.readInt32();
   if (polygonCount < 0 || polygonCount > 100000) {
@@ -1181,29 +1125,26 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
     throw new Error(`Truncated PMS file: polygon table needs ${polygonCount * POLYGON_RECORD_SIZE} bytes`);
   }
 
-  let pLeft = Infinity;
-  let pRight = -Infinity;
-  let pTop = Infinity;
-  let pBottom = -Infinity;
+  const bounds = new MapBounds();
   const polyTypeCounts: Record<number, number> = {};
   const parseWarnings: string[] = [];
+  const ground = new Int32Array(polygonCount * 7);
 
   for (let i = 0; i < polygonCount; i++) {
     for (let v = 0; v < 3; v++) {
       const vx = br.readFloat32();
       const vy = br.readFloat32();
+      ground[i * 7 + v * 2] = Math.round(vx);
+      ground[i * 7 + v * 2 + 1] = Math.round(vy);
       br.skip(20); // z(4) + rhw(4) + color(4) + u(4) + v(4)
-      if (Math.abs(vx) < 1e6 && Math.abs(vy) < 1e6) {
-        if (vx < pLeft) pLeft = vx;
-        if (vx > pRight) pRight = vx;
-        if (vy < pTop) pTop = vy;
-        if (vy > pBottom) pBottom = vy;
-      }
+      bounds.vertex(vx, vy);
     }
     br.skip(36); // 3 normals
     const polyType = br.readUint8();
     polyTypeCounts[polyType] = (polyTypeCounts[polyType] || 0) + 1;
+    ground[i * 7 + 6] = polyType;
   }
+  const polyBounds = bounds.box();
 
   const sectorsDivision = br.readInt32();
   const sectorsNum = br.readInt32();
@@ -1281,10 +1222,6 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
     scenery[i] = { index: i + 1, filename, date, usedCount: 0 };
   }
 
-  let fLeft = pLeft;
-  let fRight = pRight;
-  let fTop = pTop;
-  let fBottom = pBottom;
   let activePropCount = 0;
   const propLevelCounts: [number, number, number] = [0, 0, 0];
   let invalidActivePropStyles = 0;
@@ -1296,26 +1233,13 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
       activePropCount++;
       propLevelCounts[p.level as 0 | 1 | 2]++;
       scenery[p.style - 1].usedCount++;
-      if (Math.abs(p.x) < PROP_COORD_LIMIT && Math.abs(p.y) < PROP_COORD_LIMIT) {
-        const w = p.width > 0 ? p.width : 64;
-        const h = p.height > 0 ? p.height : 64;
-        const corners = computePropCorners(p.x, p.y, w, h, p.scaleX, p.scaleY, p.rotation);
-        for (let c = 0; c < 8; c += 2) {
-          const cx = corners[c];
-          const cy = corners[c + 1];
-          if (Math.abs(cx) < PROP_COORD_LIMIT && Math.abs(cy) < PROP_COORD_LIMIT) {
-            if (cx < fLeft) fLeft = cx;
-            if (cx > fRight) fRight = cx;
-            if (cy < fTop) fTop = cy;
-            if (cy > fBottom) fBottom = cy;
-          }
-        }
-      }
+      bounds.prop(p);
     }
   }
 
   const colliderSection = readTailSectionCount(br, COLLIDER_RECORD_SIZE, 10000, 'colliders', parseWarnings);
   const colliderCount = Math.max(0, colliderSection);
+  const collidersOffset = br.pos;
   let activeColliderCount = 0;
   if (colliderCount > 0) {
     for (let i = 0; i < colliderCount; i++) {
@@ -1341,10 +1265,7 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
       if (active) {
         activeSpawnCount++;
         spawnTeamCounts[team] = (spawnTeamCounts[team] || 0) + 1;
-        if (x < fLeft) fLeft = x;
-        if (x > fRight) fRight = x;
-        if (y < fTop) fTop = y;
-        if (y > fBottom) fBottom = y;
+        bounds.spawn(x, y);
       }
     }
   }
@@ -1371,28 +1292,19 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
   }
 
   return {
-    version,
-    mapName,
-    texture,
-    bgColorTop,
-    bgColorBtm,
-    startJet,
-    startJetGame: Math.floor((119 * startJet) / 100),
-    grenadePacks,
-    medikits,
-    weather,
-    steps,
-    randomId,
+    ...header,
+    startJetGame: Math.floor((119 * header.startJet) / 100),
     sectorsDivision,
     sectorsNum,
     polygonCount,
     polyTypeCounts,
+    ...(polygonCount ? { ground: polygonCount + '/' + soldatCrc32(new Uint8Array(ground.buffer)).toString(16) } : {}),
     propCount,
     activePropCount,
     propLevelCounts,
     ...(invalidActivePropStyles ? { invalidActivePropStyles } : {}),
     ...(invalidSectorReferences ? { invalidSectorReferences } : {}),
-    ...(options?.inspectSectorReferences ? { gameplayOffsets: { props: propsOffset, waypoints: waypointsOffset, waypointCount: waypointCountOffset } } : {}),
+    ...(options?.inspectSectorReferences ? { gameplayOffsets: { props: propsOffset, colliders: collidersOffset, waypoints: waypointsOffset, waypointCount: waypointCountOffset } } : {}),
     scenery,
     colliderCount,
     activeColliderCount,
@@ -1401,29 +1313,10 @@ export function parsePmsSummary(input: ArrayBuffer | Uint8Array, options?: { ins
     spawnTeamCounts,
     waypointCount,
     activeWaypointCount,
-    polyBounds: finalizeBounds(pLeft, pRight, pTop, pBottom),
-    fullBounds: finalizeBounds(fLeft, fRight, fTop, fBottom),
+    polyBounds,
+    fullBounds: bounds.box(),
     crc32: soldatCrc32(br.rawBytes),
     parseWarnings,
-  };
-}
-
-function readVertex(br: BinaryReader): PmsVertex {
-  const x = br.readFloat32();
-  const y = br.readFloat32();
-  const z = br.readFloat32();
-  const rhw = br.readFloat32();
-  const color = br.readColor();
-  const u = br.readFloat32();
-  const v = br.readFloat32();
-  return { x, y, z, rhw, color, u, v };
-}
-
-function readVec3(br: BinaryReader): PmsVec3 {
-  return {
-    x: br.readFloat32(),
-    y: br.readFloat32(),
-    z: br.readFloat32(),
   };
 }
 
@@ -1457,6 +1350,8 @@ export function encodePascalShortString(str: string, maxSize: number): Uint8Arra
   return out;
 }
 
+export type DerivedMapSuffix = '_f' | '_o' | '_f_o' | '_a' | '_f_a' | '_e' | '_m';
+
 /**
  * Generates a derived map baseName with `_f` (fixed 1.7.1 sceneries), `_o` (optimized merged sceneries) or `_a`
  * (archive: merged sceneries plus the map's own copies of every file it uses).
@@ -1465,8 +1360,6 @@ export function encodePascalShortString(str: string, maxSize: number): Uint8Arra
  * The result is guaranteed to differ (case-insensitively) from the source name, so a derived map can
  * never overwrite its own source (e.g. "ctf_x_f" -> "ctf_x_f_f" instead of "ctf_x_f").
  */
-export type DerivedMapSuffix = '_f' | '_o' | '_f_o' | '_a' | '_f_a' | '_e';
-
 export function makeDerivedMapName(
   baseName: string,
   suffix: DerivedMapSuffix,
@@ -1583,15 +1476,14 @@ function encodePropsAndSceneryBlock(
 }
 
 /**
- * Losslessly patches ONLY the Props + Scenery tables of an existing `.pms` binary buffer!
+ * Losslessly patches ONLY the Props + Scenery tables of an existing `.pms` binary buffer.
  * Preserves Header, Polygons, Spatial Collision Sectors, Colliders, Spawnpoints, and Bot Waypoints
- * 100% byte-for-byte identical to the original `.pms` file so physics/collisions never drift by 1 bit!
+ * 100% byte-for-byte identical to the original `.pms` file so physics/collisions never drift by 1 bit.
  */
 export function patchPmsPropsAndScenery(
   origInput: ArrayBuffer | Uint8Array,
   newProps: PmsProp[],
-  newScenery: PmsSceneryDef[],
-  options?: { newMapTitle?: string }
+  newScenery: PmsSceneryDef[]
 ): Uint8Array {
   const origBytes =
     origInput instanceof Uint8Array
@@ -1641,10 +1533,6 @@ export function patchPmsPropsAndScenery(
 
   const out = new Uint8Array(headSlice.byteLength + middleSlice.byteLength + tailSlice.byteLength);
   out.set(headSlice, 0);
-  if (options?.newMapTitle !== undefined) {
-    const encodedTitle = encodePascalShortString(options.newMapTitle, 38);
-    out.set(encodedTitle, 4);
-  }
   out.set(middleSlice, headSlice.byteLength);
   out.set(tailSlice, headSlice.byteLength + middleSlice.byteLength);
 
@@ -1716,7 +1604,7 @@ export function serializePms(map: PmsMapData): Uint8Array {
   if (map.rawHeader && map.rawHeader.byteLength === 88) {
     bytes.set(map.rawHeader, 0);
     const orig = decodeHeaderRecord(map.rawHeader);
-    const targetVersion = map.version || 11;
+    const targetVersion = map.version ?? 11;
     if (targetVersion !== orig.version) {
       view.setInt32(0, targetVersion, true);
     }
@@ -1766,7 +1654,7 @@ export function serializePms(map: PmsMapData): Uint8Array {
     }
     pos = 88;
   } else {
-    view.setInt32(pos, map.version || 11, true);
+    view.setInt32(pos, map.version ?? 11, true);
     pos += 4;
     bytes.set(encodePascalShortString(map.mapName, 38), pos);
     pos += 39;
@@ -1886,9 +1774,6 @@ export function serializePms(map: PmsMapData): Uint8Array {
 }
 
 /**
- * Clones a `PmsMapData` with updated prop dimensions (for instant 0ms Live Before/After _f repair preview in WebGL2!).
- */
-/**
  * Name of an Optimize Sceneries result: `<map>_o`, or `<map>_f_o` when 1.7.1 size fixes were applied first
  * (`_a` / `_f_a` in archive mode). Built in one step, so a long name is shortened once and the result can never
  * fall back onto the source name (two separate `_f` + `_o` truncations could drop the `_f` or reproduce the source).
@@ -1916,6 +1801,7 @@ export function patchPmsTexture(input: Uint8Array, texture: string): Uint8Array 
   return out;
 }
 
+/** Copy of a map with other sizes of some props: the preview of a 1.7.1 repair. */
 export function cloneMapWithPropFixes(
   map: PmsMapData,
   fixesByPropIndex: Map<number, { width: number; height: number }>

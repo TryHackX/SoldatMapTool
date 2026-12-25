@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { analyzeCleanArchive, exportCleanArchive, type ArchiveCleanPlan } from './archiveCleaner';
+import { skippedInstalledMaps } from './archiveInstalledMaps';
+import { resolveLeftOut, type LeftOutRequest } from './leftOutMaps';
 import type { ArchiveCleanerJob } from '../shared/archiveCleanerTypes';
 import { diskPathKey } from './diskPath';
 
@@ -14,7 +16,7 @@ async function lastExport(job:ArchiveCleanerJob, work:string) {
     try { prior=JSON.parse(await fs.readFile(file,'utf8')); }
     catch(error) { if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code==='ENOENT') continue; throw error; }
     if (prior?.status==='complete' && prior.id===entry.name && typeof prior.source==='string' && diskPathKey(prior.source)===diskPathKey(job.source) &&
-      prior.includeLoose===job.includeLoose && prior.includeArchives===job.includeArchives && prior.useCollectionIndex===job.useCollectionIndex &&
+      prior.includeLoose===job.includeLoose && prior.includeArchives===job.includeArchives &&
       (job.includeMissing || !prior.includeMissing) && (job.includeInstalledMaps || !prior.includeInstalledMaps) &&
       !!prior.portableAssetNames===!!job.portableAssetNames && !!prior.shortMapNames===!!job.shortMapNames)
       found.push({id:prior.id,time:(await fs.stat(file)).mtimeMs});
@@ -23,7 +25,7 @@ async function lastExport(job:ArchiveCleanerJob, work:string) {
     const file=path.join(cache,prior.id,'work','plan.json');
     try {
       const plan:ArchiveCleanPlan=JSON.parse(await fs.readFile(file,'utf8'));
-      if (plan?.version===1 && Array.isArray(plan.maps)) return {previousMaps:plan.maps, previousAssets:plan.assets, previousJobId:prior.id};
+      if (plan?.version===1 && Array.isArray(plan.maps)) return {previousMaps:plan.maps, previousAssets:plan.assets};
     } catch(error) { if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code!=='ENOENT') throw error; }
   }
 }
@@ -31,8 +33,8 @@ async function lastExport(job:ArchiveCleanerJob, work:string) {
 const controller = new AbortController();
 process.once('disconnect', () => controller.abort());
 process.on('message', m => { if (m === 'cancel') controller.abort(); });
-type Request = { job: ArchiveCleanerJob; work: string; soldatRoot:string; target:string };
-process.once('message', async ({job,work,soldatRoot,target}:Request) => {
+type Request = { job: ArchiveCleanerJob; work: string; soldatRoot:string; target:string; leftOut?:LeftOutRequest };
+process.once('message', async ({job,work,soldatRoot,target,leftOut}:Request) => {
   let last = 0;
   const onProgress = ({phase,files,maps}:{phase:string;files:number;maps:number}) => {
     if (Date.now()-last < 300) return;
@@ -47,24 +49,26 @@ process.once('message', async ({job,work,soldatRoot,target}:Request) => {
       plan.workDir = work;
       await fs.mkdir(path.dirname(target),{recursive:true});
       const result = await exportCleanArchive(plan,target,{signal:controller.signal,onProgress});
-      process.send?.({status:'complete',outputPath:result.directory,versionsReport:plan.mapNamesByDate===true});
+      process.send?.({status:'complete',outputPath:result.directory});
     } else {
       const baseline = await lastExport(job,work);
-      const plan = await analyzeCleanArchive(job.source,work,{...job,...baseline,soldatRoot,signal:controller.signal,onProgress});
+      const leaveOut = leftOut && await resolveLeftOut(leftOut);
+      const plan = await analyzeCleanArchive(job.source,work,{...job,...baseline,leaveOut,soldatRoot,signal:controller.signal,onProgress});
       const s = plan.summary;
       const unresolved=plan.maps.filter(m=>m.status==='blocked');
       const ready=plan.maps.filter(m=>m.status==='ready');
+      const skippedInstalled=skippedInstalledMaps(plan.issues), others=plan.issues.filter(i=>!skippedInstalled.includes(i));
       const summary = {maps:s.mapInputs,readyMaps:s.readyMaps,unresolvedMaps:s.blockedMaps,duplicateMaps:s.duplicateMaps,
-        incompleteMaps:s.incompleteMaps,
-        assets:s.assetInputs,duplicateAssets:s.duplicateAssetFiles,renamedAssets:s.nameConflicts,coverageIssues:s.scanIssues,
+        incompleteMaps:s.incompleteMaps,leftOutMaps:s.leftOutMaps,
+        assets:s.assetInputs,duplicateAssets:s.duplicateAssetFiles,renamedAssets:s.nameConflicts,coverageIssues:others.length,
         issues:s.scanIssues+unresolved.reduce((n,m)=>n+m.issues.length,0),repairedProps:s.repairedProps,rewrittenReferences:s.rewrittenReferences,
-        recovery:plan.recovery, artworkRecovery:plan.artworkRecovery, repairedSectorMaps:ready.filter(m=>(m.repairedSectorReferences??0)>0).length,
+        storedBytes:s.storedBytes, exportBytes:s.exportBytes, repairedSectorMaps:ready.filter(m=>(m.repairedSectorReferences??0)>0).length,
         removedUnusedScenery:ready.reduce((n,m)=>n+(m.removedScenery??0),0)};
-      const examples=[...plan.issues.slice(0,5),...unresolved.slice(0,8).map(m=>({path:m.source,reason:m.issues.join(' · ')}))];
-      process.send?.({status:'ready',summary,examples});
+      const examples=[...others.slice(0,5),...unresolved.slice(0,8).map(m=>({path:m.source,reason:m.issues.join(' · ')}))];
+      process.send?.({status:'ready',summary,examples,skippedInstalled});
     }
   } catch(e) {
-    if (process.connected) process.send?.({status:controller.signal.aborted?'cancelled':'failed',error:e instanceof Error?e.message:String(e)});
+    if (process.connected) process.send?.(controller.signal.aborted?{status:'cancelled'}:{status:'failed',error:e instanceof Error?e.message:String(e)});
   }
   if(process.connected)process.disconnect();
 });

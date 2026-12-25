@@ -4,9 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppliedLibraryProfile } from '../src/client/editor/components/LibraryStyleControls';
 import { ClimbDistributionTable } from '../src/client/editor/components/ClimbDistributionTable';
-import { ReviewSummary } from '../src/client/editor/components/ClimbLibraryReview';
 import type { ClimbLibrarySnapshot,StyleDistribution } from '../src/shared/climbLibrary';
-import type { LibraryReview,LibraryReviewItem } from '../src/shared/climbReview';
 
 const distribution=(n:number):StyleDistribution=>({gap:[n,n+5,n+10],rise:null,landingWidth:null,rebound:null});
 function snapshot(): ClimbLibrarySnapshot {
@@ -47,14 +45,4 @@ test('profile provenance separates family population from families contributing 
   const legacy=renderToStaticMarkup(createElement(AppliedLibraryProfile,{profile:geometry}));
   assert.match(legacy,/Families with jump pairs: 7/);assert.doesNotMatch(legacy,/Whole climb library/);
   assert.match(renderToStaticMarkup(createElement(AppliedLibraryProfile,{})),/built-in/);
-});
-
-test('the classification summary counts uncertain labels separately from mismatches and includes pending reviews only in the total',()=>{
-  const item={id:'a',name:'a',title:'',crc32:0,fileSize:1,hasThumbnail:false,stratum:'climb',alpha:1,bravo:0,alphaFlag:1,bravoFlag:1,jet:0,
-    predicted:'climb',reviewed:'climb',source:'audit'} as const satisfies LibraryReviewItem;
-  const report:LibraryReview={items:[item,{...item,id:'b',reviewed:'ctf'},{...item,id:'c',reviewed:'uncertain'},
-    {...item,id:'d',reviewed:null,source:null}], matrix:{climb:{climb:1,ctf:1,tw:0,uncertain:1},
-      ctf:{climb:0,ctf:0,tw:0,uncertain:0},tw:{climb:0,ctf:0,tw:0,uncertain:0}}};
-  const html=renderToStaticMarkup(createElement(ReviewSummary,{report}));
-  assert.match(html,/Reviewed 3 of 4 maps\. Matches: 1\. Different mode: 1\. Uncertain: 1\./);
 });

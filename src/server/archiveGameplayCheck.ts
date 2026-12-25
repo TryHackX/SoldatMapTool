@@ -1,7 +1,7 @@
-import type { PmsSummaryData } from '../shared/pmsParser';
+import { COLLIDER_FLOAT_OFFSETS, POLYGON_COLLISION_OFFSETS, SOLDAT_MAP_LIMITS, type PmsSummaryData } from '../shared/pmsParser';
 
 const transformFields = ['x', 'y', 'rotation', 'scaleX', 'scaleY'] as const;
-const maxWaypoints = 5000;
+const { maxWaypoints } = SOLDAT_MAP_LIMITS;
 const maxConnections = 20;
 
 /** Read the original records. The editor parser omits nonpositive targets and cannot expose an invalid declared count. */
@@ -11,6 +11,19 @@ export function checkArchiveGameplay(bytes: Uint8Array, map: PmsSummaryData) {
   const offsets = map.gameplayOffsets;
   if (!offsets) throw new Error('Archive gameplay checks require PMS record offsets');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  const brokenRows = (first: number, size: number, count: number, fields: readonly number[], used: (record: number) => boolean) => {
+    const rows: string[] = [];
+    for (let row = 0; row < count; row++) {
+      const record = first + row * size;
+      if (used(record) && fields.some(field => !Number.isFinite(view.getFloat32(record + field, true)))) rows.push(`#${row + 1}`);
+    }
+    return rows;
+  };
+  const polygons = brokenRows(92, 121, map.polygonCount, POLYGON_COLLISION_OFFSETS, () => true);
+  if (polygons.length) issues.push(`Non-finite polygon corners or normals (${polygons.length} polygons): ${polygons.slice(0, 3).join(', ')}`);
+  const colliders = brokenRows(offsets.colliders, 16, map.colliderCount, COLLIDER_FLOAT_OFFSETS, record => view.getUint8(record) !== 0);
+  if (colliders.length) issues.push(`Non-finite active colliders (${colliders.length}): ${colliders.slice(0, 3).join(', ')}`);
 
   // MapFile.IsPropActive and MapGraphics use only active placements on layers 0..2 with a valid style.
   const transformExamples: string[] = [];

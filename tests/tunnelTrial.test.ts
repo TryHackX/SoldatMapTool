@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runPmsTunnelTrial, runTunnelTrial } from '../src/client/editor/tunnelTrial';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { DEFAULT_TUNNEL, MAX_TUNNEL_ROUTE_LENGTH, createTunnelMap, generateClimbTunnel } from '../src/shared/climbTunnel';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 
 function straightMap() {
-  const map = createMapFromTemplate('empty');
+  const map = createEmptyMap();
   map.polygons = makeQuadPolys(-40, 0, 240, 35);
   map.spawnpoints = [
     { x: 0, y: -18, team: 1, active: true, index: 0 },

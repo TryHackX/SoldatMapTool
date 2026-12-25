@@ -2,27 +2,26 @@ import fs from 'node:fs/promises';
 import { constants as fsConstants, createReadStream } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {createInterface} from 'node:readline';
-import { setTimeout as wait } from 'node:timers/promises';
-import { checkSoldatMapLimits, isPropRenderable, parsePmsFull, parsePmsSummary, patchPmsPropsAndScenery, patchPmsSectorLists, patchPmsTexture } from '../shared/pmsParser';
+import { setImmediate as turn, setTimeout as wait } from 'node:timers/promises';
+import { checkSoldatMapLimits, isPropRenderable, parsePmsFull, parsePmsSummary, patchPmsPropsAndScenery, patchPmsSectorLists, patchPmsTexture, soldatCrc32 } from '../shared/pmsParser';
 import { compileMapSectors } from '../shared/pmsCompiler';
 import { checkArchiveGameplay, clearInvalidWaypointTargets } from './archiveGameplayCheck';
 import { completeWaypointTail } from './archiveWaypointTail';
 import { normalizeConfirmedDormantRecords } from './archiveDormantRecords';
 import { ArchivePackageDonors } from './archivePackageDonors';
-import { buildArchiveLibraryEvidence, type ArchiveLibraryEvidence } from './archiveLibraryEvidence';
-import { ArchiveLegacyScenery } from './archiveLegacyScenery';
-import { findDocumentedArtwork } from './archiveDocumentedArtwork';
-import { ArchiveSceneryWitness, sceneryReferences } from './archiveSceneryWitness';
 import { pruneUnusedScenery, patchPropFields } from '../shared/sceneryDependencies';
 import { scanArchiveInputs, type ArchiveInputEntry, type ArchiveInputIssue } from './archiveInputs';
-import { writeArchiveReviewCsv } from './archiveReview';
-import { missingArtwork, writeRecoveryReport } from './archiveRecoveryReport';
+import { writeArchiveReviewCsv, writeLeftOutCsv } from './archiveReview';
 import {missingArtworkText, type MissingArtwork} from './missingArtwork';
-import {scanInstalledMaps} from './archiveInstalledMaps';
-import {compareMapEditions,recoverIndexedMapDates,writeMapVersions} from './archiveMapDates';
-import { MAP_VERSIONS_REPORT, type ArchiveRecoverySummary } from '../shared/archiveCleanerTypes';
-import { AssetBindings, PortableNames, fold, inspectArchiveImage, preferSource, recoverableImagePrefix, type AssetFolder, type CatalogFile, type ImageInfo } from './archiveBindings';
+import {acceptGameFile,scanInstalledMaps} from './archiveInstalledMaps';
+import {compareMapEditions,writeMapVersions} from './archiveMapDates';
+import { auditKey } from './climbCollections';
+import { isInside } from './diskPath';
+import { FIRST_NAMES, namesInSources } from './firstNames';
+import { EXCLUDED_COPIES, mapContentKey, type LeftOutMaps } from './leftOutMaps';
+import { hasRandomEnding } from '../shared/mapNames';
+import { MAP_VERSIONS_REPORT, type LeftOutReason } from '../shared/archiveCleanerTypes';
+import { AssetBindings, PortableNames, contentSuffix, fold, inspectArchiveImage, preferSource, recoverableImagePrefix, suffixInName, type AssetFolder, type CatalogFile, type ImageInfo } from './archiveBindings';
 export interface ArchiveCleanMap {
     sourceMtimeMs?: number;
     missing?: MissingArtwork[];
@@ -30,7 +29,8 @@ export interface ArchiveCleanMap {
     repairedSectorReferences?: number;
     source: string;
     sha256: string;
-    status: 'ready' | 'duplicate' | 'blocked';
+    status: 'ready' | 'duplicate' | 'blocked' | 'left-out';
+    leftOut?: LeftOutReason;
     issues: string[];
     output?: string;
     outputSha256?: string;
@@ -53,9 +53,6 @@ export interface ArchiveCleanAsset {
 export interface ArchiveCleanPlan {
     version: 1;
     shortMapNames?: boolean;
-    mapNamesByDate?: boolean;
-    recovery?: ArchiveRecoverySummary;
-    artworkRecovery?: ArchiveRecoverySummary;
     portableAssetNames?: boolean;
     sourceRoot: string;
     workDir: string;
@@ -67,6 +64,8 @@ export interface ArchiveCleanPlan {
         readyMaps: number;
         incompleteMaps?: number;
         duplicateMaps: number;
+        /** Different maps, not occurrences */
+        leftOutMaps?: number;
         blockedMaps: number;
         assetInputs: number;
         uniqueAssetFiles: number;
@@ -76,6 +75,10 @@ export interface ArchiveCleanPlan {
         repairedProps: number;
         removedUnusedScenery: number;
         scanIssues: number;
+        /** Bytes the analysis keeps on the disk until it is exported or discarded */
+        storedBytes: number;
+        /** Bytes the export writes */
+        exportBytes: number;
     };
     scan: Awaited<ReturnType<typeof scanArchiveInputs>>;
     maps: ArchiveCleanMap[];
@@ -95,14 +98,14 @@ export interface ArchiveCleanOptions extends JobOptions {
     shortMapNames?: boolean;
     includeMissing?: boolean;
     includeInstalledMaps?: boolean;
+    /** Maps the user deleted or excluded: not exported, unless `includeRemoved` asks for them */
+    leaveOut?: LeftOutMaps;
+    includeRemoved?: boolean;
     previousMaps?: readonly ArchiveCleanMap[];
     previousAssets?: readonly ArchiveCleanAsset[];
-    previousJobId?: string;
-    artworkRoots?: readonly string[];
     portableAssetNames?: boolean;
     includeArchives?: boolean;
     includeLoose?: boolean;
-    useCollectionIndex?: boolean;
     soldatRoot?: string;
 }
 const digest = (bytes: Buffer | Uint8Array | string) => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -112,13 +115,16 @@ const unknownMapDate=Date.UTC(1980,0,1); // Earliest ZIP date, earlier than ever
 /** A damaged archive time (a ZIP extra field or RAR/7z time of 0xFF..., year 30828) would win every version choice
  * and cannot be written back by fs.utimes on Windows: anything later than tomorrow counts as unknown */
 const knownTime=(ms:number)=>Number.isFinite(ms) && ms<=Date.now()+86400000 ? ms : 0;
+/** A rating and a category belong to the name as well as to the bytes: a clean installed map keeps both, whatever is newer. */
+const keepsName=(row:ArchiveCleanMap,name:string)=>row.source.startsWith('@installed/') && row.sha256===row.outputSha256 && path.posix.basename(row.source)===name;
 export function shortenArchiveMapNames(rows:ArchiveCleanMap[]) {
+    const kept=new Set(rows.flatMap(r=>r.output && keepsName(r,r.output)?[r.output]:[]));
     const names=[...new Set(rows.flatMap(r=>r.output?[r.output]:[]))].sort();
     const reserved=new Set(names.filter(n=>n.length<=20).map(n=>n.toLowerCase()));
     const renamed=new Map<string,string>();
     for(const name of names) {
         const stem=name.slice(0,-4);
-        if(stem.length<=16) continue;
+        if(stem.length<=16 || kept.has(name)) continue;
         let candidate=stem.slice(0,16).replace(/_+$/,'')+'.pms';
         const version=/_([\da-f]{8})$/.exec(stem);
         if(version || reserved.has(candidate)) {
@@ -143,12 +149,15 @@ export function nameLatestMapVariants(maps:ArchiveCleanMap[]) {
         const hash=row.outputSha256!;
         const bare=new PortableNames().allocate(path.posix.basename(row.source),'.pms',hash,28);
         const family=families.get(bare);
-        if (family) family.hashes.add(hash);
+        if (family) {
+            family.hashes.add(hash);
+            if (!keepsName(family.winner,bare) && keepsName(row,bare)) family.winner=row;
+        }
         else families.set(bare,{winner:row,hashes:new Set([hash])});
     }
     // A newer revision can also ship under an alias. Reserve the original name
     // for its winning content, even when that content already has another name.
-    for (const [name,family] of [...families].sort((a,b)=>Number(b[1].hashes.size>1)-Number(a[1].hashes.size>1))) {
+    for (const [name,family] of [...families].sort((a,b)=>Number(keepsName(b[1].winner,b[0]))-Number(keepsName(a[1].winner,a[0])) || Number(b[1].hashes.size>1)-Number(a[1].hashes.size>1))) {
         allocator.reserveMap(name);
         const hash=family.winner.outputSha256!;
         if (!byContent.has(hash)) byContent.set(hash,name);
@@ -161,7 +170,9 @@ export function nameLatestMapVariants(maps:ArchiveCleanMap[]) {
 }
 const blob = (dir: string, hash: string) => path.join(dir, 'blobs', hash.slice(0, 2), hash);
 const textError = (e: unknown) => e instanceof Error ? e.message : String(e);
-const isBelow = (parent: string, child: string) => { const r = path.relative(parent, child); return r === '' || (!path.isAbsolute(r) && r !== '..' && !r.startsWith('..' + path.sep)); };
+const gigabytes = (n: number) => (n / 1024 ** 3).toFixed(1) + ' GB';
+/** Unknown on a file system that does not tell */
+const freeSpace = (dir: string) => fs.statfs(dir).then(s => s.bavail * s.bsize, () => Infinity);
 async function existing(file: string) { try {
     await fs.lstat(file);
     return true;
@@ -171,13 +182,33 @@ catch (e) {
         return false;
     throw e;
 } }
+interface SceneryReference {
+    name: string;
+    used: boolean;
+    date: number;
+    /** Size of its placements; -1 when they disagree */
+    width: number;
+    height: number;
+}
+function sceneryReferences(bytes: Buffer, m: ReturnType<typeof parsePmsSummary>): SceneryReference[] {
+    const refs = m.scenery.map(s => ({ name: s.filename, used: s.usedCount > 0, date: s.date, width: 0, height: 0 }));
+    if (m.gameplayOffsets) for (let i = 0; i < m.propCount; i++) {
+        const at = m.gameplayOffsets.props + 44 * i;
+        const ref = refs[bytes.readUInt16LE(at + 2) - 1];
+        if (!ref || !ref.used || !bytes[at] || bytes[at + 40] > 2) continue;
+        const width = bytes.readInt32LE(at + 4), height = bytes.readInt32LE(at + 8);
+        if (width <= 0 || height <= 0 || (ref.width !== 0 && (ref.width !== width || ref.height !== height))) ref.width = ref.height = -1;
+        else { ref.width = width; ref.height = height; }
+    }
+    return refs;
+}
 interface Header {
     preparedRaw?: string;
     confirmedRepairs?: string[];
     invalidSectorReferences: number;
     invalidWaypointTargets: number[];
     texture: string;
-    scenery: ReturnType<typeof sceneryReferences>;
+    scenery: SceneryReference[];
     polygonCount: number;
     geometrySha256: string;
     issues: string[];
@@ -187,9 +218,9 @@ function inspectMap(bytes: Buffer, m: ReturnType<typeof parsePmsSummary>): Heade
     if (m.version === 0 && bytes.every(value => value === 0))
         issues.push('Entire file contains only zero bytes');
     else if (m.version !== 11)
-        issues.push('PMS version ' + m.version + ' (expected 11)');
+        issues.push(`PMS version ${m.version} (expected 11)`);
     if (m.invalidActivePropStyles)
-        issues.push('Invalid active prop styles: ' + m.invalidActivePropStyles);
+        issues.push(`Invalid active prop styles: ${m.invalidActivePropStyles}`);
     const over = checkSoldatMapLimits({ ...m, sceneryCount: m.scenery.filter(s => s.usedCount > 0).length });
     for (const v of over)
         issues.push(v.label + ' ' + v.value + ' > ' + v.limit);
@@ -205,6 +236,10 @@ function inspectMap(bytes: Buffer, m: ReturnType<typeof parsePmsSummary>): Heade
 interface Resource {
     file?: CatalogFile;
     name: string;
+    /** The content and its edge: the digest of a new name */
+    identity: string;
+    /** The name comes from an earlier clean copy and stays as it is */
+    kept: boolean;
     extension: string;
     outputName?: string;
     edge?: CatalogFile;
@@ -225,9 +260,12 @@ interface BoundMap {
         repaired: number;
         rewritten: number;
         removed: number;
+        leftOut?: { reason: LeftOutReason; content: string };
+        /** File keys of the excluded map and of the file it becomes */
+        exclusion?: [string, string];
     };
 }
-async function eachVanilla(root: string, accept: (entry: ArchiveInputEntry) => Promise<void>) {
+async function eachVanilla(root: string, accept: (entry: ArchiveInputEntry) => Promise<void>, onIssue: (issue: ArchiveInputIssue) => void, signal?: AbortSignal) {
     const roster = path.join(root, 'readonly.txt');
     if (!await existing(roster))
         return;
@@ -245,122 +283,101 @@ async function eachVanilla(root: string, accept: (entry: ArchiveInputEntry) => P
             const rel = folder + '/' + e.name, key = fold(rel), alternate = key.replace(/\.(bmp|png)$/i, (_m: string, x: string) => x === 'bmp' ? '.png' : '.bmp');
             if (!whitelist.has(key) && !whitelist.has(alternate))
                 continue;
-            const p = path.join(dir, e.name), s = await fs.stat(p);
-            if (s.size > 128 * 1024 * 1024)
-                continue;
-            await accept({ kind, name: e.name, scope: '@soldat', path: '@soldat/' + rel, size: s.size, mtimeMs: 0, read: () => fs.readFile(p) });
+            await acceptGameFile(path.join(dir, e.name), { kind, name: e.name, scope: '@soldat', path: '@soldat/' + rel },
+                entry => accept({ ...entry, mtimeMs: 0 }), onIssue, signal);
         }
     }
 }
-/** Analyze from immutable staged content. All occurrences keep their original bundle provenance. */
+/** Analyses copies of the files, never the files themselves. All occurrences keep their original bundle provenance. */
 export async function analyzeCleanArchive(root: string, workDir: string, options: ArchiveCleanOptions = {}): Promise<ArchiveCleanPlan> {
     const issues:ArchiveInputIssue[] = [];
-    let library:ArchiveLibraryEvidence|undefined;
-    if (options.artworkRoots?.length) {
-        options.onProgress?.({phase:'libraries',files:0,maps:0});
-        library = await buildArchiveLibraryEvidence(options.artworkRoots,{
-            signal:options.signal, onIssue:i=>issues.push(i),
-            onProgress:(files,maps)=>options.onProgress?.({phase:'libraries',files,maps}),
-        });
-    }
-    try {
-        return await analyzeWithArtwork(root,workDir,options,library,issues);
-    } finally {
-        await library?.dispose();
-    }
-}
-
-async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCleanOptions, library:ArchiveLibraryEvidence|undefined, issues:ArchiveInputIssue[]):Promise<ArchiveCleanPlan> {
     const sourceRoot = await fs.realpath(root);
     const installedRoot=options.includeInstalledMaps && options.soldatRoot ? await fs.realpath(options.soldatRoot) : undefined;
     if (options.includeInstalledMaps && !installedRoot) throw Error('Configure the Soldat installation first.');
-    if (installedRoot && (isBelow(sourceRoot,installedRoot) || isBelow(installedRoot,sourceRoot))) throw Error('Select an archive separate from the Soldat installation.');
+    if (installedRoot && (isInside(sourceRoot,installedRoot) || isInside(installedRoot,sourceRoot))) throw Error('Select an archive separate from the Soldat installation.');
     workDir = path.resolve(workDir);
-    if (isBelow(sourceRoot, workDir))
+    if (isInside(sourceRoot, workDir))
         throw Error('Working directory must be outside the archive.');
     await fs.mkdir(workDir, { recursive: true });
-    if (isBelow(sourceRoot, await fs.realpath(workDir)))
+    if (isInside(sourceRoot, await fs.realpath(workDir)))
         throw Error('Working directory points into the archive.');
     const audit = await fs.open(path.join(workDir, 'inputs.jsonl'), 'wx');
-    const stored = new Set<string>(), parsed = new Map<string, Header | Error>(), images = new Map<string, ImageInfo | null>();
-    const physical = new Map<string, string>(), files: CatalogFile[] = [], assetBytes = new Set<string>();
+    const stored = new Map<string, number>(), parsed = new Map<string, Header | Error>(), images = new Map<string, ImageInfo | null>();
+    const files: CatalogFile[] = [], assetBytes = new Set<string>();
     const index = new AssetBindings(), representatives = new Map<string, CatalogFile>();
     const damaged = new Map<string, CatalogFile>();
     const prefixSize = 4096;
     const byPrefix = new Map<string, CatalogFile[]>();
     const damagedFormat = new Map<string, NonNullable<ReturnType<typeof recoverableImagePrefix>>>();
     const foldedNames = new Map<string, Set<string>>();
-    let assetInputs = 0, totalFiles = 0, auditChunk = '';
+    let assetInputs = 0, totalFiles = 0, auditChunk = '', storedBytes = 0, spaceCheckedAt = -Infinity;
     const progress = (phase: string, maps: number) => { options.signal?.throwIfAborted(); options.onProgress?.({ phase, files: totalFiles, maps }); };
+    /** For loops that wait for nothing else: a cancellation arrives as an event */
+    const step = async (phase: string, maps: number) => { await turn(); progress(phase, maps); };
     async function stage(hash: string, bytes: Uint8Array) {
         if (stored.has(hash))
             return;
+        if (storedBytes - spaceCheckedAt >= 256 * 1024 ** 2) {
+            const free = await freeSpace(workDir);
+            if (free < 512 * 1024 ** 2)
+                throw Error(`The disk is almost full, ${gigabytes(free)} is free. Make some space and analyse the archive again.`);
+            spaceCheckedAt = storedBytes;
+        }
         const p = blob(workDir, hash);
         await fs.mkdir(path.dirname(p), { recursive: true });
         await fs.writeFile(p, bytes, { flag: 'wx' });
-        stored.add(hash);
+        stored.set(hash, bytes.byteLength);
+        storedBytes += bytes.byteLength;
     }
     async function accept(entry: ArchiveInputEntry) {
         options.signal?.throwIfAborted();
         if (!['map', 'texture', 'scenery', 'edge', 'image'].includes(entry.kind))
             return;
-        const cached = entry.materializedPath ? physical.get(entry.materializedPath) : undefined;
-        let hash = cached;
         let newValidPrefix: string | undefined;
-        if (!hash || (entry.kind === 'map' ? !parsed.has(hash) : !images.has(hash))) {
-            const bytes = await entry.read();
-            hash = digest(bytes);
-            if (entry.verifiedSha256 && entry.verifiedSha256 !== hash)
-                throw Error('Changed indexed file: ' + entry.path);
-            await stage(hash, bytes);
-            if (entry.materializedPath)
-                physical.set(entry.materializedPath, hash);
-            if (entry.kind === 'map' && !parsed.has(hash)) {
-                let prepared: Buffer = bytes;
-                let header: Header | undefined;
-                try {
-                    const inspect = (input: Buffer) => parsePmsSummary(input, { inspectSectorReferences: true });
-                    let summary = inspect(bytes);
-                    prepared = completeWaypointTail(bytes, summary);
-                    const notes: string[] = [];
-                    if (prepared !== bytes) {
-                        notes.push('Completed ' + (prepared.length - bytes.length) + ' bytes of the final waypoint count or unused connection slots');
-                        summary = inspect(prepared);
-                    }
-                    const dormant = normalizeConfirmedDormantRecords(prepared, summary);
-                    if (dormant.bytes !== prepared) {
-                        prepared = dormant.bytes;
-                        summary = inspect(prepared);
-                        notes.push(...dormant.repairs);
-                    }
-                    header = inspectMap(prepared, summary);
-                    if (notes.length) header.confirmedRepairs = notes;
+        const bytes = await entry.read(), hash = digest(bytes);
+        await stage(hash, bytes);
+        if (entry.kind === 'map' && !parsed.has(hash)) {
+            let prepared: Buffer = bytes;
+            let header: Header | undefined;
+            try {
+                const inspect = (input: Buffer) => parsePmsSummary(input, { inspectSectorReferences: true });
+                let summary = inspect(bytes);
+                prepared = completeWaypointTail(bytes, summary);
+                const notes: string[] = [];
+                if (prepared !== bytes) {
+                    notes.push('Completed ' + (prepared.length - bytes.length) + ' bytes of the final waypoint count or unused connection slots');
+                    summary = inspect(prepared);
                 }
-                catch (e) {
-                    parsed.set(hash, new Error(textError(e)));
+                const dormant = normalizeConfirmedDormantRecords(prepared, summary);
+                if (dormant.bytes !== prepared) {
+                    prepared = dormant.bytes;
+                    summary = inspect(prepared);
+                    notes.push(...dormant.repairs);
                 }
-                if (header) {
-                    if (prepared !== bytes) {
-                        header.preparedRaw = digest(prepared);
-                        await stage(header.preparedRaw, prepared);
-                    }
-                    parsed.set(hash, header);
-                }
+                header = inspectMap(prepared, summary);
+                if (notes.length) header.confirmedRepairs = notes;
             }
-            else if (entry.kind !== 'map' && !images.has(hash)) {
-                const info = await inspectArchiveImage(bytes, entry.name);
-                images.set(hash, info);
-                if (info && (info.ext === '.png' || info.ext === '.bmp') && bytes.length >= prefixSize)
-                    newValidPrefix = digest(bytes.subarray(0, prefixSize));
-                if (!info) {
-                    const format = recoverableImagePrefix(bytes);
-                    if (format) damagedFormat.set(hash, format);
+            catch (e) {
+                parsed.set(hash, new Error(textError(e)));
+            }
+            if (header) {
+                if (prepared !== bytes) {
+                    header.preparedRaw = digest(prepared);
+                    await stage(header.preparedRaw, prepared);
                 }
+                parsed.set(hash, header);
             }
         }
-        else if (entry.verifiedSha256 && entry.verifiedSha256 !== hash)
-            throw Error('Conflicting indexed digest: ' + entry.path);
-        // One materialized path may represent many original archive member names and scopes.
+        else if (entry.kind !== 'map' && !images.has(hash)) {
+            const info = await inspectArchiveImage(bytes, entry.name);
+            images.set(hash, info);
+            if (info && (info.ext === '.png' || info.ext === '.bmp') && bytes.length >= prefixSize)
+                newValidPrefix = digest(bytes.subarray(0, prefixSize));
+            if (!info) {
+                const format = recoverableImagePrefix(bytes);
+                if (format) damagedFormat.set(hash, format);
+            }
+        }
         const file: CatalogFile = { kind: entry.kind as CatalogFile['kind'], name: entry.name, path: entry.path, scope: entry.scope,
             mtimeMs: knownTime(entry.mtimeMs), size: entry.size, sha256: hash };
         totalFiles++;
@@ -398,11 +415,12 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
     }
     let scan: ArchiveCleanPlan['scan'];
     try {
+        const onIssue = (issue: ArchiveInputIssue) => { issues.push(issue); };
         scan = await scanArchiveInputs(sourceRoot, { includeArchives: options.includeArchives, includeLoose: options.includeLoose,
-            useCollectionIndex: options.useCollectionIndex, signal: options.signal, tempDir: workDir, onIssue: i => issues.push(i), onEntry: accept });
-        if (installedRoot) await scanInstalledMaps(installedRoot,accept,options.signal);
+            signal: options.signal, tempDir: workDir, onIssue, onEntry: accept });
+        if (installedRoot) await scanInstalledMaps(installedRoot,accept,onIssue,options.signal);
         if (options.soldatRoot)
-            await eachVanilla(options.soldatRoot, accept);
+            await eachVanilla(options.soldatRoot, accept, onIssue, options.signal);
         if (auditChunk)
             await audit.writeFile(auditChunk);
     }
@@ -434,15 +452,6 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
     // which artwork the author shipped with another copy of the map.
     const packageMaps = installedRoot ? files.filter(file=>!isInstalled(file)) : files;
     const donors = new ArchivePackageDonors(packageMaps,index,images);
-    const references = (sha:string)=>{
-        const h=parsed.get(sha);
-        return h && !(h instanceof Error) && !h.issues.length ? h.scenery : [];
-    };
-    const witnesses = new ArchiveSceneryWitness(packageMaps,references,index,images);
-    const legacy = new ArchiveLegacyScenery(packageMaps,index,images,references,library && {
-        maps:library.maps,bindings:library.bindings,images:library.images,references:sha=>library.referencesFor(sha),
-    });
-    const libraryFiles = new Map<string,CatalogFile>();
     const historicalSources = new Set((options.previousAssets??[]).filter(a=>a.referenced).map(a=>a.source));
     const maps: ArchiveCleanMap[] = [], bound = new Map<string, BoundMap>(), resources = new Map<string, Resource>();
     const pending: {
@@ -451,7 +460,10 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
         file: CatalogFile;
     }[] = [];
     function register(kind: 'texture' | 'scenery', file: CatalogFile | undefined, name:string, fallbackKey:string, edge?: CatalogFile, edgeIssue='') {
-        const key = kind + '|' + (file?.sha256 ?? 'missing:'+fallbackKey) + '|' + (edge?.sha256 ?? '') + edgeIssue, old = resources.get(key);
+        const identity = kind + '|' + (file?.sha256 ?? 'missing:'+fallbackKey) + '|' + (edge?.sha256 ?? '') + edgeIssue;
+        // A map whose files are renamed gets other bytes, and its rating, category and exclusion no longer apply.
+        const wanted = file?.name ?? name, kept = (!file || isInstalled(file)) && suffixInName(wanted) !== undefined;
+        const key = kept ? [kind,'kept',file?.sha256,edge?.sha256,!!edgeIssue,wanted].join('|') : identity, old = resources.get(key);
         if (old) {
             if (file && old.file) {
                 const rank = Number(historicalSources.has(old.file.path))-Number(historicalSources.has(file.path));
@@ -461,13 +473,13 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
         }
         const image=file?images.get(file.sha256)??undefined:undefined;
         const ext=path.posix.extname(name).toLowerCase();
-        const resource: Resource = { file,name:file?.name??name,extension:image?.ext??(/^\.(png|bmp|jpg|jpeg|gif|tga)$/.test(ext)?ext:'.png'),image,edge,edgeImage:edge?images.get(edge.sha256)!:undefined };
+        const resource: Resource = { file,name:wanted,identity,kept,extension:image?.ext??(/^\.(png|bmp|jpg|jpeg|gif|tga)$/.test(ext)?ext:'.png'),image,edge,edgeImage:edge?images.get(edge.sha256)!:undefined };
         resources.set(key, resource);
         return resource;
     }
     for (const file of files.sort(preferSource)) {
         if (maps.length % 256 === 0)
-            progress('resolve', maps.length);
+            await step('resolve', maps.length);
         const map: ArchiveCleanMap = { source: file.path, sourceMtimeMs:file.mtimeMs>unknownMapDate?file.mtimeMs:0, status: 'blocked', sha256: file.sha256, sourceSize: file.size, issues: [] };
         maps.push(map);
         const h = parsed.get(file.sha256);
@@ -496,7 +508,7 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
             }
             return index.resolve(kind,name,scope,modern,localOnly);
         }
-        function find(kind: 'texture' | 'edge' | 'scenery', name: string, required: boolean, scope = file.scope, authored?:Header['scenery'][number]) {
+        function find(kind: 'texture' | 'edge' | 'scenery', name: string, required: boolean, scope = file.scope) {
             const hit = lookup(kind, name, scope, true, kind === 'edge');
             if ('file' in hit) {
                 const recovered = index.completed(hit.file);
@@ -519,47 +531,7 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
                     return donor.asset;
                 }
             }
-            if (kind === 'scenery' && authored) {
-                const witness=witnesses.find(file,authored);
-                if (witness) {
-                    const evidence='scenery/'+name+' · identical authored reference, DOS stamp '+(authored.date>>>0)+
-                        ', intrinsic dimensions '+authored.width+'x'+authored.height+' · witness '+witness.map.path+
-                        ' · asset '+witness.file.path+' (SHA-256 '+witness.file.sha256+')';
-                    if (!map.repairs?.includes(evidence)) (map.repairs??=[]).push(evidence);
-                    donorClassic.set(name,images.get(witness.file.sha256)??null);
-                    return witness.file;
-                }
-            }
             const reason = 'file' in hit ? 'invalid-image' : hit.error;
-            if (reason==='missing' && kind!=='edge') {
-                const documented = findDocumentedArtwork(file,kind,name,index,images);
-                const legacyAlias = kind==='scenery' && authored ? legacy.find(file,authored) : undefined;
-                const alias = documented ?? legacyAlias;
-                const other = library?.find(file,kind,name,authored);
-                if ((other && alias && other.asset.sha256!==alias.file.sha256) ||
-                    (other && documented && kind==='texture' && documented.edge?.sha256!==other.edge?.sha256)) {
-                    problem(kind,name,'conflicting artwork evidence');
-                    return undefined;
-                }
-                if (alias || other) {
-                    const matched=alias?.file??other!.asset;
-                    if (legacyAlias?.external) {
-                        libraryFiles.set(matched.sha256,matched);
-                        images.set(matched.sha256,library!.images.get(matched.sha256)!);
-                    }
-                    if (other) {
-                        for (const found of [other.asset,other.edge]) if (found) {
-                            libraryFiles.set(found.sha256,found);
-                            images.set(found.sha256,library!.images.get(found.sha256)!);
-                        }
-                    }
-                    if (kind==='texture') donorEdge=documented?.edge??other?.edge;
-                    if (kind==='scenery') donorClassic.set(name,other?.classic??null);
-                    const proof=alias?.evidence??kind+'/'+name+' · '+other!.reason;
-                    if (!map.repairs?.includes(proof)) (map.repairs??=[]).push(proof);
-                    return matched;
-                }
-            }
             if (required || kind === 'edge' && reason !== 'missing')
                 problem(kind,name,reason);
             return undefined;
@@ -574,13 +546,18 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
             if ('file' in vanilla && vanilla.file.sha256 === tex.sha256)
                 edge = find('edge', rawTexture, false, '@soldat');
         }
-        const sc = h.scenery.map(s => s.used ? find('scenery',s.name,true,file.scope,s) : undefined);
+        const sc = h.scenery.map(s => s.used ? find('scenery',s.name,true) : undefined);
         if ((!tex || map.issues.length) && !options.includeMissing)
             continue;
         if (missing.length) map.missing=missing;
         const edgeIssue=missing.find(x=>x.category==='edge');
         const texture = register('texture',tex,rawTexture,JSON.stringify([file.sha256,rawTexture]),edgeIssue?undefined:edge,edgeIssue?'|unresolved-edge:'+file.sha256:'');
-        const scenery = sc.map((s,i) => h.scenery[i].used ? register('scenery',s,h.scenery[i].name,JSON.stringify([file.sha256,i])) : null);
+        const scenery = sc.map((s,i) => {
+            const ref = h.scenery[i];
+            // Entries with one name, date and size mean the same picture: one name for whoever finds it.
+            const known = ref.date !== 0 && ref.width > 0;
+            return ref.used ? register('scenery',s,ref.name,JSON.stringify(known ? [fold(ref.name),ref.date,ref.width,ref.height] : [file.sha256,i])) : null;
+        });
         const classic = h.scenery.map((s, i) => {
             if (!sc[i] || !s.name.toLowerCase().endsWith('.bmp'))
                 return null;
@@ -599,21 +576,32 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
         }
         pending.push({ map, job, file });
     }
-    // Only stage verified evidence selected for a complete map. Re-hash library bytes on read.
-    if (library) for (const res of resources.values()) {
-        for (const f of [res.file,res.edge]) if (f && libraryFiles.has(f.sha256) && !stored.has(f.sha256))
-            await stage(f.sha256,await library.read(f));
-    }
     const assets: ArchiveCleanAsset[] = [];
     const used = new Set<string>(), allocators = new Map<AssetFolder, PortableNames>();
     const allocator = (folder: AssetFolder) => { let a = allocators.get(folder); if (!a) {
         a = new PortableNames();
         allocators.set(folder, a);
     } return a; };
-    for (const [key, res] of [...resources.entries()].sort(([ak,a],[bk,b])=>(a.file && b.file ? preferSource(a.file,b.file) : Number(!a.file)-Number(!b.file)) || ak.localeCompare(bk,'en'))) {
+    const keptBy = new Map<string, Resource>();
+    for (const [key, res] of [...resources.entries()].sort(([ak,a],[bk,b])=>Number(b.kept)-Number(a.kept) || (a.file && b.file ? preferSource(a.file,b.file) : Number(!a.file)-Number(!b.file)) || ak.localeCompare(bk,'en'))) {
         const kind = key.startsWith('texture|') ? 'texture' : 'scenery', folder = folderOf[kind];
-        const name = allocator(folder).allocate(res.name,res.extension,digest(key),kind==='texture'?24:50,options.portableAssetNames);
+        const names = allocator(folder), limit = kind==='texture'?24:50, content = digest(res.identity);
+        const ownSuffix = suffixInName(res.name), suffix = contentSuffix(content);
+        // The same artwork is there under a kept name. An edge converted by the earlier copy has other bytes, so the suffix counts too.
+        const twin = res.kept ? undefined : [kind+'|'+suffix+'|'+res.file?.sha256,res.identity].map(k=>keptBy.get(k)).find(r=>r && !r.edge===!res.edge);
+        if (twin) {
+            Object.assign(res,{outputName:twin.outputName,output:twin.output,edgeOutput:twin.edgeOutput,error:twin.error});
+            if (res.file) used.add(kind + '|' + res.file.sha256);
+            if (res.edge) used.add('edge|' + res.edge.sha256);
+            continue;
+        }
+        const sameName = path.posix.parse(res.name).name + res.extension;
+        const name = (res.kept || ownSuffix===suffix) && names.reserve(sameName,limit) ? sameName
+            : names.allocate(res.name,res.extension,content,limit,options.portableAssetNames);
         res.outputName=name;
+        if (res.kept && name===sameName) {
+            for (const k of [kind+'|'+ownSuffix+'|'+res.file?.sha256,res.identity]) if (!keptBy.has(k)) keptBy.set(k,res);
+        }
         if (res.file) {
             res.output = { name, folder, sha256: res.file.sha256, source: res.file.path, referenced: true };
             assets.push(res.output);
@@ -626,7 +614,7 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
                     const bytes = await fs.readFile(blob(workDir, edgeHash));
                     if (edgeExt === '.bmp') {
                         if (res.edgeImage.width * res.edgeImage.height > 32 * 1024 * 1024)
-                            throw Error('Texture edge exceeds conversion pixel limit: ' + res.edge.path);
+                            throw Error(`Texture edge exceeds conversion pixel limit: ${res.edge.path}`);
                         const { decodeBmpToRgba } = await import('./bmpDecoder');
                         const { rgba, width, height } = decodeBmpToRgba(bytes);
                         const converted = await (await import('sharp')).default(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
@@ -655,6 +643,9 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
         }
     }
     const outputNames = new PortableNames(), uniqueMaps = new Map<string, string>();
+    const installedMaps = new Set(files.filter(isInstalled).map(f => f.sha256)), leftOutMaps = new Set<string>();
+    const exclusions = new Map<string, [string, string] | null>(), keys = new Map<string, string>();
+    const inUse = new Set<ArchiveCleanAsset | undefined>();
     const previousNames = new Map<string,string>();
     for (const row of options.previousMaps ?? []) {
         if (row.status === 'ready' && row.output && row.outputSha256 && outputNames.reserveMap(row.output))
@@ -662,7 +653,7 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
     }
     for (const [i, { map, job, file }] of pending.entries()) {
         if (i % 64 === 0)
-            progress('repair', i);
+            await step('repair', i);
         if (job.texture.error) {
             map.issues.push(job.texture.error);
             if (!options.includeMissing) continue;
@@ -713,19 +704,42 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
             if (m.texture !== tex)
                 bytes = patchPmsTexture(bytes, tex);
             const checkGameplay = !!job.header.invalidSectorReferences || job.header.invalidWaypointTargets.length > 0;
-            const verify = parsePmsSummary(bytes, { inspectSectorReferences: checkGameplay });
+            const verify = parsePmsSummary(bytes, { inspectSectorReferences: checkGameplay || !!options.leaveOut });
             if (verify.invalidSectorReferences || verify.parseWarnings.length || verify.texture !== tex || verify.scenery.length !== scenery.length || verify.scenery.some((s, i) => s.filename !== scenery[i].filename))
-                throw Error('PMS reference verification failed: ' + file.path);
+                throw Error(`PMS reference verification failed: ${file.path}`);
             if (checkGameplay) {
                 const gameplay = checkArchiveGameplay(bytes, verify);
-                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error('PMS gameplay verification failed: ' + file.path);
+                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error(`PMS gameplay verification failed: ${file.path}`);
             }
             const hash = bytes === original ? job.raw : digest(bytes);
             if (bytes !== original)
                 await stage(hash, bytes);
             job.cooked = { hash, repaired, rewritten, removed };
+            keys.set(hash, auditKey({ crc32: verify.crc32, fileSize: bytes.length }));
+            if (options.leaveOut) {
+                const { files: byFile, contents } = options.leaveOut, content = mapContentKey(bytes, verify);
+                const source = job.raw === file.sha256 ? original : await fs.readFile(blob(workDir, file.sha256));
+                const reason = byFile.get(auditKey({ crc32: soldatCrc32(source), fileSize: source.length })) ??
+                    byFile.get(auditKey({ crc32: verify.crc32, fileSize: bytes.length })) ?? contents.get(content);
+                if (reason) job.cooked.leftOut = { reason, content };
+                if (options.includeRemoved) {
+                    const becomes = auditKey({ crc32: verify.crc32, fileSize: bytes.length });
+                    const from = [auditKey({ crc32: soldatCrc32(source), fileSize: source.length }), becomes, content]
+                        .flatMap(key => options.leaveOut!.excluded.get(key) ?? [])[0];
+                    if (from) job.cooked.exclusion = [from, becomes];
+                }
+            }
         }
-        const { hash, repaired, rewritten, removed } = job.cooked;
+        const { hash, repaired, rewritten, removed, leftOut, exclusion } = job.cooked;
+        // An installed map that keeps its bytes keeps its exclusion too. Deleted maps are never installed ones.
+        if (leftOut && !options.includeRemoved && !installedMaps.has(hash) && (leftOut.reason === 'excluded' || !isInstalled(file))) {
+            map.status = 'left-out';
+            map.leftOut = leftOut.reason;
+            delete map.missing;
+            leftOutMaps.add(leftOut.content);
+            continue;
+        }
+        for (const r of [job.texture, ...job.scenery]) inUse.add(r?.output).add(r?.edgeOutput);
         if (map.missing) {
             const usedNames=job.header.scenery.flatMap((ref,i)=>ref.used && !job.scenery[i]?.file ? [{original:ref.name,expected:job.scenery[i]!.outputName!}]:[]);
             map.missing=map.missing.flatMap(item=>item.category==='scenery'
@@ -733,6 +747,9 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
                 : [{...item,expected:job.texture.outputName!}]);
         }
         const prev = uniqueMaps.get(hash);
+        // A file that also comes from a map that is not excluded belongs to that map.
+        if (!exclusion || exclusions.has(hash) && !exclusions.get(hash)) exclusions.set(hash, null);
+        else exclusions.set(hash, exclusion);
         map.outputSha256 = hash;
         map.output = prev ?? previousNames.get(hash) ?? outputNames.allocate(file.name, '.pms', hash, 28);
         map.status = prev ? 'duplicate' : 'ready';
@@ -749,6 +766,12 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
         if (!prev)
             uniqueMaps.set(hash, map.output);
     }
+    // The artwork of maps that are not exported does not belong to the playable tree either.
+    for (const asset of assets) if (!inUse.has(asset)) {
+        asset.referenced = false;
+        // An edge takes its name from the texture; an unassigned edge in the same review folder needs another one.
+        if (asset.folder === 'textures/edges') allocator(asset.folder).reserve(asset.name, 50);
+    }
     // Keep orphaned typed resources away from the playable tree, once per byte identity and namespace.
     for (const [key, file] of [...representatives.entries()].sort((a, b) => preferSource(a[1], b[1]))) {
         if (used.has(key))
@@ -758,54 +781,39 @@ async function analyzeWithArtwork(root:string, workDir:string, options:ArchiveCl
         assets.push({ folder, name: allocator(folder).allocate(file.name, extension, file.sha256, folder === 'textures' ? 24 : 50), sha256: file.sha256, source: file.path, referenced: false });
     }
     const ready = maps.filter(m => m.status === 'ready'), duplicateMaps = maps.filter(m => m.status === 'duplicate').length;
-    if (installedRoot) {
-        await recoverIndexedMapDates(sourceRoot,maps,options.signal);
-        nameLatestMapVariants(maps);
-    }
+    if (installedRoot) nameLatestMapVariants(maps);
     if(options.shortMapNames) shortenArchiveMapNames(maps);
-    const plan: ArchiveCleanPlan = { version: 1, shortMapNames:options.shortMapNames, mapNamesByDate:!!installedRoot, portableAssetNames: options.portableAssetNames===true, createdAt: new Date().toISOString(), sourceRoot, installedRoot, workDir, scan, issues, maps, assets,
-        summary: { files: totalFiles, mapInputs: maps.length, readyMaps: ready.length, incompleteMaps:ready.filter(m=>m.missing?.length).length, duplicateMaps, blockedMaps: maps.length - ready.length - duplicateMaps,
+    const excludedCopies = [...exclusions.values()].filter(copy => copy && copy[0] !== copy[1]);
+    const written = [...assets.map(a => a.sha256), ...ready.map(m => m.outputSha256!), ...new Set(maps.filter(m => m.status === 'blocked').map(m => m.sha256))];
+    const plan: ArchiveCleanPlan = { version: 1, shortMapNames:options.shortMapNames, portableAssetNames: options.portableAssetNames===true, createdAt: new Date().toISOString(), sourceRoot, installedRoot, workDir, scan, issues, maps, assets,
+        summary: { files: totalFiles, mapInputs: maps.length, readyMaps: ready.length, incompleteMaps:ready.filter(m=>m.missing?.length).length, duplicateMaps, leftOutMaps: leftOutMaps.size, blockedMaps: maps.filter(m => m.status === 'blocked').length,
             assetInputs, uniqueAssetFiles: assetBytes.size, duplicateAssetFiles: assetInputs - assetBytes.size,
             nameConflicts: [...foldedNames.values()].filter(h => h.size > 1).length, scanIssues: issues.length,
+            storedBytes, exportBytes: written.reduce((sum, hash) => sum + stored.get(hash)!, 0),
             rewrittenReferences: ready.reduce((v, m) => v + (m.rewrittenReferences ?? 0), 0), repairedProps: ready.reduce((v, m) => v + (m.repairedProps ?? 0), 0),
             removedUnusedScenery: ready.reduce((v, m) => v + (m.removedScenery ?? 0), 0) } };
     options.signal?.throwIfAborted();
-    if (options.previousJobId && options.previousMaps && !options.includeMissing) {
-        plan.recovery = await writeRecoveryReport(path.join(workDir,'recovery.csv'),options.previousJobId,options.previousMaps,maps,options.signal);
-        if (options.artworkRoots?.length && options.previousMaps.some(m=>m.status==='blocked' && missingArtwork(m)))
-            plan.artworkRecovery = await writeRecoveryReport(path.join(workDir,'artwork.csv'),options.previousJobId,options.previousMaps,maps,options.signal,missingArtwork);
-    }
     await writeArchiveReviewCsv(path.join(workDir, 'review.csv'), maps, options.signal);
+    const firstNames = [...namesInSources(maps.filter(m => m.output && hasRandomEnding(m.output.slice(0, -4))))].map(([hash, name]) => [keys.get(hash)!, name]);
+    await fs.writeFile(path.join(workDir, FIRST_NAMES), JSON.stringify(Object.fromEntries(firstNames)));
+    if (excludedCopies.length) await fs.writeFile(path.join(workDir, EXCLUDED_COPIES), JSON.stringify(excludedCopies));
+    if (leftOutMaps.size) await writeLeftOutCsv(path.join(workDir, 'left-out.csv'), maps);
     await fs.writeFile(path.join(workDir, 'plan.json'), JSON.stringify(plan), { flag: 'wx' });
     return plan;
 }
 /** Publish only after re-reading all dependencies and patched PMS files from the new tree. */
 export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: string, options: JobOptions = {}) {
-    // Resume an in-flight combined analysis produced before map dates were persisted.
-    if (plan.installedRoot && !plan.mapNamesByDate) {
-        const bySource=new Map(plan.maps.map(row=>[row.source,row]));
-        const input=createReadStream(path.join(plan.workDir,'inputs.jsonl'),{signal:options.signal});
-        try {
-            for await (const line of createInterface({input,crlfDelay:Infinity})) {
-                const entry=JSON.parse(line) as CatalogFile;
-                const row=entry.kind==='map' && bySource.get(entry.path);
-                if (row) row.sourceMtimeMs=knownTime(entry.mtimeMs);
-            }
-        } finally { input.destroy(); }
-        await recoverIndexedMapDates(plan.sourceRoot,plan.maps,options.signal);
-        nameLatestMapVariants(plan.maps);
-        // Naming by date starts from the full names again, so the short names chosen for the analysis follow it
-        if (plan.shortMapNames) shortenArchiveMapNames(plan.maps);
-        plan.mapNamesByDate=true;
-    }
     options.signal?.throwIfAborted();
     destination = path.resolve(destination);
     const parent = path.dirname(destination);
     const destReal = path.join(await fs.realpath(parent), path.basename(destination));
-    if (isBelow(plan.sourceRoot, destReal) || isBelow(plan.workDir, destReal) || (plan.installedRoot && isBelow(plan.installedRoot,destReal)))
+    if (isInside(plan.sourceRoot, destReal) || isInside(plan.workDir, destReal) || (plan.installedRoot && isInside(plan.installedRoot,destReal)))
         throw Error('Export must be outside the source and working directory.');
     if (await existing(destination))
-        throw Error('Destination already exists: ' + destination);
+        throw Error(`Destination already exists: ${destination}`);
+    const free = await freeSpace(parent), needed = plan.summary.exportBytes;
+    if (free < needed)
+        throw Error(`Not enough space on the disk: the clean copy needs ${gigabytes(needed)}, and ${gigabytes(free)} is free.`);
     const stageDir = await fs.mkdtemp(path.join(parent, '.soldat-clean-'));
     const dirs = new Set<string>(), files = new Set<string>();
     const mapDates=new Map<string,number>();
@@ -818,7 +826,7 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
             throw Error('Invalid plan path.');
         const rel = folder + '/' + name;
         if (files.has(rel))
-            throw Error('Plan output collision: ' + rel);
+            throw Error(`Plan output collision: ${rel}`);
         files.add(rel);
         const dir = path.join(stageDir, folder);
         if (!dirs.has(dir)) {
@@ -831,7 +839,7 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
         for await (const chunk of createReadStream(out, { signal: options.signal }))
             verifier.update(chunk);
         if (verifier.digest('hex') !== hash)
-            throw Error('Export checksum mismatch: ' + rel);
+            throw Error(`Export checksum mismatch: ${rel}`);
         total++;
         if (total % 64 === 0)
             options.onProgress?.({ phase: 'export', files: total, maps: outputs });
@@ -858,9 +866,9 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
                 const refs=['textures/'+p.texture,...p.scenery.map(s=>'scenery-gfx/'+s.filename)];
                 if (p.invalidSectorReferences || p.parseWarnings.length || p.version !== 11 || refs.some(ref=>!files.has(ref) && !missing.has(ref)) ||
                     [...missing].some(ref=>files.has(ref) || (!ref.startsWith('textures/edges/') && !refs.includes(ref))))
-                    throw Error('Exported PMS dependency mismatch: ' + m.output);
+                    throw Error(`Exported PMS dependency mismatch: ${m.output}`);
                 const gameplay = checkArchiveGameplay(bytes, p);
-                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error('Exported PMS gameplay mismatch: ' + m.output);
+                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error(`Exported PMS gameplay mismatch: ${m.output}`);
                 if (m.missing?.length) {
                     await fs.mkdir(path.join(stageDir,'missing'),{recursive:true});
                     await fs.writeFile(path.join(stageDir,'missing',m.output!.slice(0,-4)+'.txt'),missingArtworkText(m.missing),{flag:'wx'});
@@ -872,9 +880,8 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
         const { workDir, sourceRoot, ...manifest } = plan;
         await fs.writeFile(path.join(stageDir, 'report', 'plan.json'), JSON.stringify(manifest));
         await writeArchiveReviewCsv(path.join(stageDir, 'report', 'review.csv'), plan.maps, options.signal);
-        if (plan.mapNamesByDate) await writeMapVersions(path.join(stageDir,'report',MAP_VERSIONS_REPORT),plan.maps);
-        if (plan.recovery) await fs.copyFile(path.join(workDir,'recovery.csv'),path.join(stageDir,'report','recovery.csv'));
-        if (plan.artworkRecovery) await fs.copyFile(path.join(workDir,'artwork.csv'),path.join(stageDir,'report','artwork.csv'));
+        if (plan.installedRoot) await writeMapVersions(path.join(stageDir,'report',MAP_VERSIONS_REPORT),plan.maps);
+        if (plan.summary.leftOutMaps) await fs.copyFile(path.join(workDir,'left-out.csv'),path.join(stageDir,'report','left-out.csv'));
         await fs.copyFile(path.join(workDir, 'inputs.jsonl'), path.join(stageDir, 'report', 'inputs.jsonl'));
         await fs.writeFile(path.join(stageDir, 'report', 'source.txt'), path.basename(sourceRoot) + '\n');
         // Windows scanners can briefly hold newly written files open without delete sharing.
@@ -882,7 +889,7 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
         for (let attempt = 0; ; attempt++) {
             options.signal?.throwIfAborted();
             if (await existing(destination))
-                throw Error('Destination already exists: ' + destination);
+                throw Error(`Destination already exists: ${destination}`);
             try {
                 await fs.rename(stageDir, destination);
                 break;

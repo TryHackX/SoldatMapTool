@@ -1,4 +1,4 @@
-import { diskPathKey } from './diskPath';
+import { diskPathKey, isInside } from './diskPath';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -6,7 +6,9 @@ import sharp from 'sharp';
 import {
   BakedSceneryTileUpload,
   BatchScanFixItem,
+  BatchScanFixResponse,
   DerivedTargetCheck,
+  FixBatchResponse,
   FixMapRequest,
   FixMapResponse,
   MapFixAnalysisResponse,
@@ -24,10 +26,12 @@ import {
   checkSoldatMapLimits,
   computePropAabb,
   currentDosTimestamp,
+  fitsPascalShortString,
   isPropAabbOnMap,
   isPropRenderable,
   makeDerivedMapName,
   makeOptimizeOutputName,
+  mapLimitCounts,
   parsePmsFull,
   patchPmsPropsAndScenery,
   patchPmsTexture,
@@ -36,19 +40,23 @@ import {
   PmsProp,
   PmsSceneryDef,
   soldatCrc32,
+  worsenedMapLimits,
 } from '../shared/pmsParser';
 import { bakeTilesFor, estimateTileCrop, MAX_BAKE_TILES } from '../shared/bakeTiling';
-import { decodeBmpToRgba } from './bmpDecoder';
-import { patchPropFields, pruneUnusedScenery } from '../shared/sceneryDependencies';
+import { derivedNamesOf, stripDerivedSuffix } from '../shared/mapFamily';
+import { decodeBmpToRgba, isBufferBmpMagic } from './bmpDecoder';
+import { patchPropFields, propsWithScenery, pruneUnusedScenery } from '../shared/sceneryDependencies';
+import { errorText } from './apiErrors';
 import { t } from './i18n';
+import { BackupSession } from './backupFolder';
 import {
-  BackupSession,
   GeneratedOutputRecord,
   GeneratedOutputRegistry,
   WorkshopError,
   writeFileAtomic,
 } from './safeFileWriter';
 import { SoldatMapScanner } from './soldatScanner';
+import { followWrittenMap, type MapNotes } from './carriedRecords';
 
 export { WorkshopError };
 
@@ -63,15 +71,13 @@ const FALLBACK_CANONICAL_16_DIMS: Record<string, { w: number; h: number }> = {
   fx_p_cloud4: { w: 640, h: 480 },
 };
 
+const MAX_CONSECUTIVE_FAILURES = 5;
+
 // Unfinished optimize upload sessions are discarded after this long
 const OPTIMIZE_SESSION_TTL_MS = 30 * 60 * 1000;
 
 function isPowerOfTwo(n: number): boolean {
   return n >= 16 && (n & (n - 1)) === 0;
-}
-
-export function isBufferBmpMagic(buf: Buffer | Uint8Array): boolean {
-  return buf.length >= 26 && buf[0] === 0x42 && buf[1] === 0x4d;
 }
 
 interface OptimizeSession {
@@ -80,7 +86,6 @@ interface OptimizeSession {
   options: OptimizeMapOptions;
   tempDir: string;
   tiles: Array<BakedSceneryTileUpload & { tempPath: string }>;
-  createdAt: number;
   lastActivity: number;
   committing: boolean;
   pendingUploads: number;
@@ -91,6 +96,8 @@ export type { OverwritePolicy };
 export class SoldatMapWorkshop {
   private scanner: SoldatMapScanner;
   private exportsRoot: string;
+  /** Maps being made ready for a server. What is written here is thrown away again, so nothing is noted about it. */
+  public readonly serverMapsRoot: string;
   private sessionsRoot: string;
   private registry: GeneratedOutputRegistry;
   private backupsRoot: string;
@@ -105,12 +112,16 @@ export class SoldatMapWorkshop {
     exportsRoot: string,
     cacheRoot: string,
     backupsRoot: string,
-    registry?: GeneratedOutputRegistry
+    /** The folder with the owner's ratings and categories */
+    private readonly generatorDir: string,
+    registry?: GeneratedOutputRegistry,
+    private readonly notes?: MapNotes
   ) {
     this.scanner = scanner;
     this.exportsRoot = exportsRoot;
     this.backupsRoot = backupsRoot;
     this.sessionsRoot = path.join(cacheRoot, 'optimize-sessions');
+    this.serverMapsRoot = path.join(cacheRoot, 'server-maps');
     this.registry = registry ?? new GeneratedOutputRegistry(path.join(cacheRoot, 'generated-outputs.json'));
   }
 
@@ -206,7 +217,7 @@ export class SoldatMapWorkshop {
     }
   }
 
-  public async getImageDimensionsSafe(fullPath: string): Promise<{ w: number; h: number } | null> {
+  private async getImageDimensionsSafe(fullPath: string): Promise<{ w: number; h: number } | null> {
     let stat: fs.Stats;
     try {
       stat = fs.statSync(fullPath);
@@ -269,6 +280,19 @@ export class SoldatMapWorkshop {
     return this.analyzeParsedMap(mapId, entry.baseName, pms, maxBaseLength);
   }
 
+  /** Size of a scenery of the game by its name, from the 1.6 table or the .bmp the game brings; null for any other name */
+  private async classicSizeOf(
+    name: string,
+    dimsOf: (fullPath: string) => Promise<{ w: number; h: number } | null>
+  ): Promise<{ w: number; h: number } | null> {
+    const known = this.canonicalVanillaDims.get(name);
+    if (known) return known;
+    const resolver = this.scanner.getResolver();
+    if (!resolver.isVanillaAsset('scenery-gfx', `${name}.bmp`)) return null;
+    const file = resolver.findBestRenderFile('scenery-gfx', `${name}.bmp`, true);
+    return file?.diskName.toLowerCase().endsWith('.bmp') ? dimsOf(file.fullPath) : null;
+  }
+
   private async analyzeParsedMap(
     mapId: string,
     baseName: string,
@@ -308,6 +332,10 @@ export class SoldatMapWorkshop {
       const fromPack = hdRenderEntry && hdRenderEntry.sourcePriority >= 2;
       const isVanilla = !fromPack && resolver.isVanillaAsset('scenery-gfx', scName);
       const canonical = fromPack ? null : this.canonicalVanillaDims.get(stem) ?? null;
+      // A cleaned library names its files s_<name>_<13 characters>, and many of them are HD pictures of the game's own art
+      const cleanedFrom = /^s_(.+)_[0-9a-z]{13}$/.exec(stem)?.[1];
+      const classic = cleanedFrom ? await this.classicSizeOf(cleanedFrom, dimsOf) : null;
+      if (classic?.w === p.width && classic.h === p.height) continue;
       const classicRenderEntry = refsBmp
         ? resolver.findBestRenderFile('scenery-gfx', scName, true, packageRoot)
         : hdRenderEntry;
@@ -320,8 +348,15 @@ export class SoldatMapWorkshop {
           ? await dimsOf(classicRenderEntry.fullPath)
           : classicDimsFallback(classicRenderEntry?.diskName, diskDims);
 
+      // An HD picture of the game's own art has the classic size at 1x. A map that stores the size of the picture itself
+      // was laid out with it, or saved wrongly by the old PolyWorks: the cleaned name does not tell which, so it stays
+      const hdOfClassic =
+        classic && diskDims && diskDims.w >= classic.w * 1.9 && diskDims.h >= classic.h * 1.9 &&
+        Math.abs(diskDims.w / classic.w / (diskDims.h / classic.h) - 1) < 0.04 &&
+        (p.width !== diskDims.w || p.height !== diskDims.h);
+
       // Determine true 1x classic dimensions
-      let true1x: { w: number; h: number } | null = canonical;
+      let true1x: { w: number; h: number } | null = canonical ?? (hdOfClassic ? classic : null);
       if (!true1x && !isVanilla) {
         if (refsBmp && classicDims) {
           true1x = classicDims;
@@ -341,14 +376,14 @@ export class SoldatMapWorkshop {
       if (!true1x) continue;
 
       let detectedReason: SceneryFixReason | null = null;
-      let reasonLabelPl = '';
+      let reasonLabel = '';
       const expectedW = true1x.w;
       const expectedH = true1x.h;
       let recommended = false;
 
       if (p.width <= 0 || p.height <= 0) {
         detectedReason = 'invalid_zero_dims';
-        reasonLabelPl = t('Zero / negative size in the PMS (the scenery is invisible or mirrored in game)');
+        reasonLabel = t('Zero / negative size in the PMS (the scenery is invisible or mirrored in game)');
         recommended = true;
       } else if (p.width !== true1x.w || p.height !== true1x.h) {
         // Check if this is an HD-upscaled vanilla/pack texture stored at HD dimensions in PMS
@@ -365,7 +400,7 @@ export class SoldatMapWorkshop {
           if (maxAbsScale >= 0.55) {
             detectedReason = 'hd_upscale_enlarged';
             const factor = (diskDims!.w / true1x.w).toFixed(1).replace(/\.0$/, '');
-            reasonLabelPl = t('HD scenery enlarged {factor}× after saving in the old PolyWorks', { factor });
+            reasonLabel = t('HD scenery enlarged {factor}× after saving in the old PolyWorks', { factor });
             recommended = true;
           }
           // Otherwise maxAbsScale < 0.55 -> mapper intentionally scaled down HD asset in 1.7.1 PolyWorks; leave intact!
@@ -387,20 +422,25 @@ export class SoldatMapWorkshop {
 
             detectedReason = 'pot_or_stale';
             const sizeChange = { from: `${p.width}×${p.height}`, to: `${true1x.w}×${true1x.h}` };
-            // A 1x1 file is a placeholder for a missing image, never the size the author meant
-            const placeholderFile = true1x.w <= 1 && true1x.h <= 1;
+            // A 1x1 file is a placeholder for a missing image, never the size the author meant. A picture about twice as
+            // large or more in both directions is an HD version of the one the map was made with
+            const otherPicture = (true1x.w <= 1 && true1x.h <= 1) ||
+              (true1x.w >= p.width * 1.9 && true1x.h >= p.height * 1.9);
             if (isPotBug && aspectDiffRatio > 0.03) {
-              reasonLabelPl = t('Stretched Power-of-Two texture ({from} → {to})', sizeChange);
-              recommended = !placeholderFile;
+              reasonLabel = t('Stretched Power-of-Two texture ({from} → {to})', sizeChange);
+              recommended = !otherPicture;
             } else if (isPotBug) {
-              reasonLabelPl = t('Wrong Power-of-Two size from MapMaker ({from} → {to})', sizeChange);
-              recommended = !placeholderFile;
+              reasonLabel = t('Wrong Power-of-Two size from MapMaker ({from} → {to})', sizeChange);
+              // The same proportions, but larger and scaled down: laid out with a larger picture and already right on the screen
+              const laidOutLarger = p.width >= true1x.w * 1.9 && p.height >= true1x.h * 1.9 &&
+                Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)) < 0.55;
+              recommended = !otherPicture && !laidOutLarger;
             } else {
               // Sizes that are not powers of two were recorded from the image the author really used, and the game
               // draws props at the size saved in the map. A different file with the same name (another pack, an HD
               // remake, the default .bmp behind a custom .png) does not make the map wrong: resizing to that file
               // breaks the layout — e.g. water strips laid edge to edge shrink into islands. Offered, not ticked.
-              reasonLabelPl = `${
+              reasonLabel = `${
                 aspectDiffRatio > 0.03
                   ? t('Distorted scenery proportions ({from} → {to})', sizeChange)
                   : t('Size differs from the file ({from} → {to})', sizeChange)
@@ -421,13 +461,11 @@ export class SoldatMapWorkshop {
           sceneryName: scName,
           isVanilla,
           reason: detectedReason,
-          reasonLabelPl,
+          reasonLabel,
           pmsWidth: p.width,
           pmsHeight: p.height,
           expectedWidth: expectedW,
           expectedHeight: expectedH,
-          diskWidth: diskDims?.w ?? null,
-          diskHeight: diskDims?.h ?? null,
           sampleScaleX: p.scaleX,
           sampleScaleY: p.scaleY,
           propIndices: [],
@@ -435,6 +473,7 @@ export class SoldatMapWorkshop {
         };
         groupsMap.set(groupKey, grp);
       }
+      grp.recommended &&= recommended;
       grp.propIndices.push(idx);
     }
 
@@ -465,27 +504,40 @@ export class SoldatMapWorkshop {
   // Generated-output registry (lets the UI tell "my previous _f/_o output" from an unrelated map)
   // ---------------------------------------------------------------------------------------------
 
-  public flushRegistry(): void {
-    this.registry.flush();
+  /** The record of an unchanged file the workshop wrote; a map saved in the editor is the owner's own work */
+  private getResultRecord(outputPath: string): GeneratedOutputRecord | null {
+    const rec = this.registry.getRecord(outputPath);
+    return rec?.kind === 'editor' ? null : rec;
   }
 
-  private recordGeneratedOutput(
-    outputPath: string,
-    bytes: Uint8Array,
-    rec: Omit<GeneratedOutputRecord, 'crc32' | 'createdAt'>
-  ): void {
-    this.registry.record(outputPath, bytes, rec);
+  /** The library map a name with one of our suffixes was made from, or null */
+  private originalOf(baseName: string): string | null {
+    const derived = baseName.toLowerCase(), original = stripDerivedSuffix(derived);
+    if (original === derived) return null;
+    const names = this.scanner.getAllEntries().map((e) => e.baseName);
+    // A long name was shortened before it got the suffix
+    return names.find((name) => name.toLowerCase() === original) ??
+      names.find((name) => name.toLowerCase().startsWith(original) && derivedNamesOf(name).has(derived)) ?? null;
   }
 
-  private getGeneratedOutputRecord(outputPath: string): GeneratedOutputRecord | null {
-    return this.registry.getRecord(outputPath);
+  /** The pictures other maps of the library draw, by name without extension: the game takes a .png for a .bmp too */
+  private drawnByOthers(outputMapPath: string, destination: OptimizeMapOptions['destination']): Record<'scenery' | 'textures', Set<string>> {
+    const target = diskPathKey(outputMapPath), name = path.basename(outputMapPath, '.pms').toLowerCase();
+    const scenery = new Set<string>(), textures = new Set<string>();
+    for (const e of this.scanner.getAllEntries()) {
+      // Written into another folder, the result stands for the library map of the same name
+      if (diskPathKey(e.fullPath) === target || (destination !== 'soldat_maps' && e.baseName.toLowerCase() === name)) continue;
+      for (const a of e.sceneryAssets) scenery.add(graphicStem(a.referencedName));
+      textures.add(graphicStem(e.textureInfo.referencedName));
+    }
+    return { scenery, textures };
   }
 
-  private isGeneratedOutputUnchanged(outputPath: string): boolean {
-    return this.registry.isUnchanged(outputPath);
-  }
-
-  private describeTarget(outputMapPath: string, derivedBaseName: string, sceneryDir: string | null): DerivedTargetCheck {
+  private describeTarget(
+    outputMapPath: string,
+    derivedBaseName: string,
+    layers: { sceneryDir: string; destination: OptimizeMapOptions['destination'] } | null
+  ): DerivedTargetCheck {
     const mapExists = fs.existsSync(outputMapPath);
     let existingMapTitle: string | null = null;
     let existingPngFiles: string[] = [];
@@ -493,9 +545,10 @@ export class SoldatMapWorkshop {
       try {
         const old = parsePmsFull(fs.readFileSync(outputMapPath));
         existingMapTitle = old.mapName || null;
-        if (sceneryDir) {
+        if (layers) {
+          const { scenery } = this.drawnByOthers(outputMapPath, layers.destination);
           existingPngFiles = listOwnTileFiles(old, derivedBaseName).filter((f) =>
-            fs.existsSync(path.join(sceneryDir, f))
+            !scenery.has(graphicStem(f)) && fs.existsSync(path.join(layers.sceneryDir, f))
           );
         }
       } catch {
@@ -507,7 +560,7 @@ export class SoldatMapWorkshop {
       outputMapPath,
       mapExists,
       existingMapTitle,
-      existingWasGeneratedByStudio: mapExists && this.isGeneratedOutputUnchanged(outputMapPath),
+      existingWasGeneratedByStudio: mapExists && this.getResultRecord(outputMapPath) !== null,
       existingPngFiles,
     };
   }
@@ -530,8 +583,7 @@ export class SoldatMapWorkshop {
     }
     if (!fs.existsSync(outputPath) || overwrite === 'always') return;
     if (overwrite === 'own') {
-      const rec = this.getGeneratedOutputRecord(outputPath);
-      if (rec && rec.sourceMapId === sourceMapId) return;
+      if (this.getResultRecord(outputPath)?.sourceMapId === sourceMapId) return;
       throw new WorkshopError(
         t('File {file} exists and is not an unchanged Studio output for this map — skipped.', {
           file: path.basename(outputPath),
@@ -608,10 +660,12 @@ export class SoldatMapWorkshop {
     });
 
     let nextScenery: PmsSceneryDef[] = pms.scenery.map((s) => ({ ...s }));
-    let removedUnusedSceneryCount = 0;
+    let removedUnusedSceneryCount = 0, removedLostPropCount = 0;
 
     if (req.removeUnusedScenery) {
-      const cleaned = pruneUnusedScenery({props: nextProps, scenery: nextScenery});
+      const { props, lostCount } = propsWithScenery({ props: nextProps, scenery: nextScenery });
+      removedLostPropCount = lostCount;
+      const cleaned = pruneUnusedScenery({ props, scenery: nextScenery });
       nextProps = cleaned.props;
       nextScenery = cleaned.scenery;
       removedUnusedSceneryCount = cleaned.removedCount;
@@ -624,8 +678,10 @@ export class SoldatMapWorkshop {
     fs.mkdirSync(targetDir, { recursive: true });
     const backup = new BackupSession(this.backupsRoot);
     backup.preserve(outputPath);
+    const follow = followWrittenMap(this.scanner, this.generatorDir, req.mapId, outputPath, this.notes);
     writeFileAtomic(outputPath, patchedBytes);
-    this.recordGeneratedOutput(outputPath, patchedBytes, { kind: '_f', sourceMapId: req.mapId });
+    const records = follow(patchedBytes, true);
+    this.registry.record(outputPath, patchedBytes, { kind: '_f', sourceMapId: req.mapId });
 
     let newMapId: string | null = null;
     if (!skipRescan && req.destination === 'soldat_maps') {
@@ -640,34 +696,86 @@ export class SoldatMapWorkshop {
       outputPath,
       fixedPropCount: propFixes.size,
       removedUnusedSceneryCount,
+      removedLostPropCount,
       newMapId,
       backupDir: backup.directory,
+      records,
     };
   }
 
+  /** Repairs one portion of a batch; `stopped` tells that nobody waits for the answer any more */
+  public async fixBatch(
+    mapIds: string[],
+    req: Omit<FixMapRequest, 'mapId'>,
+    stopped: () => boolean = () => false
+  ): Promise<FixBatchResponse> {
+    const result: FixBatchResponse = {
+      fixedMapIds: [], totalFixedProps: 0, skippedExistingCount: 0, failed: [], stoppedEarly: false, outputDir: null,
+    };
+    let failuresInARow = 0;
+    for (let n = 0; n < mapIds.length; n++) {
+      const mapId = mapIds[n];
+      if (n % 10 === 9) await new Promise<void>((r) => setImmediate(r));
+      if (stopped()) break;
+      try {
+        // Batch runs only ever replace their own unchanged previous outputs, never someone else's map
+        const out = await this.fixMap171({ ...req, mapId }, true, req.overwriteExisting ? 'own' : 'never');
+        failuresInARow = 0;
+        result.fixedMapIds.push(mapId);
+        result.totalFixedProps += out.fixedPropCount;
+        result.outputDir = path.dirname(out.outputPath);
+        if (out.records?.error) {
+          result.failed.push({ mapId, error: t('The map is saved, but its rating and category could not follow: {reason}', { reason: out.records.error }) });
+        }
+      } catch (e) {
+        if (e instanceof WorkshopError && e.status === 409) {
+          failuresInARow = 0;
+          result.skippedExistingCount++;
+          continue;
+        }
+        if (!(e instanceof WorkshopError)) console.error(`[Soldat Map Studio] ${mapId} could not be repaired:`, e);
+        result.failed.push({ mapId, error: errorText(e) });
+        if (++failuresInARow >= MAX_CONSECUTIVE_FAILURES) {
+          result.stoppedEarly = true;
+          break;
+        }
+      }
+    }
+    this.registry.flush();
+    return result;
+  }
+
   /**
-   * Scans a batch of candidate mapIds for 1.7.1 scenery stretch/enlargement issues.
+   * Scans maps for 1.7.1 scenery stretch/enlargement issues. `skipResults` leaves out earlier repairs.
    */
   public async scanBatchFor171Issues(
     mapIds: string[],
     maxBaseLength = 24,
     destination: FixMapRequest['destination'] = 'soldat_maps',
-    customOutputFolder?: string
-  ): Promise<BatchScanFixItem[]> {
+    customOutputFolder?: string,
+    skipResults = mapIds.length > 1
+  ): Promise<BatchScanFixResponse> {
     const results: BatchScanFixItem[] = [];
+    let skippedResults = 0, unreadable = 0;
     const targetDir = this.resolveTargetMapsDir(destination, customOutputFolder, 'fixed_maps');
 
     const dimsMemo = new Map<string, { w: number; h: number } | null>();
-    const derivedOwners = new Map<string, string>(); // lowercased derived name -> first map that claims it
     for (let n = 0; n < mapIds.length; n++) {
       const id = mapIds[n];
       // Cached lookups resolve synchronously, so yield regularly to keep the server responsive
       if (n % 10 === 9) await new Promise<void>((r) => setImmediate(r));
       const entry = this.scanner.getMapEntry(id);
       const fullPath = this.scanner.getMapFilePath(id);
-      if (!entry || !fullPath || !fs.existsSync(fullPath)) continue;
-      // Skip maps that already end with _f unless explicitly the only map
-      if (/_f$/i.test(entry.baseName) && mapIds.length > 1) continue;
+      if (!entry || !fullPath || !fs.existsSync(fullPath)) {
+        unreadable++;
+        continue;
+      }
+      // The name alone does not make a map an earlier repair
+      if (skipResults && /_f$/i.test(entry.baseName) &&
+        (this.getResultRecord(fullPath)?.kind === '_f' || this.originalOf(entry.baseName))) {
+        skippedResults++;
+        continue;
+      }
 
       try {
         const pms = parsePmsFull(fs.readFileSync(fullPath));
@@ -676,10 +784,6 @@ export class SoldatMapWorkshop {
         if (recIssues.length === 0) continue;
 
         const siblingPath = path.join(targetDir, `${analysis.derivedBaseName}.pms`);
-        // Two source maps may truncate to the same derived name (e.g. "..._v2" / "..._v3"): only the first wins
-        const derivedKey = analysis.derivedBaseName.toLowerCase();
-        const owner = derivedOwners.get(derivedKey);
-        if (!owner) derivedOwners.set(derivedKey, entry.baseName);
         results.push({
           mapId: id,
           baseName: entry.baseName,
@@ -690,14 +794,13 @@ export class SoldatMapWorkshop {
             .slice(0, 5)
             .map((i) => `${i.sceneryName} (${i.pmsWidth}×${i.pmsHeight}→${i.expectedWidth}×${i.expectedHeight})`),
           alreadyHasFixedSibling: fs.existsSync(siblingPath),
-          nameCollisionWith: owner,
         });
       } catch {
-        // Ignore malformed PMS
+        unreadable++;
       }
     }
 
-    return results;
+    return { items: results, skippedResults, unreadable };
   }
 
   /**
@@ -729,8 +832,19 @@ export class SoldatMapWorkshop {
     pms: PmsMapData,
     options: OptimizeMapOptions
   ): Promise<{ fixedPms: PmsMapData; fixes: OptimizePropFix[] }> {
-    if (!options.fixFirst) return { fixedPms: pms, fixes: [] };
-    const analysis = await this.analyzeParsedMap(mapId, baseName, pms, options.maxBaseLength || 24);
+    const fixes = options.fixFirst ? await this.recommendedSizes(mapId, baseName, pms) : [];
+    if (!fixes.length) return { fixedPms: pms, fixes };
+    const byIndex = new Map(fixes.map((fix) => [fix.propIndex, fix]));
+    const props = pms.props.map((p, idx) => {
+      const fix = byIndex.get(idx);
+      return fix ? { ...p, width: fix.width, height: fix.height } : p;
+    });
+    return { fixedPms: { ...pms, props }, fixes };
+  }
+
+  /** The sizes a repair for 1.7.1 changes by itself, in the order of the objects */
+  public async recommendedSizes(mapId: string, baseName: string, pms: PmsMapData): Promise<OptimizePropFix[]> {
+    const analysis = await this.analyzeParsedMap(mapId, baseName, pms, 24);
     const byIndex = new Map<number, OptimizePropFix>();
     for (const issue of analysis.issues) {
       if (!issue.recommended) continue;
@@ -738,13 +852,7 @@ export class SoldatMapWorkshop {
         byIndex.set(propIndex, { propIndex, width: issue.expectedWidth, height: issue.expectedHeight });
       }
     }
-    if (byIndex.size === 0) return { fixedPms: pms, fixes: [] };
-    const fixes = Array.from(byIndex.values()).sort((a, b) => a.propIndex - b.propIndex);
-    const props = pms.props.map((p, idx) => {
-      const fix = byIndex.get(idx);
-      return fix ? { ...p, width: fix.width, height: fix.height } : p;
-    });
-    return { fixedPms: { ...pms, props }, fixes };
+    return Array.from(byIndex.values()).sort((a, b) => a.propIndex - b.propIndex);
   }
 
   private buildOptimizationPlanFromPms(
@@ -794,7 +902,6 @@ export class SoldatMapWorkshop {
     const estimatedMegapixelsBySupersample: [number, number, number, number] = [0, 0, 0, 0];
 
     let totalActivePropsBefore = 0;
-    let mergedPropsCount = 0;
     let estimatedBakedTiles = 0;
     let orderCounter = 10;
 
@@ -876,7 +983,6 @@ export class SoldatMapWorkshop {
           tileCount,
         });
 
-        mergedPropsCount += propIndices.length;
         estimatedBakedTiles += tileCount;
         orderCounter += 10;
         currentRun = [];
@@ -984,7 +1090,6 @@ export class SoldatMapWorkshop {
         baseName,
         derivedBaseName,
         totalActivePropsBefore,
-        mergedPropsCount,
         preservedPropsCount: preserved.length,
         estimatedTotalPropsAfter: preserved.length + estimatedBakedTiles,
         groups,
@@ -994,6 +1099,7 @@ export class SoldatMapWorkshop {
         ) as [number, number, number, number],
         layout,
         appliedPropFixes,
+        mergedFrom: usesMergedLayers(pms, baseName) ? { original: this.originalOf(baseName) } : undefined,
       },
       preservedOrdered,
       graphicsUnchanged: () => [...revisions].every(([name,revision]) => currentImageRevision(name) === revision),
@@ -1022,7 +1128,7 @@ export class SoldatMapWorkshop {
       options.customOutputFolder,
       Boolean(options.archive)
     );
-    return this.describeTarget(path.join(mapsDir, `${derivedBaseName}.pms`), derivedBaseName, sceneryDir);
+    return this.describeTarget(path.join(mapsDir, `${derivedBaseName}.pms`), derivedBaseName, { sceneryDir, destination: options.destination });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1045,7 +1151,7 @@ export class SoldatMapWorkshop {
     const tempDir = path.join(this.sessionsRoot, id);
     fs.mkdirSync(tempDir, { recursive: true });
     const now = Date.now();
-    this.optimizeSessions.set(id, { id, mapId, options, tempDir, tiles: [], createdAt: now, lastActivity: now, committing: false, pendingUploads: 0 });
+    this.optimizeSessions.set(id, { id, mapId, options, tempDir, tiles: [], lastActivity: now, committing: false, pendingUploads: 0 });
     return id;
   }
 
@@ -1192,15 +1298,38 @@ export class SoldatMapWorkshop {
         }
       }
 
-      // Tiles of the previous `_o` version that this run does not regenerate become orphans -> remove them
+      // What the map to be replaced uses under its own name; tiles this run does not make again become orphans
       let previousOwnTiles: string[] = [];
+      let previousTexture = '';
       if (fs.existsSync(outputMapPath)) {
         try {
-          previousOwnTiles = listOwnTileFiles(parsePmsFull(fs.readFileSync(outputMapPath)), plan.derivedBaseName);
+          const previous = parsePmsFull(fs.readFileSync(outputMapPath));
+          previousOwnTiles = listOwnTileFiles(previous, plan.derivedBaseName);
+          previousTexture = previous.texture.toLowerCase();
         } catch {
-          previousOwnTiles = [];
+          // An unreadable map claims no graphics
         }
       }
+
+      const drawn = this.drawnByOthers(outputMapPath, options.destination);
+      const taken = new Set(session.tiles.map((tile) => tile.tileFileName.toLowerCase()));
+      const ours = new Set([...previousOwnTiles.map((f) => f.toLowerCase()), previousTexture]);
+      /** The wanted name, or the next free one when another map draws a different picture under it */
+      const freeName: FreeGraphicName = (kind, wanted, numbered, filesOf) => {
+        const same = (name: string) =>
+          filesOf(name).every((f) => fs.existsSync(f.path) && fs.readFileSync(f.path).equals(f.bytes));
+        let name = wanted;
+        for (let n = 2; ; n++) {
+          const first = name === wanted;
+          const usable = drawn[kind].has(graphicStem(name))
+            ? same(name)
+            : first || ours.has(name.toLowerCase()) || !filesOf(name).some((f) => fs.existsSync(f.path)) || same(name);
+          if (usable && !taken.has(name.toLowerCase())) break;
+          name = numbered(n);
+        }
+        taken.add(name.toLowerCase());
+        return name;
+      };
 
       // Phase 1 — prepare everything in memory (nothing on disk changes if any of this fails)
       let nextScenery: PmsSceneryDef[] = pms.scenery.map((s) => ({ ...s }));
@@ -1222,14 +1351,19 @@ export class SoldatMapWorkshop {
         const optimizedPng = await sharp(fs.readFileSync(tile.tempPath))
           .png({ compressionLevel: 9, adaptiveFiltering: true })
           .toBuffer();
+        const tileStem = tile.tileFileName.replace(/(\d+(_\d+)?)?\.png$/i, '');
+        taken.delete(tile.tileFileName.toLowerCase());
+        const tileFileName = freeName('scenery', tile.tileFileName, (n) => `${tileStem}${n}.png`, (name) => [
+          { path: path.join(sceneryDir, name), bytes: optimizedPng },
+        ]);
         preparedPngs.push(optimizedPng);
-        generatedPngFiles.push(tile.tileFileName);
+        generatedPngFiles.push(tileFileName);
         totalPngBytes += optimizedPng.byteLength;
 
         const styleIndex = nextScenery.length + 1;
         nextScenery.push({
           index: styleIndex,
-          filename: tile.tileFileName,
+          filename: tileFileName,
           date: dosNow,
           usedCount: 1,
         });
@@ -1269,9 +1403,9 @@ export class SoldatMapWorkshop {
 
       // The game loads every listed scenery, so an archive must not keep entries it no longer uses
       if (options.removeUnusedScenery || options.archive) {
-        const cleaned = compactUnusedScenery(nextProps, nextScenery);
-        nextProps = cleaned.props;
-        nextScenery = cleaned.scenery;
+        // Props the game does not draw (inactive, on no layer, without a scenery) would point at removed entries
+        const shown = nextProps.filter((p) => isPropRenderable(p, nextScenery.length)).map((p, index) => ({ ...p, index }));
+        ({ props: nextProps, scenery: nextScenery } = pruneUnusedScenery({ props: shown, scenery: nextScenery }));
       }
 
       const archive = options.archive
@@ -1281,6 +1415,7 @@ export class SoldatMapWorkshop {
             generatedPngFiles,
             plan.derivedBaseName,
             Boolean(options.preferClassicBmp),
+            { sceneryDir, texturesDir, freeName },
             this.scanner.getResolver().packageRootForMap(srcPath, entry.sourceId)
           )
         : null;
@@ -1296,31 +1431,28 @@ export class SoldatMapWorkshop {
         nextScenery = archive.scenery;
       }
 
+      // The PMS stores these names in Windows-1250: any other character would turn into "?" inside the map while
+      // the file on disk keeps it, and the map would miss its own graphics
+      const unstorable = [
+        ...generatedPngFiles.map((name) => ({ name, size: 50 })),
+        ...(archive?.sceneryCopies ?? []).map((copy) => ({ name: copy.fileName, size: 50 })),
+        ...(archive?.texture ? [{ name: archive.texture.name, size: 24 }] : []),
+      ].find((file) => !fitsPascalShortString(file.name, file.size));
+      if (unstorable) {
+        throw new WorkshopError(
+          t('The file name {name} has characters a Soldat map cannot store. Rename the map using Latin letters, digits and underscores, then try again.',
+            { name: unstorable.name }),
+          400
+        );
+      }
+
       let patchedBytes = patchPmsPropsAndScenery(origBytes, nextProps, nextScenery);
       if (archive?.texture) patchedBytes = patchPmsTexture(patchedBytes, archive.texture.name);
       parsePmsFull(patchedBytes);
 
       // Refuse a result the game would reject when the source map itself was loadable for that limit
-      const sourceViolations = checkSoldatMapLimits({
-        polygonCount: pms.polygons.length,
-        sectorsNum: pms.sectorsNum,
-        propCount: pms.props.length,
-        sceneryCount: pms.scenery.length,
-        colliderCount: pms.colliders.length,
-        spawnCount: pms.spawnpoints.length,
-      });
-      const limitViolations = checkSoldatMapLimits({
-        polygonCount: pms.polygons.length,
-        sectorsNum: pms.sectorsNum,
-        propCount: nextProps.length,
-        sceneryCount: nextScenery.length,
-        colliderCount: pms.colliders.length,
-        spawnCount: pms.spawnpoints.length,
-      });
-      const introduced = limitViolations.filter((v) => {
-        const before = sourceViolations.find((sv) => sv.key === v.key);
-        return !before || v.value > before.value;
-      });
+      const resultCounts = mapLimitCounts({ ...pms, props: nextProps, scenery: nextScenery });
+      const introduced = worsenedMapLimits(mapLimitCounts(pms), resultCounts);
       if (introduced.length > 0) {
         throw new WorkshopError(
           t(
@@ -1349,8 +1481,14 @@ export class SoldatMapWorkshop {
         throw new WorkshopError(t('The map or its sceneries changed since the plan was prepared — prepare the preview or plan again.'),409);
       }
       this.assertWritableTarget(srcPath, outputMapPath, overwrite, mapId);
-      const prior = this.getGeneratedOutputRecord(outputMapPath);
+      const prior = this.getResultRecord(outputMapPath);
       const ownedHashes = prior?.sourceMapId === mapId ? prior.artworkSha256 : undefined;
+      // Whoever agreed to replace the map agreed to replace its own graphics too; the backup keeps them
+      const agreed = (file: { dir: string; fileName: string }) =>
+        overwrite === 'always' &&
+        (file.dir === sceneryDir
+          ? previousOwnTiles.some((f) => f.toLowerCase() === file.fileName.toLowerCase())
+          : previousTexture === archive?.texture?.name.toLowerCase());
       const artworkSha256: Record<string, string> = {};
       const hash = (bytes: Uint8Array) => crypto.createHash('sha256').update(bytes).digest('hex');
       const writes: Array<{path: string; bytes: Uint8Array}> = [];
@@ -1369,9 +1507,7 @@ export class SoldatMapWorkshop {
             if (ownedHashes?.[key] === current) artworkSha256[key] = current;
             continue;
           }
-          const confirmedLegacyTile = prior?.sourceMapId === mapId && !prior.artworkSha256 && overwrite === 'always' &&
-            file.dir === sceneryDir && previousOwnTiles.includes(file.fileName);
-          if (current !== ownedHashes?.[key] && !confirmedLegacyTile) {
+          if (current !== ownedHashes?.[key] && !agreed(file)) {
             throw new WorkshopError(t('Graphic {file} exists and belongs to another map or was modified. Choose another output folder.',{file:target}),409);
           }
         }
@@ -1380,6 +1516,8 @@ export class SoldatMapWorkshop {
       }
       writes.push({path:outputMapPath,bytes:patchedBytes});
       const backup = new BackupSession(this.backupsRoot);
+      const kept = !isInside(this.serverMapsRoot, outputMapPath);
+      const follow = kept ? followWrittenMap(this.scanner, this.generatorDir, mapId, outputMapPath, this.notes) : undefined;
       const stagedPaths: string[] = [];
       const backups: Array<string | undefined> = [];
       let published = 0;
@@ -1389,7 +1527,7 @@ export class SoldatMapWorkshop {
           const staged = file.path + '.' + session.id + '.staged';
           const handle = fs.openSync(staged, 'wx');
           stagedPaths.push(staged);
-          try { fs.writeFileSync(handle,file.bytes); }
+          try { fs.writeFileSync(handle,file.bytes,{flush:true}); }
           finally { fs.closeSync(handle); }
           backups.push(backup.preserve(file.path));
         }
@@ -1413,7 +1551,8 @@ export class SoldatMapWorkshop {
           try { fs.rmSync(staged,{force:true}); } catch { /* Keep the original error when a temp file is locked. */ }
         }
       }
-      this.recordGeneratedOutput(outputMapPath, patchedBytes, {
+      const records = follow?.(patchedBytes, true);
+      if (kept) this.registry.record(outputMapPath, patchedBytes, {
         kind: options.archive ? '_a' : '_o',
         sourceMapId: mapId,
         artworkSha256,
@@ -1426,10 +1565,11 @@ export class SoldatMapWorkshop {
       for (const oldTile of previousOwnTiles) {
         if (regenerated.has(oldTile.toLowerCase())) continue;
         const oldTilePath = path.join(sceneryDir, oldTile);
-        const owned = ownedHashes?.[diskPathKey(oldTilePath)];
-        if (!owned || !fs.existsSync(oldTilePath)) continue;
+        if (!fs.existsSync(oldTilePath)) continue;
+        // A copy of the merged map saved under another name still draws its layers
+        if (drawn.scenery.has(graphicStem(oldTile))) continue;
         try {
-          if (hash(fs.readFileSync(oldTilePath)) !== owned) continue;
+          if (overwrite !== 'always' && hash(fs.readFileSync(oldTilePath)) !== ownedHashes?.[diskPathKey(oldTilePath)]) continue;
           backup.preserve(oldTilePath);
           fs.rmSync(oldTilePath, { force: true });
           removedOrphanPngs++;
@@ -1447,7 +1587,6 @@ export class SoldatMapWorkshop {
       return {
         derivedBaseName: plan.derivedBaseName,
         outputMapPath,
-        sceneryDirPath: sceneryDir,
         generatedPngFiles,
         propsBefore: plan.totalActivePropsBefore,
         propsAfter: nextProps.length,
@@ -1455,8 +1594,9 @@ export class SoldatMapWorkshop {
         newMapId,
         removedOrphanPngs,
         floatPrecision: session.tiles.length > 0 && session.tiles.every((t) => t.floatPrecision),
-        limitWarnings: limitViolations.map((v) => `${t(v.label)}: ${v.value} > ${v.limit}`),
+        limitWarnings: checkSoldatMapLimits(resultCounts).map((v) => `${t(v.label)}: ${v.value} > ${v.limit}`),
         backupDir: backup.directory,
+        records,
         archive: archive
           ? {
               copiedFiles: archive.sceneryCopies.length,
@@ -1485,6 +1625,7 @@ export class SoldatMapWorkshop {
     tileFiles: string[],
     derivedBaseName: string,
     preferClassicBmp: boolean,
+    target: { sceneryDir: string; texturesDir: string; freeName: FreeGraphicName },
     packageRoot?: string
   ): Promise<{
     scenery: PmsSceneryDef[];
@@ -1511,8 +1652,12 @@ export class SoldatMapWorkshop {
       let fileName = copyBySource.get(sourceKey);
       if (!fileName) {
         // "<stem>_s12.png" stays inside the PMS ShortString[50] (stem <= 38 characters)
-        fileName = `${stem}_s${sceneryCopies.length + 1}${(path.extname(src.diskName) || '.png').toLowerCase()}`;
-        sceneryCopies.push({ fileName, bytes: fs.readFileSync(src.fullPath) });
+        const bytes = fs.readFileSync(src.fullPath), ext = (path.extname(src.diskName) || '.png').toLowerCase();
+        const numbered = (n: number) => `${stem}_s${n}${ext}`;
+        fileName = target.freeName('scenery', numbered(sceneryCopies.length + 1), numbered, (name) => [
+          { path: path.join(target.sceneryDir, name), bytes },
+        ]);
+        sceneryCopies.push({ fileName, bytes });
         copyBySource.set(sourceKey, fileName);
       }
       return { ...entry, filename: fileName };
@@ -1525,8 +1670,8 @@ export class SoldatMapWorkshop {
     const texSrc = texInfo?.diskFullPath ? resolver.findBestRenderFile('textures', texRef, preferClassicBmp, packageRoot) : null;
     if (texInfo && texSrc) {
       const ext = (path.extname(texSrc.diskName) || '.png').toLowerCase();
-      const texStem = archiveTextureStem(stem, 24 - ext.length);
-      let edge: { fileName: string; bytes: Buffer } | null = null;
+      const bytes = fs.readFileSync(texSrc.fullPath);
+      let edge: { ext: string; bytes: Buffer } | null = null;
       if (texInfo.edgeFullPath && texInfo.edgeDiskName) {
         // The game looks for textures/edges/<texture> or its .png variant: a .bmp edge of a .png texture is converted
         const edgeExt = (path.extname(texInfo.edgeDiskName) || ext).toLowerCase();
@@ -1534,16 +1679,25 @@ export class SoldatMapWorkshop {
         if (edgeExt === '.bmp' && ext !== '.bmp') {
           const decoded = decodeBmpToRgba(edgeBytes);
           edge = {
-            fileName: `${texStem}.png`,
+            ext: '.png',
             bytes: await sharp(decoded.rgba, { raw: { width: decoded.width, height: decoded.height, channels: 4 } })
               .png({ compressionLevel: 9 })
               .toBuffer(),
           };
         } else {
-          edge = { fileName: `${texStem}${edgeExt}`, bytes: edgeBytes };
+          edge = { ext: edgeExt, bytes: edgeBytes };
         }
       }
-      texture = { name: `${texStem}${ext}`, bytes: fs.readFileSync(texSrc.fullPath), edge };
+      const edgeOf = (name: string) => (edge ? { fileName: path.basename(name, ext) + edge.ext, bytes: edge.bytes } : null);
+      const numbered = (n: number) => `${archiveTextureStem(stem, 24 - ext.length - `_${n}`.length)}_${n}${ext}`;
+      const name = target.freeName('textures', archiveTextureStem(stem, 24 - ext.length) + ext, numbered, (candidate) => {
+        const edgeFile = edgeOf(candidate);
+        return [
+          { path: path.join(target.texturesDir, candidate), bytes },
+          ...(edgeFile ? [{ path: path.join(target.texturesDir, 'edges', edgeFile.fileName), bytes: edgeFile.bytes }] : []),
+        ];
+      });
+      texture = { name, bytes, edge: edgeOf(name) };
     } else if (texRef) {
       missing.push(`textures/${texRef}`);
     }
@@ -1596,6 +1750,17 @@ export class SoldatMapWorkshop {
   }
 }
 
+type FreeGraphicName = (
+  kind: 'scenery' | 'textures',
+  wanted: string,
+  numbered: (n: number) => string,
+  filesOf: (name: string) => Array<{ path: string; bytes: Buffer }>
+) => string;
+
+function graphicStem(name: string): string {
+  return name.trim().toLowerCase().replace(/\.[^.]*$/, '');
+}
+
 /** Stem of an archive's own texture copy: the map's name, shortened with a hash to fit the PMS texture field */
 function archiveTextureStem(stem: string, maxLen: number): string {
   if (stem.length <= maxLen) return stem;
@@ -1618,6 +1783,13 @@ function classicDimsFallback(
   return null;
 }
 
+/** True when the map draws layers this tool merged for it: <map>_b1.png, or s_<map>_b1_<13 characters>.png in a cleaned library */
+function usesMergedLayers(map: PmsMapData, baseName: string): boolean {
+  const stem = baseName.slice(0, 38).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`^(s_)?${stem}_[bmf]\\d+(_\\d+)?(_[0-9a-z]{13})?\\.png$`, 'i');
+  return map.scenery.some((s) => pattern.test(s.filename));
+}
+
 /**
  * Scenery entries of a previously generated `_o` / `_a` map that follow this tool's naming (`<derived>_b1.png`,
  * `<derived>_m3.png`, archive copies `<derived>_s2.bmp`, ...). Only those files are ever considered for cleanup.
@@ -1626,52 +1798,6 @@ function listOwnTileFiles(map: PmsMapData, derivedBaseName: string): string[] {
   const stem = derivedBaseName.slice(0, 38).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`^${stem}_([bmf]\\d+(_\\d+)?\\.png|s\\d+\\.[a-z0-9]{2,4})$`, 'i');
   return map.scenery.map((s) => s.filename).filter((f) => pattern.test(f));
-}
-
-function compactUnusedScenery(
-  props: PmsProp[],
-  scenery: PmsSceneryDef[]
-): { props: PmsProp[]; scenery: PmsSceneryDef[]; removedCount: number } {
-  const usedOldIndices = new Set<number>();
-  for (const p of props) {
-    if (isPropRenderable(p, scenery.length)) {
-      usedOldIndices.add(p.style);
-    }
-  }
-
-  const oldToNewStyle = new Map<number, number>();
-  const keptScenery: PmsSceneryDef[] = [];
-
-  for (let i = 0; i < scenery.length; i++) {
-    const oldStyle = i + 1;
-    if (usedOldIndices.has(oldStyle)) {
-      const newStyle = keptScenery.length + 1;
-      oldToNewStyle.set(oldStyle, newStyle);
-      keptScenery.push({
-        ...scenery[i],
-        index: newStyle,
-      });
-    }
-  }
-
-  // Inactive / invalid-level props are invisible in-game and would point at removed entries -> dropped too
-  const remappedProps: PmsProp[] = [];
-  for (const p of props) {
-    if (!p.active || p.level > 2) continue;
-    const mapped = oldToNewStyle.get(p.style);
-    if (!mapped) continue;
-    remappedProps.push({
-      ...p,
-      index: remappedProps.length,
-      style: mapped,
-    });
-  }
-
-  return {
-    props: remappedProps,
-    scenery: keptScenery,
-    removedCount: Math.max(0, scenery.length - keptScenery.length),
-  };
 }
 
 function sanitizeSceneryPngName(raw: string): string {

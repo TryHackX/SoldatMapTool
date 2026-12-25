@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { compileMapSectors, createPolygonFromPoints } from '../src/shared/pmsCompiler';
 import { pointInTriInclusive } from '../src/shared/polygonGeometry';
 import { parsePmsFull, serializePms, type PmsPolygon } from '../src/shared/pmsParser';
@@ -17,7 +17,7 @@ function stripsFor(...args:Parameters<typeof planWallProtection>) {
   return planWallProtection(...args).polygons;
 }
 function fixture(polygons:PmsPolygon[]) {
-  return {...createMapFromTemplate('empty'),polygons,...compileMapSectors(polygons)};
+  return {...createEmptyMap(),polygons,...compileMapSectors(polygons)};
 }
 const contains=(mesh:PmsPolygon[],x:number,y:number)=>mesh.some(p=>pointInTriInclusive(x,y,...p.vertices));
 const wall=()=>fixture([...makeQuadPolys(-170,-40,0,40),...makeQuadPolys(0,-40,170,40)]);
@@ -67,7 +67,7 @@ test('fast surface impacts in the editor model match an unprotected wall',()=>{
       const spatial=new EditorSpatialIndex(map);
       let state={...createSoldierPlaytestState(-195,0,map),vx:speed};
       for(let i=0;i<12;i++) {
-        state=stepSoldierPlaytest(state,{left:false,right:true,jump:false,crouch:false,jetpack:false},map,spatial);
+        state=stepSoldierPlaytest(state,{left:false,right:true,jump:false,crouch:false,jetpack:false},spatial);
         assert.equal(state.hazardState,'none');
         assert.ok(state.x < -170);
       }

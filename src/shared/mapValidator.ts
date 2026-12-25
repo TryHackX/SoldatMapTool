@@ -1,25 +1,23 @@
 
 import { findPolyJunctions } from './polyJunctions';
 import { TriangleGrid } from './triangleGrid';
-import { hasInwardNormals, polygonSignedArea2 } from './pmsCompiler';
+import { hasInwardNormals } from './pmsCompiler';
+import { closestOnSegment, polygonSignedArea2, triangleCentre } from './polygonGeometry';
 import {
   checkSoldatMapLimits,
+  mapLimitCounts,
   computePropAabb,
   fitsPascalShortString,
+  isDamagedSection,
   isPropRenderable,
   PmsBounds,
   PmsMapData,
   PmsPolygon,
   PmsVertex,
+  sectorTableUsable,
+  unusableRawRecords,
 } from './pmsParser';
-import { SOLDIER_COLLISION } from './soldatConstants';
-
-/**
- * Polygon types that block every player in OpenSoldat (`PolyMap.pas`).
- * Excluded: 1 (only bullets), 3 (doesn't collide), 10/12/14/16 (team bullets), 23 (only flags), 24/25 (background),
- * and the team / flag-carrier walls 11/13/15/17/21 that only stop some players.
- */
-export const PLAYER_SOLID_POLY_TYPES = new Set<number>([0, 2, 4, 5, 6, 7, 8, 9, 18, 19, 20, 22]);
+import { SOLDIER_COLLISION, SOLID_FOR_EVERY_PLAYER } from './soldatConstants';
 
 const TEAM_WALL_FOR_TEAM: Record<number, number> = { 1: 11, 2: 13, 3: 15, 4: 17 };
 // What a flag (an item) rests on: normal ground plus the "only flags collide" type
@@ -51,6 +49,8 @@ export interface MapValidationIssue {
 
 const MAX_BURIED_SPAWNS_REPORTED = 12;
 const MAX_NARROW_GAPS_REPORTED = 20;
+/** One edge enters the search for narrow gaps at no more places than this: 131,000 units without a hole */
+const MAX_EDGE_STEPS = 4096;
 
 function emptyTarget(): ValidationSelectionTarget {
   return {
@@ -96,16 +96,57 @@ function boundsAroundPolygons(polys: ReadonlyArray<PmsPolygon>, pad = 60): PmsBo
 }
 
 /** All three stored normals point the same way: a one-way wall or booster that players cross in one direction */
-export function isOneWayPolygon(poly: Pick<PmsPolygon, 'normals'>): boolean {
+function isOneWayPolygon(poly: Pick<PmsPolygon, 'normals'>): boolean {
   const [a, b, c] = poly.normals;
   const same = (p: { x: number; y: number }, q: { x: number; y: number }) =>
     Math.abs(p.x - q.x) < 1e-3 && Math.abs(p.y - q.y) < 1e-3;
   return (Math.abs(a.x) > 1e-6 || Math.abs(a.y) > 1e-6) && same(a, b) && same(a, c);
 }
 
-function centroid(p: PmsPolygon): { x: number; y: number } {
-  const [a, b, c] = p.vertices;
-  return { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
+/** Whether a picture a map names is among the files (lower case): tree.bmp and tree.png stand for each other in the game */
+export function isKnownFile(known: ReadonlySet<string>, name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  const stem = lower.replace(/\.[^.]+$/, '');
+  return known.has(lower) || known.has(`${stem}.bmp`) || known.has(`${stem}.png`);
+}
+
+/** Row numbers of the polygons with a fault, one list for each kind */
+export function polygonFaults(polygons: ReadonlyArray<PmsPolygon>) {
+  const outwardNormals: number[] = [];
+  const oneWayWalls: number[] = [];
+  const degenerate: number[] = [];
+  const duplicates: number[] = [];
+  const seenTriangles = new Map<string, number>();
+
+  polygons.forEach((poly, i) => {
+    const [v0, v1, v2] = poly.vertices;
+    if (Math.abs(polygonSignedArea2(v0, v1, v2)) * 0.5 < 1.0) {
+      degenerate.push(i);
+      return;
+    }
+    // The game tests points against the stored normals (either winding works if they point inward)
+    if (poly.polyType !== 3 && poly.polyType !== 24 && poly.polyType !== 25 && !hasInwardNormals(poly)) {
+      // All three normals pointing one way is the classic one-way wall or booster: deliberate, so no repair
+      (isOneWayPolygon(poly) ? oneWayWalls : outwardNormals).push(i);
+    }
+
+    // A true duplicate repeats the same corners with the same type, normals, colours and texture coordinates;
+    // copies that differ in any of these are deliberate layering
+    const corners = [v0, v1, v2]
+      .map(
+        (v: PmsVertex) =>
+          `${Math.round(v.x * 4)},${Math.round(v.y * 4)},${v.color.r},${v.color.g},${v.color.b},${v.color.a},${Math.round(v.u * 1000)},${Math.round(v.v * 1000)}`
+      )
+      .sort()
+      .join('|');
+    const normals = poly.normals.map((n) => `${Math.round(n.x * 100)},${Math.round(n.y * 100)}`).sort().join('|');
+    const key = `${poly.polyType}|${corners}|${normals}`;
+    // The copy drawn last is the one that is seen, so the one before it is the one too many
+    const earlier = seenTriangles.get(key);
+    if (earlier !== undefined) duplicates.push(earlier);
+    seenTriangles.set(key, i);
+  });
+  return { outwardNormals, oneWayWalls, degenerate, duplicates: duplicates.sort((a, b) => a - b) };
 }
 
 /** Grouped issue for many polygons of one kind: selects them all and focuses the first */
@@ -115,7 +156,7 @@ function polygonGroupIssue(
   base: Omit<MapValidationIssue, 'selection' | 'focusBounds' | 'focusPoint'>
 ): MapValidationIssue {
   const first = map.polygons[indices[0]];
-  const c = centroid(first);
+  const c = triangleCentre(first.vertices);
   return {
     ...base,
     selection: { ...emptyTarget(), polygons: indices },
@@ -124,32 +165,130 @@ function polygonGroupIssue(
   };
 }
 
-function pointToSegmentDist(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number
-): { dist: number; cx: number; cy: number; t: number } {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq < 1e-6) {
-    return { dist: Math.hypot(px - ax, py - ay), cx: ax, cy: ay, t: 0 };
+/**
+ * What a PMS save would write differently from what the editor shows: the owner is told before the file is written,
+ * and the editor refuses to save (or asks first, for a damaged source table) while any of these remain.
+ * - Text the format cannot store: the title (38), texture (24) and scenery names (50) are cp1250 ShortStrings, so a
+ *   longer value is cut and other characters become "?" (the game would then look for a different file).
+ * - Spawn and waypoint positions are 32-bit integers the game ignores from ±2,000,000 on; larger values even wrap.
+ * - Untouched rows are written back byte for byte, including values the game cannot use.
+ * - A table of the opened file that could not be read is written empty.
+ */
+export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
+  const issues: MapValidationIssue[] = [];
+  for (const warning of map.parseWarnings ?? []) {
+    if (!isDamagedSection(warning)) continue;
+    issues.push({
+      id: 'damaged_source_section',
+      severity: 'error',
+      messageKey: 'The opened file is damaged ({warning}). Saving writes the map without the records that could not be read.',
+      messageParams: { warning },
+    });
   }
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-  const cx = ax + dx * t;
-  const cy = ay + dy * t;
-  return { dist: Math.hypot(px - cx, py - cy), cx, cy, t };
+  if (!fitsPascalShortString(map.mapName, 38)) {
+    issues.push({
+      id: 'limit_title',
+      severity: 'error',
+      messageKey: 'Map title "{name}" is longer than 38 characters or uses characters the map format cannot store.',
+      messageParams: { name: map.mapName },
+    });
+  }
+  if (!fitsPascalShortString(map.texture, 24)) {
+    issues.push({
+      id: 'limit_texture_len',
+      severity: 'error',
+      messageKey: 'Main texture name "{name}" is longer than 24 characters or uses characters the map format cannot store.',
+      messageParams: { name: map.texture },
+    });
+  }
+  map.scenery.forEach((sc, i) => {
+    if (fitsPascalShortString(sc.filename, 50)) return;
+    issues.push({
+      id: 'limit_scenery_name_' + i,
+      severity: 'error',
+      messageKey: 'Scenery file name "{name}" is longer than 50 characters or uses characters the map format cannot store.',
+      messageParams: { name: sc.filename },
+    });
+  });
+  const farOut = (x: number, y: number) => !(Math.abs(x) < SOLDAT_COORD_LIMIT && Math.abs(y) < SOLDAT_COORD_LIMIT);
+  const farSpawns = map.spawnpoints.flatMap((sp, i) => (sp.active && farOut(sp.x, sp.y) ? [i] : []));
+  if (farSpawns.length) {
+    issues.push({
+      id: 'coord_spawns',
+      severity: 'error',
+      messageKey: 'Spawn point #{num} is at a position the game cannot use (beyond ±2,000,000). Move it back onto the map.',
+      messageParams: { num: farSpawns[0] + 1, count: farSpawns.length },
+      selection: { ...emptyTarget(), spawns: farSpawns },
+    });
+  }
+  const farWaypoints = map.waypoints.flatMap((wp, i) => (wp.active && farOut(wp.x, wp.y) ? [i] : []));
+  if (farWaypoints.length) {
+    issues.push({
+      id: 'coord_waypoints',
+      severity: 'error',
+      messageKey: 'Bot waypoint #{num} is at a position the game cannot use (beyond ±2,000,000). Move it back onto the map.',
+      messageParams: { num: farWaypoints[0] + 1, count: farWaypoints.length },
+      selection: { ...emptyTarget(), waypoints: farWaypoints },
+    });
+  }
+  const raw = unusableRawRecords(map);
+  if (raw.polygons.length) {
+    issues.push({
+      id: 'raw_polygon',
+      severity: 'error',
+      messageKey: 'Polygon #{num} has an invalid corner or collision edge in the opened file. Move or delete it before saving.',
+      messageParams: { num: raw.polygons[0] + 1, count: raw.polygons.length },
+      selection: { ...emptyTarget(), polygons: raw.polygons },
+    });
+  }
+  if (raw.colliders.length) {
+    issues.push({
+      id: 'raw_collider',
+      severity: 'error',
+      messageKey: 'Collider #{num} has an invalid position or size in the opened file. Move or delete it before saving.',
+      messageParams: { num: raw.colliders[0] + 1, count: raw.colliders.length },
+      selection: { ...emptyTarget(), colliders: raw.colliders },
+    });
+  }
+  if (raw.props.length) {
+    issues.push({
+      id: 'raw_prop_transform',
+      severity: 'error',
+      messageKey: 'Scenery #{num} has an invalid position, rotation or scale in the opened file. Move or delete it before saving.',
+      messageParams: { num: raw.props[0] + 1, count: raw.props.length },
+      selection: { ...emptyTarget(), props: raw.props },
+    });
+  }
+  if (raw.waypointCounts.length) {
+    issues.push({
+      id: 'raw_waypoint_count',
+      severity: 'error',
+      messageKey: 'Bot waypoint #{num} declares an invalid number of links in the opened file. Change its links or delete it before saving.',
+      messageParams: { num: raw.waypointCounts[0] + 1, count: raw.waypointCounts.length },
+      selection: { ...emptyTarget(), waypoints: raw.waypointCounts },
+    });
+  }
+  const badLinks = map.waypoints.flatMap((wp, i) =>
+    wp.active && wp.connections.some((c) => !Number.isInteger(c) || c < 0 || c > map.waypoints.length) ? [i] : []);
+  if (badLinks.length) {
+    issues.push({
+      id: 'waypoint_missing_target',
+      severity: 'error',
+      messageKey: 'Bot waypoint #{num} links to a waypoint that does not exist. Change its links or delete it before saving.',
+      messageParams: { num: badLinks[0] + 1, count: badLinks.length },
+      selection: { ...emptyTarget(), waypoints: badLinks },
+    });
+  }
+  return issues;
 }
 
-
+/** The game disables spawns and waypoints from this distance on (PolyMap.LoadData) */
+const SOLDAT_COORD_LIMIT = 2_000_000;
 
 /**
  * Runs validation checks on an editor map document:
  * - Engine limits and string lengths (errors)
- * - Counter-clockwise triangles (the game's collision misses them) and missing files (warnings)
+ * - Collision normals that do not point into their triangle, and missing files (warnings)
  * - CTF rules for `ctf_` maps or maps with both flags, spawns buried inside walls (warnings / errors)
  * - Degenerate, duplicate and huge triangles (hints, grouped; often harmless in real maps)
  * - Narrow gaps between walls (hints, only with `includeHints`: costly and mostly intentional)
@@ -160,6 +299,7 @@ export function validateMapDocument(
     knownTexturesLower?: ReadonlySet<string> | null;
     knownSceneriesLower?: ReadonlySet<string> | null;
     mapBaseName?: string | null;
+    climb?: boolean;
     includeHints?: boolean;
   }
 ): MapValidationIssue[] {
@@ -167,15 +307,8 @@ export function validateMapDocument(
   const includeHints = Boolean(options?.includeHints);
 
   // 1. Soldat Engine Limits
-  const limitViolations = checkSoldatMapLimits({
-    polygonCount: map.polygons.length,
-    sectorsNum: map.sectorsNum,
-    propCount: map.props.length,
-    sceneryCount: map.scenery.length,
-    colliderCount: map.colliders.length,
-    spawnCount: map.spawnpoints.length,
-  });
-  for (const v of limitViolations) {
+  for (const v of checkSoldatMapLimits(mapLimitCounts(map))) {
+    if (v.key === 'maxSectorsNum') continue; // Saving rebuilds the grid, as said below
     issues.push({
       id: `limit_${v.key}`,
       severity: 'error',
@@ -183,33 +316,14 @@ export function validateMapDocument(
       messageParams: { label: v.label, value: v.value, limit: v.limit },
     });
   }
-  if (map.waypoints.length > 5000) {
+  issues.push(...pmsWriteIssues(map));
+  if (!sectorTableUsable(map)) {
     issues.push({
-      id: 'limit_waypoints',
-      severity: 'error',
-      messageKey: 'Engine limit exceeded — Bot waypoints: {value} / {limit}',
-      messageParams: { value: map.waypoints.length, limit: 5000 },
+      id: 'sector_refs',
+      severity: 'warning',
+      messageKey: 'The collision grid of this map is damaged. Saving rebuilds it.',
     });
   }
-  if (map.texture.length > 24) {
-    issues.push({
-      id: 'limit_texture_len',
-      severity: 'error',
-      messageKey: 'Main texture name "{name}" exceeds 24 characters.',
-      messageParams: { name: map.texture },
-    });
-  }
-  // Scenery file names are stored as cp1250 ShortString[50]: a longer name is cut and other characters become "?",
-  // so the game would look for a different file
-  map.scenery.forEach((sc, i) => {
-    if (fitsPascalShortString(sc.filename, 50)) return;
-    issues.push({
-      id: 'limit_scenery_name_' + i,
-      severity: 'error',
-      messageKey: 'Scenery file name "{name}" is longer than 50 characters or uses characters the map format cannot store.',
-      messageParams: { name: sc.filename },
-    });
-  });
 
   // 2. Polygon geometry health: grouped per kind, so a map with many old quirks shows one line each
   let maxAbs = 0;
@@ -222,46 +336,15 @@ export function validateMapDocument(
   }
   const estDiv = map.polygons.length === 0 ? 128 : Math.max(1, Math.floor((maxAbs + 100) / 25));
 
-  const outwardNormals: number[] = [];
-  const oneWayWalls: number[] = [];
-  const degenerate: number[] = [];
-  const duplicates: number[] = [];
+  const { outwardNormals, oneWayWalls, degenerate, duplicates } = polygonFaults(map.polygons);
   const giant: number[] = [];
-  const seenTriangles = new Map<string, number>();
-
-  for (let i = 0; i < map.polygons.length; i++) {
-    const poly = map.polygons[i];
-    const [v0, v1, v2] = poly.vertices;
-    const area2 = polygonSignedArea2(v0, v1, v2);
-    if (Math.abs(area2) * 0.5 < 1.0) {
-      degenerate.push(i);
-      continue;
-    }
-    // The game tests points against the stored normals (either winding works if they point inward)
-    if (poly.polyType !== 3 && poly.polyType !== 24 && poly.polyType !== 25 && !hasInwardNormals(poly)) {
-      // All three normals pointing one way is the classic one-way wall or booster: deliberate, so no repair
-      (isOneWayPolygon(poly) ? oneWayWalls : outwardNormals).push(i);
-    }
-
-    // A true duplicate repeats the same corners with the same type, colours and texture coordinates;
-    // copies that differ in any of these are deliberate layering
-    const corners = [v0, v1, v2]
-      .map(
-        (v: PmsVertex) =>
-          `${Math.round(v.x * 4)},${Math.round(v.y * 4)},${v.color.r},${v.color.g},${v.color.b},${v.color.a},${Math.round(v.u * 1000)},${Math.round(v.v * 1000)}`
-      )
-      .sort()
-      .join('|');
-    const key = `${poly.polyType}|${corners}`;
-    if (seenTriangles.has(key)) duplicates.push(i);
-    else seenTriangles.set(key, i);
-
-    if (poly.polyType !== 3) {
-      const spanX = Math.ceil((Math.max(v0.x, v1.x, v2.x) - Math.min(v0.x, v1.x, v2.x)) / estDiv) + 1;
-      const spanY = Math.ceil((Math.max(v0.y, v1.y, v2.y) - Math.min(v0.y, v1.y, v2.y)) / estDiv) + 1;
-      if (spanX >= 6 && spanY >= 6 && spanX * spanY > 225) giant.push(i);
-    }
-  }
+  const tiny = new Set(degenerate);
+  map.polygons.forEach(({ polyType, vertices: [v0, v1, v2] }, i) => {
+    if (polyType === 3 || tiny.has(i)) return;
+    const spanX = Math.ceil((Math.max(v0.x, v1.x, v2.x) - Math.min(v0.x, v1.x, v2.x)) / estDiv) + 1;
+    const spanY = Math.ceil((Math.max(v0.y, v1.y, v2.y) - Math.min(v0.y, v1.y, v2.y)) / estDiv) + 1;
+    if (spanX >= 6 && spanY >= 6 && spanX * spanY > 225) giant.push(i);
+  });
 
   if (outwardNormals.length > 0) {
     issues.push(
@@ -334,13 +417,7 @@ export function validateMapDocument(
 
   // 3. Missing Assets (Main texture & Scenery files)
   if (options?.knownTexturesLower && options.knownTexturesLower.size > 0 && map.texture.trim()) {
-    const texLower = map.texture.trim().toLowerCase();
-    const stem = texLower.replace(/\.[^.]+$/, '');
-    const found =
-      options.knownTexturesLower.has(texLower) ||
-      options.knownTexturesLower.has(`${stem}.bmp`) ||
-      options.knownTexturesLower.has(`${stem}.png`);
-    if (!found) {
+    if (!isKnownFile(options.knownTexturesLower, map.texture)) {
       issues.push({
         id: 'missing_main_texture',
         severity: 'warning',
@@ -358,12 +435,7 @@ export function validateMapDocument(
       const scName = map.scenery[p.style - 1]?.filename?.trim();
       if (!scName) continue;
       const lower = scName.toLowerCase();
-      const stem = lower.replace(/\.[^.]+$/, '');
-      const exists =
-        options.knownSceneriesLower.has(lower) ||
-        options.knownSceneriesLower.has(`${stem}.bmp`) ||
-        options.knownSceneriesLower.has(`${stem}.png`);
-      if (!exists) {
+      if (!isKnownFile(options.knownSceneriesLower, scName)) {
         let entry = propsByMissingScenery.get(lower);
         if (!entry) propsByMissingScenery.set(lower, (entry = { name: scName, props: [] }));
         entry.props.push(pi);
@@ -437,13 +509,8 @@ export function validateMapDocument(
         messageKey: 'CTF map has no Alpha team spawn points (type 1).',
       });
     }
-    // A single generated climb with its own Alpha-to-flag markers is a one-team time trial.
-    // An imported CTF or a tunnel added to a larger arena still gets the team-roster check.
-    const tunnel = map.editorTunnels?.length === 1 ? map.editorTunnels[0] : undefined;
-    const soloClimb = tunnel?.faces.length === map.polygons.length && !!tunnel.spawnpoints?.length &&
-      [1, 5, 6].every(team => tunnel.spawnpoints!.some(p => p.active && p.team === team &&
-        activeSpawns.some(s => s.team === team && s.x === p.x && s.y === p.y)));
-    if (!hasBravoSpawn && !soloClimb) {
+    // On a climb map one team runs to the flag
+    if (!hasBravoSpawn && !options?.climb) {
       issues.push({
         id: 'ctf_missing_bravo_spawn',
         severity: 'warning',
@@ -473,7 +540,7 @@ export function validateMapDocument(
       const isSolid =
         key === 'flag'
           ? (t: number) => FLAG_SOLID_POLY_TYPES.has(t)
-          : (t: number) => PLAYER_SOLID_POLY_TYPES.has(t) || (teamWall !== undefined && t === teamWall);
+          : (t: number) => SOLID_FOR_EVERY_PLAYER.has(t) || (teamWall !== undefined && t === teamWall);
       grid = new TriangleGrid(map.polygons, polygonsSolidFor(isSolid));
       gridCache.set(key, grid);
     }
@@ -539,7 +606,9 @@ function findNarrowGaps(map: PmsMapData): MapValidationIssue[] {
   }
   const solid: number[] = [];
   map.polygons.forEach((p, i) => {
-    if (PLAYER_SOLID_POLY_TYPES.has(p.polyType) && polygonSignedArea2(p.vertices[0], p.vertices[1], p.vertices[2]) > 0) {
+    // The collision grid leaves out polygons this far away too, and their edges would fill the memory
+    if (p.vertices.some((v) => Math.abs(v.x) >= 1e6 || Math.abs(v.y) >= 1e6)) return;
+    if (SOLID_FOR_EVERY_PLAYER.has(p.polyType) && polygonSignedArea2(p.vertices[0], p.vertices[1], p.vertices[2]) > 0) {
       solid.push(i);
     }
   });
@@ -572,7 +641,7 @@ function findNarrowGaps(map: PmsMapData): MapValidationIssue[] {
       const idx = edges.length;
       edges.push({ polyIdx: pi, ax: va.x, ay: va.y, bx: vb.x, by: vb.y, inwardX: -dy / len, inwardY: dx / len });
       // Long edges are registered along their length only (not their whole bounding box)
-      const steps = Math.max(1, Math.ceil(len / cellSize));
+      const steps = Math.min(MAX_EDGE_STEPS, Math.max(1, Math.ceil(len / cellSize)));
       const seen = new Set<number>();
       for (let s = 0; s <= steps; s++) {
         const x = va.x + (dx * s) / steps;
@@ -616,17 +685,18 @@ function findNarrowGaps(map: PmsMapData): MapValidationIssue[] {
         const e2 = edges[j];
         if (e2.polyIdx === e1.polyIdx) continue;
         if (e1.inwardX * e2.inwardX + e1.inwardY * e2.inwardY > -0.55) continue; // must face each other
-        const proj = pointToSegmentDist(mx, my, e2.ax, e2.ay, e2.bx, e2.by);
+        const proj = closestOnSegment(mx, my, { x: e2.ax, y: e2.ay }, { x: e2.bx, y: e2.by });
         if (proj.t <= 0.05 || proj.t >= 0.95) continue;
-        const dirX = proj.cx - mx;
-        const dirY = proj.cy - my;
+        const dirX = proj.x - mx;
+        const dirY = proj.y - my;
         if (dirX * outX + dirY * outY <= 0.5) continue; // the gap must be open air, not through a wall
         const horizontalGap = Math.abs(outX) >= Math.abs(outY);
         const minClearance = horizontalGap ? SOLDIER_COLLISION.width : SOLDIER_COLLISION.height;
-        if (proj.dist <= 1.0 || proj.dist >= minClearance - 0.15) continue;
+        const gap = Math.hypot(mx - proj.x, my - proj.y);
+        if (gap <= 1.0 || gap >= minClearance - 0.15) continue;
         if (sharesCorner(e1.polyIdx, e2.polyIdx)) continue;
-        const gapMidX = (mx + proj.cx) * 0.5;
-        const gapMidY = (my + proj.cy) * 0.5;
+        const gapMidX = (mx + proj.x) * 0.5;
+        const gapMidY = (my + proj.y) * 0.5;
         const dedupe = `${Math.round(gapMidX / 24)},${Math.round(gapMidY / 24)}`;
         if (reportedCells.has(dedupe)) continue;
         reportedCells.add(dedupe);
@@ -636,7 +706,7 @@ function findNarrowGaps(map: PmsMapData): MapValidationIssue[] {
           severity: 'hint',
           messageKey:
             'Narrow {gap} u passage between polygons #{p1} & #{p2} blocks soldier collision ({req} u needed).',
-          messageParams: { gap: proj.dist.toFixed(1), p1: p1 + 1, p2: p2 + 1, req: minClearance },
+          messageParams: { gap: gap.toFixed(1), p1: p1 + 1, p2: p2 + 1, req: minClearance },
           selection: { ...emptyTarget(), polygons: [p1, p2] },
           focusBounds: boundsAroundPoint(gapMidX, gapMidY, 90),
           focusPoint: { x: gapMidX, y: gapMidY, radius: 18 },

@@ -1,7 +1,11 @@
 import {
+  checkSoldatMapLimits,
   computePropCorners,
   currentDosTimestamp,
   isPropRenderable,
+  MapBounds,
+  mapLimitCounts,
+  MapLimitViolation,
   PmsBounds,
   PmsCollider,
   PmsMapData,
@@ -13,28 +17,24 @@ import {
   PmsVertex,
   PmsWaypoint,
   polygonCollisionMatchesRaw,
-  PROP_COORD_LIMIT,
   registerSectorTable,
+  sectorTableUsable,
   sectorTablePolygons,
   SOLDAT_MAP_LIMITS,
+  worsenedMapLimits,
 } from './pmsParser';
 import { RgbaColor } from './soldatConstants';
 import { patchPropFields } from './sceneryDependencies';
 
-import { pointInTriInclusive, polygonSignedArea2, segmentsIntersect } from './polygonGeometry';
+import { pointInTriInclusive, polygonSignedArea2, segmentsIntersect, triangleCentre } from './polygonGeometry';
 export { earClipTriangulate, polygonSignedArea2, segmentsIntersect } from './polygonGeometry';
-
-export function isClockwisePolygon(poly: Pick<PmsPolygon, 'vertices'>): boolean {
-  const [v0, v1, v2] = poly.vertices;
-  return polygonSignedArea2(v0, v1, v2) > 0;
-}
 
 /**
  * Computes the inward unit perpendicular for CW edge (va -> vb) scaled by `mult`, with `z = 1`.
  * Verified across 657,766 real PMS edges: OpenSoldat subtracts `perp` to push colliding entities outward,
  * so the stored normal points inward `(-dy / len, dx / len) * mult` in Y-down CW winding.
  */
-export function computeEdgeNormal(
+function computeEdgeNormal(
   va: { x: number; y: number },
   vb: { x: number; y: number },
   mult = 1
@@ -86,13 +86,11 @@ export function computePolygonNormals(poly: Pick<PmsPolygon, 'vertices' | 'polyT
  * Outward normals make the polygon non-solid in game whatever its type.
  */
 export function hasInwardNormals(poly: Pick<PmsPolygon, 'vertices' | 'normals'>): boolean {
-  const [a, b, c] = poly.vertices;
-  const cx = (a.x + b.x + c.x) / 3;
-  const cy = (a.y + b.y + c.y) / 3;
+  const centre = triangleCentre(poly.vertices);
   for (let k = 0; k < 3; k++) {
     const v = poly.vertices[k];
     const n = poly.normals[k];
-    if (n.x * (cx - v.x) + n.y * (cy - v.y) < -1e-6) return false;
+    if (n.x * (centre.x - v.x) + n.y * (centre.y - v.y) < -1e-6) return false;
   }
   return true;
 }
@@ -146,10 +144,6 @@ export function rebuildPolygonGeometry(
     polyType: poly.polyType,
     bounciness,
   };
-}
-
-export function ensureClockwiseWinding(poly: PmsPolygon): PmsPolygon {
-  return rebuildPolygonGeometry(poly, { enforceCw: true });
 }
 
 export function triangleOverlapsBox(
@@ -301,91 +295,30 @@ export function compileMapSectors(
   };
 }
 
-function finalizeBounds(left: number, right: number, top: number, bottom: number): PmsBounds {
-  if (!Number.isFinite(left) || !Number.isFinite(right) || !Number.isFinite(top) || !Number.isFinite(bottom)) {
-    return { left: -320, right: 320, top: -240, bottom: 240, width: 640, height: 480 };
-  }
-  return {
-    left,
-    right,
-    top,
-    bottom,
-    width: Math.max(1, right - left),
-    height: Math.max(1, bottom - top),
-  };
-}
-
 export function computeMapBounds(map: {
   polygons: PmsPolygon[];
   props: PmsProp[];
   scenery: PmsSceneryDef[];
   spawnpoints: PmsSpawnpoint[];
 }): { polyBounds: PmsBounds; fullBounds: PmsBounds } {
-  let pLeft = Infinity;
-  let pRight = -Infinity;
-  let pTop = Infinity;
-  let pBottom = -Infinity;
-
-  for (const poly of map.polygons) {
-    for (const v of poly.vertices) {
-      if (Math.abs(v.x) < 1e6 && Math.abs(v.y) < 1e6) {
-        if (v.x < pLeft) pLeft = v.x;
-        if (v.x > pRight) pRight = v.x;
-        if (v.y < pTop) pTop = v.y;
-        if (v.y > pBottom) pBottom = v.y;
-      }
-    }
-  }
-
-  let fLeft = pLeft;
-  let fRight = pRight;
-  let fTop = pTop;
-  let fBottom = pBottom;
-
-  const sceneryCount = map.scenery.length;
-  for (const p of map.props) {
-    if (!isPropRenderable(p, sceneryCount)) continue;
-    if (Math.abs(p.x) < PROP_COORD_LIMIT && Math.abs(p.y) < PROP_COORD_LIMIT) {
-      const w = p.width > 0 ? p.width : 64;
-      const h = p.height > 0 ? p.height : 64;
-      const corners = computePropCorners(p.x, p.y, w, h, p.scaleX, p.scaleY, p.rotation);
-      for (let c = 0; c < 8; c += 2) {
-        const cx = corners[c];
-        const cy = corners[c + 1];
-        if (Math.abs(cx) < PROP_COORD_LIMIT && Math.abs(cy) < PROP_COORD_LIMIT) {
-          if (cx < fLeft) fLeft = cx;
-          if (cx > fRight) fRight = cx;
-          if (cy < fTop) fTop = cy;
-          if (cy > fBottom) fBottom = cy;
-        }
-      }
-    }
-  }
-
+  const bounds = new MapBounds();
+  for (const poly of map.polygons) for (const v of poly.vertices) bounds.vertex(v.x, v.y);
+  const polyBounds = bounds.box();
+  for (const p of map.props) if (isPropRenderable(p, map.scenery.length)) bounds.prop(p);
   for (const sp of map.spawnpoints) {
-    if (!sp.active || Math.abs(sp.x) >= 2000000 || Math.abs(sp.y) >= 2000000) continue;
-    if (sp.x < fLeft) fLeft = sp.x;
-    if (sp.x > fRight) fRight = sp.x;
-    if (sp.y < fTop) fTop = sp.y;
-    if (sp.y > fBottom) fBottom = sp.y;
+    if (sp.active && Math.abs(sp.x) < 2000000 && Math.abs(sp.y) < 2000000) bounds.spawn(sp.x, sp.y);
   }
-
-  return {
-    polyBounds: finalizeBounds(pLeft, pRight, pTop, pBottom),
-    fullBounds: finalizeBounds(fLeft, fRight, fTop, fBottom),
-  };
+  return { polyBounds, fullBounds: bounds.box() };
 }
 
 /**
  * Ensures the scenery definition table has no duplicate filenames and no unused entries,
- * remapping every active prop's 1-based `style` index cleanly.
+ * remapping every active prop's 1-based `style` index cleanly. Inactive props are dropped.
  */
 export function compactSceneryTable(
   props: PmsProp[],
-  scenery: PmsSceneryDef[],
-  options?: { dropInactiveProps?: boolean }
-): { props: PmsProp[]; scenery: PmsSceneryDef[]; removedSceneryCount: number } {
-  const dropInactive = options?.dropInactiveProps !== false;
+  scenery: PmsSceneryDef[]
+): { props: PmsProp[]; scenery: PmsSceneryDef[] } {
   const keptScenery: PmsSceneryDef[] = [];
   const styleByFilename = new Map<string, number>();
   const oldStyleToNewStyle = new Map<number, number>();
@@ -395,13 +328,7 @@ export function compactSceneryTable(
   const nextProps: PmsProp[] = [];
   for (let i = 0; i < props.length; i++) {
     const p = props[i];
-    const valid = isPropRenderable(p, scenery.length);
-    if (!valid) {
-      if (!dropInactive) {
-        nextProps.push({ ...p, index: nextProps.length });
-      }
-      continue;
-    }
+    if (!isPropRenderable(p, scenery.length)) continue;
 
     let mappedStyle = oldStyleToNewStyle.get(p.style);
     if (!mappedStyle) {
@@ -431,15 +358,9 @@ export function compactSceneryTable(
     );
   }
 
-  const finalScenery = keptScenery.map((s) => ({
-    ...s,
-    usedCount: usedCounts.get(s.index) ?? 0,
-  }));
-
   return {
     props: nextProps,
-    scenery: finalScenery,
-    removedSceneryCount: Math.max(0, scenery.length - finalScenery.length),
+    scenery: keptScenery.map((s) => ({ ...s, usedCount: usedCounts.get(s.index) ?? 0 })),
   };
 }
 
@@ -479,29 +400,25 @@ export function reindexWaypointsAfterDelete(
 ): PmsWaypoint[] {
   const deleted = new Set<number>(deletedZeroBasedIndices);
   if (deleted.size === 0) return waypoints;
+  const kept: number[] = [];
+  for (let i = 0; i < waypoints.length; i++) if (!deleted.has(i)) kept.push(i);
+  return keepWaypointSlots(waypoints, kept);
+}
 
-  const oldOneBasedToNew = new Map<number, number>();
-  const kept: PmsWaypoint[] = [];
-  for (let i = 0; i < waypoints.length; i++) {
-    if (deleted.has(i)) continue;
-    const oldOneBased = i + 1;
-    const newOneBased = kept.length + 1;
-    oldOneBasedToNew.set(oldOneBased, newOneBased);
-    // Also map `wp.id` in case an older map had non-sequential IDs matching connections
-    if (waypoints[i].id > 0 && !oldOneBasedToNew.has(waypoints[i].id)) {
-      oldOneBasedToNew.set(waypoints[i].id, newOneBased);
-    }
-    kept.push(waypoints[i]);
-  }
-
-  return kept.map((wp, idx) => {
+/**
+ * Keeps the given old 0-based slots, in that order. A link names a 1-based slot (the bot AI looks waypoints up by
+ * slot, never by the stored id), so each link follows its destination to the new slot, and a link to a dropped slot
+ * goes. Repeated links stay: the AI picks among them, so a repeat is a weight.
+ */
+export function keepWaypointSlots(waypoints: PmsWaypoint[], keptZeroBased: readonly number[]): PmsWaypoint[] {
+  const oldOneBasedToNew = new Map<number, number>(keptZeroBased.map((old, k) => [old + 1, k + 1]));
+  return keptZeroBased.map((old, idx) => {
+    const wp = waypoints[old];
     const newOneBased = idx + 1;
     const nextConns: number[] = [];
     for (const c of wp.connections) {
       const mapped = oldOneBasedToNew.get(c);
-      if (mapped && mapped !== newOneBased && !nextConns.includes(mapped)) {
-        nextConns.push(mapped);
-      }
+      if (mapped) nextConns.push(mapped);
     }
     const unchanged =
       wp.index === newOneBased &&
@@ -520,32 +437,8 @@ export function reindexWaypointsAfterDelete(
   });
 }
 
-export function computeWorldAlignedUv(
-  x: number,
-  y: number,
-  texWidth = 128,
-  texHeight = 128,
-  options?: {
-    scaleX?: number;
-    scaleY?: number;
-    offsetU?: number;
-    offsetV?: number;
-    rotationRad?: number;
-  }
-): { u: number; v: number } {
-  const tw = Math.max(1, texWidth);
-  const th = Math.max(1, texHeight);
-  const sx = options?.scaleX && Math.abs(options.scaleX) > 1e-5 ? options.scaleX : 1;
-  const sy = options?.scaleY && Math.abs(options.scaleY) > 1e-5 ? options.scaleY : 1;
-  const rot = options?.rotationRad ?? 0;
-  const cos = Math.cos(-rot);
-  const sin = Math.sin(-rot);
-  const rx = x * cos - y * sin;
-  const ry = x * sin + y * cos;
-  return {
-    u: rx / (tw * sx) + (options?.offsetU ?? 0),
-    v: ry / (th * sy) + (options?.offsetV ?? 0),
-  };
+export function computeWorldAlignedUv(x: number, y: number, texWidth = 128, texHeight = 128): { u: number; v: number } {
+  return { u: x / Math.max(1, texWidth), v: y / Math.max(1, texHeight) };
 }
 
 export function createPolygonFromPoints(
@@ -719,8 +612,8 @@ export function prepareMapForSave(
   const sceneryDirty = Boolean(options?.sceneryDirty);
 
   // Winding is never changed here: a counter-clockwise polygon of an old map that was only recoloured must keep
-  // behaving as before in the game. Tools that move geometry already make it clockwise, and the validator offers
-  // "Make clockwise" for the rest.
+  // behaving as before in the game. Tools that move geometry make it clockwise, and the checks judge
+  // collision by the normals alone.
   const polygons = geometryDirty
     ? map.polygons.map((poly) =>
         polygonCollisionMatchesRaw(poly) ? poly : rebuildPolygonGeometry(poly, { enforceCw: false })
@@ -728,8 +621,11 @@ export function prepareMapForSave(
     : map.polygons;
 
   const sectorOwner = sectorTablePolygons(map.sectorsPolys);
+  // A table the game cannot use (a damaged source file) is derived data: it is rebuilt, and the editor's checks say
+  // so before saving
   const sectorsStillValid =
-    !geometryDirty || Boolean(sectorOwner && hasSameCollisionGeometry(polygons, sectorOwner));
+    (!geometryDirty || Boolean(sectorOwner && hasSameCollisionGeometry(polygons, sectorOwner))) &&
+    sectorTableUsable({ ...map, polygons });
   const sectorInfo = sectorsStillValid
     ? {
         sectorsDivision: map.sectorsDivision,
@@ -739,7 +635,7 @@ export function prepareMapForSave(
     : compileMapSectors(polygons, { sectorsNum: map.sectorsNum || 25 });
 
   const propAndScenery = sceneryDirty
-    ? compactSceneryTable(map.props, map.scenery, { dropInactiveProps: true })
+    ? compactSceneryTable(map.props, map.scenery)
     : { props: map.props, scenery: map.scenery };
 
   const bounds = computeMapBounds({
@@ -761,6 +657,16 @@ export function prepareMapForSave(
     polyBounds: bounds.polyBounds,
     fullBounds: bounds.fullBounds,
   };
+}
+
+/**
+ * The limits of the game an edit newly exceeds, or exceeds by more than before. A map that already breaks one can
+ * still be repaired. Unused scenery entries do not count, because saving edited scenery drops them.
+ */
+export function limitsPassedBy(before: PmsMapData, next: PmsMapData): MapLimitViolation[] {
+  if (!checkSoldatMapLimits(mapLimitCounts(next)).length) return [];
+  const saved = (map: PmsMapData) => mapLimitCounts({ ...map, ...compactSceneryTable(map.props, map.scenery) });
+  return worsenedMapLimits(saved(before), saved(next));
 }
 
 // ---------------------------------------------------------------------------
@@ -817,7 +723,7 @@ function swapTeamPolyType(polyType: number): number {
   }
 }
 
-function swapTeamSpawnType(team: number): number {
+export function swapTeamSpawnType(team: number): number {
   switch (team) {
     case 1:
       return 2; // Alpha Spawn <-> Bravo Spawn
@@ -836,7 +742,7 @@ function swapTeamSpawnType(team: number): number {
   }
 }
 
-function swapTeamWaypointPath(pathNum: number): number {
+export function swapTeamWaypointPath(pathNum: number): number {
   if (pathNum === 1) return 2;
   if (pathNum === 2) return 1;
   return pathNum;
@@ -845,8 +751,8 @@ function swapTeamWaypointPath(pathNum: number): number {
 /**
  * Mirrors selected map elements (or the entire map) across vertical line `X = axisX`.
  * - Preserves strict Clockwise (CW) polygon winding (`[v0', v2', v1']`) and recomputes inward edge normals.
- * - Reflects scenery prop quads accurately across `X = axisX` (`scaleX' = -scaleX`, `rotation' = -rotation`, center mirrored) even when rotated!
- * - Swaps horizontal bot movement flags (`left <-> right`) and optionally swaps Alpha <-> Bravo / Charlie <-> Delta teams!
+ * - Reflects scenery prop quads accurately across `X = axisX` (`scaleX' = -scaleX`, `rotation' = -rotation`, center mirrored) even when rotated.
+ * - Swaps horizontal bot movement flags (`left <-> right`) and optionally swaps Alpha <-> Bravo / Charlie <-> Delta teams.
  */
 export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): MirrorMapResult {
   const axisX = Number.isFinite(options.axisX) ? options.axisX : 0;
@@ -878,7 +784,7 @@ export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): M
       u: mirrorUvs ? -v.u : v.u,
       v: v.v,
     });
-    // Swap v1 and v2 so CW triangle remains strictly CW after horizontal reflection!
+    // Swap v1 and v2 so CW triangle remains strictly CW after horizontal reflection.
     const reversed: [PmsVertex, PmsVertex, PmsVertex] = [
       mv(poly.vertices[0]),
       mv(poly.vertices[2]),

@@ -4,7 +4,7 @@ import { EditorDocument, emptySelection } from '../src/client/editor/EditorDocum
 import { decodeProjectFile, encodeProjectFile } from '../src/client/editor/projectFile';
 import { prepareProjectTrial } from '../src/client/editor/projectTrialRoute';
 import { compareSectionVariants, type SectionVariantEvent } from '../src/client/editor/sectionVariantComparison';
-import { loadTestedTunnel } from '../src/client/editor/testedTunnels';
+import { loadTestedTunnel } from './fixtures/tunnels';
 import { prepareSectionTiming, runTimedSectionTrial } from '../src/client/editor/tunnelTrial';
 import { createTunnelMap, generateClimbTunnel } from '../src/shared/climbTunnel';
 import { prepareMapForSave } from '../src/shared/pmsCompiler';
@@ -15,7 +15,7 @@ test('a report from the worker replays the chosen time after apply, undo, redo a
   const draft = generateClimbTunnel(settings,path);
   const initial = createTunnelMap(draft,settings,{title:name,texture:'default.bmp'});
   const recipe = createTunnelProject(draft,settings,path);
-  const {map,tunnels:[project]} = decodeProjectFile(encodeProjectFile(name,initial,[recipe]));
+  const {map,map:{editorTunnels:[project]=[]}} = decodeProjectFile(encodeProjectFile(name,{...initial,editorTunnels:[recipe]}));
   const doc = new EditorDocument({map,initialBaseName:name,projectFile:true});
   const knotIndex = 32;
   const events: SectionVariantEvent[] = [];

@@ -3,12 +3,14 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decodeProjectFile, downloadProjectFile, encodeProjectFile, readProjectFile } from '../src/client/editor/projectFile';
+import { decodeDraftMap, decodeProjectFile, downloadProjectFile, encodeProjectFile, readProjectFile, type WrittenProject } from '../src/client/editor/projectFile';
 import { mapAssetOriginId, mapAssetSource, setMapAssetSource } from '../src/client/renderer/mapAssetSource';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { createEmptyMap } from '../src/shared/emptyMap';
+import { fixtureMap } from './fixtures/maps';
 import { EditorDocument } from '../src/client/editor/EditorDocument';
 import { soldatCrc32, serializePms } from '../src/shared/pmsParser';
-import { DEFAULT_TUNNEL } from '../src/shared/climbTunnel';
+import { createTunnelMap, DEFAULT_TUNNEL, generateClimbTunnel } from '../src/shared/climbTunnel';
+import { createTunnelProject } from '../src/shared/tunnelProject';
 import { type TunnelSketch } from '../src/shared/tunnelSketch';
 import { SoldatMapEditorService } from '../src/server/editorService';
 import { SoldatMapScanner } from '../src/server/soldatScanner';
@@ -27,6 +29,10 @@ const sketch: TunnelSketch = {
     },
   },
 };
+const clearance = {
+  trace:[{x:-80,y:0},{x:-10.375,y:-26.625},{x:76,y:0}],
+  width:11,height:18,steps:2,
+};
 
 // Independently construct the published v1 envelope to test compatibility and error paths.
 function envelope(manifest: unknown, pms: Uint8Array, version = 1) {
@@ -44,7 +50,7 @@ function envelope(manifest: unknown, pms: Uint8Array, version = 1) {
 }
 
 test('a portable project restores the editable sketch, local measurements and the complete PMS', async () => {
-  const map = createMapFromTemplate('ctf_symmetric', { title: 'Próba w Łodzi', texture: 'test.bmp' });
+  const map = fixtureMap('ctf', { title: 'Próba w Łodzi', texture: 'test.bmp' });
   map.editorSketch = structuredClone(sketch);
   map.rawTail = new Uint8Array([31, 7, 109]);
   const pmsBefore = serializePms(map);
@@ -52,8 +58,7 @@ test('a portable project restores the editable sketch, local measurements and th
   const doc = await readProjectFile(new File([encoded], 'renamed.smaproj'));
   assert.equal(doc.baseName, 'ctf_Łódź');
   assert.deepEqual(doc.map.editorSketch, sketch);
-  assert.equal(doc.sketch, doc.map.editorSketch);
-  assert.deepEqual(doc.tunnels, []);
+  assert.equal(doc.map.editorTunnels, undefined);
   assert.deepEqual(serializePms(doc.map), pmsBefore);
   assert.deepEqual(encodeProjectFile(doc.baseName, doc.map), encoded);
 });
@@ -64,19 +69,20 @@ test('the native save picker completes the project write, honours cancel and abo
     if (previous) Object.defineProperty(globalThis,'window',previous);
     else Reflect.deleteProperty(globalThis,'window');
   });
-  const map = createMapFromTemplate('empty');
+  const map = createEmptyMap();
   let cancelled = false, failWrite = false, closed = 0, aborted = 0;
   const files: Blob[] = [];
   const picker = async (options: { suggestedName: string }) => {
     assert.equal(options.suggestedName,'time_trial.smaproj');
     if (cancelled) throw new DOMException('cancelled','AbortError');
-    return { createWritable: async () => ({
+    return { name: 'time_trial.smaproj', getFile: async () => ({ lastModified: 1 }), createWritable: async () => ({
       async write(file: Blob) { if (failWrite) throw new Error('write interrupted'); files.push(file); },
       async close() { closed++; }, async abort() { aborted++; },
     }) };
   };
   Object.defineProperty(globalThis,'window',{configurable:true,value:{showSaveFilePicker:picker}});
-  assert.equal(await downloadProjectFile('time_trial',map,[],sketch),'written');
+  const written = await downloadProjectFile('time_trial',{...map,editorSketch:sketch});
+  assert.ok(written && typeof written === 'object' && written.baseName === 'time_trial');
   assert.equal(closed,1);
   assert.deepEqual(decodeProjectFile(new Uint8Array(await files[0].arrayBuffer())).map.editorSketch,sketch);
   cancelled = true;
@@ -86,6 +92,40 @@ test('the native save picker completes the project write, honours cancel and abo
   await assert.rejects(downloadProjectFile('time_trial',map), /write interrupted/);
   assert.equal(closed,1);
   assert.equal(aborted,1);
+});
+
+test('a second save goes to the same file under the name chosen for it, until somebody else touches the file', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis,'window');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis,'window',previous);
+    else Reflect.deleteProperty(globalThis,'window');
+  });
+  const map = createEmptyMap();
+  let asked = 0, clock = 1, gone = false;
+  const files: string[] = [];
+  const handle = {
+    name: 'my climb.smaproj', getFile: async () => ({ lastModified: clock }),
+    createWritable: async () => {
+      if (gone) throw new DOMException('gone', 'NotFoundError');
+      return { write: async (file: Blob) => { files.push(decodeProjectFile(new Uint8Array(await file.arrayBuffer())).baseName); clock++; }, close: async () => {}, abort: async () => {} };
+    },
+  };
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{showSaveFilePicker:async () => { asked++; gone = false; return handle; }}});
+  const save = async (name: string, last?: WrittenProject) => {
+    const result = await downloadProjectFile(name, map, last);
+    assert.ok(result && result !== 'download-started');
+    return result;
+  };
+  const first = await save('ctf_trial');
+  assert.deepEqual([first.baseName, asked, files], ['my climb', 1, ['my climb']]);
+  const second = await save(first.baseName, first);
+  assert.deepEqual([asked, files.length], [1, 2]);
+  clock++; // another tab wrote the file
+  const third = await save(second.baseName, second);
+  assert.equal(asked, 2);
+  gone = true; // moved or deleted
+  await save(third.baseName, third);
+  assert.equal(asked, 3);
 });
 
 test('download-only browsers report a transfer without confirming a disk write', async t => {
@@ -105,25 +145,64 @@ test('download-only browsers report a transfer without confirming a disk write',
   Object.defineProperty(globalThis,'document',{
     configurable:true, value:{createElement:()=>anchor, body:{append() { attached = true; }}},
   });
-  assert.equal(await downloadProjectFile('demo',createMapFromTemplate('empty')),'download-started');
+  assert.equal(await downloadProjectFile('demo',createEmptyMap()),'download-started');
   assert.ok(clicked && removed && attached);
   assert.equal(anchor.download,'demo.smaproj');
 });
 
+test('a project that still holds a time plan and the settings of a timed route opens with its tunnel', () => {
+  const draft = generateClimbTunnel(DEFAULT_TUNNEL);
+  const map = createTunnelMap(draft, DEFAULT_TUNNEL, { title: 'Timed', texture: 'default.bmp' });
+  const tunnel = createTunnelProject(draft, DEFAULT_TUNNEL);
+  const old = { ...tunnel, pace: { targetSeconds: 60, profile: 'progressive', seed: 1 }, settings: { ...tunnel.settings, automaticLength: 1300, terrainProgression: 'steady' } };
+  const opened = decodeProjectFile(encodeProjectFile('ctf_timed',{...map,editorTunnels:[old]}));
+  assert.deepEqual(opened.map.editorTunnels![0].faces, tunnel.faces);
+});
+
+test('a recovered draft is unsaved although nothing differs, and tunnel settings do not change that', () => {
+  const map = createEmptyMap();
+  const idle = { ...sketch, method: 'draw' as const, path: [] };
+  for (const startDirty of [false, true]) {
+    const doc = new EditorDocument({ map, startDirty });
+    assert.equal(doc.isDirty(), startDirty);
+    doc.commit({ label: 'Tunnel settings', nextMap: { ...map, editorSketch: idle } });
+    assert.equal(doc.isDirty(), startDirty);
+    assert.equal(doc.isGeometryDirty(), false);
+    doc.commit({ label: 'Rename', nextMap: { ...doc.getSnapshot().map, mapName: 'Changed' } });
+    assert.equal(doc.isDirty(), true);
+    doc.markSaved(doc.getSnapshot().map, 'ctf_saved', 'ctf_saved');
+    assert.equal(doc.isDirty(), false);
+    assert.equal(doc.undo().map.mapName, map.mapName);
+    assert.equal(doc.isDirty(), true);
+  }
+});
+
 test('projects without a tunnel remain regular editable maps', () => {
-  const pms = serializePms(createMapFromTemplate('arena'));
+  const pms = serializePms(fixtureMap('arena'));
   const bytes = envelope({baseName:'dm_arena'}, pms);
   const padded = new Uint8Array(bytes.length + 8);
   padded.set(bytes, 3);
   const doc = decodeProjectFile(padded.subarray(3, 3 + bytes.length));
-  assert.deepEqual(doc.tunnels, []);
   assert.equal(doc.map.editorSketch, undefined);
   assert.equal(doc.map.editorTunnels, undefined);
   assert.deepEqual(serializePms(doc.map), pms);
 });
 
+test('fields of removed tools in an old project or draft are left out and do not stop it from opening',()=>{
+  const map=createEmptyMap();
+  const bytes=serializePms(map);
+  for(const old of [{clearance,layout:{version:1,mode:'ctf',cols:64,rows:40,start:.5,seed:1,planes:'AAAA'}},{clearance:null,layout:7}]){
+    const opened=decodeProjectFile(envelope({baseName:'kz_test',sketch,...old},bytes)).map;
+    for(const read of [opened,decodeDraftMap(bytes,{sketch,...old})]){
+      assert.deepEqual(read.editorSketch,sketch);
+      assert.deepEqual(serializePms(read),bytes);
+    }
+    assert.deepEqual(encodeProjectFile('kz_test',opened),envelope({baseName:'kz_test',tunnels:[],sketch},bytes));
+  }
+});
+
 test('reopened projects find current package graphics and retain their origin when moved offline', async t => {
-  const map=createMapFromTemplate('arena'),id='archive:subfolder/map';
+  const map=fixtureMap('arena'),id='archive:subfolder/map';
   setMapAssetSource(map,id,'old-scope');
   const bytes=encodeProjectFile('demo',map);
   const file=new File([bytes],'demo.smaproj');
@@ -144,7 +223,7 @@ test('reopened projects find current package graphics and retain their origin wh
 });
 
 test('a project stays primary after exporting a plain PMS even with no sketch or tunnel', () => {
-  const base = createMapFromTemplate('empty');
+  const base = createEmptyMap();
   const doc = new EditorDocument({ map: base, initialBaseName: 'ctf_project', projectFile: true });
   const edited = { ...base, mapName: 'Changed' };
   const before = doc.commit({ label: 'Rename', nextMap: edited });
@@ -157,7 +236,6 @@ test('a project stays primary after exporting a plain PMS even with no sketch or
   ordinary.commit({ label: 'Rename', nextMap: edited });
   ordinary.markSaved(edited, 'game_file', 'game-id', edited);
   assert.equal(ordinary.getSnapshot().currentBaseName, 'game_file');
-  assert.equal(ordinary.getSnapshot().hasSavedOnce, true);
   assert.equal(ordinary.getSnapshot().projectFile, false);
   assert.equal(ordinary.isDirty(), false);
   ordinary.markSaved(edited, 'portable_copy', null, edited, 'project');
@@ -166,7 +244,7 @@ test('a project stays primary after exporting a plain PMS even with no sketch or
 });
 
 test('saving a normalized revision preserves the clean state through Undo, Redo and concurrent edits', () => {
-  const initial = createMapFromTemplate('empty');
+  const initial = createEmptyMap();
   for (const finishWhileAtSavedRevision of [false, true]) {
     const doc = new EditorDocument({ map: initial });
     const intermediate = { ...initial, editorSketch: sketch };
@@ -192,7 +270,7 @@ test('saving a normalized revision preserves the clean state through Undo, Redo 
 });
 
 test('the loader rejects unsupported, incomplete and inconsistent files before opening a document', async () => {
-  const map = createMapFromTemplate('empty');
+  const map = createEmptyMap();
   const pms = serializePms(map);
   const bytes = encodeProjectFile('kz_test', map);
   const wrongChecksum = bytes.slice();
@@ -220,7 +298,7 @@ test('recovery retains editable data, can still read earlier PMS-only drafts, an
     Object.create(SoldatMapScanner.prototype), path.join(dir,'exports'), dir,
     path.join(dir,'backups'), new GeneratedOutputRegistry(path.join(dir,'registry.json'))
   );
-  const draft = {baseName: 'ctf_tunel', pmsBase64: Buffer.from(serializePms(createMapFromTemplate('empty'))).toString('base64')};
+  const draft = {baseName: 'ctf_tunel', pmsBase64: Buffer.from(serializePms(createEmptyMap())).toString('base64')};
   const old = service().saveDraft('original', draft);
   const current = service().saveDraft('sketch', {...draft, tunnels:[], sketch, assetMapId:'extra:demo'});
   assert.ok(!('sketch' in old) && !('sketch' in current));
@@ -232,4 +310,12 @@ test('recovery retains editable data, can still read earlier PMS-only drafts, an
   assert.deepEqual(service().getDraft('sketch').sketch, sketch);
   assert.throws(() => service().saveDraft('sketch', {...draft, sketch:{...sketch,settings:{seed:1}}}));
   assert.deepEqual(service().getDraft('sketch').sketch, sketch);
+  // A draft of an earlier version still opens; a damaged one is refused, independently of the check at saving
+  const file = path.join(dir,'editor-drafts','sketch.json'), stored = JSON.parse(fs.readFileSync(file,'utf8'));
+  fs.writeFileSync(file, JSON.stringify({...stored, clearance, layout: {version: 1}}));
+  const payload = service().getDraft('sketch');
+  assert.deepEqual(decodeDraftMap(Buffer.from(payload.pmsBase64,'base64'),payload).editorSketch,sketch);
+  assert.ok(!('clearance' in payload) && !('layout' in payload));
+  fs.writeFileSync(file, JSON.stringify({...stored, sketch: {...sketch, path: [{x: '1', y: 2}]}}));
+  assert.throws(()=>service().getDraft('sketch'));
 });

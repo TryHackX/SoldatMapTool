@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 
 echo "============================================================"
-echo "  SOLDAT MAP STUDIO (MPA Pro + 100% Map Viewer + _f/_o)"
+echo "  SOLDAT MAP STUDIO"
 echo "============================================================"
 
 if ! command -v node >/dev/null 2>&1; then
@@ -21,7 +21,7 @@ if ! node -e "require('node:sqlite')" >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ ! -d node_modules ]; then
+if ! node scripts/needs-install.mjs; then
   echo "[1/3] Installing libraries..."
   npm install
 fi

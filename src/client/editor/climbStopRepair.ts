@@ -1,5 +1,7 @@
 import type {PmsMapData} from '@shared/pmsParser';
-import {rebuildTunnelSection,type TunnelProject,type TunnelSectionChange} from '@shared/tunnelProject';
+import {hasTunnelClearance} from '@shared/climbTunnel';
+import {doesPolyCollideSoldier,SOLDIER_COLLISION} from '@shared/soldatConstants';
+import {rebuildTunnelSection,tunnelSectionPolygonIndices,tunnelTrialRoute,type TunnelProject,type TunnelSectionChange} from '@shared/tunnelProject';
 import {prepareProjectTrial} from './projectTrialRoute';
 import {runPmsTunnelTrial,type TunnelTrialResult} from './tunnelTrial';
 
@@ -27,6 +29,25 @@ export function locateStalledSection(project:TunnelProject,trial:TunnelTrialResu
   const ground=project.faces.filter(f=>f.landing===knot && !f.pinnedLanding);
   const spring=ground.some(f=>(landing.bounce ?? (f.type===18 ? f.rebound : 0))>0);
   return {knot,point:row.point,rise,span,spring};
+}
+
+/** How far before and behind the stop the route is searched for something that is no part of the tunnel */
+const BEFORE=40, AHEAD=160;
+
+/** The polygon of the map in the route of the tunnel at which the soldier stopped. No repair of a jump helps against it. */
+export function polygonInTheWay({map,project,trial}:Omit<RepairRequest,'sketch'>):number|undefined {
+  const stop=locateStalledSection(project,trial)?.point;
+  if(!stop) return;
+  const {centerline}=tunnelTrialRoute(project), away=centerline.map(p=>Math.hypot(p.x-stop.x,p.y-stop.y));
+  const at=away.indexOf(Math.min(...away));
+  let from=at, to=at;
+  const step=(i:number)=>Math.hypot(centerline[i].x-centerline[i-1].x,centerline[i].y-centerline[i-1].y);
+  for(let way=0;from>0 && way<BEFORE;from--) way+=step(from);
+  for(let way=0;to<centerline.length-1 && way<AHEAD;to++) way+=step(to+1);
+  const route=centerline.slice(from,to+1), own=new Set(tunnelSectionPolygonIndices(map,project));
+  const found=route.length<2 ? -1 : map.polygons.findIndex((p,i)=>!own.has(i) && doesPolyCollideSoldier(p.polyType,1,false) &&
+    !hasTunnelClearance(route,[p],SOLDIER_COLLISION.halfWidth));
+  return found<0 ? undefined : found;
 }
 
 export interface RepairReport {

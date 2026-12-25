@@ -21,11 +21,13 @@ const GROUPS: ReadonlyArray<{ titleEn: string; rows: ReadonlyArray<[string, stri
     rows: [
       ['Click, Shift+Click', 'Select, add / remove'],
       ['Repeat click', 'Next object under the cursor'],
+      ['Alt+Click', 'Take out of the selection, or take a picture by its empty part'],
+      ['Right-click', 'What can be done here'],
       ['Ctrl+A', 'Select all'],
       ['Ctrl+Shift+A', 'Select similar (same image, type, path…)'],
       ['Ctrl+I', 'Invert selection'],
       ['Backspace', 'Remove last drawing point'],
-      ['Esc', 'Cancel the drawing or clear the selection'],
+      ['Esc', 'Take back a drag, cancel the drawing or clear the selection'],
     ],
   },
   {

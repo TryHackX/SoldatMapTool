@@ -1,11 +1,9 @@
 import type { ClimbDifficulty } from './courseGenerator';
 import type { ClimbGeometryProfile } from './climbSamples';
-import type { PaceProfile } from './tunnelPace';
 import { chamberRadius, chamberWeight, planTunnelChambers, type TunnelChamber } from './tunnelChambers';
-import { createMapFromTemplate } from './editorTemplates';
-import { simplifyPolylineRdp } from './imageTracer';
+import { createEmptyMap } from './emptyMap';
 import { createPolygonFromPoints, prepareMapForSave } from './pmsCompiler';
-import { pointInTriInclusive, polygonSignedArea2, segmentsIntersect } from './polygonGeometry';
+import { pointInTriInclusive, polygonSignedArea2, segmentsIntersect, simplifyPolylineRdp } from './polygonGeometry';
 import { serializePms, soldatCrc32, SOLDAT_MAP_LIMITS, type PmsPolygon, type PmsSpawnpoint } from './pmsParser';
 import type { RgbaColor } from './soldatConstants';
 
@@ -25,12 +23,11 @@ export const TUNNEL_PALETTES = {
 export interface TunnelSettings {
   seed: number;
   length: 'short' | 'medium' | 'long';
-  /** Requested length in world units when a timed automatic course was fitted. */
-  automaticLength?: number;
-  terrainProgression?: PaceProfile;
   difficulty: ClimbDifficulty;
   direction: TunnelDirection;
   palette: keyof typeof TUNNEL_PALETTES;
+  /** Omitted by legacy projects. Keep their geometry and seeded choices unchanged. */
+  rockStyle?: 'classic' | 'karst';
   chamberLayout?: 'classic' | 'varied';
   /** Maximum number of additional non-colliding markings. Stone and landings take priority. */
   decorationBudget?: number;
@@ -113,7 +110,7 @@ function automaticSpine(s: TunnelSettings): Point[] {
   const phase = hash(s.seed, 0, 1) * Math.PI * 2;
   const points: Point[] = [];
   if (s.direction === 'across') {
-    const extent = s.automaticLength ?? [990, 1730, 2690][stage];
+    const extent = [990, 1730, 2690][stage];
     for (let i = 0, count = Math.ceil(extent / 40); i <= count; i++) {
       const x = extent * (i / count - 0.5);
       const wave = 0.6 * Math.sin(x / 170 + phase) + 0.4 * Math.sin(x / 73 - phase);
@@ -125,11 +122,8 @@ function automaticSpine(s: TunnelSettings): Point[] {
   // Enough stone between two lanes, without turning a change of direction into
   // a several-storey shaft. Larger widths still open the chamber proportionally.
   const turnRadius = Math.max(s.clearance * 0.67 + 5, 76);
-  const nominalWidth = (winding ? 650 : 390) + 135 * stage + 130 * hash(s.seed, 1, 1);
-  const lanes = s.automaticLength === undefined ? 2 + stage :
-    Math.max(1, Math.min(7, Math.round((s.automaticLength + Math.PI * turnRadius) / (1400 + Math.PI * turnRadius))));
-  const width = s.automaticLength === undefined ? nominalWidth :
-    Math.max(150,(s.automaticLength - (lanes-1)*Math.PI*turnRadius) / lanes);
+  const width = (winding ? 650 : 390) + 135 * stage + 130 * hash(s.seed, 1, 1);
+  const lanes = 2 + stage;
   const vertical = s.direction === 'up' ? -1 : s.direction === 'down' ? 1 : hash(s.seed, 1, 2) < 0.5 ? -1 : 1;
   const incline = winding ? 0 : vertical * 0.11;
   let y = 0;
@@ -201,19 +195,13 @@ function crossed(path: readonly Point[]) {
 }
 
 interface Feature { at: number; width: number; type: number; rebound: number; index: number; rise: number }
-function terrainChallenge(profile: PaceProfile | undefined, fraction: number): number {
-  if (!profile || profile === 'steady') return 1;
-  const progress = profile === 'progressive' ? fraction : 1 - fraction;
-  return mix(0.68, 1.24, progress * progress * (3 - 2 * progress));
-}
 
 function features(s: TunnelSettings, total: number) {
   const result: Feature[] = [];
-  const level = { relaxed: 0.7, race: 1, expert: 1.24 }[s.difficulty];
+  const challenge = { relaxed: 0.7, race: 1, expert: 1.24 }[s.difficulty];
   const weights = [s.deadly, s.hurt, s.bounce].map(w => clamp(w, 0, 100));
   const norm = Math.max(100, weights[0] + weights[1] + weights[2]);
   for (let i = 0, at = 125; at < total - 110; i++) {
-    const challenge = level * terrainChallenge(s.terrainProgression, at / total);
     const roll = hash(s.seed, i, 5) * norm;
     const type = roll < weights[0] ? 5 : roll < weights[0] + weights[1] ? 7 : roll < weights[0] + weights[1] + weights[2] ? 18 : s.ice && i % 4 === 1 ? 4 : 0;
     const profile = s.profile;
@@ -262,7 +250,6 @@ function sections(path: Point[], lengths: number[], rooms: TunnelChamber[], s: T
     const along = lengths[i];
     const room = rooms.find(r => along >= r.start && along <= r.end);
     const weight = room ? chamberWeight(room, along) : 0;
-    const widthFactor = 1 + 0.45 * (1 - terrainChallenge(s.terrainProgression, along / lengths.at(-1)!));
     const direction = unit(path[Math.max(i - 1, 0)], path[Math.min(i + 1, path.length - 1)]);
     const right = { x: -direction.y, y: direction.x };
     const feature = room?.kind === 'rest' && weight > 0 ? undefined :
@@ -273,7 +260,7 @@ function sections(path: Point[], lengths: number[], rooms: TunnelChamber[], s: T
       const shoulder = noise(s.seed, along / 260, 13 + sideIndex) - 0.47;
       const max = sideLimit(path, lengths, i, dir, s.clearance * 1.8);
       const chamber = 0.24 * Math.exp(-Math.pow(Math.min(i, path.length - 1 - i) - 1, 2) / 13);
-      let inner = s.clearance * 0.5 * level * widthFactor * (0.97 + rough * (grain * 0.49 + shoulder * 0.60) + chamber);
+      let inner = s.clearance * 0.5 * level * (0.97 + rough * (grain * 0.49 + shoulder * 0.60) + chamber);
       if (feature) {
         const phase = (along - feature.at) / feature.width;
         if (floor && s.drops && feature.index % 3 === 0) inner += feature.rise * Math.max(0, 1 - Math.abs(phase));
@@ -281,8 +268,27 @@ function sections(path: Point[], lengths: number[], rooms: TunnelChamber[], s: T
         if (dir.y < -0.38 && s.lowCeilings && feature.index % 3 === 2) inner *= 1 - 0.36 * Math.max(0, 1 - Math.abs(phase * 0.7));
       }
       if (room) inner = chamberRadius(room, weight, inner, s.clearance, center, dir);
+      if (s.rockStyle === 'karst' && dir.y < -0.5) {
+        // Erode upwards in broad vaults and small pockets. Leave the start and finish alone,
+        // never lower the ceiling, and fade to zero on the walls of climbable shafts.
+        const roof = clamp((-dir.y - 0.5) * 2, 0, 1) * clamp((Math.min(i, path.length - 1 - i) - 2) / 3, 0, 1);
+        const vault = noise(s.seed, along / 176, 62 + sideIndex);
+        const pocket = noise(s.seed, along / 53, 64 + sideIndex);
+        const space = clamp((max / s.clearance - 1.24) * 2.2, 0, 1);
+        inner += space * roof * s.clearance * (0.08 + 0.23 * rough) * (0.76 * vault ** 2 + 0.66 * pocket ** 2);
+      }
       inner = Math.min(Math.max(MIN_RADIUS + 9, inner), max * 0.78);
       const body = 32 + rough * 25 + 29 * noise(s.seed, along / 142, 17 + sideIndex);
+      if (s.rockStyle === 'karst') {
+        // Slow undulations determine the mass of the rock. Higher frequencies split the
+        // exposed minerals into irregular strata without increasing the PMS triangle budget.
+        const strata = noise(s.seed, along / 97, 66 + sideIndex);
+        const fracture = hash(s.seed, i, 68 + sideIndex);
+        const thickness = Math.min(max - inner, body * (0.8 + 0.76 * strata) + 35 * rough * fracture);
+        const rim = inner + Math.min(thickness * 0.24, 3 + 15 * noise(s.seed, along / 50, 70 + sideIndex) ** 2);
+        const seam = inner + thickness * (0.34 + 0.24 * strata + 0.22 * fracture);
+        return [inner, rim, seam, inner + thickness].map(radius => shift(center, dir, radius)) as Strip;
+      }
       const thickness = Math.min(max - inner, body + 12 + rough * 24 * hash(s.seed, i, 20 + sideIndex));
       const rim = inner + Math.min(thickness * 0.19, 5 + 7 * noise(s.seed, along / 46, 23 + sideIndex));
       const seam = inner + thickness * (0.48 + 0.18 * hash(s.seed, i, 26 + sideIndex));
@@ -342,7 +348,8 @@ function bedrock(stations: Section[], s: TunnelSettings, palette: Palette, drawn
   const collar = (st: Section, side: 0 | 1) => lerp(st.bands[side][1], st.bands[side][2], 0.52);
   const air = stations.map(st => [collar(st, 0), collar(st, 1)] as [Point, Point]);
   for (const [i, dir] of [[0, -1], [stations.length - 1, 1]]) {
-    air[i] = air[i].map(p => shift(p, stations[i].direction, dir * 8)) as [Point, Point];
+    const recess = s.rockStyle === 'karst' ? Math.min(24, s.clearance * 0.15) : 8;
+    air[i] = air[i].map(p => shift(p, stations[i].direction, dir * recess)) as [Point, Point];
   }
   const cuts: { vertices: Point[]; bounds: Bounds }[] = [];
   for (let i = 1; i < air.length; i++) {
@@ -365,13 +372,40 @@ function bedrock(stations: Section[], s: TunnelSettings, palette: Palette, drawn
     const edge = i === 0 || i === cols;
     const top = local.top - 11 - (edge ? 0 : 29 * hash(s.seed, i, 53));
     const bottom = local.bottom + 13 + (edge ? 0 : 24 * hash(s.seed, i, 54));
-    return Array.from({ length: rows + 1 }, (_, j) => ({ x, y: mix(top, bottom, j / rows) }));
+    return Array.from({ length: rows + 1 }, (_, j) => ({
+      x: s.rockStyle === 'karst' ? x + (hash(s.seed, i, 80 + j) - 0.5) * extent / cols * 0.58 : x,
+      y: mix(top, bottom, j / rows)
+    }));
   });
   const nearStroke = (p: Point) => stations.some(st => distance(st.center, p) < s.clearance * 0.85 + 86);
+  if (drawn && s.rockStyle === 'karst') {
+    // Pull a coarse lattice back towards the stroke at its outermost corners. Leave distant
+    // cells untouched, so on a spiral they still fail the nearStroke test below.
+    for (const column of lattice) for (const v of column) {
+      if (!nearStroke(v)) continue;
+      const closest = stations.reduce((p, st) => distance(st.center, v) < distance(p, v) ? st.center : p, stations[0].center);
+      const edge = s.clearance * 0.66 + 57;
+      if (distance(closest, v) > edge) Object.assign(v, shift(closest, unit(closest, v), edge));
+      for (const [i, sign] of [[0, -1], [stations.length - 1, 1]]) {
+        const {center, direction} = stations[i];
+        if (closest !== center) continue;
+        const projection = sign * ((v.x - center.x) * direction.x + (v.y - center.y) * direction.y);
+        const overhang = Math.min(28, s.clearance * 0.18) + 10;
+        if (projection > overhang) Object.assign(v, shift(v, direction, sign * (overhang - projection)));
+      }
+    }
+  }
   for (let col = 0; col < cols; col++) for (let row = 0; row < rows; row++) {
     const a = lattice[col][row], b = lattice[col + 1][row], c = lattice[col + 1][row + 1], d = lattice[col][row + 1];
-    for (const tile of [[a, b, c], [a, c, d]]) {
-      if (drawn && !tile.every(nearStroke)) continue;
+    for (const cell of [[a, b, c], [a, c, d]]) {
+      if (drawn && !cell.every(nearStroke)) continue;
+      // Carving splits adjacent tiles at different points. A small overlap before clipping
+      // prevents cracks and exposed tip-to-edge contacts after PMS rounds vertices to Float32.
+      let tile = cell;
+      if (s.rockStyle === 'karst') {
+        const centroid = lerp(lerp(cell[0], cell[1], 0.5), cell[2], 1 / 3);
+        tile = cell.map(p => lerp(centroid, p, 1.002));
+      }
       const tileBox = bounds(tile);
       let pieces = [tile];
       for (const cut of cuts) {
@@ -492,13 +526,38 @@ class CaveMesh {
       this.face([a, c, d], [inner, outer, outer], type, rebound);
     }
   }
-  private markSurface(pa: Strip, pb: Strip, type: number, room: TunnelChamber | undefined, i: number, floor: boolean) {
+  private markSurface(pa: Strip, pb: Strip, type: number, room: TunnelChamber | undefined, i: number, floor: boolean, side: 0 | 1) {
     if (!this.s.decorationBudget) return;
     const danger = type === 5 || type === 7;
     const special = type === 4 || type === 18;
-    if (!danger && !special && !(floor && room?.kind === 'rest') && !(room && i % 4 === 0 && !floor)) return;
-    const color = danger || special ? MATERIALS[type] : floor ? rgb(151, 224, 177) : this.palette.crystal;
+    const rest = floor && room?.kind === 'rest';
+    const color = danger || special ? MATERIALS[type] : rest ? rgb(151, 224, 177) : this.palette.crystal;
     const point = (along: number, depth: number) => lerp(lerp(pa[0], pb[0], along), lerp(pa[2], pb[2], along), depth);
+    if (this.s.rockStyle === 'karst') {
+      const random = (channel: number) => hash(this.s.seed, i * 2 + side, channel);
+      const mark = (tri: Triangle, tint: RgbaColor, priority: number) => {
+        if (Math.abs(polygonSignedArea2(...tri)) > 2 && this.canFit([tri]))
+          this.markings.push({tri, color: tint, priority});
+      };
+      if (danger || special || rest) {
+        // Distinct, irregularly sized crystals set just below the playable edge.
+        const x = 0.32 + random(81) * 0.34;
+        const depth = 0.52 + random(82) * 0.45;
+        const tips: Triangle = danger ? [point(0.18, depth), point(x, 0.06), point(0.85, depth * 0.62)] :
+          [point(0.08, 0.2), point(x, depth), point(0.72, 0.1)];
+        mark(tips, shade(color, 1.16), danger ? 0 : 1);
+        mark([point(0.63, 0.27), point(0.97, 0.18), point(0.9, depth * 0.94)], shade(color, 0.88), 2);
+      } else if (noise(this.s.seed, i / 3.5, 83 + side) > 0.57) {
+        // Adjacent faces share a vein endpoint even with different thicknesses or unequal arc lengths.
+        const seam = (n: number) => 0.38 + noise(this.s.seed, n / 1.6, 85 + side) * 0.51;
+        const start = point(0, seam(i)), end = point(1, seam(i + 1));
+        const tint = colorMix(this.palette.rock, color, 0.44 + 0.42 * random(87));
+        mark([start, end, point(0.45, seam(i) - 0.19)], tint, 2);
+        if (random(88) > 0.42) mark([start, point(0.37, 0.17), point(0.23, seam(i))], shade(tint, 1.22), 2);
+      }
+      return;
+    }
+    if (!danger && !special && !rest && !(room && i % 4 === 0 && !floor)) return;
     // Keep the marks *inside* the stone. Ground contacts remain on the exposed coloured rim.
     const tri: Triangle = danger ? [point(0.23, 0.6), point(0.56, 0.16), point(0.77, 0.61)] :
       [point(0.18, 0.43), point(0.82, 0.18), point(0.63, 0.46)];
@@ -531,33 +590,51 @@ class CaveMesh {
     const rest = room?.kind === 'rest';
     const type = safe || rest ? 0 : floor ? (room?.kind === 'ice' ? 4 : onFeature ? f.type : 0) : this.s.deadlyWalls ? 5 : 0;
     const rebound = type === 18 && f ? f.rebound : 1;
-    const grain = 0.91 + 0.18 * hash(this.s.seed, i, 31 + side);
+    const karst = this.s.rockStyle === 'karst';
+    const grain = karst ? 0.78 + 0.45 * hash(this.s.seed, i, 31 + side) : 0.91 + 0.18 * hash(this.s.seed, i, 31 + side);
     const mineral = noise(this.s.seed, a.along / 230, 35 + side);
     const base = colorMix(this.palette.rock, this.palette.crystal, 0.14 * Math.max(0, (mineral - 0.5) * 2));
     const stone = shade(base, (floor ? 1.07 : 0.95) * grain);
     const exposed = colorMix(this.palette.rim, this.palette.crystal, clamp((mineral - 0.64) * 1.75, 0, 0.48));
     const rim = shade(type ? colorMix(this.palette.rim, MATERIALS[type], 0.78) : exposed, grain * (floor ? 1.02 : 0.9));
-    const vein = colorMix(stone, rim, 0.25 + 0.18 * mineral);
-    const outer = shade(base, 0.48 + 0.16 * mineral);
-    const flip = (i + side) % 2 === 0;
+    const vein = karst ? colorMix(stone, this.palette.crystal, 0.52 * mineral ** 3) : colorMix(stone, rim, 0.25 + 0.18 * mineral);
+    const outer = karst ? colorMix(this.palette.skyTop, base, 0.23 * mineral) : shade(base, 0.48 + 0.16 * mineral);
+    const flip = karst ? hash(this.s.seed, i, 89 + side) > 0.5 : (i + side) % 2 === 0;
     const rimStart = this.polygons.length;
     this.quad(pa[0], pb[0], pb[1], pa[1], vein, rim, type, rebound, flip);
     if (floor) {
       const station = lerp(a.center, b.center, 0.5);
       for (let j = rimStart; j < this.polygons.length; j++) this.floorFaces.push({polygon:j, station});
     }
-    this.quad(pa[1], pb[1], pb[2], pa[2], stone, shade(vein, 0.88), 0, 1, !flip);
-    this.quad(pa[2], pb[2], pb[3], pa[3], outer, shade(stone, 0.8), 0, 1, flip);
-    this.markSurface(pa, pb, type, room, i, floor);
+    if (karst) {
+      const seam = shade(stone, 0.45 + 0.24 * mineral);
+      this.quad(pa[1], pb[1], pb[2], pa[2], seam, shade(vein, 1.3), 0, 1, !flip);
+      this.quad(pa[2], pb[2], pb[3], pa[3], outer, shade(seam, 1.15), 0, 1, flip);
+    } else {
+      this.quad(pa[1], pb[1], pb[2], pa[2], stone, shade(vein, 0.88), 0, 1, !flip);
+      this.quad(pa[2], pb[2], pb[3], pa[3], outer, shade(stone, 0.8), 0, 1, flip);
+    }
+    this.markSurface(pa, pb, type, room, i, floor, side);
     if (floor && type !== 5 && type !== 7 && (onFeature || i % 3 === 0)) {
       this.footholds.push({ along: (a.along + b.along) / 2, point: lerp(pa[0], pb[0], 0.5) });
     }
   }
-  cap(st: Section, sign: -1 | 1) {
+  cap(st: Section, sign: -1 | 1, rounded: boolean) {
     const edges = [...st.bands[0]].reverse().concat(st.bands[1]);
     const depth = Math.min(28, this.s.clearance * 0.18);
     for (let i = 1; i < edges.length; i++) {
       const a = edges[i - 1], b = edges[i];
+      if (i === 4 && rounded) {
+        // The entire curve lies inside the old end wall. It can only open extra space.
+        const point = (t: number, inner: boolean) => shift(lerp(a, b, t), st.direction,
+          sign * depth * (inner ? 0.72 * Math.sin(Math.PI * t) : 1));
+        for (let j = 0; j < 5; j++) {
+          const u = j / 5, v = (j + 1) / 5;
+          this.quad(point(u, true), point(v, true), point(v, false), point(u, false),
+            shade(this.palette.rock, 0.45), shade(this.palette.rim, 0.74 + 0.17 * hash(this.s.seed, j, 72)));
+        }
+        continue;
+      }
       const c = shift(b, st.direction, depth * sign), d = shift(a, st.direction, depth * sign);
       this.quad(a, b, c, d, shade(this.palette.rock, 0.53), i === 4 ? this.palette.rim : this.palette.rock);
     }
@@ -611,7 +688,11 @@ class CaveMesh {
     const surface = this.hit({ x: st.center.x, y }, 'x', dir, this.shellFaces);
     const lower = this.hit({ x: st.center.x, y: y + 17 }, 'x', dir, this.shellFaces);
     const span = Math.abs(surface - st.center.x);
-    if (!Number.isFinite(span) || !Number.isFinite(lower) || span < 30 || span > this.s.clearance * 1.4) return;
+    const minSpan = this.s.rockStyle === 'karst' ? 23 : 30;
+    if (!Number.isFinite(span) || !Number.isFinite(lower) || span < minSpan || span > this.s.clearance * 1.4) return;
+    // At the mouth of a shaft the lower ray may escape into another gallery. Do not
+    // bridge the whole neighbouring room with a single stretched shelf triangle.
+    if (this.s.rockStyle === 'karst' && Math.abs(lower - surface) > 0.5 * this.s.clearance) return;
     const x = st.center.x + dir * Math.min(span * 0.53, Math.max(13, Math.min(19, span * 0.26)));
     const a = { x, y }, b = { x: surface + dir * 5, y }, c = { x: lower + dir * 5, y: y + 17 }, d = { x: x + dir * 5, y: y + 6 };
     if (!this.canFit([[a, b, c], [a, c, d]])) return;
@@ -637,9 +718,9 @@ class CaveMesh {
     }
     return p[axis] + direction * closest;
   }
-  landing(st: Section): Point | undefined {
+  landing(st: Section, preferred: 0 | 1 = 0): Point | undefined {
     if (Math.abs(st.direction.x) < 0.59) {
-      const shelf = this.shelf(st, 0, st.center.y + 8) ?? this.shelf(st, 1, st.center.y + 8);
+      const shelf = this.shelf(st, preferred, st.center.y + 8) ?? this.shelf(st, preferred === 0 ? 1 : 0, st.center.y + 8);
       if (shelf) return shelf;
     }
     for (const fraction of [0, 0.2, -0.2, 0.35, -0.35]) {
@@ -662,8 +743,6 @@ export function generateClimbTunnel(settings: TunnelSettings, path?: readonly Po
     polygons: [], floorFaces: [], spawnpoints: [], centerline: [], stations: [], footholds: [],
     validation: { ok: false, reason, minClearance: 0 }, background
   });
-  if (!path && s.automaticLength !== undefined && (!Number.isFinite(s.automaticLength) ||
-    s.automaticLength < 150 || s.automaticLength > MAX_TUNNEL_ROUTE_LENGTH)) return fail('limit');
   const raw = path ?? automaticSpine(s);
   if (raw.length < 2) return fail('short');
   if (raw.length > 24000 || raw.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y) || Math.abs(p.x) > 1e6 || Math.abs(p.y) > 1e6)) return fail('limit');
@@ -684,31 +763,66 @@ export function generateClimbTunnel(settings: TunnelSettings, path?: readonly Po
   const rooms = s.chamberLayout === 'varied' ? planTunnelChambers(geometryPath, lengths, s.seed, s.clearance, s.ice) : [];
   const stations = sections(geometryPath, lengths, rooms, s);
   const mesh = new CaveMesh(new Corridor(centerline), s, palette);
+  // Where the route falls steeply, the floor below the spawn or the flag belongs to a section further along it
+  const floorAt = (st: Section) => (st.left.y > st.right.y ? st.left : st.right).x;
+  const underEnds = (a: Section, b: Section) => [stations[1], stations.at(-2)!].some(end =>
+    Math.abs(a.along - end.along) < 2 * s.clearance &&
+    Math.min(floorAt(a), floorAt(b)) < end.center.x + 45 && Math.max(floorAt(a), floorAt(b)) > end.center.x - 45);
+  const harmless = stations.slice(1).map((b, i) => i < 3 || i >= stations.length - 4 || underEnds(stations[i], b));
   for (let i = 0; i < stations.length - 1; i++) {
-    const a = stations[i], b = stations[i + 1], safe = i < 3 || i >= stations.length - 4;
+    const a = stations[i], b = stations[i + 1], safe = harmless[i];
     mesh.wall(a, b, i, 0, safe);
     mesh.wall(a, b, i, 1, safe);
   }
-  mesh.cap(stations[0], -1);
-  mesh.cap(stations.at(-1)!, 1);
+  // Reserve two faces per shelf and two per obstacle before spending spare geometry on end walls.
+  const rounded = s.rockStyle === 'karst' && budget - mesh.polygons.length >= 48 + 4 * stations.length;
+  mesh.cap(stations[0], -1, rounded);
+  mesh.cap(stations.at(-1)!, 1, rounded);
   mesh.shellFaces = mesh.polygons.length;
-  let lastShelf = -Infinity, shaftSide: 0 | 1 = 0;
-  for (let i = 3; i < stations.length - 4; i++) {
+  let lastShelf = -Infinity, shaftSide: 0 | 1 = 0, shaftEnd = 0, shaftPitch = 0;
+  // Start on the left shelf and cross to the right one step above it. A two-step
+  // vertical leap from rest was out of reach at the upper end of the sampling interval.
+  if (s.rockStyle === 'karst' && stations[1].direction.y < -0.98 && stations[2].direction.y < -0.98 &&
+      mesh.shelf(stations[2], 1, stations[2].center.y + 3)) {
+    lastShelf = stations[2].along;
+  }
+  for (let i = 3; i < stations.length - 3; i++) {
     const a = stations[i], b = stations[i + 1], f = a.feature;
-    if (f && a.along <= f.at && b.along > f.at && !rooms.some(r =>
+    const nearFinish = i === stations.length - 4;
+    // On a vertical finish the old three-step gap could exceed a jetless jump.
+    // Keep a final foothold two steps before the flag without adding a hazard there.
+    if (nearFinish && (s.rockStyle !== 'karst' || a.direction.y > -0.9 || b.direction.y > -0.9)) break;
+    if (!nearFinish && !harmless[i] && f && a.along <= f.at && b.along > f.at && !rooms.some(r =>
       (r.kind === 'rest' || r.kind === 'ice') && a.along < r.end && b.along > r.start)) mesh.obstacle(a, b, f);
-    const shelfPitch = a.direction.y < 0 ? 23 : 37;
-    // Let the floor carry the player on traversable inclines; a shelf on a
-    // shallow ramp can catch the head of a player jumping into the turn.
-    if (Math.abs(a.direction.y) > 0.72 && a.along - lastShelf > shelfPitch) {
-      if (mesh.shelf(a, shaftSide, a.center.y + 3)) {
-        lastShelf = a.along;
+    if (a.direction.y < -0.9) {
+      if (i >= shaftEnd) {
+        shaftEnd = i;
+        while (shaftEnd < stations.length - 1 && stations[shaftEnd].direction.y < -0.9) shaftEnd++;
+        // A high jump lifts the soldier 85 units, and in a long shaft he needs a part of that to steer to the other
+        // side. The slanted walls of a bend carry him: a second shelf close to the first would only stop his head.
+        const bend = i > 3 && shaftEnd < stations.length - 1 && stations[shaftEnd].along - a.along <= 140;
+        shaftPitch = bend ? 95 : 56;
+      }
+      const at = Math.max(a.along, lastShelf + shaftPitch);
+      const center = lerp(a.center, b.center, (at - a.along) / (b.along - a.along));
+      if (at < b.along && stations.at(-2)!.along - at > 40 && mesh.shelf({ ...a, center, along: at }, shaftSide, center.y + 3)) {
+        lastShelf = at;
         shaftSide = shaftSide === 0 ? 1 : 0;
       }
+    } else if (a.direction.y > 0.72 && a.along - lastShelf > 37 && mesh.shelf(a, shaftSide, a.center.y + 3)) {
+      lastShelf = a.along;
+      shaftSide = shaftSide === 0 ? 1 : 0;
     }
   }
+  const approach = stations.at(-3)!, finish = stations.at(-2)!;
+  const shaftExit = s.rockStyle === 'karst' && approach.direction.y < -0.98 && finish.direction.y < -0.98;
+  const lastStep = finish.along - lastShelf;
+  if (shaftExit && lastStep > 70) {
+    const center = shift(finish.center, finish.direction, -lastStep / 2);
+    if (mesh.shelf({ ...approach, center, along: finish.along - lastStep / 2 }, shaftSide, center.y + 3)) shaftSide = shaftSide === 0 ? 1 : 0;
+  }
   if (mesh.minRadius < MIN_RADIUS) return fail('tight');
-  const first = mesh.landing(stations[1]), last = mesh.landing(stations.at(-2)!);
+  const first = mesh.landing(stations[1]), last = mesh.landing(finish, shaftExit ? shaftSide : 0);
   if (!first || !last) return fail('tight');
   if (mesh.polygons.length > budget) return fail('limit');
   const spawnpoints = [{ p: first, team: 1, h: 21 }, { p: first, team: 5, h: 12 }, { p: last, team: 6, h: 14 }]
@@ -740,7 +854,7 @@ export function generateClimbTunnel(settings: TunnelSettings, path?: readonly Po
 
 export function createTunnelMap(result: TunnelResult, settings: TunnelSettings, header: { title: string; texture: string }) {
   if (!result.validation.ok) throw new Error('Invalid climb tunnel: ' + result.validation.reason);
-  const base = createMapFromTemplate('empty', header);
+  const base = createEmptyMap(header);
   const map = prepareMapForSave({
     ...base, randomId: (settings.seed >>> 0) & 0x7fffffff, startJet: 0,
     bgColorTop: result.background.top, bgColorBtm: result.background.bottom,

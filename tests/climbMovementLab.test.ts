@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CLIMB_MOVES,measureMoveDrill,type ClimbMove} from '../src/client/editor/climbMoveDrills';
-import {checkStopRepairs,locateStalledSection,type RepairReport} from '../src/client/editor/climbStopRepair';
+import {checkStopRepairs,locateStalledSection,polygonInTheWay,type RepairReport} from '../src/client/editor/climbStopRepair';
 import {decodeProjectFile,encodeProjectFile} from '../src/client/editor/projectFile';
 import {prepareProjectTrial} from '../src/client/editor/projectTrialRoute';
-import {loadTestedTunnel} from '../src/client/editor/testedTunnels';
+import {loadTestedTunnel} from './fixtures/tunnels';
 import {runPmsTunnelTrial} from '../src/client/editor/tunnelTrial';
 import {createTunnelMap,generateClimbTunnel} from '../src/shared/climbTunnel';
 import {createTunnelProject,isTunnelProject,rebuildTunnelSection} from '../src/shared/tunnelProject';
+import {makeQuadPolys} from '../src/shared/emptyMap';
 import {generateSectionVariants} from '../src/shared/tunnelSectionVariants';
 import {prepareMapForSave} from '../src/shared/pmsCompiler';
 
@@ -32,13 +33,13 @@ test('stalled spiral can preview a local targeted fix which reaches the flag on 
   const draft=generateClimbTunnel(settings,path);
   const base=createTunnelMap(draft,settings,{title:'Repair lab',texture:'default.bmp'});
   const recipe=createTunnelProject(draft,settings,path);
-  const breakStep=generateSectionVariants(base,recipe,40,2026).find(v=>v.style==='step')!.result;
+  const breakStep=generateSectionVariants(base,recipe,28,2026).find(v=>v.style==='step')!.result;
   assert.ok(breakStep.ok);
   const {map,project}=breakStep;
   const {request}=prepareProjectTrial(map,project,undefined,'map');
   const trial=runPmsTunnelTrial(request.map,request.centerline,request.footholds,undefined,request.splitAnchors);
   const stop=locateStalledSection(project,trial);
-  assert.ok(stop && stop.knot>40);
+  assert.ok(stop && stop.knot>28);
   const rows:RepairReport[]=[];
   checkStopRepairs({map,project,trial,sketch:false},row=>rows.push(row));
   assert.ok(rows.length>=3);
@@ -46,13 +47,13 @@ test('stalled spiral can preview a local targeted fix which reaches the flag on 
   assert.ok(passing,rows.map(r=>r.kind+': '+(r.rejected ?? r.trial?.progress)).join(', '));
   const preview=rebuildTunnelSection(map,project,passing.knot,passing.change);
   assert.ok(preview.ok);
-  assert.deepEqual(preview.project.sourcePath,project.sourcePath);
+  assert.deepEqual(preview.project.restKnots,project.restKnots);
   assert.deepEqual(preview.project.knots,project.knots);
   assert.ok(preview.changedIndices.length<map.polygons.length/5);
   const edited=new Set(preview.changedIndices);
   map.polygons.forEach((p,i)=>{if(!edited.has(i))assert.equal(preview.map.polygons[i],p);});
-  const saved=decodeProjectFile(encodeProjectFile('ctf_lab',prepareMapForSave(preview.map,{geometryDirty:true}),[preview.project]));
-  const r=prepareProjectTrial(saved.map,saved.tunnels[0],undefined,'map').request;
+  const saved=decodeProjectFile(encodeProjectFile('ctf_lab',{...prepareMapForSave(preview.map,{geometryDirty:true}),editorTunnels:[preview.project]}));
+  const r=prepareProjectTrial(saved.map,saved.map.editorTunnels![0],undefined,'map').request;
   assert.equal(runPmsTunnelTrial(r.map,r.centerline,r.footholds,undefined,r.splitAnchors).ticks,passing.trial!.ticks);
   assert.ok(!locateStalledSection(project,{...trial,reason:'missing-flag'}));
 });
@@ -75,8 +76,33 @@ test('local shelf extension survives project round-trip and a fixed-gate reroll'
   const pinned=rebuildTunnelSection(grown.map,grown.project,knot,{pinGates:true,landingReach:9});
   assert.ok(pinned.ok);
   assert.ok(isTunnelProject(pinned.project));
-  const saved=decodeProjectFile(encodeProjectFile('ctf_grown',prepareMapForSave(pinned.map,{geometryDirty:true}),[pinned.project]));
-  assert.equal(saved.tunnels[0].sections[knot-1].landingReach,9);
+  const saved=decodeProjectFile(encodeProjectFile('ctf_grown',{...prepareMapForSave(pinned.map,{geometryDirty:true}),editorTunnels:[pinned.project]}));
+  assert.equal(saved.map.editorTunnels![0].sections[knot-1].landingReach,9);
   assert.equal(rebuildTunnelSection(map,project,knot,{landingReach:Infinity}).ok,false);
 });
 
+test('a wall of the map in a tunnel is named as what stops the soldier, a jump that is too hard is not',()=>{
+  const {settings,path}=loadTestedTunnel('spiral');
+  const draft=generateClimbTunnel(settings,path);
+  const tunnel=createTunnelMap(draft,settings,{title:'Repair lab',texture:'default.bmp'});
+  const project=createTunnelProject(draft,settings,path);
+  const run=(map:typeof tunnel)=>{
+    const {request}=prepareProjectTrial(map,project,undefined,'map');
+    return {map,project,trial:runPmsTunnelTrial(request.map,request.centerline,request.footholds,undefined,request.splitAnchors)};
+  };
+  const at=draft.centerline[Math.round(draft.centerline.length*0.2)];
+  const crossing=(polyType:number)=>({...tunnel,polygons:[...tunnel.polygons,...makeQuadPolys(at.x-200,at.y-200,at.x+200,at.y+200,{polyType})]});
+  const blocked=run(crossing(0));
+  assert.equal(blocked.trial.reached,false);
+  assert.ok(polygonInTheWay(blocked)!>=tunnel.polygons.length);
+
+  const open=run(crossing(24));
+  assert.ok(open.trial.reached);
+  assert.equal(polygonInTheWay(open),undefined);
+  const step=generateSectionVariants(tunnel,project,28,2026).find(v=>v.style==='step')!.result;
+  assert.ok(step.ok);
+  const {request}=prepareProjectTrial(step.map,step.project,undefined,'map');
+  const hard={map:step.map,project:step.project,trial:runPmsTunnelTrial(request.map,request.centerline,request.footholds,undefined,request.splitAnchors)};
+  assert.ok(locateStalledSection(hard.project,hard.trial));
+  assert.equal(polygonInTheWay(hard),undefined);
+});

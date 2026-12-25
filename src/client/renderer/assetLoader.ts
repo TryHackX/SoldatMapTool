@@ -5,14 +5,18 @@
  * 3. Exact OpenSoldat #00FF00 lime-green color-keying (for scenery, edges & object sprites)
  * 4. Premultiplied alpha (matching Gfx.pas Premultiply + glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA))
  * 5. Bounded LRU cache (max 500 decoded assets / 384 MB of pixels) so 10,000-map batch runs never leak RAM
+ * 6. The pictures of animated GIF scenery, decoded one by one as they are shown
  */
 
+import { pictureTooLarge, readGifAnimation, type GifAnimation } from './gifAnimation';
 import { renderNameKey, type MapAssetSource } from './mapAssetSource';
 
 export interface ProcessedImageAsset {
   width: number;
   height: number;
   premultipliedData: Uint8ClampedArray;
+  /** An animated GIF scenery. `premultipliedData` stays its first picture, for everything that stands still. */
+  animation?: GifAnimation;
   /** Non-premultiplied RGBA canvas for 2D Canvas overlay icons (only when requested with `keepCanvas`) */
   canvas?: HTMLCanvasElement;
 }
@@ -20,6 +24,8 @@ export interface ProcessedImageAsset {
 const MAX_ASSET_CACHE_ENTRIES = 500;
 const MAX_ASSET_CACHE_BYTES = 384 * 1024 * 1024;
 const imageAssetCache = new Map<string, Promise<ProcessedImageAsset | null>>();
+/** What the promises of the cache have brought */
+const decodedAssets = new WeakMap<Promise<ProcessedImageAsset | null>, ProcessedImageAsset>();
 const assetBytesByKey = new Map<string, number>();
 const missesUntil = new Map<string, number>();
 const RETRY_MISSING_AFTER_MS = 5000;
@@ -91,12 +97,28 @@ function loadHtmlImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
-async function fetchRawDecodedImage(
-  url: string
-): Promise<{ source: CanvasImageSource; width: number; height: number; close?: () => void }> {
+async function fetchImage(url: string): Promise<Blob> {
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return decodeImageBlob(await resp.blob());
+  return resp.blob();
+}
+
+/** Told by the content, as in the game: a GIF may carry any name */
+async function readAnimation(blob: Blob): Promise<GifAnimation | undefined> {
+  if (await blob.slice(0, 4).text() !== 'GIF8') return undefined;
+  return readGifAnimation(new Uint8Array(await blob.arrayBuffer()));
+}
+
+/** Width and height as the file states them (GIF, PNG, BMP), so that a tiny file cannot make the browser unpack gigabytes */
+async function statedSize(blob: Blob): Promise<[number, number]> {
+  const head = new DataView(await blob.slice(0, 26).arrayBuffer());
+  if (head.byteLength < 26) return [0, 0];
+  if (head.getUint32(0) === 0x47494638) return [head.getUint16(6, true), head.getUint16(8, true)];
+  if (head.getUint32(0) === 0x89504e47) return [head.getUint32(16), head.getUint32(20)];
+  // The oldest BMP header (OS/2) is 12 bytes long and has short numbers
+  if (head.getUint16(0) === 0x424d && head.getUint32(14, true) === 12) return [head.getUint16(18, true), head.getUint16(20, true)];
+  if (head.getUint16(0) === 0x424d) return [Math.abs(head.getInt32(18, true)), Math.abs(head.getInt32(22, true))];
+  return [0, 0];
 }
 
 async function decodeImageBlob(
@@ -104,7 +126,7 @@ async function decodeImageBlob(
 ): Promise<{ source: CanvasImageSource; width: number; height: number; close?: () => void }> {
   if (typeof createImageBitmap === 'function') {
     try {
-      // Match OpenSoldat Gfx.pas raw texture decoding: ignore PNG gAMA/iCCP/monitor color conversion!
+      // Match OpenSoldat Gfx.pas raw texture decoding: ignore PNG gAMA/iCCP/monitor color conversion.
       const bmp = await createImageBitmap(blob, {
         colorSpaceConversion: 'none',
         premultiplyAlpha: 'none',
@@ -150,6 +172,17 @@ export function clearSoldatAssetCache(): void {
   cachedObjectSpritesPromise = null;
 }
 
+const assetCacheKey = (category: string, name: string, applyGreenColorKey: boolean, preferClassicBmp: boolean, keepCanvas: boolean, source?: MapAssetSource) =>
+  `${category}::${name.toLowerCase()}::${applyGreenColorKey ? 'ck' : 'raw'}::${preferClassicBmp ? 'bmp' : 'hd'}${keepCanvas ? '::cv' : ''}::${renderNameKey(name,source)}`;
+
+/** A scenery picture that is in memory already; otherwise nothing, and it is read for the next time. */
+export function sceneryPictureAtHand(name: string, preferClassicBmp: boolean, source?: MapAssetSource): ProcessedImageAsset | undefined {
+  const cached = imageAssetCache.get(assetCacheKey('scenery-gfx', name, true, preferClassicBmp, false, source));
+  const asset = cached && decodedAssets.get(cached);
+  if (!asset) void loadSoldatAssetImage('scenery-gfx', name, true, preferClassicBmp, false, source).catch(() => null);
+  return asset;
+}
+
 export function loadSoldatAssetImage(
   category: string,
   name: string,
@@ -159,7 +192,7 @@ export function loadSoldatAssetImage(
   source?:MapAssetSource
 ): Promise<ProcessedImageAsset | null> {
   if (!name.trim()) return Promise.resolve(null);
-  const cacheKey = `${category}::${name.toLowerCase()}::${applyGreenColorKey ? 'ck' : 'raw'}::${preferClassicBmp ? 'bmp' : 'hd'}${keepCanvas ? '::cv' : ''}::${renderNameKey(name,source)}`;
+  const cacheKey = assetCacheKey(category, name, applyGreenColorKey, preferClassicBmp, keepCanvas, source);
 
   const retryAt = missesUntil.get(cacheKey);
   if (retryAt !== undefined && Date.now() >= retryAt) deleteCacheEntry(cacheKey);
@@ -178,17 +211,28 @@ export function loadSoldatAssetImage(
     let decoded: { source: CanvasImageSource; width: number; height: number; close?: () => void };
     const virtualBlob = virtualAssets.get(virtualKey(category, name));
     try {
-      decoded = virtualBlob ? await decodeImageBlob(virtualBlob) : await fetchRawDecodedImage(baseUrl);
+      const blob = virtualBlob ?? await fetchImage(baseUrl);
+      if (pictureTooLarge(...await statedSize(blob))) return null;
+      // The game animates scenery only, and takes the green colour key out of single pictures only
+      const animation = category === 'scenery-gfx' && !keepCanvas ? await readAnimation(blob) : undefined;
+      if (animation) {
+        return { width: animation.width, height: animation.height, premultipliedData: animation.pixels.slice(), animation };
+      }
+      decoded = await decodeImageBlob(blob);
     } catch {
       if (virtualBlob) return null;
       try {
-        decoded = await fetchRawDecodedImage(`${baseUrl}&convert=png`);
+        decoded = await decodeImageBlob(await fetchImage(`${baseUrl}&convert=png`));
       } catch {
         return null;
       }
     }
 
     const { width, height } = decoded;
+    if (pictureTooLarge(width, height)) {
+      decoded.close?.();
+      return null;
+    }
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -204,7 +248,7 @@ export function loadSoldatAssetImage(
     const src = imgData.data;
     const premul = new Uint8ClampedArray(src.length);
 
-    // Checking exact RGB=(0,255,0) & A=255 matches OpenSoldat Gfx.pas color-keying!
+    // Checking exact RGB=(0,255,0) & A=255 matches OpenSoldat Gfx.pas color-keying.
     for (let i = 0; i < src.length; i += 4) {
       let r = src[i];
       let g = src[i + 1];
@@ -270,7 +314,8 @@ export function loadSoldatAssetImage(
         missesUntil.set(cacheKey, Date.now() + RETRY_MISSING_AFTER_MS);
         return;
       }
-      const bytes = asset.premultipliedData.byteLength * (asset.canvas ? 2 : 1);
+      decodedAssets.set(promise, asset);
+      const bytes = asset.premultipliedData.byteLength * (asset.canvas ? 2 : 1) + (asset.animation?.size ?? 0);
       assetBytesByKey.set(cacheKey, bytes);
       totalAssetBytes += bytes;
       evictAssetsOverBudget(cacheKey);

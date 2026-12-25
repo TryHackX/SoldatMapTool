@@ -1,13 +1,12 @@
 import { hasTunnelClearance, type TunnelPoint as Point, type TunnelResult, type TunnelSettings } from './climbTunnel';
 import { computeMapBounds, rebuildPolygonGeometry } from './pmsCompiler';
 import type { PmsMapData, PmsPolygon, PmsSpawnpoint, PmsVertex } from './pmsParser';
-import { pointInTriInclusive, polygonSignedArea2, segmentsIntersect } from './polygonGeometry';
+import { pointInTriInclusive, polygonSignedArea2, segmentsIntersect, triangleCentre } from './polygonGeometry';
 import { doesPolyCollideSoldier } from './soldatConstants';
 import { bindPoint, editKnots, meshWidthCorrections, nearestKnotAlongAxis, nearestPoint, position, type BoundVertex, type SectionProperties } from './tunnelProjectGeometry';
 import { neighbouringDividers, wideningKeepsWalls } from './tunnelProjectSeparation';
 import { isTunnelPoint, isTunnelSettings } from './tunnelSketch';
 import { pinTunnelSection } from './tunnelSectionGates';
-import { isPaceSettings, type PaceSettings } from './tunnelPace';
 export { tunnelSectionGates, tunnelGateAt } from './tunnelSectionGates';
 
 type Triple<T> = [T, T, T];
@@ -27,8 +26,6 @@ export interface TunnelProject {
   id: string;
   method: 'draw' | 'auto';
   settings: TunnelSettings;
-  pace?: PaceSettings;
-  sourcePath: Point[];
   restKnots: Point[];
   knots: Point[];
   sections: TunnelSectionEdit[];
@@ -76,25 +73,20 @@ function polygonKey(poly: PmsPolygon): string {
 }
 
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-function centroid(poly: PmsPolygon): Point {
-  const [a, b, c] = poly.vertices;
-  return { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
-}
 
 export function createTunnelProject(
   result: TunnelResult, settings: TunnelSettings, path?: readonly Point[]
 ): TunnelProject {
   if (!result.validation.ok || result.centerline.length < 2) throw new Error('A completed tunnel is required');
   const method = path ? 'draw' : 'auto';
-  const sourcePath = (path ?? result.centerline).map(p => ({ x: p.x, y: p.y }));
-  const restKnots = editKnots(sourcePath, !!path);
+  const restKnots = editKnots((path ?? result.centerline).map(p => ({ x: p.x, y: p.y })), !!path);
   const handles = restKnots.slice(1, -1);
   const surfaces = handles.map((): Point[] => []);
   const floorOwners = new Map<number, number>();
   for (const {polygon, station} of result.floorFaces) {
     const k = nearestKnotAlongAxis(station, restKnots);
     if (k > 0 && k < restKnots.length - 1) {
-      surfaces[k - 1].push(centroid(result.polygons[polygon]));
+      surfaces[k - 1].push(triangleCentre(result.polygons[polygon].vertices));
       floorOwners.set(polygon, k);
     }
   }
@@ -114,11 +106,11 @@ export function createTunnelProject(
       return id;
     }) as Triple<number>;
     const owner = floorOwners.get(i);
-    const landing = owner && dist(centroid(poly), landings[owner - 1]) <= 36 ? owner : 0;
+    const landing = owner && dist(triangleCentre(poly.vertices), landings[owner - 1]) <= 36 ? owner : 0;
     return { v, key: polygonKey(poly), type: poly.polyType, rebound: poly.bounciness, landing };
   });
   return {
-    version: 1, id: crypto.randomUUID(), method, settings: structuredClone(settings), sourcePath, restKnots,
+    version: 1, id: crypto.randomUUID(), method, settings: structuredClone(settings), restKnots,
     knots: restKnots.map(p => ({ ...p })), sections: handles.map(() => ({ landingHeight: 0, bounce: null })),
     landings, axis: result.centerline.map(p => bindPoint(p, restKnots, landings, settings.clearance)), vertices, faces,
     footholds: result.footholds.map(p => bindPoint(p, restKnots, landings, settings.clearance)),
@@ -166,11 +158,12 @@ function terrainPoint(project: TunnelProject, id: number, knots = project.knots,
   return p;
 }
 
-export function tunnelSectionPolygonIndices(map: PmsMapData, project: TunnelProject, knotIndex: number): number[] {
+/** The polygons of one section, or without a knot those of the whole tunnel */
+export function tunnelSectionPolygonIndices(map: PmsMapData, project: TunnelProject, knotIndex?: number): number[] {
   const indices = indexPolygons(map.polygons);
   const selected: number[] = [];
   for (const face of project.faces) {
-    if (face.landing !== knotIndex && !face.v.some(id => vertexWeight(project.vertices[id], knotIndex))) continue;
+    if (knotIndex !== undefined && face.landing !== knotIndex && !face.v.some(id => vertexWeight(project.vertices[id], knotIndex))) continue;
     const index = indices.get(face.key);
     if (index !== undefined && index >= 0) selected.push(index);
   }
@@ -185,13 +178,12 @@ const validWidth = (v: unknown): v is number => finite(v, TUNNEL_WIDTH_OFFSET_RA
 
 export function isTunnelProject(value: unknown): value is TunnelProject {
   if (!isObject(value) || value.version !== 1 || typeof value.id !== 'string' || !value.id.length || value.id.length > 100 ||
-    (value.method !== 'auto' && value.method !== 'draw') || !isTunnelSettings(value.settings) ||
-    (value.pace !== undefined && !isPaceSettings(value.pace))) return false;
+    (value.method !== 'auto' && value.method !== 'draw') || !isTunnelSettings(value.settings)) return false;
   const points = (v: unknown, min: number, max: number): v is Point[] =>
     Array.isArray(v) && v.length >= min && v.length <= max && v.every(isTunnelPoint);
   const { knots, restKnots, vertices, axis, faces, sections, landings } = value;
   if (!points(knots, 3, 800) || !points(restKnots, knots.length, knots.length) ||
-    !points(value.sourcePath, 2, 24000) || !points(landings, knots.length - 2, knots.length - 2) ||
+    !points(landings, knots.length - 2, knots.length - 2) ||
     !Array.isArray(sections) || sections.length !== knots.length - 2 ||
     !sections.every(s => isObject(s) && finite(s.landingHeight, -30, 30) && validBounce(s.bounce) &&
       (s.widthOffset === undefined || validWidth(s.widthOffset)) && (s.landingReach === undefined || finite(s.landingReach,0,24)))) return false;
@@ -298,7 +290,7 @@ export function rebuildTunnelSection(map: PmsMapData, project: TunnelProject, kn
     if (!wideningKeepsWalls(dividers,map.polygons,polygons)) return {ok:false, reason:'neighbour'};
   }
   if (bend || lift || width || reach) {
-    if (!clearPassage(polygons, map.colliders, project, knots, sections, k)) return { ok: false, reason: 'clearance' };
+    if (!clearPassage(polygons, project, knots, sections, k)) return { ok: false, reason: 'clearance' };
     const markers = [...map.spawnpoints, ...(project.spawnpoints ?? [])].filter(s => s.active);
     if (changedIndices.some(i => markers.some(s =>
       pointInTriInclusive(s.x, s.y, ...polygons[i].vertices) && !pointInTriInclusive(s.x, s.y, ...map.polygons[i].vertices)))) {
@@ -313,8 +305,7 @@ export function rebuildTunnelSection(map: PmsMapData, project: TunnelProject, kn
 }
 
 function clearPassage(
-  polygons: readonly PmsPolygon[], colliders: PmsMapData['colliders'], project: TunnelProject,
-  knots: Point[], sections: SectionProperties[], k: number
+  polygons: readonly PmsPolygon[], project: TunnelProject, knots: Point[], sections: SectionProperties[], k: number
 ) {
   const line = project.axis.map(p => position(p, project.restKnots, knots, sections, project.axis, false));
   const support = project.axis.map(p => !!vertexWeight(p, k));
@@ -334,12 +325,6 @@ function clearPassage(
       if (Math.abs(j - i) <= 1) continue;
       const c = line[j - 1], d = line[j];
       if (segmentsIntersect(a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y)) return false;
-    }
-    for (const c of colliders) {
-      if (!c.active) continue;
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const t = Math.min(1, Math.max(0, ((c.x - a.x) * dx + (c.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-      if (Math.hypot(a.x + dx * t - c.x, a.y + dy * t - c.y) < radius + c.radius / 2) return false;
     }
   }
   return !patch.length || hasTunnelClearance(patch, solid, radius);

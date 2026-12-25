@@ -6,7 +6,7 @@ import { appendTunnel } from '../src/client/editor/tunnelBlueprint';
 import { prepareProjectTrial } from '../src/client/editor/projectTrialRoute';
 import { runPmsTunnelTrial } from '../src/client/editor/tunnelTrial';
 import { DEFAULT_TUNNEL, createTunnelMap, generateClimbTunnel, type TunnelSettings } from '../src/shared/climbTunnel';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { prepareMapForSave } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 import { createTunnelProject, rebuildTunnelSection, tunnelSectionPolygonIndices } from '../src/shared/tunnelProject';
@@ -29,7 +29,7 @@ test('a saved tunnel can be reopened, rebuilt at one bend, undone and exported w
   const path = [{ x:-650, y:16 }, { x:-320, y:5 }, { x:0, y:-30 }, { x:310, y:-12 }, { x:650, y:20 }];
   const draft = generateClimbTunnel(settings, path);
   assert.ok(draft.validation.ok, draft.validation.reason);
-  const base = createMapFromTemplate('empty', { title: 'Time trial', texture: 'default.bmp' });
+  const base = createEmptyMap({ title: 'Time trial', texture: 'default.bmp' });
   base.polygons = makeQuadPolys(-1000, 300, 1000, 365, { polyType: 7 });
   const source = new EditorDocument({ map: base, initialBaseName: 'ctf_project_test' });
   const inserted = appendTunnel(base, draft, settings, true);
@@ -42,7 +42,7 @@ test('a saved tunnel can be reopened, rebuilt at one bend, undone and exported w
   const doc = new EditorDocument({ map: opened.map, initialBaseName: opened.baseName });
   const project = doc.getSnapshot().map.editorTunnels![0];
   assert.deepEqual(project.settings, settings);
-  assert.deepEqual(project.sourcePath, path);
+  assert.deepEqual(project.restKnots, recipe.restKnots);
   assert.deepEqual(project.knots, recipe.knots);
   assert.equal(project.method, 'draw');
   const middle = Math.floor(project.knots.length / 2);
@@ -64,12 +64,12 @@ test('a saved tunnel can be reopened, rebuilt at one bend, undone and exported w
   assert.equal(doc.isDirty(), false);
 
   const final = decodeProjectFile(secondFile);
-  assert.deepEqual(final.tunnels[0].knots[middle], point);
-  assert.equal(final.tunnels[0].sections[middle - 1].landingHeight, 4);
-  assert.equal(final.tunnels[0].sections[middle - 1].bounce, 1.75);
-  assert.deepEqual(final.tunnels[0].settings, project.settings);
+  assert.deepEqual(final.map.editorTunnels![0].knots[middle], point);
+  assert.equal(final.map.editorTunnels![0].sections[middle - 1].landingHeight, 4);
+  assert.equal(final.map.editorTunnels![0].sections[middle - 1].bounce, 1.75);
+  assert.deepEqual(final.map.editorTunnels![0].settings, project.settings);
   for (let i = 0; i < project.knots.length; i++) {
-    if (i !== middle) assert.deepEqual(final.tunnels[0].knots[i], project.knots[i], 'other bends retain their exact coordinates');
+    if (i !== middle) assert.deepEqual(final.map.editorTunnels![0].knots[i], project.knots[i], 'other bends retain their exact coordinates');
   }
   const finalPms = serializePms(final.map);
   assert.notDeepEqual(finalPms, beforePms);
@@ -96,7 +96,7 @@ test('a saved tunnel can be reopened, rebuilt at one bend, undone and exported w
   assert.ok(untouched > base.polygons.length, 'also compared untouched generated rock');
   assert.deepEqual(gameMap.polygons[0].raw, startMap.polygons[0].raw, 'manual terrain survives both saves');
   assert.deepEqual(encodeProjectFile(final.baseName, final.map), secondFile, 'reopening and resaving is idempotent');
-  const reopenedEdit = rebuildTunnelSection(final.map, final.tunnels[0], middle, { bounce: 1.5 });
+  const reopenedEdit = rebuildTunnelSection(final.map, final.map.editorTunnels![0], middle, { bounce: 1.5 });
   assert.ok(reopenedEdit.ok, reopenedEdit.ok ? '' : reopenedEdit.reason);
   assert.equal(reopenedEdit.project.sections[middle - 1].landingHeight, 4);
   assert.deepEqual(reopenedEdit.project.knots[middle], point);
@@ -108,7 +108,7 @@ test('the route trial follows the edited tunnel and includes surrounding collisi
   const generatedMap = createTunnelMap(draft, settings, { title: 'Trial', texture: 'default.bmp' });
   const created = createTunnelProject(draft, settings);
   const restored = decodeProjectFile(encodeProjectFile('Trial', { ...generatedMap, editorTunnels: [created] }));
-  const recipe = restored.tunnels[0];
+  const recipe = restored.map.editorTunnels![0];
   const bend = Math.floor(recipe.knots.length / 2);
   const movement = { x: recipe.knots[bend].x, y: recipe.knots[bend].y - 1 };
   const edit = rebuildTunnelSection(restored.map, recipe, bend, { point: movement, landingHeight: 1 });

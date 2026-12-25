@@ -3,9 +3,10 @@ import test from 'node:test';
 import { EditorDocument } from '../src/client/editor/EditorDocument';
 import { decodeProjectFile, encodeProjectFile } from '../src/client/editor/projectFile';
 import { prepareProjectTrial } from '../src/client/editor/projectTrialRoute';
-import { loadTestedTunnel } from '../src/client/editor/testedTunnels';
+import { loadTestedTunnel } from './fixtures/tunnels';
 import { runPmsTunnelTrial } from '../src/client/editor/tunnelTrial';
 import { createTunnelMap, DEFAULT_TUNNEL, generateClimbTunnel, hasTunnelClearance, type TunnelPoint } from '../src/shared/climbTunnel';
+import { makeQuadPolys } from '../src/shared/emptyMap';
 import { prepareMapForSave } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms, type PmsMapData } from '../src/shared/pmsParser';
 import { pointInTriInclusive } from '../src/shared/polygonGeometry';
@@ -75,9 +76,9 @@ test('a project written without per-section widths round-trips a local chamber, 
   const oldProject = { ...project, sections: project.sections.map(({ landingHeight, bounce }) => ({ landingHeight, bounce })) };
   const encoded = encodeProjectFile('old_tunnel', { ...map, editorTunnels: [oldProject] });
   const opened = decodeProjectFile(encoded);
-  assert.ok(isTunnelProject(opened.tunnels[0]));
+  assert.ok(isTunnelProject(opened.map.editorTunnels![0]));
   const doc = new EditorDocument({ map: opened.map, projectFile: true });
-  const change = rebuildTunnelSection(opened.map, opened.tunnels[0], k, { widthOffset: 20 });
+  const change = rebuildTunnelSection(opened.map, opened.map.editorTunnels![0], k, { widthOffset: 20 });
   assert.ok(change.ok, change.ok ? '' : change.reason);
   assert.ok(change.changedPolygons > 1 && change.changedPolygons < opened.map.polygons.length / 2);
   const applied = { ...change.map, editorTunnels: [change.project] };
@@ -85,13 +86,13 @@ test('a project written without per-section widths round-trips a local chamber, 
   assert.equal(doc.undo().map, opened.map);
   assert.equal(doc.redo().map, applied);
   const saved = decodeProjectFile(encodeProjectFile(opened.baseName, prepareMapForSave(applied, { geometryDirty: true })));
-  assert.equal(saved.tunnels[0].sections[k - 1].widthOffset, 20);
+  assert.equal(saved.map.editorTunnels![0].sections[k - 1].widthOffset, 20);
   const changedIndices = new Set(change.changedIndices);
   for (let i = 0; i < saved.map.polygons.length; i++) {
     if (!changedIndices.has(i)) assert.deepEqual(saved.map.polygons[i].raw, opened.map.polygons[i].raw);
   }
-  const again = rebuildTunnelSection(saved.map, saved.tunnels[0], k, { widthOffset: -12 });
-  const direct = rebuildTunnelSection(opened.map, opened.tunnels[0], k, { widthOffset: -12 });
+  const again = rebuildTunnelSection(saved.map, saved.map.editorTunnels![0], k, { widthOffset: -12 });
+  const direct = rebuildTunnelSection(opened.map, opened.map.editorTunnels![0], k, { widthOffset: -12 });
   assert.ok(again.ok, again.ok ? '' : again.reason);
   assert.ok(direct.ok, direct.ok ? '' : direct.reason);
   assert.deepEqual(serializePms(gameMap(again.map)), serializePms(gameMap(direct.map)), 'absolute width must not accumulate after reopen');
@@ -147,8 +148,8 @@ test('width changes protect manually edited rock, invalid settings and a blocked
     const sections = project.sections.map((s, i) => i === k - 1 ? { ...s, widthOffset: invalid } : s);
     assert.equal(isTunnelProject({ ...project, sections }), false);
   }
-  const collider = { ...project.knots[k], radius: 40, active: true, index: 0 };
-  const obstruction = { ...map, colliders: [collider] };
+  const { x, y } = project.knots[k];
+  const obstruction = { ...map, polygons: [...map.polygons, ...makeQuadPolys(x - 20, y - 20, x + 20, y + 20)] };
   assert.deepEqual(rebuildTunnelSection(obstruction, project, k, { widthOffset: -12 }), { ok: false, reason: 'clearance' });
   assert.equal(project.sections[k - 1].widthOffset ?? 0, 0);
 });
@@ -185,7 +186,7 @@ test('a chamber and a pinch on a spiral retain the rock separating the next turn
   const towardEdited = { x: -towardOther.x, y: -towardOther.y };
   const beforeWall = wallDistance(opened.map, origin, towardOther);
   for (const width of [22, -12]) {
-    const change = rebuildTunnelSection(opened.map, opened.tunnels[0], k, { widthOffset: width });
+    const change = rebuildTunnelSection(opened.map, opened.map.editorTunnels![0], k, { widthOffset: width });
     assert.ok(change.ok, change.ok ? '' : change.reason);
     const after = gameMap(change.map);
     const movedWall = wallDistance(after, origin, towardOther);

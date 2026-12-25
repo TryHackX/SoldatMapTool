@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { doesPolyCollideSoldier } from '../src/shared/soldatConstants';
 import test from 'node:test';
 import {
   freehandLaserToPolygons,
-  previewLaserContour,
+  laserContour,
+  suggestTraceMode,
   traceImageToPolygons,
 } from '../src/shared/imageTracer.js';
 import { polygonSignedArea2 } from '../src/shared/pmsCompiler.js';
@@ -16,7 +18,6 @@ import {
 import { stretchSinglePropLocal } from '../src/client/editor/EditorDocument.js';
 import {
   createSoldierPlaytestState,
-  doesPolyCollideSoldier,
   stepSoldierPlaytest,
 } from '../src/client/editor/soldierPlaytest.js';
 import { EditorSpatialIndex } from '../src/client/editor/spatialIndex.js';
@@ -32,7 +33,7 @@ test('Laser / Freehand Polygon Drawing: untangles crossings and produces valid C
     { x: 0, y: 50 },
   ];
 
-  const preview = previewLaserContour(figure8, 4, 0);
+  const preview = laserContour(figure8, 4, 0);
   assert.ok(preview.length >= 3, 'Preview contour should have at least 3 points');
 
   const polys = freehandLaserToPolygons(figure8, {
@@ -82,7 +83,6 @@ test('Image-to-Polygons Vectorizer: extracts clockwise polygons from bitmap, ign
   const result = traceImageToPolygons(rgba, width, height, {
     mode: 'alpha',
     threshold: 128,
-    treatLimeAsTransparent: true,
     worldScale: 2,
     centerX: 100,
     centerY: 100,
@@ -100,6 +100,79 @@ test('Image-to-Polygons Vectorizer: extracts clockwise polygons from bitmap, ign
       assert.ok(v.color.b > v.color.r, 'Vertex color should preserve sampled blue tone');
     }
   }
+});
+
+test('a long freehand outline whose end crosses its start becomes polygons, smoothed or not', () => {
+  const hill = Array.from({ length: 306 }, (_, i) => {
+    const a = (i / 300) * Math.PI * 2, r = 1500 + 250 * Math.sin(a * 9) + (i % 2 ? 40 : -40);
+    return { x: Math.cos(a) * r * 2, y: Math.sin(a) * r - (i >= 300 ? 60 : 0) };
+  });
+  for (const smoothPasses of [0, 1, 2]) {
+    const contour = laserContour(hill, 8, smoothPasses);
+    assert.ok(contour.length > 240);
+    assert.equal(freehandLaserToPolygons(hill, { detailEpsilon: 8, smoothPasses }).length, contour.length - 2);
+  }
+});
+
+/** A picture from a rule, and whether a traced polygon lies over a pixel of it. */
+function traced(size: number, solid: (x: number, y: number) => boolean, options: Parameters<typeof traceImageToPolygons>[3] = {}) {
+  const rgba = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (solid(x, y)) rgba.set([90, 90, 90, 255], (y * size + x) * 4);
+  const result = traceImageToPolygons(rgba, size, size, { worldScale: 1, centerX: size / 2, centerY: size / 2, simplifyEpsilonPx: 1.6,
+    smoothPasses: 1, minIslandPixels: 12, ...options });
+  const areas = result.polygons.map(({ vertices: [a, b, c] }) => polygonSignedArea2(a, b, c) / 2);
+  assert.ok(areas.every(area => area > 0), 'every triangle is clockwise');
+  const covered = (x: number, y: number) => result.polygons.some(({ vertices: [a, b, c] }) =>
+    [[a, b], [b, c], [c, a]].every(([p, q]) => polygonSignedArea2(p, q, { x, y }) > 0));
+  return { ...result, area: areas.reduce((sum, area) => sum + area, 0), covered };
+}
+
+test('a picture of 256 px is traced pixel by pixel: a line of one pixel stays', () => {
+  const line = traced(256, (x, y) => y === 101 && x > 10 && x < 240);
+  assert.ok(line.polygons.length >= 2);
+  const teeth = traced(256, (x, y) => y > 100 && y < 200 && x % 8 < 4, { smoothPasses: 0, simplifyEpsilonPx: 0.5 });
+  assert.equal(teeth.islandsFound, 32);
+});
+
+test('holes of a traced shape stay open, also when its line is thin', () => {
+  const from = (x: number, y: number) => Math.hypot(x - 127.5, y - 127.5);
+  const ring = traced(256, (x, y) => from(x, y) < 115 && from(x, y) > 64);
+  assert.equal(ring.covered(128.2, 127.6), false);
+  assert.ok(Math.abs(ring.area - Math.PI * (115 ** 2 - 64 ** 2)) < 600, String(ring.area));
+  for (const width of [1.4, 2, 3]) for (const simplifyEpsilonPx of [1.6, 6]) {
+    const thin = traced(256, (x, y) => from(x, y) < 115 && from(x, y) > 115 - width, { simplifyEpsilonPx });
+    assert.ok(thin.polygons.length > 0 && !thin.covered(128.2, 127.6), `${width} at ${simplifyEpsilonPx}`);
+  }
+  // A thin wavy ring, whose two simplified lines run across each other at the first attempt
+  for (let k = 0; k < 6; k++) {
+    const wavy = traced(256, (x, y) => {
+      const turn = Math.atan2(y - 127.5, x - 127.5), r = from(x, y), edge = (85 + k) * (1 + 0.2 * Math.sin(5 * turn + k));
+      return r < edge && r > edge - 2.5;
+    }, { simplifyEpsilonPx: 3 });
+    assert.ok(wavy.polygons.length > 0 && !wavy.covered(128.2, 127.6), `wavy ring ${k}`);
+  }
+  const panes = traced(256, (x, y) => x > 9 && y > 9 && x < 246 && y < 246 && (x % 59 < 8 || y % 59 < 8));
+  assert.equal(panes.covered(30.2, 30.4), false);
+  assert.equal(panes.covered(62.3, 30.4), true);
+  // The hole touches the outside in one corner of a pixel
+  const corner = traced(40, (x, y) => x < 30 && y < 30 && !(x >= 10 && x < 20 && y >= 10 && y < 20) && !(x >= 20 && y >= 20), { smoothPasses: 0 });
+  assert.equal(corner.covered(14.2, 15.1), false);
+  assert.equal(corner.covered(5.2, 15.1), true);
+  assert.ok(Math.abs(corner.area - 700) < 5, String(corner.area));
+});
+
+test('only the largest shapes are kept, and the number found is told', () => {
+  const rocks = traced(128, (x, y) => x % 18 < 9 && y % 18 < 9 && x < 126 && y < 108, { maxIslands: 24 });
+  assert.deepEqual([rocks.islandCount, rocks.islandsFound], [24, 42]);
+});
+
+test('the way shapes stand out is guessed from transparency, the green key and the border', () => {
+  const picture = (border: number[], middle: number[]) =>
+    new Uint8ClampedArray(Array.from({ length: 64 }, (_, i) => (i % 8 > 1 && i % 8 < 6 && i > 15 && i < 48 ? middle : border)).flat());
+  assert.equal(suggestTraceMode(picture([0, 0, 0, 0], [9, 9, 9, 255]), 8, 8), 'alpha');
+  assert.equal(suggestTraceMode(picture([0, 255, 0, 255], [9, 9, 9, 255]), 8, 8), 'alpha');
+  assert.equal(suggestTraceMode(picture([250, 250, 245, 255], [9, 9, 9, 255]), 8, 8), 'luminance_dark');
+  assert.equal(suggestTraceMode(picture([10, 10, 30, 255], [220, 220, 220, 255]), 8, 8), 'luminance_light');
 });
 
 test('Procedural Surface Crust: extrudes top walkable surface crust on polygons', () => {
@@ -163,7 +236,6 @@ test('Procedural Surface Crust: extrudes top walkable surface crust on polygons'
 
   const crust = generateSurfaceCrust(map, [0, 1], {
     thickness: 10,
-    outwardOffset: 3,
     topColor: { r: 90, g: 200, b: 70, a: 255 },
     bottomColor: { r: 40, g: 100, b: 30, a: 255 },
   });
@@ -172,7 +244,7 @@ test('Procedural Surface Crust: extrudes top walkable surface crust on polygons'
   for (const tri of crust) {
     const area = polygonSignedArea2(tri.vertices[0], tri.vertices[1], tri.vertices[2]);
     assert.ok(area > 0, `Crust triangle must be clockwise (was ${area})`);
-    // Check that vertices sit above the floor (y < 100 since outwardOffset = 3 in Y-down space)
+    // Check that vertices sit above the floor (y < 100 since the crust lies 4 units higher in Y-down space)
     const hasTopVert = tri.vertices.some((v) => v.y < 100);
     assert.ok(hasTopVert, 'Top edge of crust should extend upward into air');
   }
@@ -401,7 +473,7 @@ test('Soldier Playtest Physics: gravity, solid floor landing, jump, and jetpack 
   const spatialIndex = new EditorSpatialIndex(map);
 
   // Spawn soldier in air at (0, 70)
-  let soldier = createSoldierPlaytestState(0, 70, map, 1, false);
+  let soldier = createSoldierPlaytestState(0, 70, map);
   assert.equal(soldier.grounded, false);
   assert.equal(soldier.jetFuel, 120);
 
@@ -409,25 +481,58 @@ test('Soldier Playtest Physics: gravity, solid floor landing, jump, and jetpack 
 
   // Step 40 ticks with gravity to fall onto floor
   for (let i = 0; i < 40; i++) {
-    soldier = stepSoldierPlaytest(soldier, noInput, map, spatialIndex);
+    soldier = stepSoldierPlaytest(soldier, noInput, spatialIndex);
   }
 
   assert.equal(soldier.grounded, true, 'Soldier should have landed on the floor');
   // Capsule height is 14 (spineHalf = 3.5, radius = 3.5), feet sphere touches y = 100, so center y is ~93
   assert.ok(soldier.y > 88 && soldier.y < 98, `Soldier center Y should be near ~93 (was ${soldier.y})`);
 
-  // Jump
+  // Jump: the wind-up on the ground, then the pushes
   const jumpInput = { ...noInput, jump: true };
-  soldier = stepSoldierPlaytest(soldier, jumpInput, map, spatialIndex);
-  assert.ok(soldier.vy < -1, 'Jump should give upward negative vertical velocity');
+  for (let i = 0; i < 14; i++) soldier = stepSoldierPlaytest(soldier, jumpInput, spatialIndex);
+  assert.ok(soldier.vy < -3, 'Jump should give upward negative vertical velocity');
   assert.equal(soldier.grounded, false, 'Soldier should become airborne after jumping');
 
   // Jetpack
   const jetInput = { ...noInput, jetpack: true };
   const prevFuel = soldier.jetFuel;
-  soldier = stepSoldierPlaytest(soldier, jetInput, map, spatialIndex);
+  soldier = stepSoldierPlaytest(soldier, jetInput, spatialIndex);
   assert.ok(soldier.jetFuel < prevFuel, 'Jetpack should consume fuel');
   assert.equal(soldier.jetpacking, true, 'Jetpack flag should be active');
+});
+
+test('Soldier Playtest: holding thrust on an empty tank in open air cannot keep gaining height', () => {
+  // Open sky: no polygons at all, a small tank
+  const map = {
+    startJetGame: 5,
+    polygons: [],
+    colliders: [],
+    props: [],
+    scenery: [],
+    spawnpoints: [],
+    waypoints: [],
+    sectorsDivision: 128,
+    sectorsNum: 25,
+    polyBounds: { left: -10, right: 10, top: -10, bottom: 10, width: 20, height: 20 },
+    fullBounds: { left: -10, right: 10, top: -10, bottom: 10, width: 20, height: 20 },
+  } as unknown as PmsMapData;
+  const spatialIndex = new EditorSpatialIndex(map);
+  const jetInput = { left: false, right: false, jump: false, crouch: false, jetpack: true };
+  let soldier = createSoldierPlaytestState(0, 0, map);
+  // The first fuelled tick still thrusts
+  soldier = stepSoldierPlaytest(soldier, jetInput, spatialIndex);
+  assert.equal(soldier.jetpacking, true);
+  for (let i = 0; i < 10; i++) soldier = stepSoldierPlaytest(soldier, jetInput, spatialIndex);
+  // Long after the tank ran dry, keep holding thrust: the soldier must be falling faster, not climbing
+  const vyBefore = soldier.vy;
+  let jetTicks = 0;
+  for (let i = 0; i < 40; i++) {
+    soldier = stepSoldierPlaytest(soldier, jetInput, spatialIndex);
+    if (soldier.jetpacking) jetTicks++;
+  }
+  assert.ok(soldier.vy > vyBefore, `vertical speed must grow downward on an empty tank (was ${vyBefore}, now ${soldier.vy})`);
+  assert.equal(jetTicks, 0, 'a held key brings no fuel back');
 });
 
 test('Soldier Playtest Team Collision: filters team-only and flag-only barrier polygons', () => {

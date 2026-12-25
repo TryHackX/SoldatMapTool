@@ -2,8 +2,8 @@ import { basename } from 'node:path';
 import type { MapIndexEntry } from '../shared/apiTypes';
 import type { StyleCollection } from '../shared/climbLibrary';
 import { derivedNamesOf, stripDerivedSuffix } from '../shared/mapFamily';
-
-import { REVIEW_MODES, type ReviewMode } from '../shared/climbReview';
+import { HAZARD_TYPES } from '../shared/soldatConstants';
+import type { TrainingLabel } from '../shared/trainingLabels';
 
 const lower = (s: string) => s.trim().toLowerCase();
 const cmp = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -11,27 +11,28 @@ const mapName = (e: MapIndexEntry) => lower(e.baseName || basename(e.fullPath, '
 const tagged = (e: MapIndexEntry, key: string) =>
   (e.tags ?? []).map(lower).filter(t => t.startsWith(key + ':')).map(t => t.slice(key.length + 1).trim()).filter(Boolean);
 
-export function reviewedMode(e: MapIndexEntry): ReviewMode | undefined {
-  const labels = tagged(e, 'mode').filter(v => REVIEW_MODES.includes(v as ReviewMode));
-  return labels.length > 1 ? 'uncertain' : labels[0] as ReviewMode | undefined;
+/** The part of the polygons of a map that is dangerous */
+export function hazardShare(e: Pick<MapIndexEntry, 'polyTypeCounts' | 'polygonCount'>): number {
+  let n = 0;
+  for (const type of HAZARD_TYPES) n += e.polyTypeCounts?.[type] ?? 0;
+  return n / Math.max(1, e.polygonCount);
 }
-export function baselineMode(e: MapIndexEntry): ReviewMode {
+type GuessedMode = 'climb' | 'tw' | 'ctf' | 'uncertain';
+function baselineMode(e: MapIndexEntry): GuessedMode {
   if (e.modeGroupId === 'climb') return 'climb';
   if (e.modeGroupId === 'trenchwars') return 'tw';
   if (e.modeGroupId !== 'ctf') return 'uncertain';
-  const counts = e.polyTypeCounts, spawns = e.spawnTeamCounts;
-  return spawns[1] > 0 && !spawns[2] && spawns[6] > 0 &&
-    ((counts[5] || 0) + (counts[6] || 0) + (counts[18] || 0)) / e.polygonCount >= 0.08 ? 'climb' : 'ctf';
+  const spawns = e.spawnTeamCounts;
+  return spawns[1] > 0 && !spawns[2] && spawns[6] > 0 && hazardShare(e) >= 0.08 ? 'climb' : 'ctf';
 }
-export function inferredMode(e: MapIndexEntry): ReviewMode {
+export function inferredMode(e: MapIndexEntry): GuessedMode {
   const base = baselineMode(e);
   if (base !== 'ctf' || e.startJetGame !== 0 || !e.spawnTeamCounts[1] || !e.spawnTeamCounts[6]) return base;
-  const counts = e.polyTypeCounts;
-  const obstacles = (counts[5] || 0) + (counts[6] || 0) + (counts[18] || 0);
-  return obstacles / e.polygonCount >= 0.2 ? 'climb' : base;
+  return hazardShare(e) >= 0.2 ? 'climb' : base;
 }
-export type AuditLabels = Readonly<Record<string, ReviewMode>>;
 export function auditKey(e: Pick<MapIndexEntry, 'crc32' | 'fileSize'>) { return (e.crc32 >>> 0).toString(16) + '/' + e.fileSize; }
+/** The file an auditKey stands for. */
+export function fileOfKey(key: string) { const [crc32, size] = key.split('/'); return { crc32: parseInt(crc32, 16), fileSize: Number(size) }; }
 
 export function loadable(e: MapIndexEntry) {
   return !e.limitViolationCount && !e.parseWarningCount && e.polygonCount > 0;
@@ -50,7 +51,7 @@ function collectionKeys(e: MapIndexEntry): Set<string> {
   const keys = new Set(['all']);
   if (e.favorite) keys.add('favorites');
   if (e.sourceId) keys.add('source:' + e.sourceId);
-  for (const tag of e.tags ?? []) if (!/^(author|family|mode):/i.test(tag)) keys.add('tag:' + lower(tag));
+  for (const tag of e.tags ?? []) if (!/^(author|family):/i.test(tag)) keys.add('tag:' + lower(tag));
   return keys;
 }
 
@@ -79,9 +80,15 @@ export function stableOrder(s: string) {
   return h >>> 0;
 }
 
-export interface LibraryFamily { name: string; entries: MapIndexEntry[]; authors: Set<string>; keys: Set<string>; holdout: boolean }
+export interface LibraryFamily { name: string; entries: MapIndexEntry[]; authors: Set<string>; keys: Set<string>; holdout: boolean;
+  /** The same number for families that `similar` maps connect. */
+  kin: number }
 
-export function groupFamilies(candidates: readonly MapIndexEntry[]): LibraryFamily[] {
+/** Copies and versions of one map: by name, by file, by ground and by the owner's tags. Trainings give a family the
+ * weight of one map and never learn from one half of it and test on the other. `similar`: pairs of candidates (their
+ * indices) that are too much alike to stand on both sides, such as remixes. Those families keep a weight each,
+ * because whole chains of remixes hang together. */
+export function groupFamilies(candidates: readonly MapIndexEntry[], similar: Iterable<readonly [number, number]> = []): LibraryFamily[] {
   const groups = new Groups(candidates.length);
   const first = new Map<string, number>();
   const names = new Map<string, number>();
@@ -94,6 +101,7 @@ export function groupFamilies(candidates: readonly MapIndexEntry[]): LibraryFami
     names.set(name, i);
     match('name:' + familyKey(name), i);
     match('bytes:' + e.crc32 + '/' + e.fileSize, i);
+    if (e.ground) match('ground:' + e.ground, i);
     for (const tag of tagged(e, 'family')) match('manual:' + tag, i);
   });
   // Recognise workshop names shortened to the 16/20/24/32 character export limits.
@@ -108,14 +116,17 @@ export function groupFamilies(candidates: readonly MapIndexEntry[]): LibraryFami
     const id = groups.id(i), bin = bins.get(id);
     if (bin) bin.push(e); else bins.set(id, [e]);
   });
-  const families = [...bins.values()].map(entries => {
+  const families: LibraryFamily[] = [...bins.values()].map(entries => {
     const rank = (e: MapIndexEntry) => Number(stripDerivedSuffix(mapName(e)) !== mapName(e));
     entries.sort((a, b) => rank(a) - rank(b) || cmp(mapName(a), mapName(b)) || cmp(a.fullPath, b.fullPath));
     return { name: mapName(entries[0]), entries, authors: new Set(entries.flatMap(creditedAuthors)),
-      keys: new Set(entries.flatMap(e => [...collectionKeys(e)])), holdout: false };
+      keys: new Set(entries.flatMap(e => [...collectionKeys(e)])), holdout: false, kin: 0 };
   }).sort((a, b) => cmp(a.name, b.name));
 
   const authors = new Map<string, number>(), components = new Groups(families.length);
+  const familyOf = new Map(families.flatMap((f, i) => f.entries.map(e => [e, i] as const)));
+  for (const [a, b] of similar) components.join(familyOf.get(candidates[a])!, familyOf.get(candidates[b])!);
+  families.forEach((f, i) => { f.kin = components.id(i); });
   families.forEach((f, i) => { for (const a of f.authors) {
     const other = authors.get(a);
     if (other === undefined) authors.set(a, i); else components.join(i, other);
@@ -140,8 +151,10 @@ export function groupFamilies(candidates: readonly MapIndexEntry[]): LibraryFami
   return families;
 }
 
-export function climbFamilies(entries: readonly MapIndexEntry[], audit: AuditLabels = {}) {
-  return groupFamilies(entries.filter(e => loadable(e) && (reviewedMode(e) ?? audit[auditKey(e)] ?? inferredMode(e)) === 'climb' &&
+/** `confirmed`: the owner's categories by map id. They win over the guess from the file. */
+export function climbFamilies(entries: readonly MapIndexEntry[], confirmed?: ReadonlyMap<string, TrainingLabel>) {
+  const modeOf = (e: MapIndexEntry) => confirmed?.get(e.id)?.mode ?? inferredMode(e);
+  return groupFamilies(entries.filter(e => loadable(e) && modeOf(e) === 'climb' &&
     [0, 2, 4, 5, 6, 7, 18].some(type => (e.polyTypeCounts[type] || 0) > 0)));
 }
 

@@ -14,8 +14,12 @@ export interface DecodedBmp {
   rgba: Buffer;
 }
 
-function shiftMaskChannel(value: number, mask: number, maxOut = 255): number {
-  if (mask === 0) return maxOut;
+export function isBufferBmpMagic(buf: Buffer | Uint8Array): boolean {
+  return buf.length >= 26 && buf[0] === 0x42 && buf[1] === 0x4d;
+}
+
+function shiftMaskChannel(value: number, mask: number): number {
+  if (mask === 0) return 255;
   const uMask = mask >>> 0;
   let shift = 0;
   while (((uMask >>> shift) & 1) === 0 && shift < 32) {
@@ -28,11 +32,11 @@ function shiftMaskChannel(value: number, mask: number, maxOut = 255): number {
   if (bits === 0) return 0;
   const raw = (value >>> shift) & ((1 << bits) - 1);
   const maxVal = (1 << bits) - 1;
-  return Math.round((raw * maxOut) / maxVal);
+  return Math.round((raw * 255) / maxVal);
 }
 
 export function decodeBmpToRgba(buf: Buffer): DecodedBmp {
-  if (buf.length < 26 || buf[0] !== 0x42 || buf[1] !== 0x4d) {
+  if (!isBufferBmpMagic(buf)) {
     throw new Error('Not a valid BMP file');
   }
 

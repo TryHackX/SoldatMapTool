@@ -1,4 +1,4 @@
-import { segmentsIntersect, triangleOverlapsBox } from '@shared/pmsCompiler';
+import { triangleOverlapsBox } from '@shared/pmsCompiler';
 import {
   computePropAabb,
   computePropCorners,
@@ -6,10 +6,12 @@ import {
   PmsBounds,
   PmsMapData,
 } from '@shared/pmsParser';
-import { SPAWN_TYPES } from '@shared/soldatConstants';
+import { SoldierGround } from '@shared/soldierMotion';
+import { closestOnSegment, pointInRing, pointInTriInclusive, segmentsIntersect, triangleCentre } from '@shared/polygonGeometry';
 import { RenderLayerVisibility } from '../renderer/types';
-import { pointInTriangle } from '../utils/mapGeometry';
+import { isLayerOpen, sceneryLayer, spawnLayer } from './layerLocks';
 import {
+  ANGLE_STEP,
   EditorLayerLocks,
   EditorObjectKind,
   EditorSelection,
@@ -21,25 +23,38 @@ import {
 } from './types';
 
 const CELL_SIZE = 128;
+/** From this many pixels away a corner or a side catches what is moved or drawn */
+export const SNAP_PX = 10;
+
+/**
+ * True when the cell range can be walked cell by cell. Past 2^53 adding 1 no longer changes a number, so a loop over
+ * a huge but "narrow" range (a coordinate like 1e20) would never end: such ranges go to the slow paths instead.
+ */
+function walkableCells(minGx: number, maxGx: number, minGy: number, maxGy: number): boolean {
+  return Number.isSafeInteger(minGx) && Number.isSafeInteger(maxGx) && Number.isSafeInteger(minGy) &&
+    Number.isSafeInteger(maxGy) && (maxGx - minGx + 1) * (maxGy - minGy + 1) <= 4096;
+}
 
 export interface EditorPickHit {
   kind: EditorObjectKind;
   index: number;
+  /** A scenery whose picture is empty at this point */
+  hollow?: boolean;
 }
+
+/** What is seen at the point comes first, then the sceneries that are empty there */
+export const seenFirst = (hits: readonly EditorPickHit[]): EditorPickHit[] => [...hits.filter((hit) => !hit.hollow), ...hits.filter((hit) => hit.hollow)];
 
 function cellKey(gx: number, gy: number): string {
   return `${gx},${gy}`;
 }
 
-export function isSpawnVisibleAndUnlocked(
+function isSpawnVisibleAndUnlocked(
   team: number,
   layers: RenderLayerVisibility,
   locks: EditorLayerLocks
 ): boolean {
-  const cat = SPAWN_TYPES[team]?.category ?? 'spawn';
-  if (cat === 'flag') return layers.showFlags && !locks.flags;
-  if (cat === 'spawn') return layers.showSpawns && !locks.spawns;
-  return layers.showBonuses && !locks.bonuses;
+  return isLayerOpen(spawnLayer(team), layers, locks);
 }
 
 export function isPropVisibleAndUnlocked(
@@ -47,53 +62,27 @@ export function isPropVisibleAndUnlocked(
   layers: RenderLayerVisibility,
   locks: EditorLayerLocks
 ): boolean {
-  if (level === 0) return layers.showSceneryBack && !locks.sceneryBack;
-  if (level === 1) return layers.showSceneryMid && !locks.sceneryMid;
-  if (level === 2) {
-    return layers.showSceneryFront && layers.frontSceneryOpacity > 0.01 && !locks.sceneryFront;
-  }
-  return false;
+  return isLayerOpen(sceneryLayer(level), layers, locks);
 }
 
-export function pointInPolygonContour(
-  px: number,
-  py: number,
-  lasso: ReadonlyArray<{ x: number; y: number }>
+/**
+ * The lasso takes an outline when it holds its middle or a corner, or crosses a side. An outline all around the lasso is
+ * left alone: that is how small things are taken in front of large ground or a sky.
+ */
+function lassoTouches(
+  lasso: ReadonlyArray<{ x: number; y: number }>,
+  outline: ReadonlyArray<{ x: number; y: number }>,
+  middle: { x: number; y: number }
 ): boolean {
-  if (lasso.length < 3) return false;
-  let inside = false;
-  for (let i = 0, j = lasso.length - 1; i < lasso.length; j = i++) {
-    const xi = lasso[i].x;
-    const yi = lasso[i].y;
-    const xj = lasso[j].x;
-    const yj = lasso[j].y;
-    const intersect =
-      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
-function closestPointOnSegment(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number
-): { x: number; y: number; distSq: number } {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq < 1e-9) {
-    const d2 = (px - ax) * (px - ax) + (py - ay) * (py - ay);
-    return { x: ax, y: ay, distSq: d2 };
-  }
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-  const cx = ax + t * dx;
-  const cy = ay + t * dy;
-  const d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
-  return { x: cx, y: cy, distSq: d2 };
+  if (pointInRing(middle.x, middle.y, lasso)) return true;
+  if (outline.some((p) => pointInRing(p.x, p.y, lasso))) return true;
+  return lasso.some((la, k) => {
+    const lb = lasso[(k + 1) % lasso.length];
+    return outline.some((a, i) => {
+      const b = outline[(i + 1) % outline.length];
+      return segmentsIntersect(la.x, la.y, lb.x, lb.y, a.x, a.y, b.x, b.y);
+    });
+  });
 }
 
 export class EditorSpatialIndex {
@@ -102,7 +91,10 @@ export class EditorSpatialIndex {
   private readonly oversizedPolys: Array<{ index: number; left: number; top: number; right: number; bottom: number }> =
     [];
   private readonly propCells = new Map<string, number[]>();
+  // Likewise a sky, a fog or a light beam stretched over the whole map
+  private readonly oversizedProps: Array<{ index: number; box: PmsBounds }> = [];
   private readonly propAabbs: Array<PmsBounds | null>;
+  private soldierGround?: SoldierGround;
 
   constructor(public readonly map: PmsMapData) {
     this.propAabbs = new Array(map.props.length).fill(null);
@@ -114,7 +106,7 @@ export class EditorSpatialIndex {
       const minGy = Math.floor(Math.min(v0.y, v1.y, v2.y) / CELL_SIZE);
       const maxGy = Math.floor(Math.max(v0.y, v1.y, v2.y) / CELL_SIZE);
       if (!Number.isFinite(minGx + maxGx + minGy + maxGy)) continue;
-      if ((maxGx - minGx + 1) * (maxGy - minGy + 1) > 4096) {
+      if (!walkableCells(minGx, maxGx, minGy, maxGy)) {
         this.oversizedPolys.push({
           index: i,
           left: Math.min(v0.x, v1.x, v2.x),
@@ -146,10 +138,8 @@ export class EditorSpatialIndex {
       const maxGx = Math.floor(aabb.right / CELL_SIZE);
       const minGy = Math.floor(aabb.top / CELL_SIZE);
       const maxGy = Math.floor(aabb.bottom / CELL_SIZE);
-      if (
-        !Number.isFinite(minGx + maxGx + minGy + maxGy) ||
-        (maxGx - minGx + 1) * (maxGy - minGy + 1) > 4096
-      ) {
+      if (!walkableCells(minGx, maxGx, minGy, maxGy)) {
+        this.oversizedProps.push({ index: i, box: aabb });
         continue;
       }
       for (let gy = minGy; gy <= maxGy; gy++) {
@@ -166,12 +156,17 @@ export class EditorSpatialIndex {
     }
   }
 
+  /** The terrain for the soldier of the playtest, prepared with his first step */
+  public get ground(): SoldierGround {
+    return (this.soldierGround ??= new SoldierGround(this.map));
+  }
+
   public queryPolygonCandidates(left: number, top: number, right: number, bottom: number): number[] {
     const minGx = Math.floor(left / CELL_SIZE);
     const maxGx = Math.floor(right / CELL_SIZE);
     const minGy = Math.floor(top / CELL_SIZE);
     const maxGy = Math.floor(bottom / CELL_SIZE);
-    if ((maxGx - minGx + 1) * (maxGy - minGy + 1) > 4096) {
+    if (!walkableCells(minGx, maxGx, minGy, maxGy)) {
       return this.map.polygons.map((_, i) => i);
     }
     const seen = new Set<number>();
@@ -193,7 +188,7 @@ export class EditorSpatialIndex {
     const maxGx = Math.floor(right / CELL_SIZE);
     const minGy = Math.floor(top / CELL_SIZE);
     const maxGy = Math.floor(bottom / CELL_SIZE);
-    if ((maxGx - minGx + 1) * (maxGy - minGy + 1) > 4096) {
+    if (!walkableCells(minGx, maxGx, minGy, maxGy)) {
       return this.map.props.map((_, i) => i);
     }
     const seen = new Set<number>();
@@ -204,12 +199,16 @@ export class EditorSpatialIndex {
         for (let k = 0; k < bucket.length; k++) seen.add(bucket[k]);
       }
     }
+    for (const { index, box } of this.oversizedProps) {
+      if (box.right >= left && box.left <= right && box.bottom >= top && box.top <= bottom) seen.add(index);
+    }
     return Array.from(seen).sort((a, b) => a - b);
   }
 
   /**
    * Returns all unlocked, visible objects under `(wx, wy)` in top-to-bottom editor picking priority:
-   * point markers (waypoints, spawns, colliders) -> front props -> front polygons -> mid props -> back props -> back polygons.
+   * point markers (waypoints and spawns, then colliders, each the nearest first) -> front props -> front polygons ->
+   * mid props -> back props -> back polygons -> sceneries over the whole map, which would otherwise take every click.
    */
   public pickObjectsAtPoint(
     wx: number,
@@ -222,6 +221,11 @@ export class EditorSpatialIndex {
     const safeZoom = Math.max(0.02, zoom || 0.5);
     const markerRadius = 11 / safeZoom;
     const hits: EditorPickHit[] = [];
+    const markers: Array<EditorPickHit & { distance: number }> = [];
+    const takeMarkers = () => {
+      markers.sort((a, b) => a.distance - b.distance);
+      for (const { kind, index } of markers.splice(0)) hits.push({ kind, index });
+    };
 
     const wantEntities = filter === 'all' || filter === 'entities';
     const wantProps = filter === 'all' || filter === 'sceneries';
@@ -232,9 +236,8 @@ export class EditorSpatialIndex {
       for (let i = this.map.waypoints.length - 1; i >= 0; i--) {
         const wp = this.map.waypoints[i];
         if (!wp.active) continue;
-        if (Math.hypot(wp.x - wx, wp.y - wy) <= markerRadius) {
-          hits.push({ kind: 'waypoint', index: i });
-        }
+        const distance = Math.hypot(wp.x - wx, wp.y - wy);
+        if (distance <= markerRadius) markers.push({ kind: 'waypoint', index: i, distance });
       }
     }
 
@@ -243,26 +246,26 @@ export class EditorSpatialIndex {
       for (let i = this.map.spawnpoints.length - 1; i >= 0; i--) {
         const sp = this.map.spawnpoints[i];
         if (!sp.active || !isSpawnVisibleAndUnlocked(sp.team, layers, locks)) continue;
-        if (Math.hypot(sp.x - wx, sp.y - wy) <= markerRadius * 1.15) {
-          hits.push({ kind: 'spawn', index: i });
-        }
+        const distance = Math.hypot(sp.x - wx, sp.y - wy);
+        if (distance <= markerRadius * 1.15) markers.push({ kind: 'spawn', index: i, distance });
       }
     }
+    takeMarkers();
 
     // 3. Colliders
     if (wantEntities && layers.showColliders && !locks.colliders) {
       for (let i = this.map.colliders.length - 1; i >= 0; i--) {
         const col = this.map.colliders[i];
         if (!col.active) continue;
-        const r = Math.max(markerRadius, Math.abs(col.radius) * 0.5);
-        if (Math.hypot(col.x - wx, col.y - wy) <= r) {
-          hits.push({ kind: 'collider', index: i });
-        }
+        const distance = Math.hypot(col.x - wx, col.y - wy);
+        if (distance <= Math.max(markerRadius, Math.abs(col.radius) * 0.5)) markers.push({ kind: 'collider', index: i, distance });
       }
     }
+    takeMarkers();
 
     // 4. Props & Polygons in OpenSoldat visual draw order (top-most first)
     const propHitsByLevel: [EditorPickHit[], EditorPickHit[], EditorPickHit[]] = [[], [], []];
+    const oversizedHits: EditorPickHit[] = [];
     if (wantProps) {
       const propCandidates = this.queryPropCandidates(wx, wy, wx, wy);
       for (let k = propCandidates.length - 1; k >= 0; k--) {
@@ -272,10 +275,11 @@ export class EditorSpatialIndex {
         if (!isPropVisibleAndUnlocked(p.level, layers, locks)) continue;
         const c = computePropCorners(p.x, p.y, p.width, p.height, p.scaleX, p.scaleY, p.rotation);
         const inside =
-          pointInTriangle(wx, wy, { x: c[0], y: c[1] }, { x: c[2], y: c[3] }, { x: c[4], y: c[5] }) ||
-          pointInTriangle(wx, wy, { x: c[0], y: c[1] }, { x: c[4], y: c[5] }, { x: c[6], y: c[7] });
+          pointInTriInclusive(wx, wy, { x: c[0], y: c[1] }, { x: c[2], y: c[3] }, { x: c[4], y: c[5] }) ||
+          pointInTriInclusive(wx, wy, { x: c[0], y: c[1] }, { x: c[4], y: c[5] }, { x: c[6], y: c[7] });
         if (inside && (p.level === 0 || p.level === 1 || p.level === 2)) {
-          propHitsByLevel[p.level].push({ kind: 'prop', index: idx });
+          const oversized = this.oversizedProps.some((big) => big.index === idx);
+          (oversized ? oversizedHits : propHitsByLevel[p.level]).push({ kind: 'prop', index: idx });
         }
       }
     }
@@ -288,7 +292,7 @@ export class EditorSpatialIndex {
         const idx = polyCandidates[k];
         const poly = this.map.polygons[idx];
         const [a, b, c] = poly.vertices;
-        if (!pointInTriangle(wx, wy, a, b, c)) continue;
+        if (!pointInTriInclusive(wx, wy, a, b, c)) continue;
         const hit: EditorPickHit = { kind: 'polygon', index: idx };
         if (poly.polyType === 24 || poly.polyType === 25) polyBack.push(hit);
         else polyFront.push(hit);
@@ -300,7 +304,8 @@ export class EditorSpatialIndex {
       ...polyFront,
       ...propHitsByLevel[1],
       ...propHitsByLevel[0],
-      ...polyBack
+      ...polyBack,
+      ...oversizedHits
     );
     return hits;
   }
@@ -310,7 +315,8 @@ export class EditorSpatialIndex {
     wy: number,
     zoom: number,
     layers: RenderLayerVisibility,
-    locks: EditorLayerLocks
+    locks: EditorLayerLocks,
+    welded = true
   ): EditorVertexRef[] {
     if (!layers.showPolygons || locks.polygons) return [];
     const radius = 9 / Math.max(0.02, zoom || 0.5);
@@ -341,7 +347,15 @@ export class EditorSpatialIndex {
         }
       }
     }
-    return out;
+    if (welded || out.length < 2) return out;
+    // Corners are pulled apart here: only the topmost triangle under the pointer gives its corner
+    const under = out.filter(({ polyIndex }) => {
+      const [a, b, c] = this.map.polygons[polyIndex].vertices;
+      return pointInTriInclusive(wx, wy, a, b, c);
+    });
+    const from = under.length > 0 ? under : out;
+    const front = from.filter(({ polyIndex }) => ![24, 25].includes(this.map.polygons[polyIndex].polyType));
+    return (front.length > 0 ? front : from).slice(-1);
   }
 
   public pickNearestPolygonEdge(
@@ -358,9 +372,10 @@ export class EditorSpatialIndex {
       for (let ei = 0 as 0 | 1 | 2; ei < 3; ei = (ei + 1) as 0 | 1 | 2) {
         const a = vs[ei];
         const b = vs[(ei + 1) % 3];
-        const cp = closestPointOnSegment(wx, wy, a.x, a.y, b.x, b.y);
-        if (cp.distSq <= bestDistSq) {
-          bestDistSq = cp.distSq;
+        const cp = closestOnSegment(wx, wy, a, b);
+        const distSq = (wx - cp.x) * (wx - cp.x) + (wy - cp.y) * (wy - cp.y);
+        if (distSq <= bestDistSq) {
+          bestDistSq = distSq;
           best = { polyIndex: pi, edgeIndex: ei, x: cp.x, y: cp.y };
         }
       }
@@ -501,7 +516,7 @@ export class EditorSpatialIndex {
         for (const pi of candidates) {
           const vs = this.map.polygons[pi].vertices;
           for (let vi = 0 as 0 | 1 | 2; vi < 3; vi = (vi + 1) as 0 | 1 | 2) {
-            if (pointInPolygonContour(vs[vi].x, vs[vi].y, lasso)) {
+            if (pointInRing(vs[vi].x, vs[vi].y, lasso)) {
               vertices.push({ polyIndex: pi, vertexIndex: vi });
             }
           }
@@ -518,28 +533,8 @@ export class EditorSpatialIndex {
     if (wantPolygons && layers.showPolygons && !locks.polygons) {
       const candidates = this.queryPolygonCandidates(left, top, right, bottom);
       for (const pi of candidates) {
-        const [v0, v1, v2] = this.map.polygons[pi].vertices;
-        const cx = (v0.x + v1.x + v2.x) / 3;
-        const cy = (v0.y + v1.y + v2.y) / 3;
-        let hit =
-          pointInPolygonContour(cx, cy, lasso) ||
-          pointInPolygonContour(v0.x, v0.y, lasso) ||
-          pointInPolygonContour(v1.x, v1.y, lasso) ||
-          pointInPolygonContour(v2.x, v2.y, lasso);
-        if (!hit) {
-          for (let k = 0; k < lasso.length && !hit; k++) {
-            const la = lasso[k];
-            const lb = lasso[(k + 1) % lasso.length];
-            if (
-              segmentsIntersect(la.x, la.y, lb.x, lb.y, v0.x, v0.y, v1.x, v1.y) ||
-              segmentsIntersect(la.x, la.y, lb.x, lb.y, v1.x, v1.y, v2.x, v2.y) ||
-              segmentsIntersect(la.x, la.y, lb.x, lb.y, v2.x, v2.y, v0.x, v0.y)
-            ) {
-              hit = true;
-            }
-          }
-        }
-        if (hit) polygons.push(pi);
+        const corners = this.map.polygons[pi].vertices;
+        if (lassoTouches(lasso, corners, triangleCentre(corners))) polygons.push(pi);
       }
     }
 
@@ -550,17 +545,8 @@ export class EditorSpatialIndex {
         const p = this.map.props[idx];
         if (!p || !isPropVisibleAndUnlocked(p.level, layers, locks)) continue;
         const c = computePropCorners(p.x, p.y, p.width, p.height, p.scaleX, p.scaleY, p.rotation);
-        const qcx = (c[0] + c[4]) * 0.5;
-        const qcy = (c[1] + c[5]) * 0.5;
-        if (
-          pointInPolygonContour(qcx, qcy, lasso) ||
-          pointInPolygonContour(c[0], c[1], lasso) ||
-          pointInPolygonContour(c[2], c[3], lasso) ||
-          pointInPolygonContour(c[4], c[5], lasso) ||
-          pointInPolygonContour(c[6], c[7], lasso)
-        ) {
-          props.push(idx);
-        }
+        const corners = [{ x: c[0], y: c[1] }, { x: c[2], y: c[3] }, { x: c[4], y: c[5] }, { x: c[6], y: c[7] }];
+        if (lassoTouches(lasso, corners, { x: (c[0] + c[4]) * 0.5, y: (c[1] + c[5]) * 0.5 })) props.push(idx);
       }
     }
 
@@ -569,7 +555,7 @@ export class EditorSpatialIndex {
       for (let i = 0; i < this.map.spawnpoints.length; i++) {
         const sp = this.map.spawnpoints[i];
         if (!sp.active || !isSpawnVisibleAndUnlocked(sp.team, layers, locks)) continue;
-        if (pointInPolygonContour(sp.x, sp.y, lasso)) spawns.push(i);
+        if (pointInRing(sp.x, sp.y, lasso)) spawns.push(i);
       }
     }
 
@@ -578,7 +564,7 @@ export class EditorSpatialIndex {
       for (let i = 0; i < this.map.colliders.length; i++) {
         const col = this.map.colliders[i];
         if (!col.active) continue;
-        if (pointInPolygonContour(col.x, col.y, lasso)) colliders.push(i);
+        if (pointInRing(col.x, col.y, lasso)) colliders.push(i);
       }
     }
 
@@ -587,7 +573,7 @@ export class EditorSpatialIndex {
       for (let i = 0; i < this.map.waypoints.length; i++) {
         const wp = this.map.waypoints[i];
         if (!wp.active) continue;
-        if (pointInPolygonContour(wp.x, wp.y, lasso)) waypoints.push(i);
+        if (pointInRing(wp.x, wp.y, lasso)) waypoints.push(i);
       }
     }
 
@@ -595,8 +581,9 @@ export class EditorSpatialIndex {
   }
 
   /**
-   * Snaps a world point `(wx, wy)` according to `snap` settings (vertex > edge > smart guides > grid),
-   * returning both the snapped point and visual snap / smart-guide indicators.
+   * Snaps a world point `(wx, wy)` according to `snap` settings (vertex > grid > edge > smart guides),
+   * returning both the snapped point and visual snap / smart-guide indicators. With the grid on, only a vertex close by
+   * may lead off it: edges and guides are everywhere on a real map, and the 15 degree steps do not meet the grid.
    */
   public snapPoint(
     wx: number,
@@ -614,20 +601,19 @@ export class EditorSpatialIndex {
     let indicator: SnapIndicator | null = null;
     const guides: SmartGuideLine[] = [];
 
-    if (snap.angleSnap && options?.anchorPoint) {
+    if (snap.angleSnap && !snap.snapToGrid && options?.anchorPoint) {
       const ax = options.anchorPoint.x;
       const ay = options.anchorPoint.y;
       const dist = Math.hypot(x - ax, y - ay);
       if (dist > 1e-4) {
-        const stepRad = (Math.max(1, snap.angleStepDeg || 15) * Math.PI) / 180;
         const rawAngle = Math.atan2(y - ay, x - ax);
-        const snappedAngle = Math.round(rawAngle / stepRad) * stepRad;
+        const snappedAngle = Math.round(rawAngle / ANGLE_STEP) * ANGLE_STEP;
         x = ax + Math.cos(snappedAngle) * dist;
         y = ay + Math.sin(snappedAngle) * dist;
       }
     }
 
-    const snapRadius = 10 / Math.max(0.02, zoom || 0.5);
+    const snapRadius = SNAP_PX / Math.max(0.02, zoom || 0.5);
     const snapRadiusSq = snapRadius * snapRadius;
 
     // 1. Snap to polygon vertices (highest priority)
@@ -644,19 +630,26 @@ export class EditorSpatialIndex {
         const vs = this.map.polygons[pi].vertices;
         for (let vi = 0; vi < 3; vi++) {
           if (options?.excludeVertices?.has(`${pi}:${vi}`)) continue;
+          // Measured from the pointer, never from an earlier winner: the result must stay within the snap radius
           const d2 = (vs[vi].x - x) ** 2 + (vs[vi].y - y) ** 2;
           if (d2 <= bestDistSq) {
             bestDistSq = d2;
-            x = vs[vi].x;
-            y = vs[vi].y;
-            indicator = { x, y, kind: 'vertex' };
+            indicator = { x: vs[vi].x, y: vs[vi].y, kind: 'vertex' };
           }
         }
       }
-      if (indicator) return { x, y, indicator, guides };
+      if (indicator) return { x: indicator.x, y: indicator.y, indicator, guides };
     }
 
-    // 2. Snap to polygon edges
+    // 2. Snap to grid
+    if (snap.snapToGrid) {
+      const g = Math.max(1, snap.gridSize || 16);
+      x = Math.round(x / g) * g;
+      y = Math.round(y / g) * g;
+      return { x, y, indicator: { x, y, kind: 'grid' }, guides };
+    }
+
+    // 3. Snap to polygon edges
     if (snap.snapToEdges) {
       let bestDistSq = snapRadiusSq * 0.75;
       const candidates = this.queryPolygonCandidates(
@@ -677,19 +670,18 @@ export class EditorSpatialIndex {
           }
           const a = vs[ei];
           const b = vs[(ei + 1) % 3];
-          const cp = closestPointOnSegment(x, y, a.x, a.y, b.x, b.y);
-          if (cp.distSq <= bestDistSq) {
-            bestDistSq = cp.distSq;
-            x = cp.x;
-            y = cp.y;
-            indicator = { x, y, kind: 'edge' };
+          const cp = closestOnSegment(x, y, a, b);
+          const distSq = (x - cp.x) * (x - cp.x) + (y - cp.y) * (y - cp.y);
+          if (distSq <= bestDistSq) {
+            bestDistSq = distSq;
+            indicator = { x: cp.x, y: cp.y, kind: 'edge' };
           }
         }
       }
-      if (indicator) return { x, y, indicator, guides };
+      if (indicator) return { x: indicator.x, y: indicator.y, indicator, guides };
     }
 
-    // 3. Smart alignment guides to nearby vertices & spawns
+    // 4. Smart alignment guides to nearby vertices
     if (snap.smartGuides) {
       const guideTol = 6 / Math.max(0.02, zoom || 0.5);
       const reach = 512;
@@ -738,14 +730,6 @@ export class EditorSpatialIndex {
       if (guideX || guideY) {
         indicator = { x, y, kind: 'guide' };
       }
-    }
-
-    // 4. Snap to grid
-    if (snap.snapToGrid && !indicator) {
-      const g = Math.max(1, snap.gridSize || 16);
-      x = Math.round(x / g) * g;
-      y = Math.round(y / g) * g;
-      indicator = { x, y, kind: 'grid' };
     }
 
     return { x, y, indicator, guides };

@@ -8,8 +8,8 @@ export interface StudioProjectData {
   assetMapId?: string;
 }
 
-/** Both the portable file and recovery storage use this schema. Missing fields are valid for older drafts. */
-export function readStudioProjectData(tunnels: unknown, sketch: unknown, assetMapId?: unknown): StudioProjectData | null {
+/** Both the portable file and recovery storage use this schema. Missing fields are valid for older drafts, fields it does not know are left out. */
+export function readStudioProjectData({ tunnels, sketch, assetMapId }: { [key in keyof StudioProjectData]?: unknown }): StudioProjectData | null {
   if (tunnels !== undefined) {
     if (!Array.isArray(tunnels) || !tunnels.every(isTunnelProject)) return null;
     if (new Set(tunnels.map(tunnel => tunnel.id)).size !== tunnels.length) return null;

@@ -56,10 +56,10 @@ test('chambers reopen as editable terrain and legacy projects retain the origina
   const draft = generateClimbTunnel(settings,path);
   const map = createTunnelMap(draft,settings,header);
   const project = createTunnelProject(draft,settings,path);
-  const reopened = decodeProjectFile(encodeProjectFile('ctf_chamber_sprint',map,[project]));
-  assert.deepEqual(reopened.tunnels[0].settings,settings);
-  assert.deepEqual(generateClimbTunnel(reopened.tunnels[0].settings,path).polygons,draft.polygons);
-  const result = rebuildTunnelSection(reopened.map,reopened.tunnels[0],3,{widthOffset:10});
+  const reopened = decodeProjectFile(encodeProjectFile('ctf_chamber_sprint',{...map,editorTunnels:[project]}));
+  assert.deepEqual(reopened.map.editorTunnels![0].settings,settings);
+  assert.deepEqual(generateClimbTunnel(reopened.map.editorTunnels![0].settings,path).polygons,draft.polygons);
+  const result = rebuildTunnelSection(reopened.map,reopened.map.editorTunnels![0],3,{widthOffset:10});
   assert.ok(result.ok);
   assert.ok(result.changedPolygons > 1 && result.changedPolygons < draft.polygons.length/2);
   assert.ok(isTunnelSettings(DEFAULT_TUNNEL));

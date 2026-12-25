@@ -1,7 +1,8 @@
 import { setImmediate as yieldToServer } from 'node:timers/promises';
 import type { MapIndexEntry } from '../shared/apiTypes';
 import { isDraftName, matchesDraftFilter, similarityCriteria, type DraftFilter, type LibraryPair, type SimilarityCriterion } from '../shared/librarySimilarity';
-import { bitCount, compareSprite, compareTerrain, spriteSignature, terrainMask, type SpriteSignature, type TerrainMask } from './mapVisualSignature';
+import { popcount32 } from './copySignature';
+import { compareSprite, compareTerrain, spriteSignature, terrainMask, type SpriteSignature, type TerrainMask } from './mapVisualSignature';
 import { ngrams, intersection, insertCandidate, nearby, type Posting } from './similarityCandidates';
 
 interface Options {
@@ -14,6 +15,9 @@ interface Options {
   onProgress:(done:number,total:number)=>void;
 }
 const EXACT_LIMIT=480, MAX_RESULTS=500, MAX_MAP_IMAGES=48, MAX_JOB_IMAGES=30000;
+// The ground says most about two maps being versions of one: a renamed copy with other scenery has little else in common.
+// The rest still counts, so that maps which fill their whole frame with polygons are not all alike.
+const WEIGHT:Partial<Record<SimilarityCriterion,number>>={shape:6};
 const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
 const normal=(s:string)=>s.normalize('NFKC').toLowerCase();
 function nameKey(s:string){
@@ -65,7 +69,7 @@ function candidateKeys(f:Features,enabled:Set<SimilarityCriterion>){
     for(let band=0;band<8;band++){
       let hash=0,density=0;
       for(let i=0;i<4;i++){
-        const row=f.shape.rows[band*4+i];density+=bitCount(row);
+        const row=f.shape.rows[band*4+i];density+=popcount32(row);
         for(let x=0;x<4;x++)hash=hash*2+Number((row&(1<<(x*8+i)))!==0);
       }
       keys.add('m'+band+'/'+hash);keys.add('a'+band+'/'+Math.round(density/7));
@@ -133,7 +137,8 @@ function compare(a:Features,b:Features,enabled:Set<SimilarityCriterion>,opts:Opt
         const pictures=sceneryPictures(a,b);s=pictures.score;pairs=pictures.pairs;draft||=pictures.hasDraft;break;
       }
     }
-    sum+=s;measurements++;
+    const weight=WEIGHT[key]??1;
+    sum+=s*weight;measurements+=weight;
     if(s>strongest){strongest=s;best=key;}
     if(s>=0.70)reasons.push(key);
   }

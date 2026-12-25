@@ -9,9 +9,12 @@ import {
   parsePmsFull,
   parsePmsSummary,
   patchPmsPropsAndScenery,
+  serializePms,
   SOLDAT_MAP_LIMITS,
 } from '../src/shared/pmsParser';
-import { buildSyntheticPms, findSoldatMapsDir } from './helpers';
+import { buildSyntheticPms, findRealMaps } from './helpers';
+import { fixtureMap, sample } from './fixtures/maps';
+import { pruneUnusedScenery } from '../src/shared/sceneryDependencies';
 
 test('parsePmsFull and parsePmsSummary agree on a synthetic map', () => {
   const bytes = buildSyntheticPms({ props: 3, scenery: ['a.png', 'b.bmp'], colliders: 1, spawns: 2 });
@@ -25,6 +28,19 @@ test('parsePmsFull and parsePmsSummary agree on a synthetic map', () => {
   assert.equal(summary.crc32, full.crc32);
   assert.deepEqual(full.parseWarnings, []);
   assert.deepEqual(summary.parseWarnings, []);
+});
+
+test('the summary tells whether two maps have the same ground', () => {
+  const key = (change: (map: ReturnType<typeof fixtureMap>) => void = () => {}) => {
+    const map = fixtureMap('arena');
+    change(map);
+    return parsePmsSummary(serializePms(map)).ground;
+  };
+  assert.ok(key());
+  assert.equal(key(map => { map.texture = 'snow.bmp'; map.mapName = 'copy'; map.polygons[0].vertices[0].x += .2; }), key());
+  assert.notEqual(key(map => { map.polygons[0].vertices[0].x += 3; }), key());
+  assert.notEqual(key(map => { map.polygons[0].polyType = 5; }), key());
+  assert.equal(key(map => { map.polygons = []; }), undefined, 'no polygons, no ground');
 });
 
 test('invalid props keep their original active flag (lossless re-save)', () => {
@@ -46,6 +62,16 @@ test('truncated tail sections produce warnings instead of misaligned data', () =
   assert.equal(map.colliders.length, 2);
   const summary = parsePmsSummary(truncated);
   assert.ok(summary.parseWarnings.length > 0);
+});
+
+test('a map with version 0 or a long tail behind its waypoints is written back byte for byte', () => {
+  const bytes = buildSyntheticPms({ props: 1, scenery: ['a.png'] });
+  const old = bytes.slice();
+  new DataView(old.buffer, old.byteOffset).setInt32(0, 0, true);
+  const long = new Uint8Array(bytes.length + 5 * 1024 * 1024).fill(7);
+  long.set(bytes);
+  for (const source of [old, long]) assert.ok(Buffer.from(serializePms(parsePmsFull(source))).equals(Buffer.from(source)));
+  assert.equal(new DataView(serializePms({ ...parsePmsFull(old), rawHeader: undefined }).buffer).getInt32(0, true), 0);
 });
 
 test('truncated prop table throws', () => {
@@ -80,13 +106,13 @@ test('cp1250 short strings round-trip byte-for-byte for every byte value', () =>
   }
 });
 
-test('patching with unchanged props/scenery keeps every section intact (real maps)', (t) => {
-  const mapsDir = findSoldatMapsDir();
-  if (!mapsDir) {
-    t.skip('Soldat maps folder not available');
-    return;
-  }
-  const files = fs.readdirSync(mapsDir).filter((f) => f.toLowerCase().endsWith('.pms')).slice(0, 300);
+// Optional: the game's own maps, when this computer has them. Skipped with the reason otherwise.
+const realMaps = findRealMaps();
+
+test('patching with unchanged props/scenery keeps every section intact (optional: real maps)', { skip: realMaps.skip }, (t) => {
+  if (realMaps.skip !== false) return;
+  const mapsDir = realMaps.dir;
+  const files = realMaps.files.slice(0, 300);
   let checked = 0;
   for (const f of files) {
     const bytes: Uint8Array<ArrayBuffer> = new Uint8Array(fs.readFileSync(path.join(mapsDir, f)));
@@ -127,7 +153,19 @@ test('patching with unchanged props/scenery keeps every section intact (real map
     assert.ok(Buffer.from(patched).equals(Buffer.from(bytes)), `${f}: unchanged re-save must be byte-identical`);
     checked++;
   }
-  assert.ok(checked > 0);
+  if (checked === 0) t.skip(`none of the ${files.length} maps in ${mapsDir} could be read`);
+  else t.diagnostic(`${checked} of ${files.length} maps re-saved byte for byte`);
+});
+
+test('patching with unchanged props/scenery keeps a fixture map byte-identical', () => {
+  // The same promise as the real-map check above, on a map with sectors and every section, for every computer
+  const bytes = new Uint8Array(serializePms(fixtureMap('ctf')));
+  const map = parsePmsFull(bytes);
+  const patched = patchPmsPropsAndScenery(bytes, map.props, map.scenery);
+  assert.ok(Buffer.from(patched).equals(Buffer.from(bytes)));
+  const withProps = buildSyntheticPms({ props: 3, scenery: ['a.png', 'b.bmp'], colliders: 2, spawns: 3 });
+  const parsed = parsePmsFull(withProps);
+  assert.ok(Buffer.from(patchPmsPropsAndScenery(withProps, parsed.props, parsed.scenery)).equals(Buffer.from(withProps)));
 });
 
 test('makeDerivedMapName never returns the source name and respects the length limit', () => {
@@ -159,6 +197,7 @@ test('checkSoldatMapLimits flags only values above the engine limits', () => {
     sceneryCount: 500,
     colliderCount: 128,
     spawnCount: 255,
+    waypointCount: 5000,
   });
   assert.deepEqual(ok, []);
   const bad = checkSoldatMapLimits({
@@ -168,9 +207,22 @@ test('checkSoldatMapLimits flags only values above the engine limits', () => {
     sceneryCount: 10,
     colliderCount: 129,
     spawnCount: 256,
+    waypointCount: 5001,
   });
   assert.deepEqual(
     bad.map((v) => v.key).sort(),
-    ['maxColliders', 'maxPolys', 'maxProps', 'maxSectorsNum', 'maxSpawnpoints'].sort()
+    ['maxColliders', 'maxPolys', 'maxProps', 'maxSectorsNum', 'maxSpawnpoints', 'maxWaypoints'].sort()
   );
+});
+
+test('removing unused scenery preserves inactive props and unrelated original bytes when changing a style number', () => {
+    const bytes = sample(['never.png', 'kept.png'], [2, 1]), parsed = parsePmsFull(bytes);
+    parsed.props[0].raw![33] = 99;
+    parsed.props[1].active = false;
+    const result = pruneUnusedScenery(parsed);
+    assert.equal(result.removedCount, 1);
+    assert.deepEqual(result.props.map(p => p.style), [1, 0]);
+    assert.equal(result.props[0].raw![33], 99);
+    assert.equal(result.props[0].raw![2], 1);
+    assert.deepEqual(result.scenery.map(d => d.filename), ['kept.png']);
 });

@@ -10,10 +10,26 @@
     color-scheme: dark;
   }
 
+  :focus-visible {
+    outline: 2px solid #67e8f9;
+    outline-offset: -2px;
+  }
+
+  /* A window holds the focus as a whole only to get the keys: no ring around the screen */
+  [aria-modal="true"]:focus-visible { outline: none; }
+
+  /* A slider has a natural width of about 129 px and would push its neighbours out of a narrow card */
+  input[type="range"] { min-width: 0; }
+
+  button:enabled { cursor: pointer; }
+  button:disabled { cursor: default; }
+
   code, pre, .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 }
+
+@keyframes appear { from { opacity: 0; } }
 
 /* Custom sleek dark scrollbars */
 ::-webkit-scrollbar {

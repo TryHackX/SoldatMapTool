@@ -13,7 +13,7 @@ export interface TunnelProjectPanelProps {
   knotIndex: number;
   point: TunnelPoint;
   landingHeight: number;
-  landingReach?: number;
+  landingReach: number;
   repairing?: boolean;
   bounce: number | null;
   widthOffset: number;
@@ -23,7 +23,7 @@ export interface TunnelProjectPanelProps {
   onChange: (patch: TunnelSectionChange) => void;
   onApply: () => void;
   onCancel: () => void;
-  onFrame?: () => void;
+  onFrame: () => void;
   comparing: boolean;
   onCompare: (open: boolean) => void;
   variants: ReactNode;
@@ -174,6 +174,7 @@ function GeneratorSettings({ project }: { project: TunnelProject }) {
     ] : []),
     [t('Climb difficulty'), t(difficulty[s.difficulty])],
     [t('Tunnel width'), t('{n} map units', {n: s.clearance})],
+    [t('Rock formation'), s.rockStyle === 'karst' ? t('Natural cave') : t('Classic walls')],
     [t('Rock palette'), t(TUNNEL_PALETTES[s.palette].label)],
     [t('Rock roughness'), s.roughness + '%'],
     [t('Deadly terrain'), s.deadly + '%'],
@@ -207,7 +208,7 @@ export function TunnelProjectPanel(props: TunnelProjectPanelProps) {
   }
   const widthChanged = widthOffset !== (section.widthOffset ?? 0);
   const pending = !props.comparing && (widthChanged || point.x !== original.x || point.y !== original.y ||
-    section.landingHeight !== landingHeight || (props.landingReach ?? 0)!==(section.landingReach ?? 0) || section.bounce !== bounce);
+    section.landingHeight !== landingHeight || props.landingReach!==(section.landingReach ?? 0) || section.bounce !== bounce);
   const canApply = !locked && pending && preview?.ok === true;
   const errors = {
     manual: 'This section contains a manually edited or missing polygon. Undo that edit or choose another section.',
@@ -296,7 +297,7 @@ export function TunnelProjectPanel(props: TunnelProjectPanelProps) {
         className="rounded-md border border-zinc-700 px-2.5 py-2 hover:bg-zinc-800 disabled:opacity-40">{t('Cancel')}</button>
       <button type="button" disabled={!canApply} onClick={props.onApply}
         className="flex-1 rounded-md bg-cyan-400 px-2 py-2 font-semibold text-zinc-950 hover:bg-cyan-300 disabled:bg-zinc-800 disabled:text-zinc-500">
-        {t(props.repairing ? 'Apply repair and run from start' : 'Rebuild this section')}
+        {t(props.repairing ? 'Apply repair' : 'Rebuild this section')}
       </button>
     </div>
     </>}

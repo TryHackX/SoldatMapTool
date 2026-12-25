@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { createPolygonFromPoints, prepareMapForSave, hasInwardNormals } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 import { findPolyJunctions, sealAllPolyJunctions, sealPolyJunction } from '../src/shared/polyJunctions';
@@ -13,7 +13,7 @@ const host = triangle(-40,64.1,40,64.1,0,120);
 const spike = triangle(-20,39,20,39,0,63.7);
 
 test('tolerance spans spatial buckets and applies exactly the preview, with a two-unit travel cap', () => {
-  const map={...createMapFromTemplate('empty'),polygons:[left,right,host,spike]};
+  const map={...createEmptyMap(),polygons:[left,right,host,spike]};
   assert.deepEqual(findPolyJunctions(map.polygons),[]);
   assert.deepEqual(findPolyJunctions(map.polygons,0.39),[]);
   const hits=findPolyJunctions(map.polygons,0.5);

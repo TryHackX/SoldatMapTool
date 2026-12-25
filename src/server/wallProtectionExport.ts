@@ -1,12 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { guardedMapNames } from '../shared/guardedMapNames';
 import { parsePmsFull, serializePms } from '../shared/pmsParser';
 import { checkWallSettings, insertWallProtection, planWallProtection, wallSourceProblem, type WallSettings } from '../shared/wallProtection';
+import { placeNew } from './safeFileWriter';
 
 interface Request {
   run: string; crc: number; maxLength: number; settings: WallSettings;
+}
+
+function guardedMapNames(baseName:string, limit:number, digest:string) {
+  const stem=baseName.toLowerCase().replace(/[^a-z0-9_-]/g,'_');
+  const short=(stem.slice(0,limit-11)||'map')+'_'+digest.slice(0,8)+'_g';
+  return [...new Set([stem.length+2<=limit ? stem+'_g' : short,short])];
 }
 
 export async function exportGuardedMap(root: string, source: string, request: Request) {
@@ -33,12 +39,7 @@ export async function exportGuardedMap(root: string, source: string, request: Re
     for (const name of guardedMapNames(stem,request.maxLength,digest)) {
       const filename=name+'.pms';
       const target = path.join(folder,filename);
-      try {
-        await fs.link(temporary,target);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code!=='EEXIST') throw e;
-        if (!(await fs.readFile(target)).equals(output)) continue;
-      }
+      if (!placeNew(temporary,target) && !(await fs.readFile(target)).equals(output)) continue;
       return {added:plan.polygons.length,filename,folder};
     }
     throw Error('Conflicting output map names.');

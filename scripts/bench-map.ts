@@ -1,7 +1,7 @@
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { createEmptyMap } from '../src/shared/emptyMap';
 import { computeMapBounds, createPolygonFromPoints } from '../src/shared/pmsCompiler';
 export function benchMap(count:number) {
-  const map=createMapFromTemplate('empty');
+  const map=createEmptyMap();
   map.polygons=Array.from({length:count},(_,i)=>{
     const x=i%100*12,y=Math.floor(i/100)*12;
     return createPolygonFromPoints([{x,y},{x:x+11,y:y+2},{x:x+2,y:y+11}]);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorDocument } from '../src/client/editor/EditorDocument';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { createPolygonFromPoints, hasInwardNormals, prepareMapForSave } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 import { findPolyJunctions, sealAllPolyJunctions, sealPolyJunction } from '../src/shared/polyJunctions';
@@ -13,7 +13,7 @@ const triangle = (...xy: [number,number,number,number,number,number]) =>
 test('the two tips under a straight sloping floor overlap while the walkable edge keeps its slope', () => {
   const left = triangle(-40,4,0,0,-40,35);
   const right = triangle(0,0,40,-4,40,29);
-  const map = {...createMapFromTemplate('empty'),polygons:[left,right]};
+  const map = {...createEmptyMap(),polygons:[left,right]};
   const [contact] = findPolyJunctions(map.polygons);
   assert.equal(contact.kind,'point');
   assert.equal(contact.moves.length,2);
@@ -32,7 +32,7 @@ test('the two tips under a straight sloping floor overlap while the walkable edg
 
 test('tip-to-edge repair moves only the approaching corner and keeps the supporting triangle untouched', () => {
   const host=triangle(-90,0,90,0,0,60), spike=triangle(-20,-26,20,-26,0,0);
-  const map={...createMapFromTemplate('empty'),polygons:[host,spike]};
+  const map={...createEmptyMap(),polygons:[host,spike]};
   const [hit] = findPolyJunctions(map.polygons);
   assert.equal(hit.kind,'edge');
   assert.deepEqual(new Set(hit.polygons),new Set([0,1]));
@@ -62,7 +62,7 @@ test('the scan omits existing overlap, near misses, continuous diagonals and spe
 });
 
 test('batch repair rechecks contacts sharing a polygon and commits exactly one undoable change', () => {
-  const map={...createMapFromTemplate('empty'),polygons:[
+  const map={...createEmptyMap(),polygons:[
     triangle(-90,0,90,0,0,60),
     triangle(-44,-20,-14,-20,-30,0),
     triangle(10,-20,40,-20,28,0),
@@ -81,4 +81,25 @@ test('batch repair rechecks contacts sharing a polygon and commits exactly one u
   assert.deepEqual(serializePms(prepareMapForSave(doc.undo().map,{geometryDirty:true})),original);
   assert.equal(doc.redo().map,result.map);
   assert.equal(sealAllPolyJunctions(result.map).map,result.map);
+});
+
+test('Poly Fixer repairs exposed contacts, preserves an enclosed fan and supports undo', () => {
+  const origin={x:0,y:0}, points=[{x:25,y:0},{x:0,y:25},{x:-25,y:0},{x:0,y:-25}];
+  const fan = points.map((p,i) => createPolygonFromPoints([origin,p,points[(i+1)%4]]));
+  const polygons = [fan[0],fan[2]];
+  const map = {...createEmptyMap(),polygons};
+  assert.equal(findPolyJunctions(polygons).length,1);
+  assert.equal(findPolyJunctions(fan).length,0);
+  assert.equal(findPolyJunctions(makeQuadPolys(0,0,20,20)).length,0);
+  assert.equal(findPolyJunctions([{...polygons[0],polyType:18},...polygons.slice(1)]).length,0);
+  const sealed=sealPolyJunction(map,0,0);
+  assert.equal(findPolyJunctions(sealed.polygons).length,0);
+  assert.ok(sealed.polygons.every((p,i) => polygonSignedArea2(...p.vertices) > polygonSignedArea2(...polygons[i].vertices)));
+  assert.equal(sealPolyJunction(sealed,0,0),sealed);
+  const doc=new EditorDocument({map});
+  doc.commit({label:'Seal polygon junction',nextMap:sealed});
+  assert.equal(doc.undo().map,map);
+  assert.equal(doc.redo().map,sealed);
+  const saved=parsePmsFull(serializePms(prepareMapForSave(sealed,{geometryDirty:true})));
+  assert.ok(saved.polygons.every(hasInwardNormals));
 });

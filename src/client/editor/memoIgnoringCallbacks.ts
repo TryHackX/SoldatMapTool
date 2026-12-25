@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef } from 'react';
+import { useWords } from '../i18n';
 
 /** Keep event handlers current even when the dock skips a pointer-only update.
  * Install targets after commit so an abandoned React render cannot change a live handler. */
@@ -8,7 +9,8 @@ export function memoIgnoringCallbacks<P extends object>(component: React.FC<P>):
     const latest = useRef(props);
     useLayoutEffect(() => { latest.current = props; });
     const actions = useRef(new Map<keyof P, (...args: unknown[]) => unknown>());
-    const stable = { ...props };
+    // Corrected words are drawn at once as well
+    const stable: P = { ...props, words: useWords() };
     for (const key of Object.keys(props) as (keyof P)[]) {
       if (typeof props[key] !== 'function') continue;
       let action = actions.current.get(key);

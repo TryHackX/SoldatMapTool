@@ -1,16 +1,15 @@
 import { useToolKeys } from '../shortcutBindings';
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { PmsMapData, SOLDAT_MAP_LIMITS } from '@shared/pmsParser';
 import { t } from '../../i18n';
 import { EDITOR_TOOLS } from './EditorToolRail';
+import type { createCursorStore } from '../cursorStore';
 import { EditorToolId, SelectionSummary } from '../types';
-
-const MAX_WAYPOINTS_HINT = 5000;
 
 interface EditorStatusBarProps {
   map: PmsMapData;
   activeTool: EditorToolId;
-  cursorWorld: { x: number; y: number } | null;
+  cursor: ReturnType<typeof createCursorStore>;
   zoom: number;
   selectionSummary: SelectionSummary;
   isDirty: boolean;
@@ -19,12 +18,13 @@ interface EditorStatusBarProps {
 export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
   map,
   activeTool,
-  cursorWorld,
+  cursor,
   zoom,
   selectionSummary,
   isDirty,
 }) => {
   const keys = useToolKeys();
+  const cursorWorld = useSyncExternalStore(cursor.subscribe, cursor.get);
   const toolMeta = EDITOR_TOOLS.find((item) => item.id === activeTool);
 
   const counterCls = (val: number, max: number) =>
@@ -88,8 +88,8 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
 
         <span className="hidden 2xl:inline" title={t('Bot waypoints / Soldat limit')}>
           {t('Bots:')}{' '}
-          <span className={counterCls(map.waypoints.length, MAX_WAYPOINTS_HINT)}>
-            {map.waypoints.length}/{MAX_WAYPOINTS_HINT}
+          <span className={counterCls(map.waypoints.length, SOLDAT_MAP_LIMITS.maxWaypoints)}>
+            {map.waypoints.length}/{SOLDAT_MAP_LIMITS.maxWaypoints}
           </span>
         </span>
 

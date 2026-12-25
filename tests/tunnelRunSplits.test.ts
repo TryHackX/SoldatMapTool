@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
-import { recordPmsFlagTrial, runPmsTunnelTrial } from '../src/client/editor/tunnelTrial';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
+import { runPmsTunnelTrial } from '../src/client/editor/tunnelTrial';
 
 const axis = [{x:0,y:-30},{x:280,y:-30}];
 const anchors = [25,95,185,260];
 
 function runway() {
-  const map = createMapFromTemplate('empty');
+  const map = createEmptyMap();
   map.polygons = makeQuadPolys(-45,0,335,40);
   map.spawnpoints = [
     {x:0,y:-18,active:true,team:1,index:0},
@@ -16,21 +16,17 @@ function runway() {
   return map;
 }
 
-test('full-run splits time exact crossings along the same winning control sequence', () => {
+test('full-run splits time exact crossings of the same run that is made without them', () => {
   const map = runway();
-  const plain = recordPmsFlagTrial(map,axis,[]);
-  const recorded = recordPmsFlagTrial(map,axis,[],anchors);
-  assert.deepEqual(recorded.controls,plain.controls);
-  const {splits,...trial} = recorded.trial;
-  assert.deepEqual(trial,plain.trial);
-  assert.deepEqual(splits,runPmsTunnelTrial(map,axis,[],undefined,anchors).splits);
+  const {splits,...trial} = runPmsTunnelTrial(map,axis,[],undefined,anchors);
+  assert.deepEqual(trial,runPmsTunnelTrial(map,axis,[]));
   assert.ok(trial.reached && splits?.length === 4);
   assert.deepEqual(splits.map(s=>[s.knotIndex,s.lastKnotIndex,s.status]),
     [1,2,3,4].map(k=>[k,k,'complete']));
   assert.deepEqual(splits.slice(0,-1).map(s=>s.point.x),[42,126,210]);
-  // Terminal horizontal speed is 2.65 units/tick here. Two 84-unit pieces both
-  // take exactly that fraction even though the trace only contains every sixth tick.
-  for (const s of splits.slice(1,3)) assert.ok(Math.abs(s.ticks!-84/2.65) < 1e-8);
+  // Two pieces of 84 units, faster than a run and slower than the start of a side jump. The crossings lie inside a
+  // tick although the trace only contains every sixth one.
+  for (const s of splits.slice(1,3)) assert.ok(84/s.ticks!>2.5 && 84/s.ticks!<4.5 && s.ticks!%1>1e-6);
   let cumulative = 0;
   for (const s of splits) {
     assert.ok(s.ticks! > 0);

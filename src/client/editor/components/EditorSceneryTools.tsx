@@ -1,13 +1,17 @@
 import React, { useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Dices, Palette, RotateCcw, RotateCw, Shuffle, SunDim } from 'lucide-react';
+import { Dices, FlipHorizontal, FlipVertical, Palette, RotateCcw, RotateCw, Shuffle, SunDim } from 'lucide-react';
 import { PmsMapData } from '@shared/pmsParser';
 import { RgbaColor } from '@shared/soldatConstants';
 import { t } from '../../i18n';
-import { hexToRgb, hsvToRgb, parseHexColor, rgbToHex, rgbToHsv } from '../colorTools';
+import { gestureId, selectionsEqual, type EditorDocumentSnapshot } from '../EditorDocument';
+import type { EditorSelection } from '../types';
+import { hexToRgb, type HsvColor, hsvToRgb, parseHexColor, rgbToHex, rgbToHsv } from '../colorTools';
 import {
   adjustPropsTint,
   applyDepthHaze,
+  flipProps,
   gradientProps,
+  hazedProps,
   PropGradientAxis,
   randomizeProps,
   rotatePropsInPlace,
@@ -15,6 +19,7 @@ import {
   setPropsTint,
 } from '../sceneryOps';
 import { CommitTextInput, NumberInput } from './EditorFields';
+import { FoldSection } from './EditorPanelCard';
 
 type CommitFn = (label: string, nextMap: PmsMapData, nextSelection?: undefined, transactionId?: string) => void;
 
@@ -67,34 +72,11 @@ function useGestureId(prefix: string): { start: () => void; id: () => string } {
   const ref = useRef(`${prefix}_0`);
   return {
     start: () => {
-      ref.current = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      ref.current = gestureId(prefix);
     },
     id: () => ref.current,
   };
 }
-
-const Section: React.FC<{ title: string; icon: React.ReactNode; defaultOpen?: boolean; children: React.ReactNode }> = ({
-  title,
-  icon,
-  defaultOpen = false,
-  children,
-}) => {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center gap-1.5 text-[11px] text-zinc-300 hover:text-zinc-100 cursor-pointer"
-      >
-        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        {icon}
-        <span className="font-medium">{title}</span>
-      </button>
-      {open && children}
-    </div>
-  );
-};
 
 const Slider: React.FC<{
   label: string;
@@ -112,6 +94,7 @@ const Slider: React.FC<{
     <span className="w-16 shrink-0 text-zinc-400 truncate">{label}</span>
     <input
       type="range"
+      aria-label={label}
       min={min}
       max={max}
       step={step}
@@ -149,19 +132,36 @@ export const SceneryColorTools: React.FC<SceneryToolsProps> = ({ map, indices, o
   const first = props[0];
   const [recent, setRecent] = useState<string[]>(() => readRecentTints());
   const tint = useGestureId('prop_tint');
+  // The picker keeps the focus for many colours: they share an id with the pause limit, not the id of a gesture
+  const picker = useRef(0);
   const shiftGesture = useGestureId('prop_tint_shift');
   const shiftBaseRef = useRef<PmsMapData | null>(null);
   const [shift, setShift] = useState({ h: 0, s: 0, v: 0 });
+  // Grey has no hue and black no saturation: the sliders remember theirs as long as the scenery keeps the colour they gave it
+  const sliders = useRef<{ index: number; hex: string; hsv: HsvColor } | null>(null);
+  // The colour before the gesture; null while nothing was changed by it
+  const tintBefore = useRef<string | null>(null);
   if (!first) return null;
 
-  const hsv = rgbToHsv(first.color);
   const hex = rgbToHex(first.color);
+  const held = sliders.current;
+  const hsv = held && held.index === indices[0] && held.hex === hex ? held.hsv : rgbToHsv(first.color);
   const mixed = props.some((p) => p.color.r !== first.color.r || p.color.g !== first.color.g || p.color.b !== first.color.b);
 
   const applyTint = (color: RgbaColor, label: string, txId?: string) => {
     onCommit(label, setPropsTint(map, indices, color), undefined, txId);
   };
-  const finishTint = () => setRecent(rememberTint(rgbToHex(map.props[indices[0]]?.color ?? first.color)));
+  const slideTint = (part: Partial<HsvColor>) => {
+    const next = { ...hsv, ...part };
+    const color = hsvToRgb(next);
+    tintBefore.current ??= hex;
+    sliders.current = { index: indices[0], hex: rgbToHex(color), hsv: next };
+    applyTint(color, 'Tint scenery', tint.id());
+  };
+  const finishTint = () => {
+    if (tintBefore.current !== null && tintBefore.current !== hex) setRecent(rememberTint(hex));
+    tintBefore.current = null;
+  };
 
   const startShift = () => {
     if (!shiftBaseRef.current) {
@@ -187,7 +187,7 @@ export const SceneryColorTools: React.FC<SceneryToolsProps> = ({ map, indices, o
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-zinc-300 text-[11px] font-medium flex items-center gap-1.5">
           <Palette className="w-3.5 h-3.5 text-cyan-300" />
           {t('Colorize')}
@@ -197,14 +197,18 @@ export const SceneryColorTools: React.FC<SceneryToolsProps> = ({ map, indices, o
           <input
             type="color"
             value={hex}
-            onFocus={tint.start}
-            onChange={(e) => applyTint(hexToRgb(e.target.value), 'Tint scenery', tint.id())}
+            onFocus={() => { picker.current++; }}
+            onChange={(e) => {
+              tintBefore.current ??= hex;
+              applyTint(hexToRgb(e.target.value), 'Tint scenery', `prop_tint_picker_${picker.current}`);
+            }}
             onBlur={finishTint}
             title={t('Pick a colour')}
             className="w-7 h-6 rounded bg-transparent cursor-pointer"
           />
           <CommitTextInput
             value={hex}
+            mixed={mixed}
             onChange={(e) => {
               const c = parseHexColor(e.target.value);
               if (!c) return;
@@ -233,7 +237,7 @@ export const SceneryColorTools: React.FC<SceneryToolsProps> = ({ map, indices, o
         suffix="°"
         trackStyle={HUE_TRACK}
         onStart={tint.start}
-        onChange={(h) => applyTint(hsvToRgb({ ...hsv, h, s: hsv.s < 0.05 ? 0.6 : hsv.s }), 'Tint scenery', tint.id())}
+        onChange={(h) => slideTint({ h, s: hsv.s < 0.05 ? 0.6 : hsv.s })}
         onEnd={finishTint}
       />
       <Slider
@@ -243,7 +247,7 @@ export const SceneryColorTools: React.FC<SceneryToolsProps> = ({ map, indices, o
         max={100}
         suffix="%"
         onStart={tint.start}
-        onChange={(s) => applyTint(hsvToRgb({ ...hsv, s: s / 100 }), 'Tint scenery', tint.id())}
+        onChange={(s) => slideTint({ s: s / 100 })}
         onEnd={finishTint}
       />
       <Slider
@@ -253,7 +257,7 @@ export const SceneryColorTools: React.FC<SceneryToolsProps> = ({ map, indices, o
         max={100}
         suffix="%"
         onStart={tint.start}
-        onChange={(v) => applyTint(hsvToRgb({ ...hsv, v: v / 100 }), 'Tint scenery', tint.id())}
+        onChange={(v) => slideTint({ v: v / 100 })}
         onEnd={finishTint}
       />
 
@@ -343,7 +347,7 @@ export const SceneryGradientTools: React.FC<SceneryToolsProps> = ({ map, indices
   const [alphaTo, setAlphaTo] = useState(80);
   const enough = indices.length >= 2;
   return (
-    <Section title={t('Gradient across the selection')} icon={<SunDim className="w-3.5 h-3.5 text-amber-300" />}>
+    <FoldSection title={t('Gradient across the selection')} icon={<SunDim className="w-3.5 h-3.5 text-amber-300" />}>
       <div className="grid grid-cols-3 gap-1">
         {(
           [
@@ -367,9 +371,9 @@ export const SceneryGradientTools: React.FC<SceneryToolsProps> = ({ map, indices
       <label className="flex items-center gap-2 text-[10px] text-zinc-300">
         <input type="checkbox" checked={useColor} onChange={(e) => setUseColor(e.target.checked)} className="accent-cyan-500" />
         <span className="w-14">{t('Colour')}</span>
-        <input type="color" value={from} onChange={(e) => setFrom(e.target.value)} className="w-7 h-5 bg-transparent cursor-pointer" />
+        <input type="color" title={t('Colour at the start')} value={from} onChange={(e) => setFrom(e.target.value)} className="w-7 h-5 bg-transparent cursor-pointer" />
         <span className="text-zinc-500">→</span>
-        <input type="color" value={to} onChange={(e) => setTo(e.target.value)} className="w-7 h-5 bg-transparent cursor-pointer" />
+        <input type="color" title={t('Colour at the end')} value={to} onChange={(e) => setTo(e.target.value)} className="w-7 h-5 bg-transparent cursor-pointer" />
       </label>
       <label className="flex items-center gap-2 text-[10px] text-zinc-300">
         <input type="checkbox" checked={useAlpha} onChange={(e) => setUseAlpha(e.target.checked)} className="accent-cyan-500" />
@@ -377,6 +381,7 @@ export const SceneryGradientTools: React.FC<SceneryToolsProps> = ({ map, indices
         <NumberInput
           min={0}
           max={255}
+          title={t('Opacity at the start')}
           value={alphaFrom}
           onChange={(e) => setAlphaFrom(Number(e.target.value))}
           className="w-12 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 font-mono text-[10px] text-zinc-100"
@@ -385,6 +390,7 @@ export const SceneryGradientTools: React.FC<SceneryToolsProps> = ({ map, indices
         <NumberInput
           min={0}
           max={255}
+          title={t('Opacity at the end')}
           value={alphaTo}
           onChange={(e) => setAlphaTo(Number(e.target.value))}
           className="w-12 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 font-mono text-[10px] text-zinc-100"
@@ -410,27 +416,31 @@ export const SceneryGradientTools: React.FC<SceneryToolsProps> = ({ map, indices
       >
         {t('Apply gradient')}
       </button>
-    </Section>
+    </FoldSection>
   );
 };
 
 /** Natural variation for many identical props: each gets a slightly different size, angle and colour */
-export const SceneryVariationTools: React.FC<SceneryToolsProps> = ({ map, indices, onCommit }) => {
+export const SceneryVariationTools: React.FC<{
+  map: PmsMapData;
+  selection: EditorSelection;
+  /** Returns what the document holds afterwards: mirrored decorating rebuilds the map and moves the selection with it */
+  onCommit: (label: string, nextMap: PmsMapData, nextSelection: EditorSelection, transactionId: string) => EditorDocumentSnapshot | undefined;
+}> = ({ map, selection, onCommit }) => {
   const [scale, setScale] = useState(15);
   const [rotation, setRotation] = useState(8);
   const [hue, setHue] = useState(0);
   const [brightness, setBrightness] = useState(10);
   const [alpha, setAlpha] = useState(0);
   const [flipX, setFlipX] = useState(false);
-  // Re-roll replaces the previous roll (same undo step) as long as nothing else changed the map in between
-  const lastRollRef = useRef<{ base: PmsMapData; result: PmsMapData; txId: string } | null>(null);
+  // Re-roll replaces the previous roll (same undo step) as long as nothing else changed the map or the selection in between
+  const lastRollRef = useRef<{ base: PmsMapData; chosen: EditorSelection; txId: string; result: EditorDocumentSnapshot } | null>(null);
 
   const roll = (reroll: boolean) => {
     const last = lastRollRef.current;
-    const continuing = reroll && last && last.result === map;
-    const base = continuing ? last.base : map;
-    const txId = continuing ? last.txId : `prop_variation_${Date.now()}`;
-    const result = randomizeProps(base, indices, {
+    const continuing = reroll && last && last.result.map === map && selectionsEqual(last.result.selection, selection);
+    const { base, chosen, txId } = continuing ? last : { base: map, chosen: selection, txId: gestureId('prop_variation') };
+    const varied = randomizeProps(base, chosen.props, {
       seed: Math.floor(Math.random() * 2 ** 31),
       scale: scale / 100,
       rotationDeg: rotation,
@@ -439,8 +449,8 @@ export const SceneryVariationTools: React.FC<SceneryToolsProps> = ({ map, indice
       alpha,
       flipX,
     });
-    lastRollRef.current = { base, result, txId };
-    onCommit('Randomize sceneries', result, undefined, txId);
+    const result = onCommit('Randomize sceneries', varied, chosen, txId);
+    lastRollRef.current = result ? { base, chosen, txId, result } : null;
   };
 
   const row = (label: string, value: number, max: number, set: (v: number) => void, suffix: string) => (
@@ -448,6 +458,7 @@ export const SceneryVariationTools: React.FC<SceneryToolsProps> = ({ map, indice
       <span className="w-16 shrink-0 text-zinc-400 truncate">{label}</span>
       <input
         type="range"
+        aria-label={label}
         min={0}
         max={max}
         value={value}
@@ -462,7 +473,7 @@ export const SceneryVariationTools: React.FC<SceneryToolsProps> = ({ map, indice
   );
 
   return (
-    <Section title={t('Random variation')} icon={<Dices className="w-3.5 h-3.5 text-violet-300" />}>
+    <FoldSection title={t('Random variation')} icon={<Dices className="w-3.5 h-3.5 text-violet-300" />}>
       {row(t('Size'), scale, 50, setScale, '%')}
       {row(t('Angle'), rotation, 45, setRotation, '°')}
       {row(t('Hue'), hue, 60, setHue, '°')}
@@ -470,7 +481,7 @@ export const SceneryVariationTools: React.FC<SceneryToolsProps> = ({ map, indice
       {row(t('Opacity'), alpha, 128, setAlpha, '')}
       <label className="flex items-center gap-2 text-[10px] text-zinc-300">
         <input type="checkbox" checked={flipX} onChange={(e) => setFlipX(e.target.checked)} className="accent-cyan-500" />
-        <span>{t('Random horizontal mirror (Flip X)')}</span>
+        <span>{t('Random horizontal mirror')}</span>
       </label>
       <div className="grid grid-cols-2 gap-1">
         <button
@@ -491,9 +502,32 @@ export const SceneryVariationTools: React.FC<SceneryToolsProps> = ({ map, indice
           {t('Re-roll')}
         </button>
       </div>
-    </Section>
+    </FoldSection>
   );
 };
+
+/** Mirrors each picture along its own side; "Flip" in the transform card mirrors what one sees, tilt and places included */
+export const SceneryMirrorTools: React.FC<SceneryToolsProps> = ({ map, indices, onCommit }) => (
+  <FoldSection title={t('Mirror the image itself')} icon={<FlipHorizontal className="w-3.5 h-3.5 text-cyan-300" />}>
+    <div className="text-[10px] text-zinc-500 leading-snug">{t('Each scenery is mirrored in its place and keeps its tilt.')}</div>
+    <div className="grid grid-cols-2 gap-1">
+      {([
+        ['x', 'Flip scenery X', t('Left to right'), FlipHorizontal],
+        ['y', 'Flip scenery Y', t('Upside down'), FlipVertical],
+      ] as const).map(([axis, label, name, Icon]) => (
+        <button
+          key={axis}
+          type="button"
+          onClick={() => onCommit(label, flipProps(map, indices, axis))}
+          className="py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] flex items-center justify-center gap-1 cursor-pointer"
+        >
+          <Icon className="w-3 h-3" />
+          {name}
+        </button>
+      ))}
+    </div>
+  </FoldSection>
+);
 
 /** Size in percent (keeping each prop's flip and aspect), quick sizes and 15° / 90° turns around each prop's centre */
 export const SceneryScaleTools: React.FC<SceneryToolsProps> = ({ map, indices, onCommit }) => {
@@ -501,8 +535,11 @@ export const SceneryScaleTools: React.FC<SceneryToolsProps> = ({ map, indices, o
   const props = indices.map((i) => map.props[i]).filter(Boolean);
   const first = props[0];
   if (!first) return null;
-  const pctX = Math.round(Math.abs(first.scaleX) * 1000) / 10;
-  const pctY = Math.round(Math.abs(first.scaleY) * 1000) / 10;
+  const percent = (scale: number) => Math.round(Math.abs(scale) * 1000) / 10;
+  const pctX = percent(first.scaleX);
+  const pctY = percent(first.scaleY);
+  const mixedX = props.some((p) => percent(p.scaleX) !== pctX);
+  const mixedY = props.some((p) => percent(p.scaleY) !== pctY);
 
   const setPercent = (axis: 'x' | 'y' | 'both', pct: number) => {
     if (!(pct > 0)) return;
@@ -543,11 +580,11 @@ export const SceneryScaleTools: React.FC<SceneryToolsProps> = ({ map, indices, o
       <div className="flex items-center gap-2 text-[10px]">
         <span className="w-14 shrink-0 text-zinc-400">{t('Size')}</span>
         {lockAspect ? (
-          <NumberInput min={1} max={6400} step={5} value={pctX} onChange={(e) => setPercent('both', Number(e.target.value))} className={fieldCls} />
+          <NumberInput min={1} max={6400} step={5} value={pctX} mixed={mixedX} onChange={(e) => setPercent('both', Number(e.target.value))} className={fieldCls} aria-label={t('Size')} />
         ) : (
           <>
-            <NumberInput min={1} max={6400} step={5} value={pctX} onChange={(e) => setPercent('x', Number(e.target.value))} className={fieldCls} title={t('Width %')} />
-            <NumberInput min={1} max={6400} step={5} value={pctY} onChange={(e) => setPercent('y', Number(e.target.value))} className={fieldCls} title={t('Height %')} />
+            <NumberInput min={1} max={6400} step={5} value={pctX} mixed={mixedX} onChange={(e) => setPercent('x', Number(e.target.value))} className={fieldCls} title={t('Width %')} />
+            <NumberInput min={1} max={6400} step={5} value={pctY} mixed={mixedY} onChange={(e) => setPercent('y', Number(e.target.value))} className={fieldCls} title={t('Height %')} />
           </>
         )}
         <span className="text-zinc-500">%</span>
@@ -612,11 +649,11 @@ export const SceneryHazeTools: React.FC<{ map: PmsMapData; onCommit: CommitFn }>
   const [back, setBack] = useState(45);
   const [middle, setMiddle] = useState(15);
   const [front, setFront] = useState(0);
-  const count = map.props.filter((p) => p.active && p.level <= 2 && p.style > 0 && p.style <= map.scenery.length).length;
+  const count = hazedProps(map, { back, middle, front }).length;
   const row = (label: string, value: number, set: (v: number) => void) => (
     <div className="flex items-center gap-2 text-[10px]">
       <span className="w-16 shrink-0 text-zinc-400 truncate">{label}</span>
-      <input type="range" min={0} max={100} value={value} onChange={(e) => set(Number(e.target.value))} className="flex-1 accent-cyan-400" />
+      <input type="range" aria-label={label} min={0} max={100} value={value} onChange={(e) => set(Number(e.target.value))} className="flex-1 accent-cyan-400" />
       <span className="w-10 text-right font-mono text-zinc-400">{value}%</span>
     </div>
   );
@@ -634,6 +671,7 @@ export const SceneryHazeTools: React.FC<{ map: PmsMapData; onCommit: CommitFn }>
               key={h}
               type="button"
               onClick={() => setColor(h)}
+              title={h}
               className="w-4 h-4 rounded-sm border border-white/15 hover:border-white/50 cursor-pointer"
               style={{ backgroundColor: h }}
             />
@@ -645,7 +683,7 @@ export const SceneryHazeTools: React.FC<{ map: PmsMapData; onCommit: CommitFn }>
       {row(t('Front (2)'), front, setFront)}
       <button
         type="button"
-        disabled={count === 0 || (back === 0 && middle === 0 && front === 0)}
+        disabled={count === 0}
         onClick={() =>
           onCommit(
             'Depth haze',

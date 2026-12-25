@@ -13,54 +13,46 @@ import {
   EditorSaveDestination,
   EditorSaveRequest,
   EditorSaveResponse,
+  EditorVersion,
+  EditorVersionList,
 } from '../shared/apiTypes';
 import {
   checkSoldatMapLimits,
+  mapLimitCounts,
   parsePmsFull,
+  parsePmsSummary,
   PmsBounds,
   soldatCrc32,
 } from '../shared/pmsParser';
+import { checkArchiveGameplay } from './archiveGameplayCheck';
 import { readStudioProjectData } from '../shared/studioProjectData';
-import { t } from './i18n';
+import { mapFileNameProblem, mapFileStem } from '../shared/mapFileName';
+import { MAP_AI_MODES, validDrawingId } from '../shared/mapgen/api';
+import { t, tText } from './i18n';
 import { readJsonStoreFile } from './jsonStoreFile';
+import { BackupSession } from './backupFolder';
+import { EditorVersions } from './editorVersions';
+import { logOnce } from './apiErrors';
 import {
-  BackupSession,
   GeneratedOutputRegistry,
   WorkshopError,
   writeFileAtomic,
 } from './safeFileWriter';
 import { SoldatMapScanner } from './soldatScanner';
 import { diskPathKey } from './diskPath';
+import { followWrittenMap, type MapNotes } from './carriedRecords';
 
 const ALLOWED_IMAGE_EXT = new Set(['.bmp', '.png', '.jpg', '.jpeg', '.gif', '.tga']);
-const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MAX_DRAFTS_KEPT = 30;
 const MAX_PREFABS_KEPT = 500;
+const DISCARDED_DAYS = 7;
 
-export function sanitizeMapBaseName(raw: string): string {
-  const trimmed = String(raw || '')
-    .trim()
-    .replace(/\.pms$/i, '')
-    .trim();
-  if (!trimmed) {
-    throw new WorkshopError(t('Enter a map file name.'), 400);
-  }
-  if (/[<>:"/\\|?*\x00-\x1F]/.test(trimmed) || trimmed.includes('..') || /[.\s]$/.test(trimmed)) {
-    throw new WorkshopError(
-      t('Invalid map file name "{name}" — avoid special path characters.', { name: trimmed }),
-      400
-    );
-  }
-  if (WINDOWS_RESERVED_NAMES.test(trimmed)) {
-    throw new WorkshopError(
-      t('Invalid map file name "{name}" — reserved system name.', { name: trimmed }),
-      400
-    );
-  }
-  if (trimmed.length > 64) {
-    throw new WorkshopError(t('Map file name is too long (maximum 64 characters).'), 400);
-  }
-  return trimmed;
+/** The name of a map file without its extension; refuses what the rename dialog refuses (see mapFileNameProblem). */
+export function sanitizeMapBaseName(raw: string, exists = false): string {
+  const name = mapFileStem(String(raw || ''));
+  const problem = mapFileNameProblem(name, exists);
+  if (problem) throw new WorkshopError(t(problem[0], problem[1]), 400);
+  return name;
 }
 
 function sanitizeSafeToken(raw: string, fallback = 'draft'): string {
@@ -72,7 +64,10 @@ function sanitizeSafeToken(raw: string, fallback = 'draft'): string {
 }
 
 export class SoldatMapEditorService {
+  public readonly versions: EditorVersions;
   private readonly draftsDir: string;
+  /** Drafts that were thrown away, for a week */
+  private readonly discardedDir: string;
   private readonly prefabsFile: string;
 
   constructor(
@@ -80,9 +75,12 @@ export class SoldatMapEditorService {
     private readonly exportsRoot: string,
     private readonly dataDir: string,
     private readonly backupsRoot: string,
-    private readonly registry: GeneratedOutputRegistry
+    private readonly registry: GeneratedOutputRegistry,
+    private readonly notes?: MapNotes
   ) {
     this.draftsDir = path.join(this.dataDir, 'editor-drafts');
+    this.discardedDir = path.join(this.draftsDir, 'discarded');
+    this.versions = new EditorVersions(path.join(this.dataDir, 'editor-versions'));
     this.prefabsFile = path.join(this.dataDir, 'editor-prefabs.json');
   }
 
@@ -91,14 +89,6 @@ export class SoldatMapEditorService {
     const map = mapId ? this.scanner.getMapEntry(mapId) : undefined;
     if (mapId && !map) throw new WorkshopError(t('Map not found: {id}', { id: mapId }), 404);
     const root = map ? resolver.packageRootForMap(map.fullPath, map.sourceId) : undefined;
-    const edgeEntries = resolver.listCategoryEntries('textures/edges', root);
-    const edgeStems = new Set<string>();
-    for (const e of edgeEntries) {
-      const ext = path.extname(e.diskName).toLowerCase();
-      edgeStems.add(e.diskName.toLowerCase());
-      if (ext) edgeStems.add(e.diskName.slice(0, -ext.length).toLowerCase());
-    }
-
     const buildList = (category: 'textures' | 'scenery-gfx'): EditorAssetItem[] => {
       const rawEntries = resolver.listCategoryEntries(category, root);
       const out: EditorAssetItem[] = [];
@@ -106,18 +96,11 @@ export class SoldatMapEditorService {
         const ext = path.extname(item.diskName).toLowerCase();
         if (!ALLOWED_IMAGE_EXT.has(ext)) continue;
         const isVanilla = item.sourcePriority < 2 && resolver.isVanillaAsset(category, item.diskName);
-        let hasEdge: boolean | undefined;
-        if (category === 'textures') {
-          const stem = item.diskName.slice(0, -ext.length).toLowerCase();
-          hasEdge = edgeStems.has(item.diskName.toLowerCase()) || edgeStems.has(stem);
-        }
         out.push({
           name: item.diskName,
           category,
           isVanilla,
           sizeBytes: item.size,
-          sourcePriority: item.sourcePriority,
-          ...(hasEdge !== undefined ? { hasEdge } : {}),
         });
       }
       out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
@@ -151,7 +134,7 @@ export class SoldatMapEditorService {
   }
 
   public checkSaveTarget(req: EditorSaveCheckRequest): EditorSaveCheckResponse {
-    const baseName = sanitizeMapBaseName(req.baseName);
+    const baseName = sanitizeMapBaseName(req.baseName, true);
     const fileName = `${baseName}.pms`;
     const targetDir = this.resolveTargetDir(req.destination, req.customOutputFolder);
     const outputPath = path.join(targetDir, fileName);
@@ -178,7 +161,7 @@ export class SoldatMapEditorService {
       exists,
       isSameAsSource,
       existingMapTitle,
-      existingWasGeneratedByStudio: exists && this.registry.isUnchanged(outputPath),
+      isOwnSave: exists && this.isOwnPreviousSave(outputPath, req.documentId),
     };
   }
 
@@ -186,10 +169,12 @@ export class SoldatMapEditorService {
     req: EditorSaveRequest,
     options?: { skipRescan?: boolean }
   ): Promise<EditorSaveResponse> {
-    const baseName = sanitizeMapBaseName(req.baseName);
+    const baseName = sanitizeMapBaseName(req.baseName, true);
     const fileName = `${baseName}.pms`;
     const targetDir = this.resolveTargetDir(req.destination, req.customOutputFolder);
     const outputPath = path.join(targetDir, fileName);
+    const exists = fs.existsSync(outputPath);
+    sanitizeMapBaseName(baseName, exists);
 
     if (!req.pmsBase64 || typeof req.pmsBase64 !== 'string') {
       throw new WorkshopError(t('Missing PMS map payload.'), 400);
@@ -207,21 +192,13 @@ export class SoldatMapEditorService {
     } catch (err) {
       throw new WorkshopError(
         t('Refusing to save invalid PMS binary: {error}', {
-          error: err instanceof Error ? err.message : String(err),
+          error: tText(err instanceof Error ? err.message : String(err)),
         }),
         400
       );
     }
 
-    const violations = checkSoldatMapLimits({
-      polygonCount: parsed.polygons.length,
-      sectorsNum: parsed.sectorsNum,
-      propCount: parsed.props.length,
-      sceneryCount: parsed.scenery.length,
-      colliderCount: parsed.colliders.length,
-      spawnCount: parsed.spawnpoints.length,
-      waypointCount: parsed.waypoints.length,
-    });
+    const violations = checkSoldatMapLimits(mapLimitCounts(parsed));
     if (violations.length > 0) {
       throw new WorkshopError(
         t('Cannot save map because it exceeds Soldat engine limits ({limits}).', {
@@ -231,7 +208,21 @@ export class SoldatMapEditorService {
       );
     }
 
-    const exists = fs.existsSync(outputPath);
+    // The tolerant parser tidies what it reads (a non-finite transform reads as 0, links stop at 20), while untouched
+    // rows travel as the original bytes: check those bytes the way the game reads them
+    const gameplay = (() => {
+      const summary = parsePmsSummary(bytes, { inspectSectorReferences: true });
+      const found = checkArchiveGameplay(bytes, summary);
+      const problems = found.issues.map(tText);
+      if (summary.sectorsDivision < 1 || summary.sectorsNum < 1) problems.push(t('Collision grid without a usable cell size ({size}, {count})', { size: summary.sectorsDivision, count: summary.sectorsNum }));
+      if (summary.invalidSectorReferences) problems.push(t('Collision sectors name missing polygons ({n})', { n: summary.invalidSectorReferences }));
+      if (found.invalidWaypointTargets.length) problems.push(t('Bot waypoint links to missing waypoints ({n})', { n: found.invalidWaypointTargets.length }));
+      return problems;
+    })();
+    if (gameplay.length) {
+      throw new WorkshopError(t('Refusing to save invalid PMS binary: {error}', { error: gameplay.join(' · ') }), 400);
+    }
+
     if (exists && !req.confirmOverwrite) {
       throw new WorkshopError(
         t('File {file} already exists in the target folder. Confirm the overwrite to continue.', {
@@ -240,20 +231,28 @@ export class SoldatMapEditorService {
         409
       );
     }
+    // Ctrl+S names the file this editor wrote last time. If something else (another tab, another program) has
+    // replaced it since, saving again would silently drop that version, so the owner is asked instead.
+    if (exists && typeof req.expectedCrc32 === 'number' && soldatCrc32(fs.readFileSync(outputPath)) !== req.expectedCrc32) {
+      throw new WorkshopError(
+        t('File {file} changed on disk after this editor saved it. Save with the dialog to choose what to do.', {
+          file: fileName,
+        }),
+        409
+      );
+    }
 
     fs.mkdirSync(targetDir, { recursive: true });
     const backup = new BackupSession(this.backupsRoot);
-    if (exists && !this.isOwnPreviousSave(outputPath, req.documentId)) {
+    // Ctrl+S (expectedCrc32) over the document's own file piles up no copies; an overwrite agreed to in the save window always keeps one
+    if (exists && !(typeof req.expectedCrc32 === 'number' && this.isOwnPreviousSave(outputPath, req.documentId))) {
       backup.preserve(outputPath);
     }
 
-    writeFileAtomic(outputPath, bytes);
-    this.registry.record(outputPath, bytes, {
-      kind: 'editor',
-      sourceMapId: req.sourceMapId || baseName,
-      ...(req.documentId ? { documentId: String(req.documentId).slice(0, 120) } : {}),
-    });
-    this.registry.flush();
+    // Failing to keep the state before must not hold up the save itself
+    try { this.keepVersion(outputPath, bytes); }
+    catch (err) { logOnce('The state of a map before a save could not be kept', err); }
+    const records = this.writeMap(outputPath, bytes, req, backup.directory !== null);
 
     let newMapId: string | null = null;
     if (!options?.skipRescan && req.destination === 'soldat_maps') {
@@ -270,7 +269,76 @@ export class SoldatMapEditorService {
       backupDir: backup.directory,
       crc32: soldatCrc32(bytes),
       fileSize: bytes.byteLength,
+      records,
       meta: !options?.skipRescan ? this.scanner.getMeta() : undefined,
+    };
+  }
+
+  private writeMap(outputPath: string, bytes: Buffer, { sourceMapId, documentId }: Pick<EditorSaveRequest, 'sourceMapId' | 'documentId'>, backedUp: boolean) {
+    const follow = followWrittenMap(this.scanner, path.join(this.dataDir, 'generator'), sourceMapId, outputPath, this.notes);
+    writeFileAtomic(outputPath, bytes);
+    const records = follow(bytes, backedUp);
+    this.registry.record(outputPath, bytes, {
+      kind: 'editor',
+      sourceMapId: sourceMapId || path.basename(outputPath, '.pms'),
+      ...(documentId ? { documentId: String(documentId).slice(0, 120) } : {}),
+    });
+    this.registry.flush();
+    return records;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Earlier saves of a map (data/editor-versions/) and discarded drafts
+  // ---------------------------------------------------------------------------
+
+  private keepVersion(file: string, next: Uint8Array): void {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) return;
+    const before = fs.readFileSync(file);
+    if (Buffer.compare(before, next) !== 0) this.versions.keep(file, before, stat.mtimeMs);
+  }
+
+  /**
+   * The earlier saves of the file the editor saves to, or has opened when it saved nothing yet, then those of the
+   * library map the edit began with, and what was discarded in the last week.
+   */
+  public listVersions(req: { save?: EditorSaveCheckRequest; mapIds: string[] }): EditorVersionList {
+    const saved = req.save && path.join(this.resolveTargetDir(req.save.destination, req.save.customOutputFolder), `${sanitizeMapBaseName(req.save.baseName, true)}.pms`);
+    const files = [saved, ...req.mapIds.map((id) => this.scanner.getMapFilePath(id))].flatMap((file) => file || []);
+    const seen = new Set<string>();
+    const versions = files.flatMap((file, i): EditorVersion[] => {
+      const key = diskPathKey(file);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      const kept = this.versions.of(file);
+      const present = kept.length && fs.existsSync(file) ? soldatCrc32(fs.readFileSync(file)) >>> 0 : undefined;
+      return kept.flatMap(({ id, path: at, savedAt, crc32 }) => {
+        try {
+          const { polygonCount, activePropCount } = parsePmsSummary(fs.readFileSync(at));
+          return [{ id, name: path.basename(file, '.pms'), own: i === 0, savedAt, polygonCount, propCount: activePropCount, present: crc32 === present }];
+        } catch { return []; }
+      });
+    });
+    return { versions, discarded: this.listDiscarded() };
+  }
+
+  /** Puts an earlier save back in the place of the map file; the file as it is becomes an earlier save itself. */
+  public async putBackVersion(id: string, documentId?: string): Promise<EditorSaveResponse> {
+    const { file, bytes } = this.versions.open(id), sourceMapId = this.scanner.mapIdAt(file);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    this.keepVersion(file, bytes);
+    const records = this.writeMap(file, bytes, { sourceMapId, documentId }, false);
+    if (sourceMapId !== undefined) await this.scanner.scanAsync(true);
+    return {
+      baseName: path.basename(file, '.pms'),
+      fileName: path.basename(file),
+      outputPath: file,
+      newMapId: (sourceMapId !== undefined && this.scanner.getMapEntry(sourceMapId)?.id) || null,
+      backupDir: null,
+      crc32: soldatCrc32(bytes),
+      fileSize: bytes.byteLength,
+      records,
+      meta: sourceMapId !== undefined ? this.scanner.getMeta() : undefined,
     };
   }
 
@@ -289,13 +357,13 @@ export class SoldatMapEditorService {
   // Autosave Drafts (stored exclusively in data/editor-drafts/, NEVER in Soldat)
   // ---------------------------------------------------------------------------
 
-  public listDrafts(): EditorDraftSummary[] {
-    if (!fs.existsSync(this.draftsDir)) return [];
+  public listDrafts(dir = this.draftsDir): EditorDraftSummary[] {
+    if (!fs.existsSync(dir)) return [];
     const summaries: EditorDraftSummary[] = [];
-    for (const entry of fs.readdirSync(this.draftsDir, { withFileTypes: true })) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
       try {
-        const raw = JSON.parse(fs.readFileSync(path.join(this.draftsDir, entry.name), 'utf-8'));
+        const raw = JSON.parse(fs.readFileSync(path.join(dir, entry.name), 'utf-8'));
         if (raw && typeof raw.draftId === 'string' && typeof raw.baseName === 'string') {
           summaries.push({
             draftId: raw.draftId,
@@ -306,6 +374,7 @@ export class SoldatMapEditorService {
             polygonCount: Number(raw.polygonCount ?? 0),
             propCount: Number(raw.propCount ?? 0),
             fileSize: Number(raw.fileSize ?? 0),
+            ...(raw.discardedAt ? { discardedAt: Number(raw.discardedAt) } : {}),
           });
         }
       } catch {
@@ -316,20 +385,30 @@ export class SoldatMapEditorService {
     return summaries;
   }
 
+  /** Where a draft lies: among the ones to restore after a crash, or among the discarded ones */
+  private draftFile(id: string): string {
+    const [open, discarded] = [this.draftsDir, this.discardedDir].map((dir) => path.join(dir, `${id}.json`));
+    return !fs.existsSync(open) && fs.existsSync(discarded) ? discarded : open;
+  }
+
   public getDraft(draftId: string): EditorDraftPayload {
     const id = sanitizeSafeToken(draftId);
-    const filePath = path.join(this.draftsDir, `${id}.json`);
+    const filePath = this.draftFile(id);
     if (!fs.existsSync(filePath)) {
       throw new WorkshopError(t('Draft not found: {id}', { id }), 404);
     }
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-    const metadata = readStudioProjectData(raw.tunnels, raw.sketch, raw.assetMapId);
+    const metadata = readStudioProjectData(raw);
     if (!metadata) throw new WorkshopError(t('The tunnel editing data in this project is invalid.'), 400);
     return {
       ...metadata,
       draftId: String(raw.draftId),
       ...(raw.projectFile === true ? { projectFile: true } : {}),
       sourceMapId: raw.sourceMapId ?? null,
+      sourceBaseName: raw.sourceBaseName ?? null,
+      ...(typeof raw.openedMapId === 'string' ? { openedMapId: raw.openedMapId } : {}),
+      ...(raw.mapAiMode ? { mapAiMode: raw.mapAiMode } : {}),
+      ...(validDrawingId(raw.drawing) ? { drawing: raw.drawing } : {}),
       baseName: String(raw.baseName || 'untitled'),
       title: String(raw.title || ''),
       updatedAt: Number(raw.updatedAt || 0),
@@ -342,7 +421,7 @@ export class SoldatMapEditorService {
 
   public saveDraft(
     draftId: string,
-    body: { sourceMapId?: string | null; baseName: string; pmsBase64: string; tunnels?: unknown; sketch?: unknown; projectFile?: boolean; assetMapId?: unknown }
+    body: { sourceMapId?: string | null; openedMapId?: unknown; sourceBaseName?: string | null; mapAiMode?: unknown; drawing?: unknown; baseName: string; pmsBase64: string; tunnels?: unknown; sketch?: unknown; projectFile?: boolean; assetMapId?: unknown }
   ): EditorDraftSummary {
     const id = sanitizeSafeToken(draftId);
     const bytes = Buffer.from(String(body.pmsBase64 || ''), 'base64');
@@ -351,7 +430,7 @@ export class SoldatMapEditorService {
     }
     const parsed = parsePmsFull(bytes);
 
-    const metadata = readStudioProjectData(body.tunnels, body.sketch, body.assetMapId);
+    const metadata = readStudioProjectData(body);
     if (!metadata) throw new WorkshopError(t('The tunnel editing data in this project is invalid.'), 400);
     fs.mkdirSync(this.draftsDir, { recursive: true });
     const summary: EditorDraftSummary = {
@@ -364,8 +443,12 @@ export class SoldatMapEditorService {
       propCount: parsed.props.length,
       fileSize: bytes.byteLength,
     };
+    const mapAiMode = MAP_AI_MODES.find(mode => mode === body.mapAiMode);
     const payload: EditorDraftPayload = {
       ...summary, ...metadata, ...(body.projectFile === true ? { projectFile: true } : {}),
+      sourceBaseName: body.sourceBaseName ?? null, ...(mapAiMode ? { mapAiMode } : {}),
+      ...(typeof body.openedMapId === 'string' ? { openedMapId: body.openedMapId } : {}),
+      ...(validDrawingId(body.drawing) ? { drawing: body.drawing } : {}),
       pmsBase64: bytes.toString('base64'),
     };
     const filePath = path.join(this.draftsDir, `${id}.json`);
@@ -384,10 +467,50 @@ export class SoldatMapEditorService {
     return summary;
   }
 
+  /**
+   * Restoring moves the draft to a fresh id that only the restoring tab knows. A second tab restoring the same
+   * draft then gets "not found" instead of sharing the file, so neither can overwrite or delete the other's newer
+   * recovery copy (nor pass as the same writer when saving the map).
+   */
+  public claimDraft(draftId: string): EditorDraftPayload {
+    const id = sanitizeSafeToken(draftId);
+    const payload = this.getDraft(id);
+    const fresh = `${id.replace(/_r[0-9a-f]{8}$/, '').slice(0, 54)}_r${crypto.randomBytes(4).toString('hex')}`;
+    const file = this.draftFile(id);
+    const { discardedAt: _, ...raw } = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    // The new copy is on disk before the old one goes, so a crash in between keeps the work
+    writeFileAtomic(path.join(this.draftsDir, `${fresh}.json`), Buffer.from(JSON.stringify({ ...raw, draftId: fresh }), 'utf-8'));
+    fs.rmSync(file, { force: true });
+    return { ...payload, draftId: fresh };
+  }
+
   public deleteDraft(draftId: string): void {
     const id = sanitizeSafeToken(draftId);
     const filePath = path.join(this.draftsDir, `${id}.json`);
     fs.rmSync(filePath, { force: true });
+  }
+
+  /** Takes a draft out of the ones to restore and keeps it for a week. An empty map is not worth keeping. */
+  public discardDraft(draftId: string): void {
+    const id = sanitizeSafeToken(draftId), file = path.join(this.draftsDir, `${id}.json`);
+    if (!fs.existsSync(file)) return;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    if (raw.polygonCount || raw.propCount || raw.sketch) {
+      fs.mkdirSync(this.discardedDir, { recursive: true });
+      writeFileAtomic(path.join(this.discardedDir, `${id}.json`), Buffer.from(JSON.stringify({ ...raw, discardedAt: Date.now() }), 'utf-8'));
+    }
+    fs.rmSync(file, { force: true });
+    this.listDiscarded();
+  }
+
+  /** The last one first; those older than a week go. */
+  private listDiscarded(): EditorDraftSummary[] {
+    const since = Date.now() - DISCARDED_DAYS * 86_400_000;
+    return this.listDrafts(this.discardedDir).filter(({ draftId, discardedAt }) => {
+      if (discardedAt! >= since) return true;
+      fs.rmSync(path.join(this.discardedDir, `${sanitizeSafeToken(draftId)}.json`), { force: true });
+      return false;
+    }).sort((a, b) => b.discardedAt! - a.discardedAt!);
   }
 
   // ---------------------------------------------------------------------------

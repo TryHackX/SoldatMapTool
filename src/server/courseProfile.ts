@@ -3,7 +3,7 @@ import type { MapIndexEntry } from '../shared/apiTypes';
 import { STYLE_METRICS, type StyleDistribution, type StyleFold, type StyleMetric, type StyleQuantiles } from '../shared/climbLibrary';
 import { parsePmsFull, soldatCrc32 } from '../shared/pmsParser';
 import { measureClimbTerrain, representatives, type ClimbGeometryProfile } from '../shared/climbSamples';
-import { climbFamilies, collectionMember, describeCollections, type LibraryFamily, type AuditLabels } from './climbCollections';
+import { collectionMember, describeCollections, type LibraryFamily } from './climbCollections';
 
 function surfaceMix(selected: readonly MapIndexEntry[]) {
   const samples = selected.length;
@@ -19,10 +19,6 @@ function surfaceMix(selected: readonly MapIndexEntry[]) {
   }
   const percent = (n: number) => samples ? Math.round(100 * n / samples) : 0;
   return { samples, inferred, deadly: percent(deadly), hurt: percent(hurt), bounce: percent(bounce) };
-}
-
-export function climbSurfaceProfile(entries: readonly MapIndexEntry[]) {
-  return surfaceMix(climbFamilies(entries).map(f => f.entries[0]));
 }
 
 type Measurement = ReturnType<typeof measureClimbTerrain> & { jetFuel: number };
@@ -130,8 +126,7 @@ async function readProfile(families: LibraryFamily[], collection: string, fold: 
 
 // Requests for the same selection share one async read. A changed index, tag or favourite invalidates the snapshot.
 let cached: { key: string; result: ReturnType<typeof readProfile> } | undefined;
-export function loadClimbProfile(entries: readonly MapIndexEntry[], collection = 'all', fold: StyleFold = 'all', audit: AuditLabels = {}) {
-  const families = climbFamilies(entries, audit);
+export function loadClimbProfile(families: LibraryFamily[], collection = 'all', fold: StyleFold = 'all') {
   const key = JSON.stringify([collection, fold, families.map(f => f.entries.map(e =>
     [fileKey(e), e.baseName, e.sourceId, e.sourceLabel, e.title, e.modeGroupId, !!e.favorite, e.tags]))]);
   if (cached?.key === key) return cached.result;

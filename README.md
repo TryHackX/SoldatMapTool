@@ -1,250 +1,123 @@
 # Soldat Map Studio
 
-A local app for browsing, fixing and packing **Soldat / OpenSoldat** map collections. It runs on your own
-computer: a small Node.js server reads the game folder and the interface opens in your browser at
-`http://127.0.0.1:4321`. Nothing is sent to the internet.
+For the maps of **Soldat** and **OpenSoldat** (`.pms`): browse a collection of thousands of maps, see them exactly as the
+game draws them, edit and repair them, sort out copies, pack them for a server, and let a network trained on your own maps
+draw new ones. The program runs on your own computer and opens in the browser at `http://127.0.0.1:4321`. Nothing is sent to
+the internet. It speaks English and Polish, and you can add a language of your own.
 
-## Features
+## Install and start
 
-- **Map library** — an index of tens of thousands of maps (SQLite), grouped by game mode and prefix (CTF, RSCS,
-  Trenchwars, Climb, INF, HTF…), custom prefixes and categories, built-in prefixes you can move to another group or
-  turn off (**Manage prefixes**), search with filters (`props>300 tex:ananas is:fav -is:dup`), favorites, tags,
-  detection of missing files, verified duplicates and maps the game won't load (engine limits).
-- **Similar maps** — compare selected maps by terrain silhouette and scenery images to find work-in-progress
-  copies, renamed versions and near duplicates.
-- **Game-accurate 1:1 preview** (WebGL2) — sceneries, polygons, edges, background, spawn points, flags, bot
-  waypoints, colliders; object inspector under the cursor, minimap, "player view" frame, side-by-side comparison of
-  two map versions with a slider, full-size map screenshots at 100% (one map or a whole batch).
-- **Map workshop**
-  - `_f` — fixes scenery sizes stretched by the move to Soldat 1.7.1,
-  - `_o` — merges hundreds of sceneries into a few PNG layers (fewer objects, no transparency flickering),
-    with a preview before saving and a fidelity report,
-  - `_f_o` — both steps at once, also in batch mode; every file that gets overwritten is backed up first,
-  - `_a` — an archive: layers merged as in `_o`, and every remaining scenery and the polygon texture copied under
-    the map's own name, so other packs or game updates can't change how the map looks,
-  - **Wall protection** — traces long invisible Deadly strips through solid terrain (by default 1 unit wide with
-    2 units of clearance) for the whole map, only painted areas, or along a strip you draw. Paint an area pink to
-    exclude it and green to restore it; the preview shows the textured map and the triangle count before a separate
-    PMS is exported. Optionally restores collision entries that a legacy wall left out of its sector.
-- **Map editor** — edit any map or start one from a template, on the same game-accurate canvas:
-  - polygons (triangle, strip, fan, auto-triangulated shape, freehand, and **Shapes** for boxes, outlines, ramps
-    and spikes), vertex editing with welding and edge splitting, all 26 polygon types, vertex colours, light baking
-    and texture coordinates;
-  - sceneries: draw them at any size, colorize (hue / saturation / brightness), gradients, random variation and
-    depth haze; spawn points, colliders, bot waypoints and map settings;
-  - unlimited undo, symmetry with team swap, prefabs, copy / paste between maps, a live map check with one-click
-    fixes, **Poly Fixer** for touching polygon tips, a soldier playtest, the command palette (Ctrl+K);
-  - tool keys you can reassign (**F1** or **?**; picking a taken letter swaps the two tools), **F4** hides the side
-    panels;
-  - **projects** (`.smaproj`) keep the map together with a drawn route, generator settings and the jump profile;
-    **Export .pms** writes the playable map;
-  - saving checks the engine limits, rebuilds collision data only where the geometry changed, backs up files it
-    overwrites and keeps recovery drafts.
-- **Map generators and climb tools** — new maps from local example maps, climb tunnels, timed climbs, courses and
-  arenas, with a simulated soldier that checks the route from the start to the flag (see below).
-- **Server map packs** — ZIP, folder or `.smap`, split by prefix or mode, default game files left out, map list
-  for the server, CRC32 manifest, saved presets, letter-case fix for Linux servers, safe extraction of downloaded
-  archives.
-- **Clean-up** — duplicates, unused sceneries, letter case of file names (Linux). Files are moved to a backup with
-  a restore list, never deleted.
-- **Clean archive** — writes a verified, portable copy of a whole map collection (for example the SMA archive plus
-  the maps installed in the game): assets are resolved in their original package, deduplicated by SHA-256, PMS
-  references rewritten, and maps with missing files get a `missing/<map>.txt` report.
-  Guide: [clean archive and map comparison](CLEAN-ARCHIVE.md).
-- **Two languages** — English (default) and Polish; switch in **Settings** (gear icon) → *Language / Język*.
+### Windows, ready to use
 
-## Map generators and climb tools
+1. Download `SoldatMapStudio-…-windows-x64.zip` from the
+   [latest release](https://github.com/TryHackX/SoldatMapTool/releases/latest) and unpack it into a folder of its own.
+   Nothing else has to be installed.
+2. Double-click **`Start Soldat Map Studio.bat`**. Keep the black window open: closing it ends the program.
+3. Soldat is found by itself in your Steam libraries. If it lies somewhere else, choose the folder in **Settings**.
 
-- **New map → Map from examples** builds a separate, editable map from one to eight local PMS maps: the map selected
-  in the library, maps added by name or tag, or a sample of the filtered results. **Compose a new layout** matches
-  openings, joins sections and carries over scenery and material colours; **Reshape the first map** varies its
-  silhouette and keeps its waypoint links. Sky, terrain texture and palette can each come from a different
-  reference.
-- **New map → Courses and arenas** — platform time trial (Relaxed, Time trial or Expert, with a profile measured on
-  your local maps), CTF, Trenchwars and a symmetric arena. The preview draws a simulated run from the Alpha spawn to
-  the Bravo flag, with its time at 60 ticks per second.
-- **New map → Climb tunnel** — draw your own route from the start to the flag, start from **Spiral**, **Rolling
-  hills** or a tested course, or let **Automatic route** build one from direction, length, difficulty and seed.
-  Width, rock palette, surface densities, obstacles and **cave chambers** (alcoves, galleries, shafts, ice, rest
-  areas) are adjustable while you watch the preview; **Pilot run** simulates a soldier and shows the path, the
-  finish time or where it stopped.
-- **New map → Timed climb** builds a course for a target time such as **1:00**, tests section variants and
-  reports the time of a continuous run from the Alpha spawn to the Bravo flag.
-- **Tunnel (T)** in the editor draws a tunnel directly on a map. For each section you can move its bend, change the
-  landing height, bounce and local width, check the section or the whole route, rebuild it, or **compare two to four
-  variants** between the same gates. **All splits** shows section times of one continuous run, and **Route time
-  planner** moves a route towards a target time. Every change is one undo step.
-- **Library style and comparison** — gaps, rise, landing width, rebound, exposed edges and jet fuel of your
-  favourites, a tag or a source, compared by median and outer percentiles.
-- **Climb movement library** — five small practice maps with measured approach, speed and landing ranges;
-  after a stalled run, **Test targeted repairs from start** measures alternative local fixes on the whole route.
-- **Compare with player runs** — record your own runs (game version, time, finish or stop, split times) against
-  the exact route; JSON export / import moves them between browsers.
-- **Polygon: Laser Draw → Stroke mode** turns a drawn line into a platform route with jumps, deadly pits, hurt
-  zones and bounce pads weighted by your climb profile.
+### Windows and Linux, from the source
 
-The simulation is an estimate for the generated route on the way to the flag; edited courses, flag returns and race
-times in the game still need a playtest.
-
-## Local administration
-
-On the first start the browser opens the local administrator setup: choose a login and a password of at least
-12 characters. Administration is available at `/admin` and from **Settings**; everything still runs only on this
-computer (loopback). In **Settings → Local administration** you can install a Font Awesome web ZIP (with
-`webfonts/fa-solid-900.woff2`) whose Solid icons are then used by the editor tool rail.
-
-To restart a running server, use **Restart Soldat Map Studio.bat** (Windows) or `bash restart.sh` (Linux) with the
-same `PORT`. A lost administrator login can be reset locally with `node scripts/restart.mjs --reset-admin` (type
-`RESET` to confirm): the old account file is backed up and the setup address is printed. A restart ends
-administrator sessions.
-
-## Requirements
-
-| | Windows | Linux |
-|---|---|---|
-| Node.js | **22.13 or newer** (current LTS recommended) | **22.13 or newer** |
-| Browser | Edge, Chrome or Firefox with WebGL2 | Chrome, Chromium or Firefox with WebGL2 |
-| Game | a Soldat folder with `maps/`, `scenery-gfx/` and `textures/` | the same (Steam via Proton, or OpenSoldat) |
-| Extras | — | `zenity` or `kdialog` (folder pickers), `xdg-utils` (opening folders) |
-| Disk space | about 250 MB for libraries + map thumbnails | the same |
-| Optional | Python 3.10+ with numpy and Pillow — only for the extra `soldat_map_dots.py` tool | the same |
-
-Node.js 22.13 is the first version with the built-in `node:sqlite` module that the map index uses. An internet
-connection is needed only once — to install the libraries (`npm install`).
-
-## Windows
-
-1. Install **Node.js LTS** from [nodejs.org](https://nodejs.org) (the `.msi` installer with default options).
-2. Get the project: on GitHub **Code → Download ZIP** and unpack it, or:
-   ```bash
-   git clone https://github.com/TryHackX/SoldatMapTool.git
-   ```
-3. Double-click **`Start Soldat Map Studio.bat`**. The first run installs the
-   libraries and builds the interface (a few minutes), then opens the app. Keep the console window open — closing
-   it stops the app.
-4. The game folder is detected automatically from all your Steam libraries. If Soldat lives somewhere else, set the
-   path in **Settings** (gear icon).
-
-## Linux
-
-1. Install **Node.js 22.13+**. Distribution packages are often older — check `node --version`. The easiest way is
-   [nvm](https://github.com/nvm-sh/nvm):
-   ```bash
-   curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
-   ```
-   ```bash
-   nvm install 22
-   ```
-2. Install the folder pickers and the folder opener (optional — paths can also be typed in):
-   ```bash
-   sudo apt install zenity xdg-utils
-   ```
-   Fedora: `sudo dnf install zenity xdg-utils`, Arch: `sudo pacman -S zenity xdg-utils`. On KDE, `kdialog` is
-   enough.
-3. Get the project and start it:
-   ```bash
-   git clone https://github.com/TryHackX/SoldatMapTool.git
-   ```
-   ```bash
-   cd SoldatMapTool && ./start.sh
-   ```
-   The script installs the libraries, builds the interface and opens your browser. Stop it with `Ctrl+C` in the
-   terminal. If the file is not executable: `chmod +x start.sh`.
-4. Game folder:
-   - **Soldat from Steam (Proton)** is detected automatically: `~/.local/share/Steam/steamapps/common/Soldat`,
-     `~/.steam/steam/…`, Flatpak Steam and extra libraries listed in `libraryfolders.vdf`.
-   - **OpenSoldat** — in **Settings**, choose the folder that contains `maps/`, `scenery-gfx/` and `textures/`.
-5. Linux file names are case-sensitive. Maps that spell a scenery name differently from the file on disk are shown
-   by the **"Letter case mismatch (Linux)"** filter, and **Clean-up → Letter case (Linux)** renames the files.
-   A pack built with **"Fix letter case for Linux servers"** contains every spelling the maps use.
-
-## Manual start (any system)
+You need [Node.js](https://nodejs.org) 22.13 or newer (`node --version` tells; on Linux
+[nvm](https://github.com/nvm-sh/nvm) is the easiest way to a new one).
 
 ```bash
-npm install
-```
-```bash
-npm run build
-```
-```bash
-npm start
+git clone https://github.com/TryHackX/SoldatMapTool.git
+cd SoldatMapTool
 ```
 
-Then open `http://127.0.0.1:4321` (on the first start, `http://127.0.0.1:4321/admin` sets up the local
-administrator). Another port: set the `PORT` environment variable (e.g. `PORT=4400 npm start`). `npm start` runs the
-server under a small supervisor: **Restart Soldat Map Studio** works only with it (not with `npm run dev`), and the
-interface is rebuilt before the restart when its sources changed.
+- **Windows:** double-click **`Start Soldat Map Studio.bat`**.
+- **Linux:** `./start.sh` (stop it with `Ctrl+C`).
+- **By hand, on any system:** `npm install`, `npm run build`, `npm start`.
+
+The first start installs the libraries and builds the interface, which takes a few minutes once. The browser needs WebGL2:
+Edge, Chrome, Chromium and Firefox have it.
+
+On Linux the buttons that choose a folder need `zenity` or `kdialog`, the ones that open a folder `xdg-utils`; paths can also
+be typed in. Soldat from Steam (Proton, also Flatpak) is found by itself. For OpenSoldat choose the folder that holds `maps/`,
+`scenery-gfx/` and `textures/`.
+
+### Updating
+
+- **Download:** end the program and unpack the new ZIP over the old folder. **Git:** `git pull`. Then start as always:
+  new libraries and the interface are put in place by themselves.
+- Your work lies in `data/` and `exports/`, which no update touches. A newer version may convert its files and keeps the old
+  ones beside them; copy `data/` first if you want to be able to go back.
+- The first start after an update may read every map once more (about 15 seconds for 13,500 maps).
+
+## What it does
+
+- **Library**: an index of tens of thousands of maps by game mode, prefix and category, with a search such as
+  `ctf props>300 tex:ananas`, tags, favourites, stars, missing files, duplicates and maps the game will not load.
+- **Exact view** (WebGL2): the drawing order, edges, weather and moving pictures of Soldat 1.7.1, with polygon types, spawn
+  points, flags, colliders and bot paths on top. Two maps side by side or with a slider, and a list of what differs.
+- **Editor**: polygons, vertices, all 26 polygon types, scenery, spawn points, colliders, bot paths and map settings, with
+  unlimited undo, mirrored decorating, a live check that repairs everything safe with one click, scenery found
+  by what it shows ("wooden bridge"), a picture turned into polygons where it lies on the map, projects and recovery drafts,
+  and the last ten saves of every map to go back to. A soldier walks the map
+  as in the game, and colours show where he can get to. The right button offers what can be done with the object
+  under the pointer, as it does with a map of the list. **F1** lists the keys.
+- **Ctrl+K** finds every command, in the library also any map by its name. **Settings → Problems** says what is wrong, what
+  works on this computer, and restarts the program. **Alt+Shift** and a click correct a text of a translation where it stands.
+- **Map AI**: draws whole maps for a game mode with networks trained on your own library. It needs a trained model: see
+  [MAP-AI.md](MAP-AI.md).
+- **Tunnels**: draws a climb route with obstacles and has a simulated soldier try it.
+- **Map Workshop**: repairs scenery sizes that Soldat 1.7.1 stretches (`_f`), merges hundreds of sceneries into a few layers
+  (`_o`), makes an archive with files of its own (`_a`), writes copies without missing scenery (`_m`) and protects walls with
+  thin deadly strips (`_g`). One map or a whole list; what gets replaced is backed up first.
+- **Clean-up**: finds the same map under another name, unused scenery and wrong letter case (Linux). Files go into a backup
+  with a list, and **Undo** or **Deleted maps** brings them back.
+- **Packs for a server**: ZIP, folder or `.smap`, without the files every player has, with a map list and checksums. **Make
+  ready for a server** repairs copies of the ticked maps, checks and packs them in one go. Looks
+  into downloaded packs and adds their maps.
+- **Clean archive**: turns a whole old collection into a tidy copy with everything its maps need: [guide](CLEAN-ARCHIVE.md).
+- **Screenshots**: a whole map at 100 or 200 %, one or all of them, also without its background, many maps on one sheet, short
+  films with moving scenery and weather, and copying to paste a picture elsewhere.
+
+Copies made by the program carry an ending (`_e` for the editor), and an original is only replaced when you agree.
+
+## Your data
+
+| Folder | What lies there |
+|---|---|
+| `data/` | settings, ratings, categories, tags, drafts, earlier saves of maps, backups (`data/backups/`), logs, and what the AI has learned (`data/generator/`) |
+| `exports/` | packs, screenshots and maps you do not save into the game folder |
+
+Ratings, categories, tags, corrections and settings are copied by themselves on every day you work. In **Settings → Copies of
+your work** choose a second folder on another disk, and put a copy back from there. Both folders stay on your computer. The
+server answers only on `127.0.0.1` and refuses requests of other websites; the page for the AI training asks for a password.
+
+## When something does not work
+
+- **"Node.js not found" or "no built-in node:sqlite module"**: install Node.js 22.13 or newer and open a new window.
+- **The port is in use**: another program uses 4321. Set another one: `$env:PORT=4400; npm start` in PowerShell,
+  `PORT=4400 ./start.sh` on Linux. When it is Map Studio itself, a second start opens the running one.
+- **No picture of the map**: the browser needs WebGL2, test it at <https://get.webgl.org/webgl2/>.
+- **The interface hangs after an update**: **`Restart Soldat Map Studio.bat`**, on Linux `bash restart.sh`.
+- **The password for the training is lost**: `node scripts/restart.mjs --reset-admin` while the program runs.
 
 ## For developers
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | server with auto-restart + Vite interface with hot reload (`http://localhost:5173`) |
-| `npm test` | automated tests (`node:test`) |
-| `npm run quality:climb` | six tunnel fixtures, PMS round-trips, geometry, times, pilot traces and splits in `exports/climb-quality.json` |
-| `npm run quality:courses` | seeded checks for platform, CTF, trench and symmetric courses |
-| `npm run quality:history` | 100 edits, undo and redo at 500, 2500 and 5000 polygons with retained heap and p95 commit time |
-| `/scripts/editor-frames.html` on the local Vite dev server | 60 measured frames per size with the WebGL viewport and editor overlay. Keep the tab in the foreground to measure refresh cadence. |
-| `npm run typecheck` | TypeScript type check |
-| `npm run test:pms` | reads every map in the game folder (parser test on a real collection) |
+| `npm run dev` | server and interface with reload at `http://localhost:5173` |
+| `npm test`, `npm run typecheck` | tests (`node:test`) and types |
+| `node scripts/texts.mjs` | adds, finds and checks the texts of a language |
+| `node scripts/portable.mjs` | makes the download for Windows from the last commit |
+| `npm run quality:climb`, `npm run quality:history` | checks of the tunnels and of undo on large maps |
 
-Layout: server in `src/server` (Express 5, `node:sqlite`, `sharp`), interface in `src/client` (React 19, Vite,
-Tailwind, WebGL2), shared code in `src/shared` (`.pms` parser, API types). Texts are written in English in the code;
-Polish translations live in `src/client/i18n/pl/` and `src/server/i18nPl.ts`. Compatibility with the game is checked
-directly against the OpenSoldat sources.
+The server is in `src/server` (Express 5, `node:sqlite`, `sharp`), the interface in `src/client` (React 19, Vite, Tailwind,
+WebGL2), what both share in `src/shared` (`.pms` reader and writer, limits of the game, movement of the soldier). Every text
+stands in English in the code; the words of a language are one file in `languages/`, with a part
+`search` for finding pictures by what they show. Behaviour of the game is checked
+against the OpenSoldat sources: [THIRD-PARTY.md](THIRD-PARTY.md).
 
-## Extra tool: CTF reachability template (optional, Python)
+## More to read
 
-`soldat_map_dots.py` is a separate command-line script — the app does not need it. It renders a `.pms` map as a
-clean template image and marks with dots the places players can reach from the Alpha spawns (red), the Bravo spawns
-(blue) or both (purple), taking gravity, platforms and the map's jet amount into account. Handy for planning and
-checking CTF maps.
-
-It needs Python 3.10 or newer and two libraries:
-
-```bash
-pip install numpy pillow
-```
-
-Usage:
-
-```bash
-python soldat_map_dots.py path/to/ctf_Ash.pms -o ctf_Ash_dots.png
-```
-
-Options: `--step` (dot spacing in px, default 5), `--width` (image width, default 1920), `--dot-radius`,
-`--clearance` (distance from walls) and `--no-dots` (template only); `--help` lists them all. On Linux use
-`python3`; if `pip` refuses to install into the system Python, install `python3-numpy` and `python3-pil` from your
-distribution or use a virtual environment.
-
-## Where the data lives
-
-- `data/` — settings (`config.json` with this computer's paths), the map index, thumbnails, backups
-  (`data/backups/`), the server log (`data/logs/`), editor recovery drafts (`data/editor-drafts/`), prefabs, the
-  local administrator account (`data/admin/`) and short-lived restart tokens (`data/runtime/`).
-- `exports/` — packs, map screenshots and `_f`/`_o`/`_a` maps when they are not saved into the game folder;
-  `exports/edited_maps/` holds editor saves made there, `exports/guarded-maps/` the wall protection maps and
-  `exports/clean-archives/` the clean archives.
-
-Both folders are local and never go into the repository. The server listens only on `127.0.0.1` and rejects
-requests from other websites, so other computers on the network and web pages cannot reach it.
-
-## Troubleshooting
-
-- **"Node.js not found" / "no node:sqlite module"** — install Node.js 22.13 or newer and open a new console window.
-- **Port 4321 is busy** — the app is already running in another window or another program uses the port; close it
-  or set `PORT`.
-- **Blank map preview** — the browser must support WebGL2 (check at <https://get.webgl.org/webgl2/>).
-- **Linux: "Choose folder" does nothing** — install `zenity` or `kdialog`, or type the path in.
-
-## Changelog
-
-Version history: [`CHANGELOG.md`](CHANGELOG.md).
+[Map AI and training](MAP-AI.md) · [Clean archive](CLEAN-ARCHIVE.md) · [Finding similar maps](SIMILAR-MAPS.md) ·
+[AI for developers](scripts/ai/README.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
-You may use the program for any purpose, including commercial use. Every modified version and every project that
-uses code or other parts of Soldat Map Studio must credit **TryHackX** as a co-author, with a link to this
-repository. Full text: [`LICENSE`](LICENSE).
-
-Soldat and OpenSoldat belong to their respective authors; this project is not officially affiliated with them.
+You may use the program for any purpose, also commercially. Every modified version and every project that uses code or other
+parts of it must name **TryHackX** as a co-author, with a link to this repository: [LICENSE](LICENSE). Soldat and OpenSoldat
+belong to their authors; this project is not officially connected with them.

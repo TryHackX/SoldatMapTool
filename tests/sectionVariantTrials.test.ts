@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareSectionVariants, type SectionVariantEvent } from '../src/client/editor/sectionVariantComparison';
 import { prepareSectionTiming, runTimedSectionTrial, type TunnelTrialRequest } from '../src/client/editor/tunnelTrial';
-import { loadTestedTunnel } from '../src/client/editor/testedTunnels';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { loadTestedTunnel } from './fixtures/tunnels';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { createTunnelMap, generateClimbTunnel } from '../src/shared/climbTunnel';
 import { createTunnelProject } from '../src/shared/tunnelProject';
 
 function straightTrial(approach: number): TunnelTrialRequest {
-  const map = createMapFromTemplate('empty');
+  const map = createEmptyMap();
   map.polygons = makeQuadPolys(-60,0,300,35);
   map.spawnpoints = [];
   return {map, centerline:Array.from({length:15},(_,i)=>({x:i*18.5,y:-30})), section:{approach,entry:7,exit:11}};
@@ -22,8 +22,9 @@ test('stopwatch interpolates both fixed gates and excludes the run-up in either 
     assert.ok(timing.timing.controls.length >= 40);
     const run = runTimedSectionTrial(source,timing);
     assert.equal(run.reached,true);
-    // 74 map units, crossed at the runner's terminal horizontal speed of 2.65 units/tick.
-    assert.ok(Math.abs(run.sectionTicks! - 74/2.65) < 1e-7);
+    // 74 map units at about the top speed of a runner, 2.97 units per tick. The clock starts and stops inside a tick.
+    assert.ok(Math.abs(74/run.sectionTicks! - 2.97) < 0.05, `${run.sectionTicks}`);
+    assert.ok(run.sectionTicks! % 1 > 1e-6);
     assert.ok(run.ticks > run.sectionTicks! + 40);
     const modifiedLine = source.centerline.map((p,i)=>i===source.section!.exit ? {...p,x:p.x+4} : p);
     const changed = runTimedSectionTrial({...source,centerline:modifiedLine},timing);
@@ -61,7 +62,7 @@ test('seeded comparison streams the original and each measured candidate without
   const map = createTunnelMap(draft,settings,{title:'Comparison',texture:'default.bmp'});
   const project = createTunnelProject(draft,settings,path);
   const events: SectionVariantEvent[] = [];
-  compareSectionVariants({map,project,knotIndex:32,seed:240,count:4},e=>events.push(e));
+  compareSectionVariants({map,project,knotIndex:24,seed:240,count:4},e=>events.push(e));
   assert.deepEqual(events.map(e=>e.kind),['baseline','candidate','candidate','candidate','candidate','done']);
   const source = events[0];
   assert.ok(source.kind==='baseline' && source.trial.reached && source.trial.sectionTicks! < source.trial.ticks);

@@ -5,6 +5,7 @@ import type { TunnelProject } from '@shared/tunnelProject';
 import { locale, t } from '../../i18n';
 import { startSectionVariantTrials, type SectionVariantReport } from '../sectionVariantTrials';
 import type { TunnelTrialResult } from '../tunnelTrial';
+import { MAX_SEED, randomSeed } from './TunnelControls';
 
 interface Props {
   map: PmsMapData;
@@ -12,7 +13,6 @@ interface Props {
   knotIndex: number;
   locked: boolean;
   selected: SectionVariantReport | null;
-  recheckRoute?: boolean;
   fromSplit?: boolean;
   onPreview: (variant: SectionVariantReport | null) => void;
   onApply: (variant: SectionVariantReport) => void;
@@ -37,11 +37,6 @@ const field = 'mt-1 block w-full rounded-md border border-zinc-700 bg-zinc-950 p
 const secondary = 'rounded-md border border-zinc-700 px-2 py-1.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40';
 const time = new Intl.NumberFormat(locale, {minimumFractionDigits:2, maximumFractionDigits:2});
 const number = new Intl.NumberFormat(locale, {maximumFractionDigits:2});
-const maxSeed = 0x7fffffff;
-
-function randomSeed() {
-  return crypto.getRandomValues(new Uint32Array(1))[0] & maxSeed;
-}
 
 function centiseconds(trial?: TunnelTrialResult) {
   if (trial?.reached && typeof trial.sectionTicks === 'number' && trial.sectionTicks > 0) return Math.round(trial.sectionTicks * 100 / 60);
@@ -66,11 +61,11 @@ function differences(report: SectionVariantReport, project: TunnelProject, knotI
 
 function trialStatus(trial?: TunnelTrialResult) {
   if (!trial) return t('Awaiting trial');
-  if (trial.reached) return t('Model passed');
+  if (trial.reached) return t('Pilot passed');
   if (trial.reason === 'budget') return t('Unconfirmed · search limit');
   if (trial.reason === 'no-run-up') return t('Unconfirmed · no safe start');
   if (trial.reason === 'invalid-route' || trial.reason === 'missing-spawn' || trial.reason === 'missing-flag') return t('No valid trial');
-  return t('Unconfirmed · model stopped');
+  return t('Unconfirmed · pilot stopped');
 }
 
 interface ResultRowProps {
@@ -118,7 +113,7 @@ function ResultRow({name,group,current,trial,rejection,summary,referenceTime,fas
   </label>;
 }
 
-export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selected,recheckRoute,fromSplit,onPreview,onApply,onClose}: Props) {
+export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selected,fromSplit,onPreview,onApply,onClose}: Props) {
   const [count,setCount] = useState(4);
   const [seed,setSeed] = useState(() => String(randomSeed()));
   const [batch,setBatch] = useState<Batch | null>(null);
@@ -126,7 +121,7 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
   const generation = useRef(0);
   const group = useId();
   const working = batch?.phase === 'running';
-  const validSeed = /^\d+$/.test(seed) && Number(seed) <= maxSeed;
+  const validSeed = /^\d+$/.test(seed) && Number(seed) <= MAX_SEED;
 
   useEffect(() => {
     if (fromSplit) run(Number(seed));
@@ -142,7 +137,7 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
   }
 
   function run(batchSeed: number) {
-    if (job.current || !Number.isInteger(batchSeed) || batchSeed < 0 || batchSeed > maxSeed) return;
+    if (job.current || !Number.isInteger(batchSeed) || batchSeed < 0 || batchSeed > MAX_SEED) return;
     const token = ++generation.current;
     onPreview(null);
     setBatch({phase:'running',candidates:[]});
@@ -171,7 +166,7 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
 
   function reroll() {
     const next = randomSeed();
-    const distinct = next === Number(seed) ? (next + 1) & maxSeed : next;
+    const distinct = next === Number(seed) ? (next + 1) & MAX_SEED : next;
     setSeed(String(distinct));
     run(distinct);
   }
@@ -181,7 +176,7 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
   const best = batch?.phase === 'complete' && times.length > 1 ? Math.min(...times) : undefined;
   return <section aria-label={t('Compare section variants')} className="space-y-3 text-xs text-zinc-200">
     {fromSplit && <h3 className="text-sm font-semibold text-cyan-200">{t('Variants for section {n}',{n:knotIndex})}</h3>}
-    <p className="text-[11px] leading-relaxed text-zinc-400">{t('The model times each section between the same entry and exit. The run-up is excluded.')}</p>
+    <p className="text-[11px] leading-relaxed text-zinc-400">{t('The pilot times each section between the same entry and exit. The run-up is excluded.')}</p>
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (validSeed) run(Number(seed)); }}>
       <div className="grid grid-cols-[minmax(4rem,0.7fr)_minmax(0,1fr)] gap-2">
         <label>{t('Variant count')}
@@ -190,7 +185,7 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
           </select>
         </label>
         <label>{t('Seed')}
-          <input type="number" min={0} max={maxSeed} step={1} value={seed} className={field+' font-mono'} disabled={working}
+          <input type="number" min={0} max={MAX_SEED} step={1} value={seed} className={field+' font-mono'} disabled={working}
             onChange={e=>{setSeed(e.target.value); clearResults();}}/>
         </label>
       </div>
@@ -227,7 +222,7 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
       <button type="button" disabled={locked || !selectedResult || !!selectedResult.reason}
         onClick={()=>{if (!locked && selectedResult && !selectedResult.reason) onApply(selectedResult);}}
         className="flex-1 rounded-md bg-cyan-400 px-2 py-2 font-semibold text-zinc-950 hover:bg-cyan-300 disabled:bg-zinc-800 disabled:text-zinc-500">
-        {recheckRoute ? t('Apply and recheck the route') : t('Apply selected variant')}
+        {t('Apply selected variant')}
       </button>
     </div>
   </section>;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dragShapeOutline, type ShapeOrientation } from '../src/client/editor/dragShapes';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { createEmptyMap } from '../src/shared/emptyMap';
 import { createPolygonFromPoints, earClipTriangulate, hasInwardNormals, polygonSignedArea2, prepareMapForSave } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 
@@ -17,7 +17,7 @@ test('drag shapes preserve their physical bounds and material when triangulated 
       assert.equal(tris.reduce((sum, tri) => sum + polygonSignedArea2(...tri), 0), mode === 'rect' ? 4800 : 2400);
       const color = { r: 180, g: 95, b: 87, a: 220 };
       const polygons = tris.map(tri => createPolygonFromPoints(tri, { color, polyType: 18, bounciness: 2.3 }));
-      const saved = parsePmsFull(serializePms(prepareMapForSave({ ...createMapFromTemplate('empty'), polygons }, { geometryDirty: true })));
+      const saved = parsePmsFull(serializePms(prepareMapForSave({ ...createEmptyMap(), polygons }, { geometryDirty: true })));
       assert.equal(saved.polygons.length, tris.length);
       for (const poly of saved.polygons) {
         assert.ok(hasInwardNormals(poly));

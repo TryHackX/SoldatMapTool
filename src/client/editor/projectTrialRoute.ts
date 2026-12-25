@@ -29,7 +29,7 @@ export function projectSplitAnchors(project: Pick<TunnelProject,'axis'|'restKnot
   });
 }
 
-export function projectMapMarkers(map: PmsMapData, project: TunnelProject) {
+function projectMapMarkers(map: PmsMapData, project: TunnelProject) {
   const others = (map.editorTunnels ?? []).filter(p=>p.id !== project.id);
   const same = (a: {team:number;x:number;y:number}, b: {team:number;x:number;y:number}) =>
     a.team === b.team && a.x === b.x && a.y === b.y;

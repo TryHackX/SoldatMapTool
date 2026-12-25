@@ -1,5 +1,6 @@
 import { diskPathKey, portableSegment } from './diskPath';
 import { confirmedDuplicateGroups } from './duplicateMapContent';
+import { mapFileNameProblem, mapFileStem } from '../shared/mapFileName';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -13,7 +14,9 @@ import {
   UnusedSceneryItem,
   UnusedSceneryReport,
 } from '../shared/apiTypes';
+import { errorText } from './apiErrors';
 import { t } from './i18n';
+import { copyToDisk, createStampedDir, writeBackupList, type BackedUpFile } from './backupFolder';
 import { SoldatMapScanner } from './soldatScanner';
 
 const MAX_UNUSED_ITEMS = 5000;
@@ -80,12 +83,14 @@ function toDuplicateFile(e: MapIndexEntry): DuplicateMapFile {
 }
 
 /**
- * Which copy to keep by default: the game's own `maps/` folder first, then names without copy markers
- * ("(2)", "kopia", "_old"), then outside `downloads/`, then the shortest name, then the oldest file.
+ * Which copy to keep by default: the game's own `maps/` folder first, since the game plays no other, then the copy the
+ * owner rated, then names without copy markers ("(2)", "kopia", "_old"), then outside `downloads/`, then the shortest
+ * name, then the oldest file.
  */
-export function suggestKeeper(files: DuplicateMapFile[]): string {
+function suggestKeeper(files: DuplicateMapFile[]): string {
   const rank = (f: DuplicateMapFile) => [
     f.sourceId === 'soldat' ? 0 : 1,
+    -(f.keep ?? 0),
     COPY_MARKERS.test(f.baseName) ? 1 : 0,
     /[\\/]downloads[\\/]/i.test(f.fullPath) ? 1 : 0,
     f.baseName.length,
@@ -100,10 +105,11 @@ export function suggestKeeper(files: DuplicateMapFile[]): string {
   return sorted[0].id;
 }
 
-export function listDuplicateGroups(scanner: SoldatMapScanner): DuplicatesResponse {
+export function listDuplicateGroups(scanner: SoldatMapScanner,
+  ownerWord?: (entry: MapIndexEntry) => Pick<DuplicateMapFile, 'record' | 'keep'>): DuplicatesResponse {
   const groups: DuplicateGroup[] = [];
   for (const entries of scanner.getDuplicateEntryGroups()) {
-    const files = entries.map(toDuplicateFile);
+    const files = entries.map((e) => ({ ...toDuplicateFile(e), ...ownerWord?.(e) }));
     const firstName = files[0].baseName.toLowerCase();
     groups.push({
       crc32: entries[0].crc32 >>> 0,
@@ -125,12 +131,13 @@ export function listDuplicateGroups(scanner: SoldatMapScanner): DuplicatesRespon
 /**
  * Moves the chosen duplicate files into `data/backups/duplicates-<time>/` (with a restore list).
  * Refuses the whole request when a group would lose its last copy or an id is not a duplicate at all.
+ * `kept` names the identical map that stays for every one that was to go.
  */
 export async function moveDuplicateMaps(
   scanner: SoldatMapScanner,
   mapIds: string[],
   backupsRoot: string
-): Promise<LibraryMoveResult> {
+): Promise<LibraryMoveResult & { kept: Map<string, string> }> {
   const remove = new Set(mapIds);
   const groupOf = new Map<string, MapIndexEntry[]>();
   const previouslyDuplicate = new Map<string,string>();
@@ -157,6 +164,7 @@ export async function moveDuplicateMaps(
     }
   }
 
+  const kept = new Map<string, string>();
   // The groups come from the last scan: right before moving, each file must be unchanged on disk and a
   // byte-identical copy that stays (a different physical file, not the same one seen through a link) must exist
   for (const id of remove) {
@@ -189,20 +197,20 @@ export async function moveDuplicateMaps(
         409
       );
     }
+    kept.set(id, keeper.id);
   }
 
   const session = new MoveToBackupSession(backupsRoot, 'duplicates');
   for (const id of remove) {
     const entry = scanner.getMapEntry(id);
     if (!entry) continue;
-    await session.move(entry.fullPath, path.join(portableSegment(entry.sourceLabel || entry.sourceId,'source'), entry.fileName));
+    session.add(entry.fullPath, path.join(portableSegment(entry.sourceLabel || entry.sourceId,'source'), entry.fileName));
   }
-  session.writeRestoreList();
-  return session.result();
+  return { ...(await session.run()), kept };
 }
 
 // ---------------------------------------------------------------------------------------------------
-// C3: scenery files no indexed map references
+// Scenery files no indexed map references
 // ---------------------------------------------------------------------------------------------------
 
 function stemOf(name: string): string {
@@ -265,6 +273,7 @@ export function computeUnusedScenery(scanner: SoldatMapScanner): UnusedSceneryRe
     unusedBytes: unused.reduce((acc, i) => acc + i.size, 0),
     items: unused.slice(0, MAX_UNUSED_ITEMS),
     truncated: unused.length > MAX_UNUSED_ITEMS,
+    unavailableSources: scanner.getScanStatus().unavailableSources,
     allUnusedNames: unused.map((i) => i.name),
   };
 }
@@ -275,7 +284,22 @@ export async function moveUnusedScenery(
   names: string[],
   backupsRoot: string
 ): Promise<LibraryMoveResult> {
+  // A map that could not be read is indexed without its scenery list: what it uses would look unused
+  const unreadable = scanner.getScanStatus().failedFiles;
+  if (unreadable > 0) {
+    throw new LibraryError(
+      t('The last scan could not read {count} map files, so the scenery they use is unknown. Nothing was moved. Repair or remove those maps, refresh the list and try again.', { count: unreadable }),
+      409
+    );
+  }
   const report = computeUnusedScenery(scanner);
+  if (report.unavailableSources.length > 0) {
+    throw new LibraryError(
+      t('These map folders cannot be read now: {folders}. Their maps may use the scenery listed here, so nothing was moved. Connect the drive or correct the folder in Settings, refresh the list and try again.',
+        { folders: report.unavailableSources.map((source) => source.path).join(', ') }),
+      409
+    );
+  }
   const stillUnused = new Set(report.allUnusedNames.map((n) => n.toLowerCase()));
   const session = new MoveToBackupSession(backupsRoot, 'unused-scenery');
   for (const raw of names) {
@@ -284,14 +308,13 @@ export async function moveUnusedScenery(
       session.fail(name, t('the file is now used by a map or no longer exists'));
       continue;
     }
-    await session.move(path.join(report.folder, name), name);
+    session.add(path.join(report.folder, name), name);
   }
-  session.writeRestoreList();
-  return session.result();
+  return session.run();
 }
 
 // ---------------------------------------------------------------------------------------------------
-// C4: letter case of scenery / texture names (Linux)
+// Letter case of scenery / texture names (Linux)
 // ---------------------------------------------------------------------------------------------------
 
 /**
@@ -344,8 +367,6 @@ export function computeCaseMismatches(scanner: SoldatMapScanner): CaseMismatchRe
   );
   return {
     files,
-    renamableCount: files.filter((f) => f.renameTo).length,
-    severalSpellingsCount: files.filter((f) => f.spellings.length > 1).length,
     affectedMaps,
   };
 }
@@ -365,7 +386,7 @@ export async function renameCaseMismatches(
     const key = `${file.category}/${file.diskName}`;
     if (file.renameTo || !byKey.has(key)) byKey.set(key,file);
   }
-  const renamed: Array<{ from: string; to: string }> = [];
+  const planned: BackedUpFile[] = [], renamed: BackedUpFile[] = [];
   const failed: Array<{ name: string; error: string }> = [];
   for (const req of requested) {
     const name = path.basename(req.diskName);
@@ -382,106 +403,239 @@ export async function renameCaseMismatches(
       });
       continue;
     }
-    const from = path.join(file.folder, file.diskName);
-    const to = path.join(file.folder, file.renameTo);
-    try {
-      // On a case-sensitive disk another file may already have the target name
-      if ((await fs.promises.readdir(file.folder)).includes(file.renameTo)) {
-        throw new Error(t('a file with this name already exists in the folder'));
-      }
-      // A case-only rename through a temporary name works on every file system (NTFS, APFS, ext4)
-      const tmp = `${from}.sms-case-${process.pid}-${Date.now()}`;
-      await fs.promises.rename(from, tmp);
-      try {
-        await fs.promises.rename(tmp, to);
-      } catch (err) {
-        await fs.promises.rename(tmp, from).catch(() => undefined);
-        throw err;
-      }
-      renamed.push({ from, to });
-    } catch (err) {
-      failed.push({ name, error: err instanceof Error ? err.message : String(err) });
-    }
+    planned.push({ from: path.join(file.folder, file.diskName), to: path.join(file.folder, file.renameTo) });
   }
 
   let backupDir: string | null = null;
-  if (renamed.length > 0) {
-    backupDir = createStampedDir(backupsRoot, 'case-renames');
-    const lines = [
-      `# ${t('Names changed by Soldat Map Studio (letter case only, content unchanged).')}`,
-      `# ${t('To undo, rename the file back to its previous name.')}`,
-      `# ${t('previous_path<TAB>new_path')}`,
-      ...renamed.map((r) => `${r.from}\t${r.to}`),
-      '',
+  if (planned.length > 0) {
+    const heading = [
+      t('Names changed by Soldat Map Studio (letter case only, content unchanged).'),
+      t('To undo, rename the file back to its previous name.'),
+      t('previous_path<TAB>new_path'),
     ];
-    fs.writeFileSync(path.join(backupDir, t('RESTORE.txt')), lines.join('\r\n'), 'utf-8');
+    const dir = listedDir(backupsRoot, 'case-renames', () => planned, heading);
+    for (const file of planned) {
+      try {
+        // On a case-sensitive disk another file may already have the target name
+        if ((await fs.promises.readdir(path.dirname(file.to))).includes(path.basename(file.to))) {
+          throw new Error(t('a file with this name already exists in the folder'));
+        }
+        await renameOnDisk(file.from, file.to);
+        renamed.push(file);
+      } catch (err) {
+        console.error(`[Soldat Map Studio] ${file.from} could not be renamed:`, err);
+        failed.push({ name: path.basename(file.from), error: errorText(err) });
+      }
+    }
+    backupDir = settledDir(dir, planned.length, renamed, heading);
   }
-  return { moved: renamed.length, failed: failed.slice(0, 200), backupDir };
+  return { moved: renamed.length, failed, backupDir };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Map management: rename or delete single map files (only when it is turned on in Settings)
+// ---------------------------------------------------------------------------------------------------
+
+/** Checks a file name typed by the user and returns it without the .pms extension */
+function cleanMapFileName(raw: unknown): string {
+  const name = mapFileStem(typeof raw === 'string' ? raw : '');
+  const problem = mapFileNameProblem(name);
+  if (problem) throw new LibraryError(t(problem[0], problem[1]));
+  return name;
+}
+
+function indexedMap(scanner: SoldatMapScanner, mapId: string): MapIndexEntry {
+  const entry = scanner.getMapEntry(mapId);
+  if (!entry) throw new LibraryError(t('Map {id} is not in the index — refresh the list.', { id: mapId }), 404);
+  return entry;
+}
+
+/** Renames the .pms file in its own folder; the content and every other file stay untouched. `before` is called when nothing
+ * is in the way of the new name, right before the file gets it. */
+export async function renameMapFile(
+  scanner: SoldatMapScanner,
+  mapId: string,
+  rawName: unknown,
+  backupsRoot: string,
+  before?: (paths: { from: string; to: string }) => void
+): Promise<{ from: string; to: string }> {
+  const entry = indexedMap(scanner, mapId);
+  const stem = cleanMapFileName(rawName);
+  const from = entry.fullPath;
+  const folder = path.dirname(from);
+  const fileName = stem + path.extname(from);
+  const to = path.join(folder, fileName);
+  if (to === from) throw new LibraryError(t('The map already has this name.'));
+  if (!fs.existsSync(from)) throw new LibraryError(t('File {path} no longer exists — refresh the list.', { path: from }), 409);
+  const caseOnly = fileName.toLowerCase() === path.basename(from).toLowerCase();
+  // Compared without letter case: on Windows "A.pms" and "a.pms" are one file, and rename would replace it
+  const taken = (await fs.promises.readdir(folder)).some(
+    (name) => name.toLowerCase() === fileName.toLowerCase() && !(caseOnly && name === path.basename(from))
+  );
+  if (taken) throw new LibraryError(t('A file named {name} already exists in this folder.', { name: fileName }), 409);
+  before?.({ from, to });
+  await renameOnDisk(from, to);
+  logMapRename(backupsRoot, from, to);
+  return { from, to };
+}
+
+/** Puts a renamed map file back under its previous name, when what belongs to it could not follow */
+export async function undoMapRename(renamed: { from: string; to: string }, backupsRoot: string): Promise<void> {
+  await renameOnDisk(renamed.to, renamed.from);
+  logMapRename(backupsRoot, renamed.to, renamed.from);
+}
+
+async function renameOnDisk(from: string, to: string): Promise<void> {
+  if (path.dirname(from) === path.dirname(to) && path.basename(from).toLowerCase() === path.basename(to).toLowerCase()) {
+    // A case-only rename through a temporary name works on every file system (NTFS, APFS, ext4)
+    const tmp = `${from}.sms-rename-${process.pid}-${Date.now()}`;
+    await fs.promises.rename(from, tmp);
+    try {
+      await fs.promises.rename(tmp, to);
+    } catch (err) {
+      await fs.promises.rename(tmp, from).catch(() => undefined);
+      throw err;
+    }
+  } else {
+    await fs.promises.rename(from, to);
+  }
+}
+
+function logMapRename(backupsRoot: string, from: string, to: string): void {
+  try {
+    fs.mkdirSync(backupsRoot, { recursive: true });
+    const log = path.join(backupsRoot, 'map-renames.log');
+    const header = fs.existsSync(log) ? '' : '# Map files renamed by Soldat Map Studio: time<TAB>previous path<TAB>new path\r\n';
+    fs.appendFileSync(log, `${header}${new Date().toISOString()}\t${from}\t${to}\r\n`, 'utf-8');
+  } catch {
+    /* The rename itself succeeded; the log is only a convenience. */
+  }
+}
+
+/** "Deletes" maps by moving them into a timestamped backup folder with a RESTORE list */
+export async function deleteMapFiles(
+  scanner: SoldatMapScanner,
+  mapIds: string[],
+  backupsRoot: string
+): Promise<LibraryMoveResult> {
+  const entries = [...new Set(mapIds)].map((id) => indexedMap(scanner, id));
+  // Never move a file that was replaced after the list the user looked at was built
+  for (const entry of entries) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(entry.fullPath);
+    } catch {
+      throw new LibraryError(t('File {path} no longer exists — refresh the list.', { path: entry.fullPath }), 409);
+    }
+    if (stat.size !== entry.fileSize || Math.abs(stat.mtimeMs - entry.mtimeMs) > 2) {
+      throw new LibraryError(
+        t('File {path} has changed since the last scan — refresh the list.', { path: entry.fullPath }),
+        409
+      );
+    }
+  }
+  const session = new MoveToBackupSession(backupsRoot, 'deleted-maps');
+  for (const entry of entries) {
+    session.add(entry.fullPath, path.join(portableSegment(entry.sourceLabel || entry.sourceId, 'source'), entry.fileName));
+  }
+  return session.run();
 }
 
 // ---------------------------------------------------------------------------------------------------
 
-/** New `<label>-<time>` folder under the backups root (suffixed when that name is taken) */
-function createStampedDir(backupsRoot: string, label: string): string {
-  const stamp = new Date().toISOString().replace(/[:T]/g, '-').replace(/\..+$/, '');
-  let dir = path.join(backupsRoot, `${label}-${stamp}`);
-  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(backupsRoot, `${label}-${stamp}_${n}`);
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+/**
+ * The folder with the list of what is about to be moved or renamed. Nothing leaves its place before the list is on the
+ * disk: after a power cut it still says where everything belongs.
+ */
+function listedDir(backupsRoot: string, label: string, files: (dir: string) => BackedUpFile[], heading?: string[]): string {
+  let dir: string | undefined;
+  try {
+    dir = createStampedDir(backupsRoot, label);
+    writeBackupList(dir, files(dir), heading);
+    return dir;
+  } catch (err) {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    throw new LibraryError(t('No file was touched, because the list of their original places could not be written: {reason}', { reason: errorText(err) }), 500);
+  }
+}
+
+/** The list once it is known which files stayed in their place. The folder goes, and the answer is null, when that is true of all of them. */
+function settledDir(dir: string, planned: number, done: BackedUpFile[], heading?: string[]): string | null {
+  if (done.length === planned) return dir;
+  try {
+    if (done.length) writeBackupList(dir, done, heading);
+    else fs.rmSync(dir, { recursive: true, force: true });
+  } catch (err) {
+    // The list then names files that never moved as well, which does no harm
+    console.error(`[Soldat Map Studio] The list in ${dir} could not be shortened:`, err);
+  }
+  return done.length ? dir : null;
+}
+
+export async function moveFile(from: string, to: string): Promise<void> {
+  await fs.promises.mkdir(path.dirname(to), { recursive: true });
+  try {
+    await fs.promises.rename(from, to);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    // Different drive (e.g. game on G:, project on C:). A power cut during the copy must not leave half a map under its name.
+    const part = to + '.part';
+    let written = part;
+    try {
+      await copyToDisk(from, part);
+      fs.renameSync(part, to);
+      written = to;
+      await fs.promises.unlink(from);
+    } catch (failure) {
+      // The backups must not claim a file that is still in its place, and must keep the only copy of one that is gone
+      if (fs.existsSync(from)) await fs.promises.rm(written, { force: true }).catch(() => undefined);
+      else if (fs.existsSync(part)) fs.renameSync(part, to);
+      throw failure;
+    }
+  }
 }
 
 /** Moves files (rename, or copy + delete across drives) into one timestamped backup folder */
 class MoveToBackupSession {
-  private dir: string | null = null;
-  private moved: Array<{ from: string; to: string }> = [];
-  private failed: Array<{ name: string; error: string }> = [];
+  private readonly planned: Array<{ from: string; rel: string }> = [];
+  private readonly targets = new Set<string>();
+  private readonly failed: Array<{ name: string; error: string }> = [];
 
   constructor(private readonly backupsRoot: string, private readonly label: string) {}
-
-  private ensureDir(): string {
-    if (!this.dir) this.dir = createStampedDir(this.backupsRoot, this.label);
-    return this.dir;
-  }
 
   public fail(name: string, error: string): void {
     this.failed.push({ name, error });
   }
 
-  public async move(from: string, relTarget: string): Promise<void> {
-    const name = path.basename(from);
-    try {
-      let target = path.join(this.ensureDir(), relTarget);
-      const ext = path.extname(target);
-      for (let n = 2; fs.existsSync(target); n++) target = `${target.slice(0, target.length - ext.length)}_${n}${ext}`;
-      await fs.promises.mkdir(path.dirname(target), { recursive: true });
-      try {
-        await fs.promises.rename(from, target);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
-        // Different drive (e.g. game on G:, project on C:): copy, verify, then delete the original
-        await fs.promises.copyFile(from, target);
-        const [a, b] = await Promise.all([fs.promises.stat(from), fs.promises.stat(target)]);
-        if (a.size !== b.size) throw new Error(t('the copy has a different size than the original'));
-        await fs.promises.unlink(from);
+  public add(from: string, relTarget: string): void {
+    const ext = path.extname(relTarget), stem = relTarget.slice(0, relTarget.length - ext.length);
+    let rel = relTarget;
+    for (let n = 2; this.targets.has(rel.toLowerCase()); n++) rel = `${stem}_${n}${ext}`;
+    this.targets.add(rel.toLowerCase());
+    this.planned.push({ from, rel });
+  }
+
+  public async run(): Promise<LibraryMoveResult> {
+    /** Everything that lies in the folder in the end */
+    const inBackup: BackedUpFile[] = [];
+    let backupDir: string | null = null, moved = 0;
+    if (this.planned.length) {
+      const inside = (dir: string) => this.planned.map(({ from, rel }) => ({ from, to: path.join(dir, rel) }));
+      const dir = listedDir(this.backupsRoot, this.label, inside);
+      for (const file of inside(dir)) {
+        try {
+          await moveFile(file.from, file.to);
+          inBackup.push(file);
+          moved++;
+        } catch (err) {
+          console.error(`[Soldat Map Studio] ${file.from} could not be moved:`, err);
+          this.fail(path.basename(file.from), errorText(err));
+          // A copy whose original disappeared meanwhile is the only one left
+          if (fs.existsSync(file.to)) inBackup.push(file);
+        }
       }
-      this.moved.push({ from, to: target });
-    } catch (err) {
-      this.failed.push({ name, error: err instanceof Error ? err.message : String(err) });
+      backupDir = settledDir(dir, this.planned.length, inBackup);
     }
-  }
-
-  public writeRestoreList(): void {
-    if (!this.dir || this.moved.length === 0) return;
-    const lines = [
-      `# ${t('Files moved by Soldat Map Studio. To restore a file, copy it back to its original path.')}`,
-      `# ${t('original_path<TAB>copy')}`,
-      ...this.moved.map((m) => `${m.from}\t${m.to}`),
-      '',
-    ];
-    fs.writeFileSync(path.join(this.dir, t('RESTORE.txt')), lines.join('\r\n'), 'utf-8');
-  }
-
-  public result(): LibraryMoveResult {
-    return { moved: this.moved.length, failed: this.failed.slice(0, 200), backupDir: this.dir };
+    return { moved, failed: this.failed, backupDir };
   }
 }

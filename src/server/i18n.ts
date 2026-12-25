@@ -1,60 +1,57 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { NextFunction, Request, Response } from 'express';
-import { SERVER_PL } from './i18nPl';
+import { ENGLISH, Translator, type Vars } from '../shared/i18n';
+import { LanguageStore } from './languages';
 
-// Server messages (API errors, warnings, generated files) are written in English; Polish comes from ./i18nPl,
-// keyed by the English text. The language is the one chosen in the UI (cookie `sms_lang`).
+// Messages of the server (errors, warnings, generated files) are written in English; the words of the language
+// chosen in the interface (cookie `sms_lang`) come from its language file.
 
-export type Lang = 'en' | 'pl';
+let languages = new LanguageStore();
+const english = new Translator(ENGLISH);
+let speaking: { version: number; translators: Map<string, Translator> } | undefined;
 
-const requestLang = new AsyncLocalStorage<Lang>();
-// Single-user local app: work that outlives a request context (stream callbacks, background jobs) uses the
-// language of the most recent request
-let lastLang: Lang = 'en';
-
-export function langOf(req: Request): Lang {
-  return /(?:^|;\s*)sms_lang=pl(?:;|$)/.test(req.headers.cookie ?? '') ? 'pl' : 'en';
+/** The application gives its own store with the translations of the owner; without it only the built-in ones speak. */
+export function useLanguages(store: LanguageStore): void {
+  languages = store;
+  speaking = undefined;
 }
 
-/** Express middleware (after the body parsers): messages created while handling a request use its language */
+function translator(id: string): Translator {
+  if (id === ENGLISH.id) return english;
+  if (speaking?.version !== languages.version) speaking = { version: languages.version, translators: new Map() };
+  let found = speaking.translators.get(id);
+  if (!found) {
+    const language = languages.get(id);
+    found = language ? new Translator(language) : english;
+    speaking.translators.set(id, found);
+  }
+  return found;
+}
+
+const requestLang = new AsyncLocalStorage<string>();
+// One person uses the application: work that outlives a request (streams, background jobs) speaks the language of
+// the latest request
+let lastLang = ENGLISH.id;
+
+export function langOf(req: Request): string {
+  return /(?:^|;\s*)sms_lang=([\w-]{2,20})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1] ?? ENGLISH.id;
+}
+
+/** Express middleware: messages created while handling a request use its language */
 export function i18nMiddleware(req: Request, _res: Response, next: NextFunction): void {
   lastLang = langOf(req);
   requestLang.run(lastLang, next);
 }
 
-export function currentLang(): Lang {
+export function currentLang(): string {
   return requestLang.getStore() ?? lastLang;
 }
 
-type Vars = Record<string, string | number>;
+/** `t('Map file not found: {id}', { id })` */
+export const t = (en: string, vars?: Vars): string => translator(currentLang()).t(en, vars);
 
-function fill(text: string, vars?: Vars): string {
-  if (!vars) return text;
-  return text.replace(/\{(\w+)\}/g, (m, key: string) => (key in vars ? String(vars[key]) : m));
-}
+/** `tp(n, '{n} file', '{n} files')`; the language file has the forms under "{n} file|{n} files" */
+export const tp = (n: number, one: string, other: string, vars?: Vars): string => translator(currentLang()).tp(n, one, other, vars);
 
-/** `t('Map file not found: {id}', { id })` — English source, Polish from the dictionary */
-export function t(en: string, vars?: Vars): string {
-  if (currentLang() === 'pl') {
-    const pl = SERVER_PL[en];
-    if (typeof pl === 'string') return fill(pl, vars);
-  }
-  return fill(en, vars);
-}
-
-function polishPluralIndex(n: number): 0 | 1 | 2 {
-  if (n === 1) return 0;
-  const d = n % 10;
-  const h = n % 100;
-  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? 1 : 2;
-}
-
-/** `tp(n, '{n} file', '{n} files')`; Polish forms [1, 2–4, 5+] come from the dictionary key "one|other" */
-export function tp(n: number, one: string, other: string, vars?: Vars): string {
-  const all: Vars = { n, ...vars };
-  if (currentLang() === 'pl') {
-    const forms = SERVER_PL[`${one}|${other}`];
-    if (Array.isArray(forms)) return fill(forms[polishPluralIndex(n)], all);
-  }
-  return fill(Math.abs(n) === 1 ? one : other, all);
-}
+/** A finished English sentence of the code, for example the reason a map file cannot be read */
+export const tText = (text: string): string => translator(currentLang()).finished(text);

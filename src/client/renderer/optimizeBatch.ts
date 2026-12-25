@@ -8,12 +8,15 @@
  */
 import { MapCompactEntry, OptimizeMapOptions, OverwritePolicy } from '@shared/apiTypes';
 import { t } from '../i18n';
+import { carriedText } from '../utils/carriedRecords';
 import { fetchAndParseMap } from '../utils/mapCache';
+import { clearSoldatAssetCache } from './assetLoader';
 import {
   checkOptimizeTarget,
   executeSceneryOptimization,
   fetchOptimizePlan,
   resolveSupersample,
+  SAVING_PROGRESS,
   SupersampleChoice,
 } from './SceneryLayerBaker';
 
@@ -30,10 +33,6 @@ export interface OptimizeBatchItemResult {
   status: OptimizeBatchItemStatus;
   detail?: string;
   derivedBaseName?: string;
-  propsBefore?: number;
-  propsAfter?: number;
-  pngBytes?: number;
-  supersample?: number;
   limitWarnings?: string[];
 }
 
@@ -60,6 +59,7 @@ export interface OptimizeBatchSummary {
   archiveMissing: number; // referenced files that were not found, so those references stay shared
   cancelled: boolean;
   stoppedEarly: boolean; // too many failures in a row (lost GPU, unwritable folder...)
+  archive: boolean;       // the kind of run, whatever the setting says since
   outputDir: string | null;
   items: OptimizeBatchItemResult[];
 }
@@ -98,6 +98,7 @@ export async function runOptimizeBatch(
     archiveMissing: 0,
     cancelled: false,
     stoppedEarly: false,
+    archive: Boolean(baseOptions.archive),
     outputDir: null,
     items: [],
   };
@@ -111,8 +112,11 @@ export async function runOptimizeBatch(
       break;
     }
     const c = candidates[i];
-    const report = (mapProgress: number, status: string) =>
+    let saving = false;
+    const report = (mapProgress: number, status: string) => {
+      saving = mapProgress >= SAVING_PROGRESS;
       onProgress({ index: i, total: candidates.length, mapName: c.baseName, mapProgress, status });
+    };
     const record = (item: Omit<OptimizeBatchItemResult, 'mapId' | 'baseName'>) => {
       summary.items.push({ mapId: c.id, baseName: c.baseName, ...item });
       summary.processed++;
@@ -122,15 +126,14 @@ export async function runOptimizeBatch(
 
     report(0, t('Preparing the merging plan...'));
     try {
+      const probeSupersample = supersampleChoice === 'auto' ? 2 : supersampleChoice;
+      const plan = await fetchOptimizePlan(c.id, { ...baseOptions, supersample: probeSupersample }, signal);
       // Baking already baked layers again only blurs them (archives included)
-      if (/_(o|a)$/i.test(c.baseName)) {
+      if (plan.mergedFrom) {
         summary.skippedDerived++;
         record({ status: 'skipped_derived', detail: t('Already an optimization result') });
         continue;
       }
-
-      const probeSupersample = supersampleChoice === 'auto' ? 2 : supersampleChoice;
-      const plan = await fetchOptimizePlan(c.id, { ...baseOptions, supersample: probeSupersample }, signal);
       // An archive still copies the files of a map without anything to merge
       if (plan.groups.length === 0 && !baseOptions.archive) {
         summary.skippedNothingToMerge++;
@@ -167,7 +170,6 @@ export async function runOptimizeBatch(
         c.id,
         mapData,
         options,
-        false,
         report,
         signal,
         undefined,
@@ -186,16 +188,14 @@ export async function runOptimizeBatch(
       summary.outputDir = parentDir(result.outputMapPath);
       record({
         status: 'done',
+        detail: result.records?.error && carriedText(result.records),
         derivedBaseName: result.derivedBaseName,
-        propsBefore: result.propsBefore,
-        propsAfter: result.propsAfter,
-        pngBytes: result.totalPngBytes,
-        supersample,
         limitWarnings: result.limitWarnings,
       });
       consecutiveFailures = 0;
     } catch (err) {
-      if (isAbort(err, signal)) {
+      // A save cannot be cancelled, so an error of one is a real error also after a cancel
+      if (!saving && isAbort(err, signal)) {
         summary.cancelled = true;
         break;
       }
@@ -215,5 +215,7 @@ export async function runOptimizeBatch(
     }
   }
 
+  // The previews may still hold the pictures from before the run
+  if (baseOptions.destination === 'soldat_maps') clearSoldatAssetCache();
   return summary;
 }

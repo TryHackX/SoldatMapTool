@@ -3,13 +3,17 @@ import sharp from 'sharp';
 import type { MapIndexEntry } from '../shared/apiTypes';
 import { parsePmsFull } from '../shared/pmsParser';
 import { decodeBmpToRgba } from './bmpDecoder';
+import { popcount32 } from './copySignature';
 
 export interface TerrainMask { rows:Uint32Array; aspect:number }
-export interface SpriteSignature { pixels:Buffer; aspect:number; bands:number[]; colour:number }
+export interface SpriteSignature { pixels:Buffer; width:number; height:number; aspect:number; bands:number[]; colour:number }
 const terrainCache=new Map<string,TerrainMask|null>();
 const spriteCache=new Map<string,SpriteSignature|null>();
-function remember<T>(cache:Map<string,T>,key:string,value:T,limit:number) {
-  if(cache.size>=limit&&!cache.has(key))cache.delete(cache.keys().next().value!);
+// More than the maps of a library or the pictures of a game folder: a search goes through all of them in the same order,
+// so with a smaller limit each one would be dropped just before it is asked for again. A mask has 128 bytes, a picture 256.
+const REMEMBERED=50_000;
+function remember<T>(cache:Map<string,T>,key:string,value:T) {
+  if(cache.size>=REMEMBERED&&!cache.has(key))cache.delete(cache.keys().next().value!);
   cache.set(key,value);return value;
 }
 async function boundedBytes(file:string,max:number) {
@@ -51,26 +55,31 @@ export async function terrainMask(entry:MapIndexEntry) {
       if(rows.some(Boolean))shape={rows,aspect:b.width/b.height};
     }
   }catch{ /* Unreadable geometry contributes no evidence. */ }
-  return remember(terrainCache,key,shape,6000);
-}
-export function bitCount(bits:number){
-  bits=bits-((bits>>>1)&0x55555555);
-  bits=(bits&0x33333333)+((bits>>>2)&0x33333333);
-  return (((bits+(bits>>>4))&0x0f0f0f0f)*0x01010101)>>>24;
+  return remember(terrainCache,key,shape);
 }
 export function compareTerrain(a:TerrainMask,b:TerrainMask) {
   let intersection=0,union=0;
-  for(let i=0;i<32;i++){intersection+=bitCount(a.rows[i]&b.rows[i]);union+=bitCount(a.rows[i]|b.rows[i]);}
+  for(let i=0;i<32;i++){intersection+=popcount32(a.rows[i]&b.rows[i]);union+=popcount32(a.rows[i]|b.rows[i]);}
   return intersection/union*(0.8+0.2*Math.min(a.aspect/b.aspect,b.aspect/a.aspect));
 }
 
-const MAX_PIXELS=4*1024**2;
+const MAX_PIXELS=4*1024**2,MAX_BYTES=16*1024**2;
+const bitmapSize=(bytes:Buffer)=>bytes.readUInt32LE(14)===12?{width:bytes.readUInt16LE(18),height:Math.abs(bytes.readInt16LE(20))}
+  :{width:bytes.readInt32LE(18),height:Math.abs(bytes.readInt32LE(22))};
+const isBitmap=(bytes:Buffer)=>bytes.length>=30&&bytes[0]===66&&bytes[1]===77;
+/** Width and height of a picture spriteSignature does not look at because it is too large; its header is enough for that */
+export async function oversized(file:string):Promise<{width:number;height:number}|null> {
+  try{
+    const bytes=await boundedBytes(file,256*1024**2);
+    const {width,height}=isBitmap(bytes)?bitmapSize(bytes):await sharp(bytes,{limitInputPixels:false}).metadata();
+    return width>0&&height>0&&(bytes.length>MAX_BYTES||width*height>MAX_PIXELS)?{width,height}:null;
+  }catch{return null;}
+}
 async function sprite(file:string) {
-  const bytes=await boundedBytes(file,16*1024**2);
+  const bytes=await boundedBytes(file,MAX_BYTES);
   let rgba:Buffer,width:number,height:number;
-  if(bytes.length>=30&&bytes[0]===66&&bytes[1]===77){
-    const os2=bytes.readUInt32LE(14)===12;
-    width=os2?bytes.readUInt16LE(18):bytes.readInt32LE(18);height=Math.abs(os2?bytes.readInt16LE(20):bytes.readInt32LE(22));
+  if(isBitmap(bytes)){
+    ({width,height}=bitmapSize(bytes));
     if(width<=0||height<=0||width*height>MAX_PIXELS)return null;
     ({rgba,width,height}=decodeBmpToRgba(bytes));
   }else{
@@ -94,7 +103,7 @@ async function sprite(file:string) {
     if(luma[i]>luma[next]+2)bands[i>>4]|=1<<(i%16);
   }
   const colour=rgb.reduce((acc,v)=>(acc<<3)|Math.min(7,Math.floor(v/visible/32)),0);
-  return {pixels,aspect:width/height,bands,colour};
+  return {pixels,width,height,aspect:width/height,bands,colour};
 }
 export async function spriteSignature(file:string) {
   try{
@@ -102,7 +111,7 @@ export async function spriteSignature(file:string) {
     if(spriteCache.has(key))return spriteCache.get(key)!;
     let image:SpriteSignature|null=null;
     try{image=await sprite(file);}catch{ /* Unsupported/corrupt images cannot match visually. */ }
-    return remember(spriteCache,key,image,6000);
+    return remember(spriteCache,key,image);
   }catch{return null;}
 }
 export function compareSprite(a:SpriteSignature,b:SpriteSignature) {

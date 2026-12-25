@@ -1,7 +1,8 @@
 import { ensureSceneryEntry } from '@shared/pmsCompiler';
 import { isPropRenderable, PmsMapData, PmsProp } from '@shared/pmsParser';
+import { mulberry32 } from '@shared/random';
 import { RgbaColor } from '@shared/soldatConstants';
-import { adjustColor, ColorAdjust, lerpColor, mulberry32, signedRandom } from './colorTools';
+import { adjustColor, ColorAdjust, lerpColor, signedRandom } from './colorTools';
 import { computePropQuadCenter } from './EditorDocument';
 
 /**
@@ -13,13 +14,18 @@ const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 64;
 
+/** Keeps the size of a scale in range and its sign, which mirrors the picture */
+export function clampScale(scale: number): number {
+  return (scale < 0 ? -1 : 1) * Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.abs(scale)));
+}
+
 function withoutRaw(p: PmsProp): PmsProp {
   const { raw: _raw, ...rest } = p;
   return rest;
 }
 
 /** Applies `fn` to every selected prop; `order` is the position inside `indices` */
-export function mapSelectedProps(
+function mapSelectedProps(
   map: PmsMapData,
   indices: ReadonlyArray<number>,
   fn: (p: PmsProp, order: number) => PmsProp
@@ -37,10 +43,19 @@ export function mapSelectedProps(
 }
 
 /** Moves `next` so its visual quad centre matches the one of `prev` (scale / rotate / flip around the centre) */
-export function keepPropCenter(prev: PmsProp, next: PmsProp): PmsProp {
+function keepPropCenter(prev: PmsProp, next: PmsProp): PmsProp {
   const a = computePropQuadCenter(prev);
   const b = computePropQuadCenter(next);
   return { ...next, x: next.x + (a.x - b.x), y: next.y + (a.y - b.y) };
+}
+
+/**
+ * How far a scenery is turned on the screen, in degrees from -180 to 180. Files also hold full turns and angles such
+ * as 315°, which look the same as -45°.
+ */
+export function propDegrees(rotation: number): number {
+  const degrees = Math.round((-rotation * 1800) / Math.PI) / 10;
+  return (Math.abs(degrees) <= 180 ? degrees : Math.round((degrees - 360 * Math.round(degrees / 360)) * 10) / 10) || 0;
 }
 
 export function setPropsTint(map: PmsMapData, indices: ReadonlyArray<number>, color: RgbaColor): PmsMapData {
@@ -119,15 +134,10 @@ export function scaleProps(
   mode: 'relative' | 'absolute' = 'relative'
 ): PmsMapData {
   if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) return map;
-  const clampMag = (v: number) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, v));
-  return mapSelectedProps(map, indices, (p) => {
-    const signX = p.scaleX < 0 ? -1 : 1;
-    const signY = p.scaleY < 0 ? -1 : 1;
-    const magX = mode === 'relative' ? Math.abs(p.scaleX) * sx : sx;
-    const magY = mode === 'relative' ? Math.abs(p.scaleY) * sy : sy;
-    const scaled = { ...withoutRaw(p), scaleX: signX * clampMag(magX), scaleY: signY * clampMag(magY) };
-    return keepPropCenter(p, scaled);
-  });
+  const scaled = (now: number, by: number) => clampScale(mode === 'relative' ? now * by : now < 0 ? -by : by);
+  return mapSelectedProps(map, indices, (p) =>
+    keepPropCenter(p, { ...withoutRaw(p), scaleX: scaled(p.scaleX, sx), scaleY: scaled(p.scaleY, sy) })
+  );
 }
 
 /** Rotates each prop around its own centre (degrees, clockwise on screen) */
@@ -138,6 +148,28 @@ export function rotatePropsInPlace(map: PmsMapData, indices: ReadonlyArray<numbe
   return mapSelectedProps(map, indices, (p) => keepPropCenter(p, { ...withoutRaw(p), rotation: p.rotation - delta }));
 }
 
+/** Turns each prop to an angle around its own centre (degrees, clockwise on screen) */
+export function setPropsRotation(map: PmsMapData, indices: ReadonlyArray<number>, degrees: number): PmsMapData {
+  return mapSelectedProps(map, indices, (p) => keepPropCenter(p, { ...withoutRaw(p), rotation: (-degrees * Math.PI) / 180 }));
+}
+
+export function setPropsAlpha(map: PmsMapData, indices: ReadonlyArray<number>, alpha: number): PmsMapData {
+  return mapSelectedProps(map, indices, (p) => ({ ...withoutRaw(p), alpha: clampByte(alpha) }));
+}
+
+export function setPropsLevel(map: PmsMapData, indices: ReadonlyArray<number>, level: 0 | 1 | 2): PmsMapData {
+  return mapSelectedProps(map, indices, (p) => ({ ...withoutRaw(p), level }));
+}
+
+/** Stretches one side of a prop to a size in world units, around its centre and without undoing a flip */
+export function setPropSize(map: PmsMapData, index: number, side: 'width' | 'height', size: number): PmsMapData {
+  const scale = side === 'width' ? 'scaleX' : 'scaleY';
+  return mapSelectedProps(map, [index], (p) =>
+    keepPropCenter(p, { ...withoutRaw(p), [scale]: (Math.max(2, size) / Math.max(1, p[side])) * (p[scale] < 0 ? -1 : 1) })
+  );
+}
+
+/** Mirrors the picture of each scenery along its own side, in its place and with its tilt */
 export function flipProps(map: PmsMapData, indices: ReadonlyArray<number>, axis: 'x' | 'y'): PmsMapData {
   return mapSelectedProps(map, indices, (p) =>
     keepPropCenter(p, axis === 'x' ? { ...withoutRaw(p), scaleX: -p.scaleX } : { ...withoutRaw(p), scaleY: -p.scaleY })
@@ -161,8 +193,8 @@ export function randomizeProps(map: PmsMapData, indices: ReadonlyArray<number>, 
     let next: PmsProp = { ...withoutRaw(p) };
     if (opts.scale) {
       const k = Math.max(0.05, 1 + signedRandom(rng) * opts.scale);
-      next.scaleX = Math.sign(p.scaleX || 1) * Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.abs(p.scaleX) * k));
-      next.scaleY = Math.sign(p.scaleY || 1) * Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.abs(p.scaleY) * k));
+      next.scaleX = clampScale(p.scaleX * k);
+      next.scaleY = clampScale(p.scaleY * k);
     }
     if (opts.rotationDeg) next.rotation = p.rotation - (signedRandom(rng) * opts.rotationDeg * Math.PI) / 180;
     if (opts.flipX && rng() < 0.5) next.scaleX = -next.scaleX;
@@ -186,13 +218,16 @@ export interface DepthHazeOptions {
   front: number; // level 2
 }
 
+/** The drawn sceneries on the layers that get any haze */
+export function hazedProps(map: PmsMapData, opts: Pick<DepthHazeOptions, 'back' | 'middle' | 'front'>): number[] {
+  const strength = [opts.back, opts.middle, opts.front];
+  return map.props.flatMap((p, i) => (isPropRenderable(p, map.scenery.length) && strength[p.level] > 0 ? [i] : []));
+}
+
 /** Blends every prop's tint towards a haze colour by scenery level: distant (back) layers fade the most */
 export function applyDepthHaze(map: PmsMapData, opts: DepthHazeOptions): PmsMapData {
-  const strength = [opts.back, opts.middle, opts.front];
-  const all = map.props.map((_, i) => i);
-  return mapSelectedProps(map, all, (p) => {
-    const k = strength[p.level] ?? 0;
-    if (!(k > 0) || !isPropRenderable(p, map.scenery.length)) return p;
+  return mapSelectedProps(map, hazedProps(map, opts), (p) => {
+    const k = [opts.back, opts.middle, opts.front][p.level];
     const c = lerpColor(p.color, { ...opts.color, a: p.color.a }, k);
     return { ...withoutRaw(p), color: { ...p.color, r: c.r, g: c.g, b: c.b } };
   });

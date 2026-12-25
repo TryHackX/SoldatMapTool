@@ -4,13 +4,16 @@ import {
   computeTransformCorners,
   PmsMapData,
   PmsProp,
-  PmsVertex,
   sectorTablePolygons,
 } from '@shared/pmsParser';
+import { smoothEdges, type SmoothEdge } from '@shared/smoothEdges';
 import { t } from '../i18n';
 import { getAssetCacheEpoch, loadSoldatAssetImage } from './assetLoader';
+import type { GifAnimation } from './gifAnimation';
 import { mapAssetSource, renderNameKey } from './mapAssetSource';
 import { RenderLayerVisibility } from './types';
+import { WEATHER_FRAGMENT, WEATHER_VERTEX, type WeatherFrame } from './weatherFrame';
+import { WEATHER_SIZE } from './weatherTexture';
 
 const VERTEX_SHADER_SRC = `#version 300 es
 precision highp float;
@@ -69,13 +72,19 @@ interface PropDrawCall {
 
 interface SceneryTextureInfo {
   tex: WebGLTexture;
-  width: number;
-  height: number;
   // UV rectangle of the real image inside the (transparent-padded) texture
   u0: number;
   v0: number;
   u1: number;
   v1: number;
+}
+
+/** An animated GIF scenery: its texture, the picture it starts with and the number of the one on the card */
+interface MovingScenery {
+  tex: WebGLTexture;
+  first: Uint8ClampedArray;
+  animation: GifAnimation;
+  shown: number;
 }
 
 interface CachedGpuTextureEntry {
@@ -85,6 +94,7 @@ interface CachedGpuTextureEntry {
   width: number;
   height: number;
   sceneryInfo?: SceneryTextureInfo;
+  moving?: MovingScenery;
   pixelatedApplied: boolean;
   bytes: number; // Approximate GPU memory (0 for shared placeholders)
   lastUsed: number; // Use clock value of the last map that drew it (LRU eviction)
@@ -102,7 +112,6 @@ interface CachedGeometrySlice {
 }
 
 interface PreparedGpuMap {
-  map: PmsMapData;
   preferClassicBmp: boolean;
   skipGeometry: boolean;
   hasPropFilter: boolean;
@@ -123,7 +132,19 @@ interface PreparedGpuMap {
   edgeFrontRange: { first: number; count: number };
   polyFrontRange: { first: number; count: number };
   propCalls: [PropDrawCall[], PropDrawCall[], PropDrawCall[]];
+  moving: MovingScenery[];
 }
+
+/** The animated sceneries that this map draws */
+function movingSceneries(textures: Iterable<CachedGpuTextureEntry>, calls: PropDrawCall[][]): MovingScenery[] {
+  const moving = Array.from(textures).flatMap((entry) => entry.moving ?? []);
+  if (!moving.length) return moving;
+  const drawn = new Set(calls.flat().map((call) => call.texture));
+  return moving.filter((scenery) => drawn.has(scenery.tex));
+}
+
+/** How long the pictures of GIFs may be decoded for one drawing. What is left waits: a GIF then lags, not the program. */
+const DECODING_BUDGET_MS = 8;
 
 // Textures of maps that are no longer shown stay on the GPU up to this budget (and count), so switching back to a
 // recent map or editing it costs no re-upload; the least recently used ones go first
@@ -151,114 +172,12 @@ export interface OffscreenReadback {
 // Stride = 8 floats = 32 bytes: x, y, u, v, r, g, b, a
 const FLOATS_PER_VERTEX = 8;
 
-// Exact OpenSoldat PolyMap.pas CollisionTestExcept EXCLUDED polygon types
-const SMOOTH_EDGE_EXCLUDED_POLY_TYPES = new Set<number>([1, 2, 3, 11, 24, 25]);
-
 // OpenSoldat packs sceneries into a zero-filled atlas with 8 px padding (Gfx.pas TGfxSpritesheet), so bilinear
 // filtering fades every prop edge by half a texel into transparency. Emulated with a transparent border per texture.
 const SCENERY_ATLAS_PADDING = 8;
 
 // Rows per readPixels() call when reading float targets back, bounds the temporary Float32Array to a few MB
 const READBACK_STRIP_ROWS = 256;
-
-/**
- * Exact port of OpenSoldat TPolyMap.PointInPoly (shared/PolyMap.pas)
- */
-function pointInPoly(
-  px: number,
-  py: number,
-  a: PmsVertex,
-  b: PmsVertex,
-  c: PmsVertex
-): boolean {
-  const apX = px - a.x;
-  const apY = py - a.y;
-  const pAb = (b.x - a.x) * apY - (b.y - a.y) * apX > 0;
-  const pAc = (c.x - a.x) * apY - (c.y - a.y) * apX > 0;
-  if (pAc === pAb) return false;
-  if (((c.x - b.x) * (py - b.y) - (c.y - b.y) * (px - b.x) > 0) !== pAb) return false;
-  return true;
-}
-
-/**
- * Pascal Round() — banker's rounding (half to even), used by PolyMap.pas sector lookups.
- */
-function pascalRound(v: number): number {
-  const f = Math.floor(v);
-  const diff = v - f;
-  if (diff > 0.5) return f + 1;
-  if (diff < 0.5) return f;
-  return f % 2 === 0 ? f : f + 1;
-}
-
-/**
- * Returns the smooth-edge "is this edge midpoint covered by another polygon" test.
- * Uses the map's own PMS sector table exactly like TPolyMap.CollisionTestExcept (Round()-based sector,
- * 1-based polygon numbers, EXCLUDED types); falls back to a spatial grid when the table is unusable.
- */
-function createEdgeCoverageTest(
-  map: PmsMapData,
-  forceDynamicSpatialGrid = false
-): (mx: number, my: number, selfIdx: number) => boolean {
-  const n = map.sectorsNum;
-  const div = map.sectorsDivision;
-  const side = 2 * n + 1;
-  const sectors = map.sectorsPolys;
-  const polys = map.polygons;
-
-  if (!forceDynamicSpatialGrid && sectors && div > 0 && n >= 0 && sectors.length === side * side) {
-    return (mx, my, selfIdx) => {
-      const kx = pascalRound(mx / div);
-      const ky = pascalRound(my / div);
-      if (!(kx > -n && kx < n && ky > -n && ky < n)) return false;
-      const list = sectors[(kx + n) * side + (ky + n)];
-      for (let j = 0; j < list.length; j++) {
-        const w = list[j] - 1;
-        if (w === selfIdx || w < 0 || w >= polys.length) continue;
-        const pw = polys[w];
-        if (SMOOTH_EDGE_EXCLUDED_POLY_TYPES.has(pw.polyType)) continue;
-        if (pointInPoly(mx, my, pw.vertices[0], pw.vertices[1], pw.vertices[2])) return true;
-      }
-      return false;
-    };
-  }
-
-  const cellSize = Math.max(64, div || 128);
-  const spatialGrid = new Map<number, number[]>();
-  const cellKey = (gx: number, gy: number) => ((gx + 32768) << 16) | ((gy + 32768) & 0xffff);
-  for (let i = 0; i < polys.length; i++) {
-    const poly = polys[i];
-    if (SMOOTH_EDGE_EXCLUDED_POLY_TYPES.has(poly.polyType)) continue;
-    const [v0, v1, v2] = poly.vertices;
-    const minGx = Math.floor(Math.min(v0.x, v1.x, v2.x) / cellSize);
-    const maxGx = Math.floor(Math.max(v0.x, v1.x, v2.x) / cellSize);
-    const minGy = Math.floor(Math.min(v0.y, v1.y, v2.y) / cellSize);
-    const maxGy = Math.floor(Math.max(v0.y, v1.y, v2.y) / cellSize);
-    if ((maxGx - minGx + 1) * (maxGy - minGy + 1) > 4096) continue; // degenerate giant polygon
-    for (let gy = minGy; gy <= maxGy; gy++) {
-      for (let gx = minGx; gx <= maxGx; gx++) {
-        const key = cellKey(gx, gy);
-        let bucket = spatialGrid.get(key);
-        if (!bucket) {
-          bucket = [];
-          spatialGrid.set(key, bucket);
-        }
-        bucket.push(i);
-      }
-    }
-  }
-  return (mx, my, selfIdx) => {
-    const bucket = spatialGrid.get(cellKey(Math.floor(mx / cellSize), Math.floor(my / cellSize)));
-    if (!bucket) return false;
-    for (let bIdx = 0; bIdx < bucket.length; bIdx++) {
-      const w = bucket[bIdx];
-      if (w === selfIdx) continue;
-      const pw = polys[w].vertices;
-      if (pointInPoly(mx, my, pw[0], pw[1], pw[2])) return true;
-    }
-    return false;
-  };
-}
 
 /**
  * Copies premultiplied RGBA into a larger buffer surrounded by `pad` transparent texels.
@@ -294,20 +213,31 @@ export class SoldatWebGLRenderer {
   private readonly textureCacheBudgetBytes: number;
   private useClock = 0;
   private assetEpochSeen = getAssetCacheEpoch();
+  private readonly transparent: boolean;
   private scratchBuffer = new Float32Array(65536);
   private loadSeq = 0;
   private floatTargetSupported: boolean | null = null;
+  private weatherPass?: {
+    program: WebGLProgram;
+    center: WebGLUniformLocation | null;
+    axes: WebGLUniformLocation | null;
+    opacity: WebGLUniformLocation | null;
+    pixels?: Uint8ClampedArray;
+    texture?: WebGLTexture;
+  };
+  private weatherUnavailable = false;
 
   constructor(
     canvas: HTMLCanvasElement,
-    options?: { transparentCanvas?: boolean; textureCacheBudgetMB?: number }
+    options?: { transparentCanvas?: boolean; antialias?: boolean; textureCacheBudgetMB?: number }
   ) {
     this.canvas = canvas;
+    this.transparent = Boolean(options?.transparentCanvas);
     this.textureCacheBudgetBytes =
       Math.max(0, options?.textureCacheBudgetMB ?? DEFAULT_TEXTURE_CACHE_BUDGET_MB) * 1024 * 1024;
     const gl = canvas.getContext('webgl2', {
-      alpha: Boolean(options?.transparentCanvas),
-      antialias: !options?.transparentCanvas,
+      alpha: this.transparent,
+      antialias: options?.antialias ?? !this.transparent,
       premultipliedAlpha: true,
       preserveDrawingBuffer: true,
     });
@@ -345,16 +275,22 @@ export class SoldatWebGLRenderer {
     return this.gl.isContextLost();
   }
 
+  public hasWeatherPass(): boolean {
+    return Boolean(this.weatherPass) && !this.resourcesLost;
+  }
+
+  /** True when the map on the card has animated GIF scenery */
+  public hasAnimations(): boolean {
+    return Boolean(this.prepared?.moving.length);
+  }
+
+  /** True when one of its GIFs shows another picture at this time (in seconds) than the one on the card */
+  public hasNextPicture(time?: number): boolean {
+    return Boolean(this.prepared?.moving.some(({ animation, shown }) => shown !== (time === undefined ? 0 : animation.frameAt(time))));
+  }
+
   public getCanvas(): HTMLCanvasElement {
     return this.canvas;
-  }
-
-  public getMaxTextureSize(): number {
-    return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
-  }
-
-  public getLoadedPreferClassicBmp(): boolean | null {
-    return this.prepared ? this.prepared.preferClassicBmp : null;
   }
 
   private ensureScratchFloats(minFloats: number): Float32Array {
@@ -402,31 +338,8 @@ export class SoldatWebGLRenderer {
     let edgeFrontCount = 0;
 
     if (edgeDims && map.polygons.length > 0) {
-      const isCovered = createEdgeCoverageTest(map, forceDynamicSpatialGrid);
-      const backEdges: Array<{ a: PmsVertex; b: PmsVertex }> = [];
-      const frontEdges: Array<{ a: PmsVertex; b: PmsVertex }> = [];
-
-      for (let i = 0; i < map.polygons.length; i++) {
-        const poly = map.polygons[i];
-        const isBack = poly.polyType === 24 || poly.polyType === 25;
-        let j = 2;
-        for (let k = 0; k < 3; k++) {
-          const va = poly.vertices[k];
-          const vb = poly.vertices[j];
-          j = k;
-
-          if (Math.min(va.color.a, vb.color.a) <= 128) continue;
-
-          const mx = va.x + (vb.x - va.x) * 0.5;
-          const my = va.y + (vb.y - va.y) * 0.5;
-          if (isCovered(mx, my, i)) continue;
-
-          if (isBack) backEdges.push({ a: va, b: vb });
-          else frontEdges.push({ a: va, b: vb });
-        }
-      }
-
-      const emitEdges = (edgeList: Array<{ a: PmsVertex; b: PmsVertex }>) => {
+      const edges = smoothEdges(map, forceDynamicSpatialGrid);
+      const emitEdges = (edgeList: SmoothEdge[]) => {
         const ew = edgeDims.width;
         const eh = edgeDims.height;
         for (const e of edgeList) {
@@ -449,11 +362,11 @@ export class SoldatWebGLRenderer {
       };
 
       const startBack = verts.length / FLOATS_PER_VERTEX;
-      emitEdges(backEdges);
+      emitEdges(edges.filter((edge) => edge.back));
       edgeBackCount = verts.length / FLOATS_PER_VERTEX - startBack;
 
       const startFront = verts.length / FLOATS_PER_VERTEX;
-      emitEdges(frontEdges);
+      emitEdges(edges.filter((edge) => !edge.back));
       edgeFrontCount = verts.length / FLOATS_PER_VERTEX - startFront;
     }
 
@@ -591,7 +504,7 @@ export class SoldatWebGLRenderer {
       polyFrontCount = geometrySlice.polyFrontCount;
     }
 
-    // 5. Scenery Props grouped by Level (0 = Back, 1 = Mid, 2 = Front) preserving exact PMS order!
+    // 5. Scenery Props grouped by Level (0 = Back, 1 = Mid, 2 = Front) preserving exact PMS order.
     const propCalls: [PropDrawCall[], PropDrawCall[], PropDrawCall[]] = [[], [], []];
     for (let level = 0 as 0 | 1 | 2; level <= 2; level = (level + 1) as 0 | 1 | 2) {
       for (let pIdx = 0; pIdx < map.props.length; pIdx++) {
@@ -756,7 +669,6 @@ export class SoldatWebGLRenderer {
 
     this.prepared = {
       ...prev,
-      map: nextMap,
       activeTextures: Array.from(activeSet),
       vboCapacityFloats: capacityFloats,
       geometryCache: geometrySlice,
@@ -766,6 +678,7 @@ export class SoldatWebGLRenderer {
       edgeFrontRange: packed.edgeFrontRange,
       polyFrontRange: packed.polyFrontRange,
       propCalls: packed.propCalls,
+      moving: movingSceneries(activeSet, packed.propCalls),
     };
 
     return true;
@@ -931,8 +844,6 @@ export class SoldatWebGLRenderer {
         const tex = this.uploadTexture(padded.width, padded.height, padded.data, false, true);
         const sceneryInfo: SceneryTextureInfo = {
           tex,
-          width: asset.width,
-          height: asset.height,
           u0: pad / padded.width,
           v0: pad / padded.height,
           u1: (pad + asset.width) / padded.width,
@@ -945,6 +856,7 @@ export class SoldatWebGLRenderer {
           width: asset.width,
           height: asset.height,
           sceneryInfo,
+          moving: asset.animation && { tex, first: asset.premultipliedData, animation: asset.animation, shown: 0 },
           pixelatedApplied: false,
           bytes: textureBytes(padded.width, padded.height, true),
           lastUsed: 0,
@@ -958,8 +870,6 @@ export class SoldatWebGLRenderer {
           height: 32,
           sceneryInfo: {
             tex: this.fallbackCheckerTexture,
-            width: 32,
-            height: 32,
             u0: 0,
             v0: 0,
             u1: 1,
@@ -1033,7 +943,6 @@ export class SoldatWebGLRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
     this.prepared = {
-      map,
       preferClassicBmp,
       skipGeometry,
       hasPropFilter: Boolean(propFilter),
@@ -1053,6 +962,7 @@ export class SoldatWebGLRenderer {
       edgeFrontRange: packed.edgeFrontRange,
       polyFrontRange: packed.polyFrontRange,
       propCalls: packed.propCalls,
+      moving: movingSceneries(activeTexturesSet, packed.propCalls),
     };
     return true;
   }
@@ -1083,19 +993,88 @@ export class SoldatWebGLRenderer {
   }
 
   /**
+   * Puts the picture of this time on the card for every animated scenery, or the first one without a time. All
+   * placements of a file share it, as in the game.
+   */
+  private showPictures(time?: number): void {
+    if (!this.prepared?.moving.length) return;
+    const gl = this.gl;
+    const until = performance.now() + DECODING_BUDGET_MS;
+    for (const scenery of this.prepared.moving) {
+      const { animation } = scenery;
+      if (time !== undefined) animation.show(animation.frameAt(time), until - performance.now());
+      const shown = time === undefined ? 0 : animation.shown;
+      if (shown === scenery.shown) continue;
+      gl.bindTexture(gl.TEXTURE_2D, scenery.tex);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        SCENERY_ATLAS_PADDING,
+        SCENERY_ATLAS_PADDING,
+        animation.width,
+        animation.height,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        time === undefined ? scenery.first : animation.pixels
+      );
+      gl.generateMipmap(gl.TEXTURE_2D);
+      scenery.shown = shown;
+    }
+  }
+
+  /**
    * Renders the loaded Soldat map for the exact world rectangle [left, right, top, bottom]
-   * matching OpenSoldat GameRendering.pas draw order!
+   * matching OpenSoldat GameRendering.pas draw order.
+   * Only a preview or a film gives a `time` (in seconds): without one every GIF stands on its first picture.
    */
   public render(
     bounds: { left: number; right: number; top: number; bottom: number },
     layers: RenderLayerVisibility,
-    options?: { transparentClear?: boolean }
+    options?: { weather?: WeatherFrame | null; time?: number }
   ): void {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     if (this.canvas.width <= 0 || this.canvas.height <= 0) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.drawScene(bounds, layers, this.canvas.width, this.canvas.height, Boolean(options?.transparentClear));
+    this.showPictures(options?.time);
+    this.drawScene(bounds, layers, this.canvas.width, this.canvas.height, this.transparent, options?.weather);
+  }
+
+  // Only the interactive viewport and the short films supply a weather frame. The minimap, baked
+  // layers, thumbnails and screenshots keep the original static rendering path.
+  private drawWeather(frame: WeatherFrame): void {
+    const gl = this.gl;
+    if (!this.weatherPass) {
+      try {
+        const program = this.createShaderProgram(WEATHER_VERTEX, WEATHER_FRAGMENT);
+        this.weatherPass = {
+          program,
+          center: gl.getUniformLocation(program, 'centers[0]'),
+          axes: gl.getUniformLocation(program, 'axes[0]'),
+          opacity: gl.getUniformLocation(program, 'opacity'),
+        };
+        gl.useProgram(program);
+        gl.uniform1i(gl.getUniformLocation(program, 'tile'), 0);
+      } catch (error) {
+        this.weatherUnavailable = true;
+        console.warn('[Weather] Could not initialize the weather program:', error);
+        return;
+      }
+    }
+    const pass = this.weatherPass;
+    if (!pass.texture || pass.pixels !== frame.pixels) {
+      if (pass.texture) gl.deleteTexture(pass.texture);
+      pass.texture = this.uploadTexture(WEATHER_SIZE, WEATHER_SIZE, frame.pixels, true);
+      pass.pixels = frame.pixels;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
+    }
+    gl.useProgram(pass.program);
+    gl.uniform2fv(pass.center, frame.center);
+    gl.uniform3fv(pass.axes, frame.axes);
+    gl.uniform3fv(pass.opacity, frame.opacity);
+    gl.bindTexture(gl.TEXTURE_2D, pass.texture);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.useProgram(this.program);
   }
 
   private drawScene(
@@ -1103,7 +1082,8 @@ export class SoldatWebGLRenderer {
     layers: RenderLayerVisibility,
     viewportW: number,
     viewportH: number,
-    transparentClear: boolean
+    transparentClear: boolean,
+    weather?: WeatherFrame | null
   ): void {
     const gl = this.gl;
     gl.viewport(0, 0, viewportW, viewportH);
@@ -1157,6 +1137,13 @@ export class SoldatWebGLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, call.texture);
         gl.drawArrays(gl.TRIANGLES, call.firstVertex, call.vertexCount);
       }
+    }
+
+    // Weather is visible over background sceneries, behind solid terrain and cover.
+    if (weather && !this.weatherUnavailable) {
+      gl.bindVertexArray(null);
+      this.drawWeather(weather);
+      gl.bindVertexArray(p.vao);
     }
 
     // 5. Scenery Level 1 (Middle — in front of players, behind main polygons)
@@ -1256,6 +1243,7 @@ export class SoldatWebGLRenderer {
     }
 
     try {
+      this.showPictures();
       this.drawScene(bounds, layers, width, height, true);
 
       const out = new Uint8ClampedArray(width * height * 4);
@@ -1329,6 +1317,9 @@ export class SoldatWebGLRenderer {
         }
       }
 
+      // Nothing read back means an empty picture only while the card is there
+      if (gl.isContextLost()) throw new Error(t('WebGL2 context lost while rendering a layer.'));
+
       return {
         width,
         height,
@@ -1341,7 +1332,7 @@ export class SoldatWebGLRenderer {
     }
   }
 
-  public clearGpuTextureCache(): void {
+  private clearGpuTextureCache(): void {
     const gl = this.gl;
     if (!gl.isContextLost() && !this.resourcesLost) {
       for (const entry of this.gpuTextureCache.values()) {
@@ -1353,7 +1344,7 @@ export class SoldatWebGLRenderer {
     this.gpuTextureCache.clear();
   }
 
-  public disposeCurrentMap(): void {
+  private disposeCurrentMap(): void {
     if (!this.prepared) return;
     const gl = this.gl;
     if (!gl.isContextLost() && !this.resourcesLost) {
@@ -1370,6 +1361,10 @@ export class SoldatWebGLRenderer {
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost, false);
     if (!this.gl.isContextLost()) {
       if (!this.resourcesLost) {
+        if (this.weatherPass) {
+          if (this.weatherPass.texture) this.gl.deleteTexture(this.weatherPass.texture);
+          this.gl.deleteProgram(this.weatherPass.program);
+        }
         this.gl.deleteTexture(this.whiteTexture);
         this.gl.deleteTexture(this.fallbackCheckerTexture);
         this.gl.deleteProgram(this.program);
@@ -1378,6 +1373,7 @@ export class SoldatWebGLRenderer {
         this.gl.getExtension('WEBGL_lose_context')?.loseContext();
       }
     }
+    this.weatherPass = undefined;
   }
 
   private uploadTexture(
@@ -1442,7 +1438,13 @@ export class SoldatWebGLRenderer {
   private createShaderProgram(vsSource: string, fsSource: string): WebGLProgram {
     const gl = this.gl;
     const vs = this.compileShader(gl.VERTEX_SHADER, vsSource);
-    const fs = this.compileShader(gl.FRAGMENT_SHADER, fsSource);
+    let fs: WebGLShader;
+    try {
+      fs = this.compileShader(gl.FRAGMENT_SHADER, fsSource);
+    } catch (error) {
+      gl.deleteShader(vs);
+      throw error;
+    }
     const prog = gl.createProgram()!;
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
@@ -1451,6 +1453,7 @@ export class SoldatWebGLRenderer {
     gl.deleteShader(fs);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const info = gl.getProgramInfoLog(prog);
+      gl.deleteProgram(prog);
       throw new Error(`WebGL2 program link error: ${info}`);
     }
     return prog;

@@ -14,7 +14,13 @@ export class PackPresetStore {
   private presets: PackPreset[] = [];
 
   constructor(private readonly filePath: string) {
-    const raw = readJsonStoreFile(filePath) as { presets?: unknown } | null;
+    this.load();
+  }
+
+  /** Reads the file, at the start and after another one was put in its place */
+  public load(): void {
+    this.presets = [];
+    const raw = readJsonStoreFile(this.filePath) as { presets?: unknown } | null;
     const list = Array.isArray(raw?.presets) ? raw.presets : [];
     for (const p of list) {
       const name = sanitizePresetName(p?.name);
@@ -59,7 +65,7 @@ function sanitizePresetName(raw: unknown): string {
 }
 
 /** Keeps only known pack options with valid values (a damaged file can never break the pack builder) */
-export function sanitizePresetOptions(raw: unknown): PresetOptions {
+function sanitizePresetOptions(raw: unknown): PresetOptions {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Partial<PackBuildOptions>;
   const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
   return {

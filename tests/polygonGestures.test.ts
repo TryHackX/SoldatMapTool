@@ -15,7 +15,7 @@ function fixture(settings: Partial<EditorPlacementDefaults> = {}) {
     draft: [] as Point[], drag: null as PolygonDrag | null,
     laser: null as Point[] | null, preview: null as Point[] | null,
     inserts: [] as { polygons: PmsPolygon[]; label: string }[], messages: [] as string[],
-    accept: true, snapCalls: [] as { anchor: Point; showGuides: boolean }[],
+    accept: true, snapCalls: [] as { anchor: Point | null; showGuides: boolean }[],
     lastPreview: { current: -Infinity },
   };
   const gestures = createPolygonGestures({
@@ -46,6 +46,7 @@ test('drawing leaves other tools alone and only advances triangle anchors after 
   }
   gestures.begin('poly_strip', pointer(0, 0), { x: 0, y: 0 }, [], true);
   assert.deepEqual(state.draft, []);
+  assert.match(state.messages.pop()!, /Unlock polygons/);
   click(0, 0);
   click(20, 0);
   click(30, 0);
@@ -75,29 +76,29 @@ test('the free outline closes within ten screen pixels and stays available after
   assert.deepEqual(state.draft, []);
 });
 
-test('preset drags snap their endpoints, use the last in-view outline outside, and discard cancellation or layer locks', () => {
-  for (const action of ['release', 'outside', 'cancel', 'lock'] as const) {
+test('preset drags snap their endpoints and are discarded when the polygons are locked', () => {
+  for (const action of ['release', 'lock'] as const) {
     const { state, gestures } = fixture({ polyShapeMode: 'rect' });
     gestures.begin('poly_shape', pointer(7, 9), { x: 10, y: 10 }, [], false);
     const drag = state.drag;
     assert.ok(drag && isPolygonDrag(drag));
     gestures.move(drag, pointer(42, 27));
-    assert.deepEqual(state.snapCalls[0], { anchor: { x: 10, y: 10 }, showGuides: true });
-    gestures.end(drag, { ...pointer(62, 43), outsideViewport: action === 'outside', cancelled: action === 'cancel' }, action === 'lock');
+    assert.deepEqual(state.snapCalls[0], { anchor: null, showGuides: true });
+    gestures.end(drag, pointer(62, 43), action === 'lock');
     assert.deepEqual(state.draft, []);
-    if (action === 'cancel' || action === 'lock') {
+    if (action === 'lock') {
       assert.equal(state.inserts.length, 0);
     } else {
       assert.equal(state.inserts[0].polygons.length, 2);
       const vertices = state.inserts[0].polygons.flatMap(p => p.vertices);
-      assert.equal(Math.max(...vertices.map(v => v.x)), action === 'outside' ? 40 : 60);
-      assert.equal(state.snapCalls.length, action === 'outside' ? 1 : 2);
+      assert.equal(Math.max(...vertices.map(v => v.x)), 60);
+      assert.equal(state.snapCalls.length, 2);
     }
   }
 });
 
 test('laser samples raw screen-spaced points, throttles the preview, and commits the same geometry', () => {
-  for (const action of ['release', 'outside', 'cancel', 'lock', 'course'] as const) {
+  for (const action of ['release', 'lock', 'course'] as const) {
     const { state, gestures, placement } = fixture(action === 'course' ? { strokeMode: 'course' } : {});
     gestures.begin('poly_laser', pointer(4, 5), { x: 0, y: 0 }, [], false);
     const drag = state.drag;
@@ -112,7 +113,7 @@ test('laser samples raw screen-spaced points, throttles the preview, and commits
     assert.equal(state.preview?.length, 2);
     assert.equal(state.laser?.length, 4);
     const expected = laserStroke(drag.points, placement, texture);
-    gestures.end(drag, { ...pointer(4, 100), cancelled: action === 'cancel', outsideViewport: action === 'outside' }, action === 'lock');
+    gestures.end(drag, pointer(4, 100), action === 'lock');
     assert.equal(state.laser, null);
     assert.equal(state.preview, null);
     if (action === 'release' || action === 'course') {

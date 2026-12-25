@@ -6,7 +6,6 @@ import type { EditorPlacementDefaults, EditorToolId } from './types';
 
 type Point = { x: number; y: number };
 type Pointer = { worldX: number; worldY: number; zoom: number };
-type Release = Pointer & { outsideViewport?: boolean; cancelled?: boolean };
 
 export type PolygonDrag =
   | { kind: 'shape_drag'; mode: DragShapeMode; orientation: ShapeOrientation; start: Point; outline: Point[] }
@@ -17,7 +16,8 @@ export function isPolygonDrag(drag: { kind: string } | null): drag is PolygonDra
 }
 
 interface GestureContext {
-  placement: EditorPlacementDefaults;
+  /** Read at every use: it can change during the very press that begins a gesture */
+  readonly placement: EditorPlacementDefaults;
   texture: { w: number; h: number };
   hasDocument: () => boolean;
   insert: (polygons: PmsPolygon[], label: string) => boolean;
@@ -27,18 +27,21 @@ interface GestureContext {
   setLaser: (points: Point[] | null) => void;
   setLaserPreview: (points: Point[] | null) => void;
   lastLaserPreview: { current: number };
-  snapEndpoint: (pointer: Pointer, anchor: Point, showGuides: boolean) => Point | undefined;
+  snapEndpoint: (pointer: Pointer, anchor: Point | null, showGuides: boolean) => Point | undefined;
 }
 
+/** Only a ramp follows the line from the start to the pointer; turning that line to 15 degree steps flattens a box or a spike */
+const angleAnchor = (drag: { mode: DragShapeMode; start: Point }) => (drag.mode === 'ramp' ? drag.start : null);
+
 export function createPolygonGestures(context: GestureContext) {
-  const { placement, texture, insert, inform, setDraft } = context;
+  const { texture, insert, inform, setDraft } = context;
 
   function finishOutline(points: Point[]) {
     if (!context.hasDocument() || points.length < 3) {
       setDraft([]);
       return;
     }
-    const polygons = polygonOutline(points, placement, texture);
+    const polygons = polygonOutline(points, context.placement, texture);
     if (!polygons.length) {
       inform(t('Check the outline for crossings or collinear points.'));
       return;
@@ -47,7 +50,11 @@ export function createPolygonGestures(context: GestureContext) {
   }
 
   function begin(tool: EditorToolId, pointer: Pointer, snapped: Point, draft: Point[], locked: boolean) {
-    if (locked && tool.startsWith('poly_')) return true;
+    const { placement } = context;
+    if (locked && tool.startsWith('poly_')) {
+      inform(t('Unlock polygons to draw terrain.'));
+      return true;
+    }
     switch (tool) {
       case 'poly_laser': {
         const points = [{ x: pointer.worldX, y: pointer.worldY }];
@@ -89,7 +96,7 @@ export function createPolygonGestures(context: GestureContext) {
 
   function move(drag: PolygonDrag, pointer: Pointer) {
     if (drag.kind === 'shape_drag') {
-      const end = context.snapEndpoint(pointer, drag.start, true);
+      const end = context.snapEndpoint(pointer, angleAnchor(drag), true);
       if (!end) return;
       drag.outline = dragShapeOutline(drag.mode, drag.start, end, drag.orientation);
       setDraft(drag.outline.length ? drag.outline : [drag.start]);
@@ -107,19 +114,19 @@ export function createPolygonGestures(context: GestureContext) {
     }
   }
 
-  function end(drag: PolygonDrag, pointer: Release, locked: boolean) {
+  function end(drag: PolygonDrag, pointer: Pointer, locked: boolean) {
     if (drag.kind === 'shape_drag') {
-      const end = pointer.outsideViewport ? undefined : context.snapEndpoint(pointer, drag.start, false);
+      const end = context.snapEndpoint(pointer, angleAnchor(drag), false);
       const outline = end ? dragShapeOutline(drag.mode, drag.start, end, drag.orientation) : drag.outline;
-      if (!pointer.cancelled && !locked && outline.length) finishOutline(outline);
+      if (!locked && outline.length) finishOutline(outline);
       else setDraft([]);
       return;
     }
     context.setLaser(null);
     context.setLaserPreview(null);
-    if (pointer.cancelled || pointer.outsideViewport || locked || drag.points.length < 2) return;
-    const polygons = laserStroke(drag.points, placement, texture);
-    const course = placement.strokeMode === 'course';
+    if (locked || drag.points.length < 2) return;
+    const polygons = laserStroke(drag.points, context.placement, texture);
+    const course = context.placement.strokeMode === 'course';
     if (polygons.length) insert(polygons, course ? 'Draw platform route' : 'Draw laser polygons');
     else inform(course ? t('Route too short or longer than the 5000 polygon budget.') : t('Stroke too short or outline invalid.'));
   }

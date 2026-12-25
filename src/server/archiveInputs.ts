@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { isInside } from './diskPath';
+import { PYTHON } from './platform';
 import { withZipMembers, type ZipMember } from './archiveZipReader';
-import { scanIndexedCollection } from './archiveCollectionIndex';
 
 export type ArchiveInputKind = 'map'|'scenery'|'texture'|'edge'|'image'|'overview'|'waypoint';
 export interface ArchiveInputEntry {
@@ -16,25 +17,19 @@ export interface ArchiveInputEntry {
   scope: string;
   size: number;
   mtimeMs: number;
-  origins?: string[];
-  diskPath?: string;
-  verifiedSha256?: string;
-  materializedPath?: string;
   /** Consume during the awaited callback. Nested archives and the native reader release their buffers afterwards. */
   read(): Promise<Buffer>;
 }
 export interface ArchiveInputIssue {path:string; reason:string}
 export interface ArchiveInputOptions {
-  indexedMapPaths?: ReadonlySet<string>;
   onEntry?: (entry:ArchiveInputEntry)=>void|Promise<void>;
   onIssue?: (issue:ArchiveInputIssue)=>void;
   signal?: AbortSignal;
   includeArchives?: boolean;
   includeLoose?: boolean;
-  useCollectionIndex?: boolean;
   tempDir?: string;
 }
-export interface ArchiveInputSummary {entries:number;archives:number;issues:number;bytes:number;indexedPackages:number;ignored:number}
+export interface ArchiveInputSummary {entries:number;archives:number;issues:number;bytes:number;ignored:number}
 
 const MAX_MEMBER = 128 * 1024**2;
 const MAX_MAP = 32 * 1024**2;
@@ -44,7 +39,7 @@ const MAX_EXPANDED = 512 * 1024**3;
 const converter = fileURLToPath(new URL('../../scripts/archive-members.py', import.meta.url));
 const lower = (s:string) => s.toLowerCase();
 
-/** Namespace and package scope belong to the original member, irrespective of the materialised filename. */
+/** Namespace and package scope belong to the original member, whatever its file is called on the disk. */
 export function classifyArchivePath(provenance:string): Pick<ArchiveInputEntry,'kind'|'name'|'scope'>|null {
   const cut=provenance.lastIndexOf('!/');
   const prefix=cut<0?'':provenance.slice(0,cut+2);
@@ -85,6 +80,8 @@ function archiveKind(name:string) {
   if(/\.(rar|7z)$/i.test(name)||volume(name))return 'native';
   return null;
 }
+/** Whether a package scope is an archive or lies in one, not in loose folders */
+export const insideArchive=(scope:string)=>scope.includes('!/')||!!archiveKind(scope);
 const unsupportedContainer=(name:string)=>/\.(?:z\d\d|ace|lzh|lha|cab|tar|tgz|gz|bz2|xz|pmp)$/i.test(name);
 function packageParts<T extends {name:string}>(first:T,siblings:T[]) {
   const v=volume(first.name),group=v?.group??lower(first.name);
@@ -99,7 +96,7 @@ function packageParts<T extends {name:string}>(first:T,siblings:T[]) {
 // before overwriting its spool, so duplicate or case-colliding names are independent on Windows.
 async function visitNative(files:string[],work:string,signal:AbortSignal|undefined,visit:(m:ZipMember)=>Promise<void>) {
   const output=path.join(work,'member.bin');
-  const child=spawn(process.platform==='win32'?'python':'python3',['-I',converter,output,...files],
+  const child=spawn(PYTHON,['-I',converter,output,...files],
     {windowsHide:true,stdio:['pipe','pipe','pipe'],signal});
   const error=new Promise<never>((_,reject)=>child.once('error',reject)); void error.catch(()=>{});
   const closed=new Promise<void>(resolve=>child.once('close',()=>resolve()));
@@ -133,7 +130,7 @@ const detail = (e:unknown) => e instanceof Error?e.message:String(e);
 
 export async function scanArchiveInputs(selected:string, options:ArchiveInputOptions={}):Promise<ArchiveInputSummary> {
   const root=await fs.realpath(selected);
-  const summary:ArchiveInputSummary={entries:0,archives:0,issues:0,bytes:0,indexedPackages:0,ignored:0};
+  const summary:ArchiveInputSummary={entries:0,archives:0,issues:0,bytes:0,ignored:0};
   const loose=options.includeLoose!==false,archives=options.includeArchives!==false;
   const signal=options.signal;
   let records=0, expanded=0;
@@ -147,7 +144,6 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
     summary.entries++;summary.bytes+=entry.size;
     try {await options.onEntry?.(entry);}catch(e){if(e instanceof SourceReadError)issue(entry.path,e.message);else throw new ConsumerFailure(e);}
   }
-  let coveredFiles=new Set<string>(),coveredPackages=new Set<string>();
   const workBase=options.tempDir??tmpdir();
   async function withTemp<T>(fn:(folder:string)=>Promise<T>) {
     await fs.mkdir(workBase,{recursive:true});const dir=await fs.mkdtemp(path.join(workBase,'soldat-members-'));
@@ -159,7 +155,7 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
     async function visit(m:ZipMember,prefix:string,overview:boolean,original=prefix) {
       if(m.directory)return;
       if(m.problem){issue(prefix,m.problem);return;}
-      const info=classifyArchivePath(original) ?? (options.indexedMapPaths?.has(prefix)?classifyArchivePath(original+'.pms'):null);
+      const info=classifyArchivePath(original);
       if(!info){if(unsupportedContainer(m.name))issue(prefix,'Unsupported archive or legacy map format');else summary.ignored++;return;}
       await emit({...info,kind:overview&&info.kind==='image'?'overview':info.kind,path:prefix,size:m.size,mtimeMs:m.mtimeMs,
         async read(){try{charge(m.size);return await m.read();}catch(e){rethrow(e);throw new SourceReadError(detail(e));}}});
@@ -224,7 +220,7 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
     for(const file of files) {
       record();
       const physical=path.join(dir,file.name), label=relDir?relDir+'/'+file.name:file.name;
-      if(coveredFiles.has(physical)||coveredPackages.has(physical)||done.has(file.name))continue;
+      if(done.has(file.name))continue;
       if(file.isSymbolicLink()){issue(label,'Skipped symbolic link');continue;}
       if(file.isDirectory()){try{await walk(physical,label);}catch(e){rethrow(e);issue(label,detail(e));}continue;}
       if(!file.isFile()){issue(label,'Skipped special filesystem entry');continue;}
@@ -240,10 +236,10 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
       if(!info){if(archives&&unsupportedContainer(file.name))issue(label,'Unsupported archive or legacy map format');else summary.ignored++;continue;}
       try{
         const st=await fs.lstat(physical);if(!st.isFile()){issue(label,'Source changed during scan');continue;}
-        await emit({...info,path:label,size:st.size,mtimeMs:st.mtimeMs,diskPath:physical,async read(){
+        await emit({...info,path:label,size:st.size,mtimeMs:st.mtimeMs,async read(){
           try{
-            const real=await fs.realpath(physical),rel=path.relative(root,real);
-            if(rel.startsWith('..'+path.sep)||path.isAbsolute(rel)||real!==physical)throw Error('Source path changed during scan');
+            const real=await fs.realpath(physical);
+            if(!isInside(root,real)||real!==physical)throw Error('Source path changed during scan');
             const f=await fs.open(physical,openFlags.O_RDONLY|(openFlags.O_NOFOLLOW??0));
             try{const now=await f.stat();if(!now.isFile()||now.size!==st.size||now.mtimeMs!==st.mtimeMs)throw Error('Source changed during scan');
               charge(st.size);const buf=Buffer.alloc(st.size);
@@ -269,10 +265,6 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
       return summary;
     }
     if(!selectedStat.isDirectory())throw Error('Select a directory or regular archive');
-    if(loose&&options.useCollectionIndex!==false){
-      const index=await scanIndexedCollection(root,{...options,onEntry:emit,onIssue:i=>issue(i.path,i.reason)});
-      if(index){coveredFiles=index.coveredFiles;coveredPackages=index.coveredPackages;summary.indexedPackages=coveredPackages.size;}
-    }
     await walk(root,'');
     return summary;
   }catch(e){if(e instanceof ConsumerFailure)throw e.cause;throw e;}

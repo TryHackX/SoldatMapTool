@@ -1,11 +1,12 @@
 import { EntityInspector } from './EntityInspector';
 import { SceneryInspector } from './SceneryInspector';
-import { PolygonInspector,usePolygonColorInspector } from './PolygonInspector';
-import { PanelCard } from './EditorPanelCard';
+import { PolygonGradient, PolygonInspector, PolygonTexture, usePolygonColorInspector } from './PolygonInspector';
+import { PolygonTypeBrushPanel } from './PolygonTypeBrushPanel';
+import { MapSettingsPanel } from './MapSettingsPanel';
+import { FoldSection, PanelCard } from './EditorPanelCard';
 import type { MapValidationIssue } from '@shared/mapValidator';
 import React, { useState } from 'react';
-import { EditorAssetCatalogResponse } from '@shared/apiTypes';
-import { createPolygonFromPoints } from '@shared/pmsCompiler';
+import { EditorAssetCatalogResponse, EditorAssetItem } from '@shared/apiTypes';
 import { PmsMapData } from '@shared/pmsParser';
 import {
   POLY_TYPES,
@@ -20,36 +21,31 @@ import {
   AlignEndVertical,
   AlignStartHorizontal,
   AlignStartVertical,
+  Copy,
   FlipHorizontal,
   FlipVertical,
   Gamepad2,
   History,
-  Settings2,
   ShieldAlert,
   Shuffle,
   Sliders,
-  Sparkles,
   Sun,
+  Trash2,
   Wand2,
 } from 'lucide-react';
-import { locale, polyTypeName, t, tText } from '../../i18n';
+import { locale, polyTypeName, spawnTypeName, t, tText } from '../../i18n';
 import { memoIgnoringCallbacks } from '../memoIgnoringCallbacks';
 import { CommitTextInput, EditorColorInput, NumberInput } from './EditorFields';
-import {
-  SCENERY_TINT_PRESETS,
-  SceneryHazeTools,
-} from './EditorSceneryTools';
+import { SCENERY_TINT_PRESETS } from './EditorSceneryTools';
 import { hexToRgb, rgbToHex } from '../colorTools';
 import { CourseControls } from './CourseControls';
 import { EditorChecksPanel } from './EditorChecksPanel';
 import { PolyFixerPanel } from './PolyFixerPanel';
 import { PolygonShapeControls } from './PolygonShapeControls';
-import { spawnTypeName } from '../../renderer/OverlayRenderer';
 import {
   AlignmentMode,
   alignSelection,
   EditorDocumentSnapshot,
-  emptySelection,
   PropDrawOrderDirection,
   rotateSelection,
   scaleSelection,
@@ -58,6 +54,9 @@ import {
   updateMapHeader,
 } from '../EditorDocument';
 import { SoldierPlaytestState } from '../soldierPlaytest';
+import type { SafeRepairs } from '../safeRepairs';
+import { setStampScale, setStampSize } from '../sceneryStamp';
+import { CRUST_PRESETS, CRUST_THICKNESS, ISLAND, RELIEF } from '../terrainPresets';
 import {
   ColorBlendMode,
   EditorBrushSettings,
@@ -68,35 +67,11 @@ import {
   SelectionSummary,
 } from '../types';
 
-const CRUST_PRESETS: Record<
-  'grass' | 'snow' | 'ice' | 'dirt',
-  { labelEn: string; top: RgbaColor; bottom: RgbaColor; polyType: number }
-> = {
-  grass: {
-    labelEn: 'Grass',
-    top: { r: 92, g: 196, b: 84, a: 255 },
-    bottom: { r: 44, g: 98, b: 46, a: 255 },
-    polyType: 0,
-  },
-  snow: {
-    labelEn: 'Snow',
-    top: { r: 245, g: 250, b: 255, a: 255 },
-    bottom: { r: 168, g: 192, b: 218, a: 255 },
-    polyType: 0,
-  },
-  ice: {
-    labelEn: 'Ice',
-    top: { r: 165, g: 235, b: 255, a: 255 },
-    bottom: { r: 82, g: 158, b: 212, a: 255 },
-    polyType: 4,
-  },
-  dirt: {
-    labelEn: 'Dirt',
-    top: { r: 168, g: 124, b: 82, a: 255 },
-    bottom: { r: 92, g: 64, b: 42, a: 255 },
-    polyType: 0,
-  },
-};
+/**
+ * The game ignores spawns and waypoints from ±2,000,000 on, and far larger values stall the editor's grid or wrap when
+ * saved: typed positions stay inside this range.
+ */
+const COORD_LIMIT = 1_999_999;
 
 export interface EditorValidationIssueUI {
   id: string;
@@ -110,6 +85,8 @@ export interface EditorValidationIssueUI {
 
 export interface EditorRightDockProps {
   tunnelPanel?: React.ReactNode;
+  /** The list of earlier saves, for the tab History */
+  earlierSaves?: React.ReactNode;
   activeTab: RightDockTab;
   onChangeTab: (tab: RightDockTab) => void;
   snapshot: EditorDocumentSnapshot;
@@ -124,20 +101,21 @@ export interface EditorRightDockProps {
   sceneryPreviewDims: { w: number; h: number };
   preferClassicBmp: boolean;
   validationIssues: EditorValidationIssueUI[];
-  getViewCenter: () => { x: number; y: number } | null;
   weldSharedVertices: boolean;
   validationPending: boolean;
   validationHintsEnabled: boolean;
   onToggleValidationHints: (enabled: boolean) => void;
   onFixValidationIssue: (issue: EditorValidationIssueUI) => void;
   onRemoveUnusedScenery: () => void;
+  findSafeRepairs: () => SafeRepairs | null;
+  solidTexture: boolean;
+  onRepairEverythingSafe: () => void;
   playtest: SoldierPlaytestState | null;
   playtestTeam: 1 | 2 | 3 | 4;
   onChangePlaytestTeam: (team: 1 | 2 | 3 | 4) => void;
   playtestCarryingFlag: boolean;
   onChangePlaytestCarryingFlag: (v: boolean) => void;
   onRespawnPlaytest: () => void;
-  onOpenImageTrace: () => void;
   onApplySurfaceCrust: (opts: {
     thickness: number;
     topColor: RgbaColor;
@@ -160,8 +138,10 @@ export interface EditorRightDockProps {
     nextMap: PmsMapData,
     nextSelection?: EditorSelection,
     txId?: string
-  ) => void;
+  ) => EditorDocumentSnapshot | undefined;
   onUpdateSelection: (sel: EditorSelection) => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
   onPropDrawOrder: (dir: PropDrawOrderDirection) => void;
   onPolygonDrawOrder: (dir: PropDrawOrderDirection) => void;
   onResetPolygonUv: () => void;
@@ -172,8 +152,18 @@ export interface EditorRightDockProps {
   onSetValidationFocus: (pt: { x: number; y: number; radius?: number } | null) => void;
 }
 
+/** The names offered in the scenery fields: over 15 000 options, too many to compare again at every step of a drag. */
+const SceneryNames = React.memo(({ items }: { items?: EditorAssetItem[] }) => (
+  <datalist id="sms-editor-sceneries">
+    {(items ?? []).map((sc) => (
+      <option key={sc.name} value={sc.name} />
+    ))}
+  </datalist>
+));
+
 const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
   tunnelPanel,
+  earlierSaves,
   activeTab,
   onChangeTab,
   snapshot,
@@ -188,26 +178,29 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
   sceneryPreviewDims,
   preferClassicBmp,
   validationIssues,
-  getViewCenter,
   weldSharedVertices,
   validationPending,
   validationHintsEnabled,
   onToggleValidationHints,
   onFixValidationIssue,
   onRemoveUnusedScenery,
+  findSafeRepairs,
+  solidTexture,
+  onRepairEverythingSafe,
   playtest,
   playtestTeam,
   onChangePlaytestTeam,
   playtestCarryingFlag,
   onChangePlaytestCarryingFlag,
   onRespawnPlaytest,
-  onOpenImageTrace,
   onApplySurfaceCrust,
   onApplyReliefShading,
   onSubdividePolygons,
   onGenerateProceduralIsland,
   onCommitMutation,
   onUpdateSelection,
+  onDuplicate,
+  onDelete,
   onPropDrawOrder,
   onPolygonDrawOrder,
   onResetPolygonUv,
@@ -224,74 +217,36 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
   const [deltaY, setDeltaY] = useState(0);
   const [rotDegInput, setRotDegInput] = useState(15);
   const colors=usePolygonColorInspector(map,selection,selectionSummary,onCommitMutation);
-  const [shapeW, setShapeW] = useState(128);
-  const [shapeH, setShapeH] = useState(32);
 
   // Procedural Terrain & Crust / Relief controls
-  const [crustPreset, setCrustPreset] = useState<'grass' | 'snow' | 'ice' | 'dirt'>('grass');
-  const [crustThickness, setCrustThickness] = useState(10);
-  const [reliefAngle, setReliefAngle] = useState(-55);
-  const [reliefContrast, setReliefContrast] = useState(38);
-  const [islandW, setIslandW] = useState(220);
-  const [islandH, setIslandH] = useState(120);
-  const [islandRoughness, setIslandRoughness] = useState(35);
+  const [crustPreset, setCrustPreset] = useState<keyof typeof CRUST_PRESETS>('grass');
+  const [crustThickness, setCrustThickness] = useState(CRUST_THICKNESS);
+  const [reliefAngle, setReliefAngle] = useState(RELIEF.lightAngleDeg);
+  const [reliefContrast, setReliefContrast] = useState(RELIEF.contrast * 100);
+  const [islandW, setIslandW] = useState(ISLAND.width);
+  const [islandH, setIslandH] = useState(ISLAND.height);
+  const [islandRoughness, setIslandRoughness] = useState(ISLAND.roughness * 100);
   const [islandSeed, setIslandSeed] = useState(42);
-  const [islandFlatTop, setIslandFlatTop] = useState(true);
-  const [islandGrass, setIslandGrass] = useState(true);
+  const [islandFlatTop, setIslandFlatTop] = useState(ISLAND.flatTop);
+  const [islandGrass, setIslandGrass] = useState(ISLAND.addGrassCrust);
 
   const selectedPolys = selection.polygons.map((i) => map.polygons[i]).filter(Boolean);
+  const drawsPolygons = ['poly_tri', 'poly_strip', 'poly_fan', 'poly_shape', 'poly_laser'].includes(activeTool);
 
   const applyAlign = (mode: AlignmentMode) => {
     const nextMap = alignSelection(map, selection, mode);
     onCommitMutation(`Align selection (${mode})`, nextMap);
   };
 
-  const insertRectangleHelper = () => {
-    const w = Math.max(4, shapeW);
-    const h = Math.max(4, shapeH);
-    const view = getViewCenter();
-    const cx = selectionSummary.bounds
-      ? (selectionSummary.bounds.left + selectionSummary.bounds.right) * 0.5
-      : Math.round(view?.x ?? 0);
-    const cy = selectionSummary.bounds
-      ? (selectionSummary.bounds.top + selectionSummary.bounds.bottom) * 0.5
-      : Math.round(view?.y ?? 0);
-    const p1 = { x: cx - w * 0.5, y: cy - h * 0.5 };
-    const p2 = { x: cx + w * 0.5, y: cy - h * 0.5 };
-    const p3 = { x: cx + w * 0.5, y: cy + h * 0.5 };
-    const p4 = { x: cx - w * 0.5, y: cy + h * 0.5 };
-    const opts = {
-      polyType: placement.polyType,
-      bounciness: placement.bounciness,
-      color: placement.polyColor,
-      texWidth: texDims.w,
-      texHeight: texDims.h,
-    };
-    const tA = createPolygonFromPoints([p1, p2, p3], opts);
-    const tB = createPolygonFromPoints([p1, p3, p4], opts);
-    const startIdx = map.polygons.length;
-    onCommitMutation(
-      'Insert rectangle polygons',
-      { ...map, polygons: [...map.polygons, tA, tB] },
-      { ...emptySelection(), polygons: [startIdx, startIdx + 1] }
-    );
-  };
-
-  const fullTimeline = [
-    ...snapshot.undoStack,
-    ...[...snapshot.redoStack].reverse(),
-  ];
-
   const problemCount = validationIssues.filter((i) => i.severity !== 'hint').length;
 
   return (
     <aside className="w-76 2xl:w-84 shrink-0 bg-zinc-900/95 border-l border-zinc-800/90 flex flex-col h-full select-none">
       {/* Dock Tabs */}
-      <div className="grid grid-cols-4 border-b border-zinc-800 text-[11px] font-semibold">
+      <div className="grid grid-cols-3 border-b border-zinc-800 text-[11px] font-semibold">
         {(
           [
             ['properties', t('Inspector'), <Sliders key="p" className="w-3.5 h-3.5" />],
-            ['settings', t('Map'), <Settings2 key="s" className="w-3.5 h-3.5" />],
             ['validation', t('Checks'), <ShieldAlert key="v" className="w-3.5 h-3.5" />],
             ['history', t('History'), <History key="h" className="w-3.5 h-3.5" />],
           ] as const
@@ -299,6 +254,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
           <button
             key={id}
             type="button"
+            aria-pressed={activeTab === id || (id === 'validation' && activeTab === 'poly_fixer')}
             onClick={() => onChangeTab(id)}
             className={`py-2 px-1 flex flex-col items-center justify-center gap-0.5 border-b-2 transition-colors cursor-pointer ${
               (activeTab === id || (id === 'validation' && activeTab === 'poly_fixer'))
@@ -320,15 +276,10 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
         {activeTab === 'properties' && activeTool === 'climb_tunnel' && tunnelPanel}
         {activeTab === 'properties' && activeTool !== 'climb_tunnel' && (
           <>
-            {/* 1. Active Tool Placement / Brush Settings */}
             {activeTool === 'poly_shape' && <PanelCard title={t('Polygon shapes')}>
               <PolygonShapeControls value={placement} onChange={onChangePlacement}/>
             </PanelCard>}
-            {(activeTool === 'poly_tri' ||
-              activeTool === 'poly_strip' ||
-              activeTool === 'poly_fan' ||
-              activeTool === 'poly_shape' ||
-              activeTool === 'poly_laser') && (
+            {drawsPolygons && (
               <PanelCard title={t('New Polygon Defaults')}>
                 <label className="space-y-1 block">
                   <span className="text-zinc-400 text-[11px]">{t('Polygon physics type')}</span>
@@ -367,6 +318,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   <span className="text-zinc-400 text-[11px]">{t('Vertex color & alpha')}</span>
                   <div className="flex items-center gap-1.5">
                     <EditorColorInput
+                      aria-label={t('Color')}
                       value={rgbToHex(placement.polyColor)}
                       onChange={(e) =>
                         onChangePlacement({
@@ -379,6 +331,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     <NumberInput
                       min={0}
                       max={255}
+                      aria-label={t('Opacity (alpha)')}
                       value={placement.polyColor.a}
                       onChange={(e) =>
                         onChangePlacement({
@@ -453,243 +406,6 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   </div>
                 )}
 
-                <div className="pt-1.5 border-t border-zinc-800/80 space-y-1.5">
-                  <div className="text-[10px] text-zinc-400">{t('Quick platform / rectangle')}</div>
-                  <div className="flex items-center gap-1.5">
-                    <NumberInput
-                      min={4}
-                      value={shapeW}
-                      onChange={(e) => setShapeW(Number(e.target.value))}
-                      className="w-18 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
-                    />
-                    <span className="text-zinc-500">×</span>
-                    <NumberInput
-                      min={4}
-                      value={shapeH}
-                      onChange={(e) => setShapeH(Number(e.target.value))}
-                      className="w-18 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={insertRectangleHelper}
-                      className="flex-1 py-1 px-2 rounded bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-500/40 text-cyan-100 font-semibold cursor-pointer"
-                    >
-                      {t('Insert')}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onOpenImageTrace}
-                  className="w-full py-1.5 px-2.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{t('Image → Polygons / Blueprint...')}</span>
-                </button>
-              </PanelCard>
-            )}
-
-            {/* Procedural Terrain, Crust & 3D Relief FX */}
-            {(activeTool === 'poly_tri' ||
-              activeTool === 'poly_strip' ||
-              activeTool === 'poly_fan' ||
-              activeTool === 'poly_shape' ||
-              activeTool === 'poly_laser' ||
-              selectedPolys.length > 0) && (
-              <PanelCard title={t('Terrain FX & Procedural Generator')}>
-                {/* 1-Click Surface Crust */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-zinc-300 font-medium">{t('Top Surface Crust')}</span>
-                    <span className="text-[10px] text-zinc-500">
-                      {selectedPolys.length > 0 ? t('Selected') : t('Whole map')}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {(['grass', 'snow', 'ice', 'dirt'] as const).map((presetKey) => (
-                      <button
-                        key={presetKey}
-                        type="button"
-                        onClick={() => setCrustPreset(presetKey)}
-                        className={`py-1 rounded text-[10px] border cursor-pointer ${
-                          crustPreset === presetKey
-                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40 font-semibold'
-                            : 'bg-zinc-900 text-zinc-400 border-zinc-800'
-                        }`}
-                      >
-                        {t(CRUST_PRESETS[presetKey].labelEn)}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-zinc-400 shrink-0">
-                      {t('Thickness: {t} u', { t: crustThickness })}
-                    </span>
-                    <input
-                      type="range"
-                      min={4}
-                      max={28}
-                      value={crustThickness}
-                      onChange={(e) => setCrustThickness(Number(e.target.value))}
-                      className="flex-1 accent-emerald-400"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const preset = CRUST_PRESETS[crustPreset];
-                        onApplySurfaceCrust({
-                          thickness: crustThickness,
-                          topColor: preset.top,
-                          bottomColor: preset.bottom,
-                          polyType: preset.polyType,
-                        });
-                      }}
-                      className="px-2 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-100 text-[11px] font-semibold cursor-pointer shrink-0"
-                    >
-                      {t('Extrude')}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 3D Sun Relief Shading & Subdivision */}
-                <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
-                  <div className="text-[11px] text-zinc-300 font-medium flex items-center gap-1">
-                    <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{t('3D Sun Relief & Subdivide')}</span>
-                  </div>
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-zinc-400">
-                      {t('Sun angle: {deg}°', { deg: reliefAngle })}
-                    </span>
-                    <input
-                      type="range"
-                      min={-180}
-                      max={180}
-                      step={5}
-                      value={reliefAngle}
-                      onChange={(e) => setReliefAngle(Number(e.target.value))}
-                      className="w-28 accent-amber-400"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-zinc-400">
-                      {t('Contrast: {c}%', { c: reliefContrast })}
-                    </span>
-                    <input
-                      type="range"
-                      min={10}
-                      max={85}
-                      value={reliefContrast}
-                      onChange={(e) => setReliefContrast(Number(e.target.value))}
-                      className="w-28 accent-amber-400"
-                    />
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onApplyReliefShading({
-                          lightAngleDeg: reliefAngle,
-                          contrast: reliefContrast / 100,
-                        })
-                      }
-                      className="py-1 px-2 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-100 text-[11px] font-semibold cursor-pointer"
-                    >
-                      {t('Apply 3D Relief')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={selectedPolys.length === 0}
-                      onClick={onSubdividePolygons}
-                      className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] cursor-pointer"
-                    >
-                      {t('Subdivide 1 → 4')}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Procedural Floating Island / Rock */}
-                <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
-                  <div className="text-[11px] text-zinc-300 font-medium">
-                    {t('Procedural Island / Rock')}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <NumberInput
-                      min={24}
-                      max={2000}
-                      value={islandW}
-                      onChange={(e) => setIslandW(Number(e.target.value))}
-                      className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
-                    />
-                    <span className="text-zinc-500">×</span>
-                    <NumberInput
-                      min={24}
-                      max={2000}
-                      value={islandH}
-                      onChange={(e) => setIslandH(Number(e.target.value))}
-                      className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setIslandSeed((s) => (s * 1664525 + 1013904223) % 99999)}
-                      title={t('Randomize rock seed')}
-                      className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
-                    >
-                      <Shuffle className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onGenerateProceduralIsland({
-                          width: Math.max(24, islandW),
-                          height: Math.max(24, islandH),
-                          segments: 14,
-                          roughness: islandRoughness / 100,
-                          seed: islandSeed,
-                          flatTop: islandFlatTop,
-                          addGrassCrust: islandGrass,
-                        })
-                      }
-                      className="flex-1 py-1 px-2 rounded bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-500/40 text-cyan-100 font-semibold cursor-pointer"
-                    >
-                      {t('Spawn')}
-                    </button>
-                  </div>
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-zinc-400">
-                      {t('Jaggedness: {r}%', { r: islandRoughness })}
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={75}
-                      value={islandRoughness}
-                      onChange={(e) => setIslandRoughness(Number(e.target.value))}
-                      className="w-28 accent-cyan-400"
-                    />
-                  </label>
-                  <div className="flex items-center gap-3 text-[11px] text-zinc-300">
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={islandFlatTop}
-                        onChange={(e) => setIslandFlatTop(e.target.checked)}
-                        className="accent-cyan-400"
-                      />
-                      <span>{t('Walkable top')}</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={islandGrass}
-                        onChange={(e) => setIslandGrass(e.target.checked)}
-                        className="accent-emerald-400"
-                      />
-                      <span>{t('Grass cap')}</span>
-                    </label>
-                  </div>
-                </div>
               </PanelCard>
             )}
 
@@ -701,10 +417,22 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     : t('Vertex Color Brush')
                 }
               >
+                {activeTool === 'color_brush' && (
+                  <div role="group" aria-label={t('What the brush changes')} className="grid grid-cols-2 gap-1">
+                    {([['color', t('Colors')], ['type', t('Polygon types')]] as const).map(([paints, name]) => (
+                      <button key={paints} type="button" aria-pressed={brush.paints === paints} onClick={() => onChangeBrush({ ...brush, paints })}
+                        className={`py-1 rounded text-[11px] border cursor-pointer ${brush.paints === paints ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40' : 'bg-zinc-900 text-zinc-400 border-zinc-800'}`}>
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {activeTool === 'color_brush' && brush.paints === 'type' ? <PolygonTypeBrushPanel brush={brush} onChangeBrush={onChangeBrush} /> : <>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-400 text-[11px]">{t('Color & Alpha')}</span>
                   <div className="flex items-center gap-1.5">
                     <EditorColorInput
+                      aria-label={t('Color')}
                       value={rgbToHex(brush.color)}
                       onChange={(e) =>
                         onChangeBrush({ ...brush, color: hexToRgb(e.target.value, brush.color.a) })
@@ -714,6 +442,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     <NumberInput
                       min={0}
                       max={255}
+                      aria-label={t('Opacity (alpha)')}
                       value={brush.color.a}
                       onChange={(e) =>
                         onChangeBrush({
@@ -836,6 +565,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   />
                   <span>{t('Also tint / light sceneries in radius')}</span>
                 </label>
+                </>}
               </PanelCard>
             )}
 
@@ -880,13 +610,13 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       {sceneryPreviewDims.w}×{sceneryPreviewDims.h} px
                     </span>
                   </div>
-                  <input
-                    type="text"
+                  <CommitTextInput
                     list="sms-editor-sceneries"
                     value={placement.sceneryFilename}
-                    onChange={(e) =>
-                      onChangePlacement({ ...placement, sceneryFilename: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const name = e.target.value.trim();
+                      if (name) onChangePlacement({ ...placement, sceneryFilename: name });
+                    }}
                     placeholder={t('Pick from Assets tab...')}
                     className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100"
                   />
@@ -940,13 +670,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       <button
                         key={sc}
                         type="button"
-                        onClick={() =>
-                          onChangePlacement({
-                            ...placement,
-                            sceneryScaleX: sc,
-                            sceneryScaleY: sc,
-                          })
-                        }
+                        onClick={() => onChangePlacement(setStampSize(placement, sc))}
                         className="py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-mono text-zinc-300 cursor-pointer"
                       >
                         {sc}×
@@ -961,32 +685,18 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       min={0.1}
                       max={4}
                       step={0.05}
+                      aria-label={t('Scale X')}
                       value={Math.min(4, Math.max(0.1, Math.abs(placement.sceneryScaleX)))}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        const signX = placement.sceneryScaleX < 0 ? -1 : 1;
-                        const signY = placement.sceneryScaleY < 0 ? -1 : 1;
-                        onChangePlacement({
-                          ...placement,
-                          sceneryScaleX: v * signX,
-                          sceneryScaleY: placement.sceneryLockAspect
-                            ? v * signY
-                            : placement.sceneryScaleY,
-                        });
-                      }}
+                      onChange={(e) =>
+                        onChangePlacement(setStampScale(placement, 'X', Number(e.target.value) * (placement.sceneryScaleX < 0 ? -1 : 1)))
+                      }
                       className="flex-1 accent-cyan-400"
                     />
                     <NumberInput
                       step={0.05}
+                      aria-label={t('Scale X')}
                       value={Number(placement.sceneryScaleX.toFixed(2))}
-                      onChange={(e) => {
-                        const v = Number(e.target.value) || 1;
-                        onChangePlacement({
-                          ...placement,
-                          sceneryScaleX: v,
-                          sceneryScaleY: placement.sceneryLockAspect ? v : placement.sceneryScaleY,
-                        });
-                      }}
+                      onChange={(e) => onChangePlacement(setStampScale(placement, 'X', Number(e.target.value)))}
                       className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-100"
                     />
                   </div>
@@ -998,32 +708,18 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       min={0.1}
                       max={4}
                       step={0.05}
+                      aria-label={t('Scale Y')}
                       value={Math.min(4, Math.max(0.1, Math.abs(placement.sceneryScaleY)))}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        const signY = placement.sceneryScaleY < 0 ? -1 : 1;
-                        const signX = placement.sceneryScaleX < 0 ? -1 : 1;
-                        onChangePlacement({
-                          ...placement,
-                          sceneryScaleY: v * signY,
-                          sceneryScaleX: placement.sceneryLockAspect
-                            ? v * signX
-                            : placement.sceneryScaleX,
-                        });
-                      }}
+                      onChange={(e) =>
+                        onChangePlacement(setStampScale(placement, 'Y', Number(e.target.value) * (placement.sceneryScaleY < 0 ? -1 : 1)))
+                      }
                       className="flex-1 accent-cyan-400"
                     />
                     <NumberInput
                       step={0.05}
+                      aria-label={t('Scale Y')}
                       value={Number(placement.sceneryScaleY.toFixed(2))}
-                      onChange={(e) => {
-                        const v = Number(e.target.value) || 1;
-                        onChangePlacement({
-                          ...placement,
-                          sceneryScaleY: v,
-                          sceneryScaleX: placement.sceneryLockAspect ? v : placement.sceneryScaleX,
-                        });
-                      }}
+                      onChange={(e) => onChangePlacement(setStampScale(placement, 'Y', Number(e.target.value)))}
                       className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-100"
                     />
                   </div>
@@ -1040,6 +736,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       min={-180}
                       max={180}
                       step={1}
+                      aria-label={t('Rotation (°)')}
                       value={placement.sceneryRotationDeg}
                       onChange={(e) =>
                         onChangePlacement({
@@ -1076,6 +773,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         type="range"
                         min={0}
                         max={255}
+                        aria-label={t('Opacity')}
                         value={placement.sceneryAlpha}
                         onChange={(e) =>
                           onChangePlacement({ ...placement, sceneryAlpha: Number(e.target.value) })
@@ -1094,6 +792,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] text-zinc-400">{t('Colorize & Atmosphere')}</span>
                     <EditorColorInput
+                      aria-label={t('Color')}
                       value={rgbToHex(placement.sceneryTint)}
                       onChange={(e) =>
                         onChangePlacement({
@@ -1192,7 +891,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                           }
                           className="accent-emerald-400"
                         />
-                        <span>{t('Random horizontal mirror (Flip X)')}</span>
+                        <span>{t('Random horizontal mirror')}</span>
                       </label>
                     </div>
                   )}
@@ -1212,7 +911,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     <strong className="text-zinc-100">A / D</strong> • {t('Run left / right')}
                   </div>
                   <div>
-                    <strong className="text-zinc-100">W / S</strong> • {t('Jump / Crouch')}
+                    <strong className="text-zinc-100">W / S</strong> • {t('Jump (higher without A or D) / Crouch')}
                   </div>
                   <div>
                     <strong className="text-zinc-100">{t('Space / Shift')}</strong> • {t('Jetpack')}
@@ -1371,19 +1070,23 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
               </PanelCard>
             )}
 
-            {/* 2. Transform & Alignment Panel when anything is selected */}
+            <PolygonInspector snapshot={snapshot} colors={colors} onCommitMutation={onCommitMutation} onPolygonDrawOrder={onPolygonDrawOrder}/>
+            <SceneryInspector snapshot={snapshot} placement={placement} onChangePlacement={onChangePlacement}
+              preferClassicBmp={preferClassicBmp} onPropDrawOrder={onPropDrawOrder} onCommitMutation={onCommitMutation}/>
+            <EntityInspector snapshot={snapshot} onFocusBounds={onFocusBounds} onCommitMutation={onCommitMutation}/>
+
             {selectionSummary.bounds && (
               <PanelCard title={t('Transform & Alignment')}>
                 {/* Exact position and size of the selection's box: typing moves / scales it (around its top-left) */}
                 <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-zinc-300 bg-zinc-900/60 rounded p-2">
                   {(
                     [
-                      ['X', selectionSummary.bounds.left, 'x'],
-                      ['Y', selectionSummary.bounds.top, 'y'],
-                      ['W', selectionSummary.bounds.width, 'w'],
-                      ['H', selectionSummary.bounds.height, 'h'],
+                      ['X', 'x'],
+                      ['Y', 'y'],
+                      ['W', 'w'],
+                      ['H', 'h'],
                     ] as const
-                  ).map(([label, , field]) => {
+                  ).map(([label, field]) => {
                     const b = computeSelectionExactBounds(map, selection) ?? selectionSummary.bounds!;
                     const value = field === 'x' ? b.left : field === 'y' ? b.top : field === 'w' ? b.width : b.height;
                     const sizeLocked = (field === 'w' && b.width < 0.5) || (field === 'h' && b.height < 0.5);
@@ -1393,7 +1096,8 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         <NumberInput
                           value={Math.round(value * 10) / 10}
                           disabled={sizeLocked}
-                          min={field === 'w' || field === 'h' ? 1 : undefined}
+                          min={field === 'w' || field === 'h' ? 1 : -COORD_LIMIT}
+                          max={field === 'w' || field === 'h' ? 2 * COORD_LIMIT : COORD_LIMIT}
                           onChange={(e) => {
                             const v = Number(e.target.value);
                             if (field === 'x' || field === 'y') {
@@ -1426,24 +1130,32 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 {/* Move by ΔX / ΔY */}
                 <div className="flex items-center gap-1.5">
                   <NumberInput
+                    min={-COORD_LIMIT}
+                    max={COORD_LIMIT}
                     value={deltaX}
                     onChange={(e) => setDeltaX(Number(e.target.value))}
                     placeholder="ΔX"
+                    title={t('Move by X')}
                     className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
                   />
                   <NumberInput
+                    min={-COORD_LIMIT}
+                    max={COORD_LIMIT}
                     value={deltaY}
                     onChange={(e) => setDeltaY(Number(e.target.value))}
                     placeholder="ΔY"
+                    title={t('Move by Y')}
                     className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       if (!deltaX && !deltaY) return;
+                      const b = computeSelectionExactBounds(map, selection) ?? selectionSummary.bounds!;
+                      const inside = (delta: number, at: number) => Math.max(-COORD_LIMIT - at, Math.min(COORD_LIMIT - at, delta));
                       onCommitMutation(
                         'Move selection',
-                        translateSelection(map, selection, deltaX, deltaY, {
+                        translateSelection(map, selection, inside(deltaX, b.left), inside(deltaY, b.top), {
                           texWidth: texDims.w,
                           texHeight: texDims.h,
                         })
@@ -1458,6 +1170,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 {/* Rotate & Flip */}
                 <div className="flex items-center gap-1.5">
                   <NumberInput
+                    title={t('Angle')}
                     value={rotDegInput}
                     onChange={(e) => setRotDegInput(Number(e.target.value))}
                     className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
@@ -1498,7 +1211,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         )
                       );
                     }}
-                    title={t('Flip horizontally')}
+                    title={t('Flip what is selected left to right')}
                     className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
                     <FlipHorizontal className="w-3.5 h-3.5" />
@@ -1519,7 +1232,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         )
                       );
                     }}
-                    title={t('Flip vertically')}
+                    title={t('Flip what is selected upside down')}
                     className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
                     <FlipVertical className="w-3.5 h-3.5" />
@@ -1551,189 +1264,230 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     ))}
                   </div>
                 )}
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-zinc-800/80">
+                  <button
+                    type="button"
+                    onClick={onDuplicate}
+                    disabled={selectionSummary.totalObjects === 0}
+                    title={`${t('Duplicate selection')} (Ctrl+D)`}
+                    className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {t('Duplicate')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDelete}
+                    title={`${t('Delete selection')} (Delete)`}
+                    className="py-1 px-2 rounded bg-zinc-800 hover:bg-red-500/25 text-zinc-200 hover:text-red-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {t('Delete')}
+                  </button>
+                </div>
               </PanelCard>
             )}
 
-            <PolygonInspector snapshot={snapshot} colors={colors} onCommitMutation={onCommitMutation}
-              onPolygonDrawOrder={onPolygonDrawOrder} onResetPolygonUv={onResetPolygonUv} onFlipPolygonWinding={onFlipPolygonWinding}/>
-            <SceneryInspector snapshot={snapshot} placement={placement} onChangePlacement={onChangePlacement}
-              preferClassicBmp={preferClassicBmp} onPropDrawOrder={onPropDrawOrder} onCommitMutation={onCommitMutation}/>
-            <EntityInspector snapshot={snapshot} onFocusBounds={onFocusBounds} onCommitMutation={onCommitMutation}/>
+            {(selectedPolys.length > 0 || selection.vertices.length > 0) && <PolygonGradient colors={colors}/>}
+            {selectedPolys.length > 0 && <PolygonTexture snapshot={snapshot} onCommitMutation={onCommitMutation}
+              onResetPolygonUv={onResetPolygonUv} onFlipPolygonWinding={onFlipPolygonWinding}/>}
 
-            {selectionSummary.totalObjects === 0 && selection.vertices.length === 0 && (
-              <div className="text-center text-zinc-500 text-[11px] py-6">
-                {t('Click or drag on the map to select polygons, vertices, sceneries, spawns, colliders, or waypoints.')}
-              </div>
-            )}
-
-            <datalist id="sms-editor-sceneries">
-              {(assetCatalog?.sceneries ?? []).map((sc) => (
-                <option key={sc.name} value={sc.name} />
-              ))}
-            </datalist>
-          </>
-        )}
-
-        {activeTab === 'settings' && (
-          <div className="space-y-3">
-            <PanelCard title={t('PMS Header & Environment')}>
-              <label className="space-y-1 block">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">{t('Map description')}</span>
-                  <span className="font-mono text-zinc-500">{map.mapName.length}/38</span>
-                </div>
-                <CommitTextInput
-                  maxLength={38}
-                  value={map.mapName}
-                  onChange={(e) => onUpdateHeader({ mapName: e.target.value })}
-                  className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-zinc-100"
-                />
-              </label>
-
-              <label className="space-y-1 block">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">{t('Main texture')}</span>
-                  <span className="font-mono text-zinc-500">{map.texture.length}/24</span>
-                </div>
-                <CommitTextInput
-                  maxLength={24}
-                  list="sms-editor-textures"
-                  value={map.texture}
-                  onChange={(e) => onUpdateHeader({ texture: e.target.value })}
-                  className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100"
-                />
-                <datalist id="sms-editor-textures">
-                  {(assetCatalog?.textures ?? []).map((tx) => (
-                    <option key={tx.name} value={tx.name} />
-                  ))}
-                </datalist>
-              </label>
-
-              {/* Background Gradient */}
-              <div className="space-y-1.5">
-                <span className="text-zinc-400 text-[11px] block">{t('Sky background gradient')}</span>
-                <div className="flex items-center gap-2">
-                  <label className="flex-1 flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded p-1.5">
-                    <EditorColorInput
-                      value={rgbToHex(map.bgColorTop)}
-                      onChange={(e) =>
-                        onUpdateHeader({ bgColorTop: hexToRgb(e.target.value, 255) }, 'header_sky_top')
-                      }
-                      className="w-6 h-6 rounded bg-transparent cursor-pointer"
+            {(drawsPolygons || selectedPolys.length > 0) && (
+              <FoldSection card title={t('Terrain effects')}>
+                {/* Surface crust */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-300 font-medium">{t('Top Surface Crust')}</span>
+                    <span className="text-[10px] text-zinc-500">
+                      {selectedPolys.length > 0 ? t('Selected') : t('Whole map')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(['grass', 'snow', 'ice', 'dirt'] as const).map((presetKey) => (
+                      <button
+                        key={presetKey}
+                        type="button"
+                        onClick={() => setCrustPreset(presetKey)}
+                        className={`py-1 rounded text-[10px] border cursor-pointer ${
+                          crustPreset === presetKey
+                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40 font-semibold'
+                            : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+                        }`}
+                      >
+                        {t(CRUST_PRESETS[presetKey].labelEn)}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-zinc-400 shrink-0">
+                      {t('Thickness: {t} u', { t: crustThickness })}
+                    </span>
+                    <input
+                      type="range"
+                      min={4}
+                      max={28}
+                      aria-label={t('Thickness: {t} u', { t: crustThickness })}
+                      value={crustThickness}
+                      onChange={(e) => setCrustThickness(Number(e.target.value))}
+                      className="flex-1 accent-emerald-400"
                     />
-                    <span className="text-[11px] text-zinc-300">{t('Top')}</span>
+                    <button
+                      type="button"
+                      onClick={() => onApplySurfaceCrust({ ...CRUST_PRESETS[crustPreset], thickness: crustThickness })}
+                      className="px-2 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-100 text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      {t('Extrude')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Light and shade, subdivision */}
+                <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
+                  <div className="text-[11px] text-zinc-300 font-medium flex items-center gap-1">
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    <span>{t('3D Sun Relief & Subdivide')}</span>
+                  </div>
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-zinc-400">
+                      {t('Sun angle: {deg}°', { deg: reliefAngle })}
+                    </span>
+                    <input
+                      type="range"
+                      min={-180}
+                      max={180}
+                      step={5}
+                      value={reliefAngle}
+                      onChange={(e) => setReliefAngle(Number(e.target.value))}
+                      className="w-28 accent-amber-400"
+                    />
                   </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-zinc-400">
+                      {t('Contrast: {c}%', { c: reliefContrast })}
+                    </span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={85}
+                      value={reliefContrast}
+                      onChange={(e) => setReliefContrast(Number(e.target.value))}
+                      className="w-28 accent-amber-400"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onApplyReliefShading({
+                          lightAngleDeg: reliefAngle,
+                          contrast: reliefContrast / 100,
+                        })
+                      }
+                      className="py-1 px-2 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-100 text-[11px] font-semibold cursor-pointer"
+                    >
+                      {t('Apply 3D Relief')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedPolys.length === 0}
+                      onClick={onSubdividePolygons}
+                      className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] cursor-pointer"
+                    >
+                      {t('Subdivide 1 → 4')}
+                    </button>
+                  </div>
+                </div>
+              </FoldSection>
+            )}
+            {drawsPolygons && (
+              <FoldSection card title={t('Island or rock')}>
+                <div className="flex items-center gap-1.5">
+                  <NumberInput
+                    min={24}
+                    max={2000}
+                    title={t('Width')}
+                    value={islandW}
+                    onChange={(e) => setIslandW(Number(e.target.value))}
+                    className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
+                  />
+                  <span className="text-zinc-500">×</span>
+                  <NumberInput
+                    min={24}
+                    max={2000}
+                    title={t('Height')}
+                    value={islandH}
+                    onChange={(e) => setIslandH(Number(e.target.value))}
+                    className="w-16 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 font-mono text-zinc-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setIslandSeed((s) => (s * 1664525 + 1013904223) % 99999)}
+                    title={t('Randomize rock seed')}
+                    className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
-                      onUpdateHeader({ bgColorTop: map.bgColorBtm, bgColorBtm: map.bgColorTop })
+                      onGenerateProceduralIsland({
+                        width: Math.max(24, islandW),
+                        height: Math.max(24, islandH),
+                        segments: ISLAND.segments,
+                        roughness: islandRoughness / 100,
+                        seed: islandSeed,
+                        flatTop: islandFlatTop,
+                        addGrassCrust: islandGrass,
+                      })
                     }
-                    title={t('Swap top & bottom colors')}
-                    className="px-2 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
+                    className="flex-1 py-1 px-2 rounded bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-500/40 text-cyan-100 font-semibold cursor-pointer"
                   >
-                    ⇄
+                    {t('Spawn')}
                   </button>
-                  <label className="flex-1 flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded p-1.5">
-                    <EditorColorInput
-                      value={rgbToHex(map.bgColorBtm)}
-                      onChange={(e) =>
-                        onUpdateHeader({ bgColorBtm: hexToRgb(e.target.value, 255) }, 'header_sky_bottom')
-                      }
-                      className="w-6 h-6 rounded bg-transparent cursor-pointer"
+                </div>
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-zinc-400">
+                    {t('Jaggedness: {r}%', { r: islandRoughness })}
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={75}
+                    value={islandRoughness}
+                    onChange={(e) => setIslandRoughness(Number(e.target.value))}
+                    className="w-28 accent-cyan-400"
+                  />
+                </label>
+                <div className="flex items-center gap-3 text-[11px] text-zinc-300">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={islandFlatTop}
+                      onChange={(e) => setIslandFlatTop(e.target.checked)}
+                      className="accent-cyan-400"
                     />
-                    <span className="text-[11px] text-zinc-300">{t('Bottom')}</span>
+                    <span>{t('Walkable top')}</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={islandGrass}
+                      onChange={(e) => setIslandGrass(e.target.checked)}
+                      className="accent-emerald-400"
+                    />
+                    <span>{t('Grass cap')}</span>
                   </label>
                 </div>
-              </div>
+              </FoldSection>
+            )}
 
-              {/* Jet Fuel */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-400">{t('Jetpack fuel')}</span>
-                  <span className="font-mono text-emerald-300">
-                    {t('{jet} ({ticks} ticks)', { jet: map.startJet, ticks: map.startJetGame })}
-                  </span>
-                </div>
-                <NumberInput
-                  min={0}
-                  max={10000}
-                  value={map.startJet}
-                  onChange={(e) => onUpdateHeader({ startJet: Number(e.target.value) }, 'header_jet')}
-                  className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100"
-                />
-                <div className="flex flex-wrap gap-1">
-                  {[
-                    [0, t('None')],
-                    [50, t('Low')],
-                    [100, t('Normal')],
-                    [200, t('High')],
-                    [800, t('Max')],
-                  ].map(([val, lbl]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => onUpdateHeader({ startJet: Number(val) })}
-                      className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 cursor-pointer"
-                    >
-                      {lbl} ({val})
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {selectionSummary.totalObjects === 0 && selection.vertices.length === 0 && (
+              <MapSettingsPanel map={map} textures={assetCatalog?.textures} onUpdateHeader={onUpdateHeader} onCommitMutation={onCommitMutation}/>
+            )}
 
-              {/* Kits & Weather & Steps */}
-              <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-1 block">
-                  <span className="text-zinc-400 text-[11px]">{t('Grenade packs (0–12)')}</span>
-                  <NumberInput
-                    min={0}
-                    max={12}
-                    value={map.grenadePacks}
-                    onChange={(e) => onUpdateHeader({ grenadePacks: Number(e.target.value) })}
-                    className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100"
-                  />
-                </label>
-                <label className="space-y-1 block">
-                  <span className="text-zinc-400 text-[11px]">{t('Medikit packs (0–12)')}</span>
-                  <NumberInput
-                    min={0}
-                    max={12}
-                    value={map.medikits}
-                    onChange={(e) => onUpdateHeader({ medikits: Number(e.target.value) })}
-                    className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100"
-                  />
-                </label>
-                <label className="space-y-1 block">
-                  <span className="text-zinc-400 text-[11px]">{t('Weather')}</span>
-                  <select
-                    value={map.weather}
-                    onChange={(e) => onUpdateHeader({ weather: Number(e.target.value) })}
-                    className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-zinc-100"
-                  >
-                    <option value={0}>0: {t('No weather')}</option>
-                    <option value={1}>1: {t('Rain')}</option>
-                    <option value={2}>2: {t('Sandstorm')}</option>
-                    <option value={3}>3: {t('Snow')}</option>
-                  </select>
-                </label>
-                <label className="space-y-1 block">
-                  <span className="text-zinc-400 text-[11px]">{t('Footsteps')}</span>
-                  <select
-                    value={map.steps}
-                    onChange={(e) => onUpdateHeader({ steps: Number(e.target.value) })}
-                    className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-zinc-100"
-                  >
-                    <option value={0}>0: {t('Hard ground')}</option>
-                    <option value={1}>1: {t('Soft ground')}</option>
-                    <option value={2}>2: {t('No footsteps')}</option>
-                  </select>
-                </label>
-              </div>
-            </PanelCard>
-            <PanelCard title={t('Atmosphere')}>
-              <SceneryHazeTools map={map} onCommit={onCommitMutation} />
-            </PanelCard>
-          </div>
+            <SceneryNames items={assetCatalog?.sceneries} />
+          </>
         )}
 
         {activeTab === 'poly_fixer' && (
@@ -1744,6 +1498,9 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
           <EditorChecksPanel
             onOpenPolyFixer={() => onChangeTab('poly_fixer')}
             onRemoveUnusedScenery={onRemoveUnusedScenery}
+            findSafeRepairs={findSafeRepairs}
+            solidTexture={solidTexture}
+            onRepairEverythingSafe={onRepairEverythingSafe}
             issues={validationIssues}
             pending={validationPending}
             hintsEnabled={validationHintsEnabled}
@@ -1751,9 +1508,9 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
             onOpenIssue={(issue) => {
               if (issue.selection) onUpdateSelection(issue.selection);
               if (issue.focusBounds) onFocusBounds(issue.focusBounds);
-              if (issue.focusPoint) onSetValidationFocus(issue.focusPoint);
             }}
             onFixIssue={onFixValidationIssue}
+            onMark={onSetValidationFocus}
           />
         )}
 
@@ -1762,7 +1519,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
             <div className="text-[11px] text-zinc-400">
               {t('Click any step to jump backward or forward without losing history.')}
             </div>
-            <div className="bg-zinc-950/80 border border-zinc-800 rounded-lg divide-y divide-zinc-800/70">
+            <div className="max-h-[40vh] overflow-y-auto bg-zinc-950/80 border border-zinc-800 rounded-lg divide-y divide-zinc-800/70">
               <button
                 type="button"
                 onClick={() => onJumpToHistory(0)}
@@ -1775,7 +1532,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 <span>{t('Initial opened state')}</span>
                 <span className="font-mono text-[10px] text-zinc-500">#0</span>
               </button>
-              {fullTimeline.map((entry, idx) => {
+              {[...snapshot.undoStack, ...[...snapshot.redoStack].reverse()].map((entry, idx) => {
                 const depth = idx + 1;
                 const isCurrent = depth === snapshot.undoStack.length;
                 const isUndone = depth > snapshot.undoStack.length;
@@ -1804,6 +1561,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 );
               })}
             </div>
+            {earlierSaves}
           </div>
         )}
       </div>

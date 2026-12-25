@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'child_process';
+import { execFile, execFileSync, type ChildProcess } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -16,6 +16,12 @@ function readRegistryValue(key: string, name: string): string | null {
     return null;
   }
 }
+
+/** Starts a child process that runs TypeScript. Node would look for the bare name `tsx` from the current folder. */
+export const TSX_ARGS = ['--import', import.meta.resolve('tsx')];
+
+/** The name Python is started by */
+export const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
 
 function steamRoots(): string[] {
   const home = os.homedir();
@@ -74,11 +80,20 @@ export function openInFileManager(target: string, isFile: boolean): void {
   }
 }
 
-export class DialogUnavailableError extends Error {}
+export class DialogUnavailableError extends Error {
+  public readonly status = 501;
+}
+
+/** The windows for choosing a folder or a file that are open now */
+const pickers = new Set<ChildProcess>();
+export const pickerOpen = (): string | undefined =>
+  pickers.size ? 'the choice in an open window for a folder or a file, which would be closed' : undefined;
+/** Closes them as if nothing was chosen */
+export function closePickers(): void { for (const picker of pickers) picker.kill(); }
 
 function run(command: string, args: string[], env?: Record<string, string>): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const picker = execFile(
       command,
       args,
       { timeout: 300000, windowsHide: true, encoding: 'utf8', env: { ...process.env, ...env } },
@@ -100,6 +115,8 @@ function run(command: string, args: string[], env?: Record<string, string>): Pro
         reject(err);
       }
     );
+    pickers.add(picker);
+    picker.once('close', () => pickers.delete(picker)).once('error', () => pickers.delete(picker));
   });
 }
 

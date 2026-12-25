@@ -1,16 +1,26 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes, scrypt, timingSafeEqual, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
+import { logOnce } from './apiErrors';
 import { isZipSymlink, zipEntryProblem } from './zipSafety';
 import { t } from './i18n';
+import { GeneratorService } from './generatorService';
+import { writeFileAtomic } from './safeFileWriter';
+import { readTrainingCheckpoint, type TrainingKind } from './trainingCheckpoint';
 
 const deriveKey = promisify(scrypt);
 const sessionAge = 8 * 60 * 60 * 1000;
 const cookieName = 'sms_admin';
 const cookie = { path: '/api/admin', httpOnly: true, sameSite: 'strict' as const };
+
+const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+
+function storedSessions(file: string): Array<[string, number]> {
+  try { return Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, number>); } catch { return []; }
+}
 
 export function fontFromZip(bytes: Buffer) {
   const archive = new AdmZip(bytes);
@@ -30,19 +40,24 @@ export function fontFromZip(bytes: Buffer) {
   return font;
 }
 
-export function createAdminRouter(dir: string) {
+export function createAdminRouter(dir: string, generator = new GeneratorService(path.join(dir, '..', 'generator'))) {
   fs.mkdirSync(dir, {recursive: true, mode: 0o700});
   const accountFile = path.join(dir, 'account.json');
   const fontFile = path.join(dir, 'fa-solid-900.woff2');
-  const sessions = new Map<string, number>();
+  const sessionFile = path.join(dir, 'sessions.json');
+  // Digest of the token and the end of each session, kept so that a restart does not ask for the password again.
+  // They belong to the account: without one, after a reset, none of them counts.
+  const sessions = new Map<string, number>(fs.existsSync(accountFile) ? storedSessions(sessionFile) : []);
+  const saveSessions = () => writeFileAtomic(sessionFile, Buffer.from(JSON.stringify(Object.fromEntries(sessions))));
   const attempts: number[] = [];
   const router = express.Router();
+  generator.watch();
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-  function token(req: express.Request) {
-    return req.headers.cookie?.match(/(?:^|;\s*)sms_admin=([0-9a-f]{64})(?:;|$)/)?.[1] ?? '';
+  function session(req: express.Request) {
+    return digest(req.headers.cookie?.match(/(?:^|;\s*)sms_admin=([0-9a-f]{64})(?:;|$)/)?.[1] ?? '');
   }
   function signedIn(req: express.Request) {
-    return (sessions.get(token(req)) ?? 0) > Date.now();
+    return (sessions.get(session(req)) ?? 0) > Date.now();
   }
   router.get('/status', (req, res) => res.json({
     configured: fs.existsSync(accountFile), signedIn: signedIn(req), font: fs.existsSync(fontFile),
@@ -50,6 +65,28 @@ export function createAdminRouter(dir: string) {
   router.get('/font', (_req, res) => {
     if (!fs.existsSync(fontFile)) { res.sendStatus(404); return; }
     res.type('font/woff2').sendFile(fontFile);
+  });
+  function generatorStatus(req:express.Request,res:express.Response) {
+    const admin=signedIn(req);
+    const status=generator.status(admin);
+    if(!admin)delete status.automatic;
+    return res.json(status);
+  }
+  router.get('/generator',generatorStatus);
+  router.get('/generator/results',(req,res)=>{
+    // Keep individual labels, paths, hashes and test answers on the local server.
+    const history=(kind:TrainingKind)=>{
+      const progress=readTrainingCheckpoint(path.join(dir,'..','generator'),kind).progress;
+      return progress?.history.slice(0,req.query.latest==='1'?1:24)??[];
+    };
+    try { res.json({maps:history('maps'),scenery:history('scenery')}); }
+    catch (error) { logOnce('Training results cannot be read',error); res.sendStatus(503); }
+  });
+  router.get('/generator/activity',(req,res)=>{
+    const kind=req.query.kind;
+    if(kind!=='maps'&&kind!=='scenery'){res.sendStatus(400);return;}
+    try { res.json(generator.activity(kind)); }
+    catch (error) { logOnce('The state of the trainings cannot be read',error); res.sendStatus(503); }
   });
   router.post(['/setup', '/login'], express.json({limit: '4kb'}), async (req, res) => {
     const setup = req.path === '/setup';
@@ -69,13 +106,13 @@ export function createAdminRouter(dir: string) {
       const hash = await deriveKey(password, salt, 64) as Buffer;
       const account = JSON.stringify({name: name.trim(), salt, hash: hash.toString('hex')});
       const temp = path.join(dir, randomUUID() + '.tmp');
-      fs.writeFileSync(temp, account, {mode: 0o600, flag: 'wx'});
+      fs.writeFileSync(temp, account, {mode: 0o600, flag: 'wx', flush: true});
       try {
         try { fs.linkSync(temp, accountFile); }
         catch (err) {
           if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
           // Drives without hard links (FAT32, exFAT): an exclusive create still lets only one setup win
-          fs.writeFileSync(accountFile, account, {mode: 0o600, flag: 'wx'});
+          fs.writeFileSync(accountFile, account, {mode: 0o600, flag: 'wx', flush: true});
         }
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
@@ -90,15 +127,44 @@ export function createAdminRouter(dir: string) {
     }
     for (const [key, expires] of sessions) if (expires <= now) sessions.delete(key);
     const id = randomBytes(32).toString('hex');
-    sessions.set(id, now + sessionAge);
+    sessions.set(digest(id), now + sessionAge);
+    saveSessions();
     res.cookie(cookieName, id, {...cookie, maxAge: sessionAge}).json({ok: true});
   });
   router.use((req, res, next) => {
     if (signedIn(req)) next();
-    else res.status(401).json({error: t('Sign in to administration.')});
+    else res.status(401).json({error: t('Sign in under Settings → AI training.')});
+  });
+  router.post('/generator', express.json({limit:'1kb'}), (req,res) => {
+    if (!generator.configure(req.body)) { res.sendStatus(400); return; }
+    generatorStatus(req,res);
+  });
+  router.post('/generator/train', (req,res) => {
+    res.status(generator.start() ? 202 : 409);
+    generatorStatus(req,res);
+  });
+  router.post('/generator/cancel', (req,res) => {
+    res.status(generator.cancel() ? 202 : 409);
+    generatorStatus(req,res);
+  });
+  router.post('/generator/train-visual', (req,res) => {
+    res.status(generator.start(true) ? 202 : 409);
+    generatorStatus(req,res);
+  });
+  router.post('/generator/train-map-ai', (req,res) => {
+    // `resume` goes on with an unfinished training, `accept` takes a Map AI that came out worse than the installed one.
+    const run=(['continue','clean','full','resume','accept'] as const).find(name=>name===req.query.run);
+    if (!run) { res.sendStatus(400); return; }
+    res.status(generator.start(false,false,true,run) ? 202 : 409);
+    generatorStatus(req,res);
+  });
+  router.post('/generator/discard-map-ai', (req,res) => {
+    res.status(generator.discardMapAi() ? 200 : 409);
+    generatorStatus(req,res);
   });
   router.post('/logout', (req, res) => {
-    sessions.delete(token(req));
+    sessions.delete(session(req));
+    saveSessions();
     res.clearCookie(cookieName, cookie).json({ok: true});
   });
   router.post('/font', express.raw({type: 'application/zip', limit: '96mb', inflate: false}), (req, res) => {

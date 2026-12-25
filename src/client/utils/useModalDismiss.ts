@@ -63,6 +63,11 @@ export function useModalDismiss(
       }
       if (e.key !== 'Escape') return;
       if (disabledRef.current) return;
+      // An open list stands in the page body and closes itself
+      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
+      // Some interactive subviews handle Escape themselves (e.g. clearing
+      // a selected scenery item). Let it reach their React key handler.
+      if (e.target instanceof Element && root?.contains(e.target) && e.target.closest('[data-local-escape]')) return;
       e.preventDefault();
       e.stopPropagation();
       onCloseRef.current();
@@ -78,6 +83,13 @@ export function useModalDismiss(
         (document.activeElement===document.body || root?.contains(document.activeElement))) opener.focus({preventScroll:true});
     };
   }, [open]);
+
+  // A button that is switched off or goes away leaves the focus to the page, and this window would get no more keys
+  useEffect(() => {
+    if (!open || openModalStack[openModalStack.length - 1] !== modalIdRef.current) return;
+    const focused = document.activeElement;
+    if (focused === document.body || focused?.matches(':disabled')) backdrop.current?.focus({preventScroll:true});
+  });
 
   const onMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     mouseDownOnBackdropRef.current = e.target === e.currentTarget;

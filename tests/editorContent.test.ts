@@ -17,7 +17,8 @@ import {
   toggleWaypointConnection,
   updateMapHeader,
 } from '../src/client/editor/EditorDocument';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { flipProps } from '../src/client/editor/sceneryOps';
+import { createEmptyMap } from '../src/shared/emptyMap';
 import { buildSyntheticPms } from './helpers';
 
 test('editor save and placement keep differently cased artwork while merging exact references', () => {
@@ -37,7 +38,6 @@ test('editor save and placement keep differently cased artwork while merging exa
 
   const compacted = compactSceneryTable(customProps, base.scenery);
   assert.equal(compacted.scenery.length, 3);
-  assert.equal(compacted.removedSceneryCount, 3);
   assert.deepEqual(
     compacted.scenery.map((s) => s.filename),
     ['Crate.PNG', 'crate.png', 'fern.bmp']
@@ -105,16 +105,10 @@ test('scenery rotated flip preserves visual quad center and all 17 spawn types r
     rotation: 0.65,
     raw: undefined,
   };
-  const beforeCenter = computePropQuadCenter(rotatedProp);
-  const flippedTemp = { ...rotatedProp, scaleX: -rotatedProp.scaleX };
-  const tempCenter = computePropQuadCenter(flippedTemp);
-  const adjusted = {
-    ...flippedTemp,
-    x: rotatedProp.x + (beforeCenter.x - tempCenter.x),
-    y: rotatedProp.y + (beforeCenter.y - tempCenter.y),
-  };
-  const afterCenter = computePropQuadCenter(adjusted);
-  assert.ok(Math.hypot(afterCenter.x - beforeCenter.x, afterCenter.y - beforeCenter.y) < 1e-6);
+  const flipped = flipProps({ ...map, props: [rotatedProp] }, [0], 'x').props[0];
+  assert.equal(flipped.scaleX, -1.5);
+  const before = computePropQuadCenter(rotatedProp), after = computePropQuadCenter(flipped);
+  assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 1e-6);
 
   // Verify all 17 spawn types (0..16) exist and round-trip through PMS binary
   const allTeamIds = Object.values(SPAWN_TYPES).map((s) => s.team).sort((a, b) => a - b);
@@ -137,7 +131,7 @@ test('scenery rotated flip preserves visual quad center and all 17 spawn types r
 });
 
 test('bot waypoints: 1-way & 2-way connection toggling, 20-link cap, and safe re-indexing on delete', () => {
-  const base = createMapFromTemplate('empty');
+  const base = createEmptyMap();
   const makeWp = (oneBased: number, x: number): PmsWaypoint => ({
     index: oneBased,
     active: true,
@@ -203,7 +197,7 @@ test('bot waypoints: 1-way & 2-way connection toggling, 20-link cap, and safe re
 });
 
 test('updateMapHeader enforces PMS ShortString lengths, startJetGame formula, and range clamps', () => {
-  const base = createMapFromTemplate('empty');
+  const base = createEmptyMap();
   const updated = updateMapHeader(base, {
     mapName: 'A'.repeat(60),
     texture: 'very_long_texture_filename_over_24_chars.bmp',
@@ -258,7 +252,7 @@ test('extractSelectionBundle & insertElementBundle support cross-map prefab/clip
 
   // Target map already has 1 existing waypoint and 0 sceneries
   const emptyTarget = {
-    ...createMapFromTemplate('empty'),
+    ...createEmptyMap(),
     waypoints: [{ ...wp1, x: -200, y: -200, connections: [] }],
   };
 

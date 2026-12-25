@@ -2,9 +2,7 @@ export interface ModeGroupDefinition {
   id: string;
   name: string;
   shortName: string;
-  description: string;
   badgeColor: string;
-  builtIn: boolean;
   defaultPrefixes: string[];
 }
 
@@ -25,7 +23,6 @@ export interface MapClassification {
   modeGroupName: string;
   badgeColor: string;
   subprefix: string | null;   // e.g. "ctf_ns_" for "ctf_ns_arena" when the general "ctf_" matched
-  matchedRuleId?: string;
 }
 
 export const BUILTIN_MODE_GROUPS: ModeGroupDefinition[] = [
@@ -33,36 +30,28 @@ export const BUILTIN_MODE_GROUPS: ModeGroupDefinition[] = [
     id: 'ctf',
     name: 'Capture the Flag (CTF)',
     shortName: 'CTF',
-    description: 'Classic and league Capture the Flag maps',
     badgeColor: '#ef4444',
-    builtIn: true,
     defaultPrefixes: ['ctf_', 'sctf_'],
   },
   {
     id: 'rscs',
     name: 'RSCS (Counter-Strike)',
     shortName: 'RSCS',
-    description: 'Realistic Soldat Counter-Strike — Hostage Rescue, Bomb Defusal, AIM/AWP/FY',
     badgeColor: '#f59e0b',
-    builtIn: true,
     defaultPrefixes: ['ctf_cs_', 'ctf_de_', 'cs_', 'de_', 'aim_', 'awp_', 'fy_', 'as_', 'es_', 'ka_', 'he_'],
   },
   {
     id: 'trenchwars',
     name: 'Trenchwars (TW / TTW)',
     shortName: 'Trenchwars',
-    description: 'Trench and tactical Trenchwars and Total Trenchwars maps',
     badgeColor: '#f97316',
-    builtIn: true,
     defaultPrefixes: ['tw_', 'ttw_', 'ctf_tw_', 'ctf_ttw_', 'inf_tw_', 'htf_tw_', 'dm_tw_'],
   },
   {
     id: 'climb',
     name: 'Climb / Kreedz / Race',
     shortName: 'Climb & Race',
-    description: 'Climbing, obstacle and race maps, Hardcore Climb and Bunnyhop',
     badgeColor: '#10b981',
-    builtIn: true,
     defaultPrefixes: [
       'kz_',
       'cl_',
@@ -85,81 +74,70 @@ export const BUILTIN_MODE_GROUPS: ModeGroupDefinition[] = [
     id: 'inf',
     name: 'Infiltration (INF)',
     shortName: 'INF',
-    description: 'Base attack and defence (Red vs Blue)',
     badgeColor: '#3b82f6',
-    builtIn: true,
     defaultPrefixes: ['inf_'],
   },
   {
     id: 'htf',
     name: 'Hold the Flag (HTF)',
     shortName: 'HTF',
-    description: 'Hold the yellow flag for time',
     badgeColor: '#eab308',
-    builtIn: true,
     defaultPrefixes: ['htf_'],
   },
   {
     id: 'dm',
     name: 'Deathmatch / TM / PM / RM',
     shortName: 'DM / Classic',
-    description: 'Deathmatch (including maps without a prefix), Teammatch, Pointmatch, Rambomatch',
     badgeColor: '#94a3b8',
-    builtIn: true,
     defaultPrefixes: ['__none__', 'dm_', 'tm_', 'tdm_', 'pm_', 'rm_', 'rambo_', 'ffa_'],
   },
   {
     id: 'sniper',
     name: 'Longshot / Sniper',
     shortName: 'Longshot',
-    description: 'Long-range sniper maps (Barrett / Ruger)',
     badgeColor: '#8b5cf6',
-    builtIn: true,
     defaultPrefixes: ['ls_', 'ctf_ls_', 'sniper_', 'snip_', 'bar_', 'b82_', 'r77_'],
   },
   {
     id: 'hns_zombie',
     name: 'Hide & Seek / Zombie / RPG',
     shortName: 'HNS & Zombie',
-    description: 'Hide & Seek, Zombie Mod / ZRPG, Hexer, Survival and Co-op',
     badgeColor: '#ec4899',
-    builtIn: true,
     defaultPrefixes: ['hns_', 'zrpg_', 'zm_', 'ze_', 'zomb_', 'zombie_', 'hex_', 'rpg_', 'surv_', 'coop_', 'boss_'],
   },
   {
     id: 'weapon_arena',
     name: 'Weapon Arenas (Knife / M79 / Saw)',
     shortName: 'Weapon Arenas',
-    description: 'Arenas for a single weapon (Knife, M79 nade jump, Chainsaw, LAW, Bow)',
     badgeColor: '#06b6d4',
-    builtIn: true,
     defaultPrefixes: ['kn_', 'knife_', 'm79_', 'nad_', 'nade_', 'saw_', 'chainsaw_', 'law_', 'flamer_', 'bow_', 'dgl_', 'deagle_'],
   },
   {
     id: 'sports_fun',
     name: 'Dodgeball / Sports / Fun',
     shortName: 'Sport & Fun',
-    description: 'Dodgeball, Football, Volleyball, Pong, mazes and fun maps',
     badgeColor: '#f43f5e',
-    builtIn: true,
     defaultPrefixes: ['db_', 'dodge_', 'ball_', 'fb_', 'foot_', 'vol_', 'vlk_', 'disk_', 'kbx_', 'pong_', 'fun_', 'maze_', 'box_', 'arena_'],
+  },
+  {
+    id: 'kb',
+    name: 'Knife Basketball (KB)',
+    shortName: 'Knife Basketball',
+    badgeColor: '#ea580c',
+    defaultPrefixes: ['kb_'],
   },
   {
     id: 'realistic',
     name: 'Realistic / Tactical',
     shortName: 'Realistic',
-    description: 'Maps for realistic, war and tactical modes',
     badgeColor: '#84cc16',
-    builtIn: true,
     defaultPrefixes: ['real_', 'rl_', 'tac_', 'war_', 'mil_', 'ww2_', 'dday_'],
   },
   {
     id: 'other',
     name: 'Other / Custom Prefixes',
     shortName: 'Other',
-    description: 'Other author, clan and custom prefixes',
     badgeColor: '#64748b',
-    builtIn: true,
     defaultPrefixes: [],
   },
 ];
@@ -202,7 +180,6 @@ interface PrefixMatcherEntry {
   badgeColor: string;
   priorityTier: number; // 2 = user custom rule, 1 = built-in rule
   userPriority: number;
-  ruleId?: string;
 }
 
 interface PatternMatcherEntry {
@@ -212,7 +189,6 @@ interface PatternMatcherEntry {
   groupName: string;
   badgeColor: string;
   userPriority: number;
-  ruleId: string;
 }
 
 export function normalizePrefixToken(raw: string): string {
@@ -290,6 +266,9 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
     .filter((r) => r && r.enabled !== false)
     .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
 
+  // Rules come highest priority first: the first rule naming a prefix replaces the built-in label once and keeps
+  // it, the same rule that wins map matching (and `__none__` classification uses this label directly)
+  const customLabelled = new Set<string>();
   for (const rule of activeRules) {
     const targetBuiltIn = rule.targetGroupId ? BUILTIN_GROUP_MAP.get(rule.targetGroupId) : undefined;
     const groupId = targetBuiltIn ? targetBuiltIn.id : `custom:${rule.id}`;
@@ -317,9 +296,10 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
           badgeColor,
           priorityTier: 2,
           userPriority: rule.priority ?? 10,
-          ruleId: rule.id,
         });
       }
+      if (customLabelled.has(pfx)) continue;
+      customLabelled.add(pfx);
       prefixMetaLookup.set(pfx, {
         prefix: pfx,
         label: pfx === '__none__' ? '(no prefix)' : pfx,
@@ -343,7 +323,6 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
           groupName,
           badgeColor,
           userPriority: rule.priority ?? 10,
-          ruleId: rule.id,
         });
         if (!prefixMetaLookup.has(pseudoPrefix)) {
           prefixMetaLookup.set(pseudoPrefix, {
@@ -372,7 +351,7 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
     return b.userPriority - a.userPriority;
   });
 
-  // Group prefix entries by first character for O(1) bucket lookup on 100k maps!
+  // Group prefix entries by first character for O(1) bucket lookup on 100k maps.
   const buckets = new Map<string, PrefixMatcherEntry[]>();
   for (const entry of prefixEntries) {
     const ch = entry.prefix[0];
@@ -460,7 +439,6 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
         modeGroupName: patternHit.groupName,
         badgeColor: patternHit.badgeColor,
         subprefix: extractCompoundSubprefix(normalizedForMatch, patternHit.pseudoPrefix),
-        matchedRuleId: patternHit.ruleId,
       };
     }
     if (prefixHit) {
@@ -470,7 +448,6 @@ export function createMapClassifier(customRules: CustomPrefixRule[] = [], overri
         modeGroupName: prefixHit.groupName,
         badgeColor: prefixHit.badgeColor,
         subprefix: extractCompoundSubprefix(normalizedForMatch, prefixHit.prefix),
-        matchedRuleId: prefixHit.ruleId,
       };
     }
 
@@ -522,10 +499,28 @@ function extractCompoundSubprefix(lowerMapName: string, matchedPrefix: string): 
  * so a malformed rule can never crash the classifier or get persisted.
  */
 export function sanitizeCustomRules(raw: unknown): CustomPrefixRule[] {
-  if (!Array.isArray(raw)) return [];
+  return checkCustomRules(raw).rules;
+}
+
+export const MAX_CUSTOM_RULES = 500;
+const MAX_RULE_PATTERN_LENGTH = 200;
+
+/** Whether a typed wildcard / regex pattern would be kept by the sanitizer (it compiles and fits the length limit) */
+export function isUsableRulePattern(pattern: string): boolean {
+  const trimmed = pattern.trim();
+  return trimmed.length <= MAX_RULE_PATTERN_LENGTH && compileWildcardOrRegex(trimmed) !== null;
+}
+
+/**
+ * Sanitizes like `sanitizeCustomRules` and also counts what was lost: rules skipped entirely (invalid or over the
+ * limit) and patterns dropped from kept rules. A save must refuse such a list instead of silently removing them.
+ */
+export function checkCustomRules(raw: unknown): { rules: CustomPrefixRule[]; dropped: number; patternsLost: number } {
+  if (!Array.isArray(raw)) return { rules: [], dropped: 0, patternsLost: 0 };
   const out: CustomPrefixRule[] = [];
+  let patternsLost = 0;
   const seenIds = new Set<string>();
-  for (const item of raw.slice(0, 500)) {
+  for (const item of raw.slice(0, MAX_CUSTOM_RULES)) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     const name = String(r.name ?? '').trim().slice(0, 80);
@@ -538,10 +533,11 @@ export function sanitizeCustomRules(raw: unknown): CustomPrefixRule[] {
       new Set(rawPrefixes.map((p) => normalizePrefixToken(String(p ?? ''))).filter(Boolean))
     ).slice(0, 100);
     const pattern =
-      typeof r.pattern === 'string' && r.pattern.trim() && compileWildcardOrRegex(r.pattern)
-        ? r.pattern.trim().slice(0, 200)
+      typeof r.pattern === 'string' && r.pattern.trim() && isUsableRulePattern(r.pattern)
+        ? r.pattern.trim()
         : undefined;
     if (!name || (prefixes.length === 0 && !pattern)) continue;
+    if (typeof r.pattern === 'string' && r.pattern.trim() && !pattern) patternsLost++;
 
     let id =
       typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id)
@@ -560,22 +556,5 @@ export function sanitizeCustomRules(raw: unknown): CustomPrefixRule[] {
 
     out.push({ id, name, prefixes, pattern, badgeColor, targetGroupId, priority, enabled: r.enabled !== false });
   }
-  return out;
-}
-
-// Default singleton classifier when no custom rules are needed
-const defaultClassifier = createMapClassifier([]);
-
-export function extractMapPrefix(mapBaseName: string, customRules?: CustomPrefixRule[]): string {
-  if (customRules && customRules.length > 0) {
-    return createMapClassifier(customRules).classify(mapBaseName).prefix;
-  }
-  return defaultClassifier.classify(mapBaseName).prefix;
-}
-
-export function getPrefixMeta(prefix: string, customRules?: CustomPrefixRule[]) {
-  if (customRules && customRules.length > 0) {
-    return createMapClassifier(customRules).getPrefixMeta(prefix);
-  }
-  return defaultClassifier.getPrefixMeta(prefix);
+  return { rules: out, dropped: raw.length - out.length, patternsLost };
 }

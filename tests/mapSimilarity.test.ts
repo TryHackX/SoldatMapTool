@@ -10,8 +10,9 @@ import type { AddressInfo } from 'node:net';
 import { createLibrarySimilarityRouter } from '../src/server/librarySimilarityJobs';
 import type { SoldatMapScanner } from '../src/server/soldatScanner';
 import { searchSimilarMaps } from '../src/server/mapSimilarity';
+import { terrainMask } from '../src/server/mapVisualSignature';
 import type { MapIndexEntry, ResolvedAssetInfo } from '../src/shared/apiTypes';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { serializePms } from '../src/shared/pmsParser';
 
 const opts={threshold:80,draftFilter:'all' as const,signal:new AbortController().signal,onProgress:()=>{}};
@@ -66,7 +67,7 @@ test('name/version match, active criteria, rough cut-off and single anchor work 
 test('silhouette reflects actual triangles even with equal bounds, names and polygon counts',async t=>{
   const folder=await temporary(t);
   async function map(id:string,offset:number,bars:boolean) {
-    const m=createMapFromTemplate('empty');
+    const m=createEmptyMap();
     m.polygons=bars?[...makeQuadPolys(offset,0,offset+20,100),...makeQuadPolys(offset+80,0,offset+100,100)]:
       [...makeQuadPolys(offset,0,offset+100,20),...makeQuadPolys(offset,80,offset+100,100)];
     const bytes=serializePms(m),fullPath=path.join(folder,id+'.pms');await fs.writeFile(fullPath,bytes);
@@ -122,4 +123,29 @@ test('large selected-vs-library search indexes previous seeds separately from un
   maps[0].texture=maps[819].texture='needle.png';
   const r=await searchSimilarMaps(maps,{...opts,criteria:{texture:true},threshold:100,anchorIds:seeds});
   assert.ok(r.approximate);assert.deepEqual(r.results.map(p=>[p.leftId,p.rightId]),[['0000','0819']]);
+});
+
+test('a renamed copy with other scenery is found with names, terrain and scenery names together, an unrelated map is not',async t=>{
+  const folder=await temporary(t);
+  async function map(id:string,name:string,arches:boolean,scenery:string[]) {
+    const m=createEmptyMap();
+    m.polygons=arches?[...makeQuadPolys(0,0,40,400),...makeQuadPolys(200,0,240,400),...makeQuadPolys(0,0,240,40)]:
+      [...makeQuadPolys(0,300,900,400),...makeQuadPolys(300,0,340,120)];
+    const bytes=serializePms(m),fullPath=path.join(folder,id+'.pms');await fs.writeFile(fullPath,bytes);
+    return entry(id,name,{fullPath,fileSize:bytes.length,sceneryAssets:scenery.map(s=>asset(s,s))});
+  }
+  const maps=await Promise.all([map('a','ctf_kz_element',true,['rock.png','tree.png','sign.png']),
+    map('b','ctf_kz_ele_c8542',true,['rock.png','tree.png','lamp.png']),map('c','ctf_kz_elementary',false,['rock.png','tree.png','sign.png'])]);
+  const found=await searchSimilarMaps(maps,{...opts,criteria:{names:true,shape:true,sceneryNames:true}});
+  assert.deepEqual(found.results.map(r=>[r.leftId,r.rightId]),[['a','b']]);
+});
+test('a second search over a large library reads no file again',async t=>{
+  const folder=await temporary(t),file=path.join(folder,'one.pms');
+  const m=createEmptyMap();m.polygons=makeQuadPolys(0,0,100,100);
+  await fs.writeFile(file,serializePms(m));
+  const maps=Array.from({length:6500},(_,i)=>entry('m'+i,'m'+i,{fullPath:file,mtimeMs:i}));
+  const first=[];for(const map of maps)first.push(await terrainMask(map));
+  await fs.rm(file);
+  for(const [i,map] of maps.entries())assert.equal(await terrainMask(map),first[i]);
+  assert.ok(first[0]);
 });

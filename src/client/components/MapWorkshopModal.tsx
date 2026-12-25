@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  BatchScanFixItem,
   DerivedTargetCheck,
   FixMapResponse,
   IndexMetaResponse,
@@ -17,7 +16,6 @@ import {
   makeDerivedMapName,
   PmsMapData,
 } from '@shared/pmsParser';
-import { stripDerivedSuffix } from '@shared/mapFamily';
 import { locale, t, tp, tr, tText } from '../i18n';
 import {
   buildOptimizePreview,
@@ -28,6 +26,7 @@ import {
   OptimizePreview,
   optimizeOptionsKey,
   resolveSupersample,
+  SAVING_PROGRESS,
   SupersampleChoice,
 } from '../renderer/SceneryLayerBaker';
 import { OptimizeBatchProgress, OptimizeBatchSummary, runOptimizeBatch } from '../renderer/optimizeBatch';
@@ -37,30 +36,36 @@ import {
   openPathInExplorer,
   pickSystemFolder,
 } from '../utils/mapCache';
+import { carriedText } from '../utils/carriedRecords';
+import { jobRequest, postJob } from '../utils/jobRequest';
+import { repairSizes, scanSizes, takenNames, type SizeRepair, type SizeScan } from '../utils/sizeRepairBatch';
 import { useModalDismiss } from '../utils/useModalDismiss';
-import { WallProtectionPanel } from './WallProtectionPanel';
+import { useWallDraft, WallProtectionPanel } from './WallProtectionPanel';
+import { MissingSceneryPanel, useMissingDraft } from './MissingSceneryPanel';
+import { ResultBox } from './ResultBox';
 import {
   AlertTriangle,
-  Archive,
-  Columns2,
   CheckCircle2,
   Eye,
   FolderOpen,
+  ImageOff,
   Layers,
   Play,
   Search,
-  Sparkles,
+  Shield,
   Wrench,
   X,
 } from 'lucide-react';
 
+export type WorkshopTab = 'optimize' | 'missing' | 'walls' | 'fix';
 
 interface MapWorkshopModalProps {
   open: boolean;
-  initialTab: 'fix' | 'optimize' | 'walls';
+  /** Without one the window opens on what the map needs */
+  initialTab?: WorkshopTab;
+  /** Opens on the list of maps instead of the current one */
+  forList?: boolean;
   onClose: () => void;
-  onOpenArchiveCleaner: () => void;
-  onOpenSimilar: () => void;
   currentMapEntry: MapIndexEntry | MapCompactEntry | null;
   currentMapData: PmsMapData | null;
   preferClassicBmp: boolean;
@@ -75,9 +80,8 @@ interface MapWorkshopModalProps {
 export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   open,
   initialTab,
+  forList = false,
   onClose,
-  onOpenArchiveCleaner,
-  onOpenSimilar,
   currentMapEntry,
   currentMapData,
   preferClassicBmp,
@@ -88,12 +92,18 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   onMetaUpdated,
   onSelectMapById,
 }) => {
-  const [tab, setTab] = useState<'fix' | 'optimize' | 'walls'>(initialTab);
+  const [tab, setTab] = useState<WorkshopTab>(initialTab ?? 'optimize');
+  const followNeeds = useRef(false);
   const [wallBusy, setWallBusy] = useState(false);
+  const [missingBusy, setMissingBusy] = useState(false);
   const [wallNameLength,setWallNameLength] = useState(16);
+  // Painted walls, lists and reports live here, not in their tabs: a look at another tab or closing the Workshop must
+  // not throw them away. Walls are keyed by map id and CRC, so a changed map starts clean.
+  const wallDraft = useWallDraft();
+  const missingDraft = useMissingDraft();
   const [maxBaseLength, setMaxBaseLength] = useState<number>(24);
 
-  // --- Tab 1: 1.7.1 Scenery Fixer (_f.pms) state ---
+  // Scenery sizes 1.7.1 (`_f`)
   const [fixScope, setFixScope] = useState<'single' | 'batch'>('single');
   const [fixDestination, setFixDestination] = useState<
     'soldat_maps' | 'exports_fixed' | 'custom'
@@ -110,20 +120,18 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   const [pendingFixOverwrite, setPendingFixOverwrite] = useState<DerivedTargetCheck | null>(null);
   const [fixOverwriteExisting, setFixOverwriteExisting] = useState(false);
 
-  // Batch _f scanner & fixer state
-  const [scanningBatch, setScanningBatch] = useState(false);
-  const [batchItems, setBatchItems] = useState<BatchScanFixItem[] | null>(null);
+  // Batch _f scanner & fixer state. The names in a scan belong to the map list and the settings it was made with.
+  const [sizeScan, setSizeScan] = useState<(SizeScan & { list: () => Promise<MapCompactEntry[]>; target: string }) | null>(null);
   const [selectedBatchMapIds, setSelectedBatchMapIds] = useState<Set<string>>(() => new Set());
-  const [applyingBatch, setApplyingBatch] = useState(false);
-  const [batchFixDoneSummary, setBatchFixDoneSummary] = useState<{
-    fixedMapsCount: number;
-    totalFixedProps: number;
-    skippedExistingCount: number;
-    failed: Array<{ mapId: string; error: string }>;
-    outputDir: string | null;
-  } | null>(null);
+  const [sizeRepair, setSizeRepair] = useState<(SizeRepair & { replacedEarlier: boolean }) | null>(null);
+  const [sizeJob, setSizeJob] = useState<{ kind: 'scan' | 'repair'; done: number; total: number; stopping?: boolean } | null>(null);
+  const sizeStopRef = useRef<AbortController | null>(null);
+  const sizeTarget = JSON.stringify([maxBaseLength, fixDestination, fixCustomFolder]);
+  const currentScan = sizeScan && sizeScan.list === onResolveBatchCandidates && sizeScan.target === sizeTarget ? sizeScan : null;
+  const batchItems = currentScan?.items ?? null;
+  const batchTaken = useMemo(() => takenNames(batchItems ?? []), [batchItems]);
 
-  // --- Tab 2: Optimize Sceneries (_o.pms) state ---
+  // Merge layers or archive (`_o`, `_a`)
   const [mergeBack, setMergeBack] = useState(true);
   const [mergeMid, setMergeMid] = useState(true);
   const [mergeFront, setMergeFront] = useState(true);
@@ -148,7 +156,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   const [optimizing, setOptimizing] = useState(false);
   const [optProgress, setOptProgress] = useState(0);
   const [optStatus, setOptStatus] = useState('');
-  const [optResult, setOptResult] = useState<OptimizeSaveResponse | null>(null);
+  const [optResult, setOptResult] = useState<(OptimizeSaveResponse & { quality: number }) | null>(null);
   const [optError, setOptError] = useState<string | null>(null);
   const [optPreview, setOptPreview] = useState<OptimizePreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -165,9 +173,15 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   // Layout effects run before paint, so reopening never flashes the previous tab or results
   useLayoutEffect(() => {
     if (!open) return;
-    setTab(initialTab);
-    setOptClassicBmp(preferClassicBmp);
-  }, [open, initialTab, preferClassicBmp]);
+    setTab(initialTab ?? 'optimize');
+    followNeeds.current = !initialTab && !forList;
+    setFixScope(forList ? 'batch' : 'single');
+    setOptScope(forList ? 'batch' : 'single');
+  }, [open, initialTab, forList]);
+
+  useLayoutEffect(() => {
+    if (open) setOptClassicBmp(preferClassicBmp);
+  }, [open, preferClassicBmp]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -193,9 +207,9 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
 
   const supersample = resolveSupersample(supersampleChoice, optPlan);
 
-  // Load 1.7.1 scenery analysis when modal opens on `fix` tab
+  // The sizes and the merging plan are asked for in every tab, because the line about the needs of the map shows both
   useEffect(() => {
-    if (!open || tab !== 'fix' || fixScope !== 'single' || !currentMapEntry) return;
+    if (!open || !currentMapEntry) return;
     let cancelled = false;
     setLoadingAnalysis(true);
     setFixError(null);
@@ -203,16 +217,9 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     setAnalysis(null);
     setSelectedIssueKeys(new Set());
 
-    fetch(
-      `/api/workshop/fix-analyze/${encodeURIComponent(
-        currentMapEntry.id
-      )}?maxLen=${maxBaseLength}`
-    )
-      .then((r) => r.json())
-      .then((data) => {
+    jobRequest<MapFixAnalysisResponse>(`/api/workshop/fix-analyze/${encodeURIComponent(currentMapEntry.id)}?maxLen=${maxBaseLength}`)
+      .then((parsed) => {
         if (cancelled) return;
-        if (data.error) throw new Error(data.error);
-        const parsed = data as MapFixAnalysisResponse;
         setAnalysis(parsed);
         setSelectedIssueKeys(
           new Set(parsed.issues.filter((i) => i.recommended).map((i) => i.key))
@@ -231,7 +238,19 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, tab, fixScope, currentMapEntry?.id, maxBaseLength]);
+  }, [open, currentMapEntry?.id, maxBaseLength]);
+
+  const analysisMatchesMap = Boolean(analysis && currentMapEntry && analysis.mapId === currentMapEntry.id);
+  const wrongSizes = (analysisMatchesMap ? analysis?.issues ?? [] : [])
+    .filter((i) => i.recommended)
+    .reduce((acc, i) => acc + i.propIndices.length, 0);
+  const missingFiles = currentMapEntry?.missingAssetsCount ?? 0;
+  useLayoutEffect(() => {
+    if (!open || !followNeeds.current || !(missingFiles || wrongSizes)) return;
+    followNeeds.current = false;
+    setTab(missingFiles ? 'missing' : 'fix');
+  }, [open, missingFiles, wrongSizes]);
+
 
   const optOptions: OptimizeMapOptions = useMemo(
     () => ({
@@ -273,10 +292,10 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     setPendingOptOverwrite(null);
   }, [optOptions]);
 
-  // Load live Optimize Sceneries plan when modal is on `optimize` tab (destination is irrelevant for the plan)
+  // The destination is irrelevant for the plan
   const planOptionsKey = currentMapEntry ? optimizeOptionsKey(currentMapEntry.id, optOptions) : '';
   useEffect(() => {
-    if (!open || tab !== 'optimize' || !currentMapEntry) return;
+    if (!open || !currentMapEntry) return;
     const controller = new AbortController();
     setLoadingOptPlan(true);
     const timer = setTimeout(() => {
@@ -301,13 +320,17 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, tab, planOptionsKey]);
+  }, [open, planOptionsKey]);
 
-  const backdropProps = useModalDismiss(
-    open,
-    onClose,
-    fixingSingle || applyingBatch || optimizing || previewing || optBatchRunning || wallBusy
-  );
+  const busy = fixingSingle || sizeJob !== null || optimizing || previewing || optBatchRunning || wallBusy || missingBusy;
+  const backdropProps = useModalDismiss(open, onClose, busy);
+
+  // The target each overwrite check was made for: a check answered after the map or the options changed describes
+  // a file that is no longer the target, so its prompt is dropped instead of approving the new one
+  const fixTargetKeyRef = useRef('');
+  fixTargetKeyRef.current = JSON.stringify([currentMapEntry?.id, maxBaseLength, fixDestination, fixCustomFolder]);
+  const optTargetKeyRef = useRef('');
+  optTargetKeyRef.current = JSON.stringify([currentMapEntry?.id, optOptions]);
 
   if (!open) return null;
 
@@ -316,7 +339,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     : t('map_f');
   // A map that already is an Optimize result holds baked layers: baking them again only blurs them (the batch skips
   // such maps too); the original map should be optimized instead
-  const isOptimizeResult = currentMapEntry ? /_(o|a)$/i.test(currentMapEntry.baseName) : false;
+  const mergedFrom = optPlan && optPlan.mapId === currentMapEntry?.id ? optPlan.mergedFrom : undefined;
   // The server decides the final name (`_f_o` only when fixFirst really repaired something)
   const derivedOptName =
     optPlan && currentMapEntry && optPlan.mapId === currentMapEntry.id
@@ -330,7 +353,6 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   const planFixCount =
     optPlan && currentMapEntry && optPlan.mapId === currentMapEntry.id ? optPlan.appliedPropFixes?.length ?? 0 : 0;
 
-  const analysisMatchesMap = Boolean(analysis && currentMapEntry && analysis.mapId === currentMapEntry.id);
   const selectedPropFixCount = (analysisMatchesMap ? analysis?.issues || [] : [])
     .filter((i) => selectedIssueKeys.has(i.key))
     .reduce((acc, i) => acc + i.propIndices.length, 0);
@@ -366,50 +388,37 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     onClose();
   };
 
-  const handleApplySingleFix = async (confirmedOverwrite = false) => {
+  const sizeRequest = { maxBaseLength, destination: fixDestination, customOutputFolder: fixCustomFolder || undefined };
+
+  // `approved` is the check the owner confirmed: the save may replace only that file
+  const handleApplySingleFix = async (approved: DerivedTargetCheck | null = null) => {
     if (!currentMapEntry || !analysisMatchesMap) return;
+    const targetKey = fixTargetKeyRef.current;
     setFixingSingle(true);
     setFixError(null);
     setFixSingleResult(null);
     setPendingFixOverwrite(null);
 
     try {
-      if (!confirmedOverwrite) {
-        const checkRes = await fetch('/api/workshop/fix-check', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mapId: currentMapEntry.id,
-            maxBaseLength,
-            destination: fixDestination,
-            customOutputFolder: fixCustomFolder || undefined,
-          }),
-        });
-        const check = await checkRes.json();
-        if (!checkRes.ok) throw new Error(check.error || t('Could not check the target file.'));
-        if ((check as DerivedTargetCheck).mapExists) {
-          setPendingFixOverwrite(check as DerivedTargetCheck);
+      if (!approved) {
+        const check = await postJob<DerivedTargetCheck>('/api/workshop/fix-check', { mapId: currentMapEntry.id, ...sizeRequest });
+        if (fixTargetKeyRef.current !== targetKey) return;
+        if (check.mapExists) {
+          setPendingFixOverwrite(check);
           return;
         }
       }
 
-      const res = await fetch('/api/workshop/fix-apply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mapId: currentMapEntry.id,
-          selectedIssueKeys: Array.from(selectedIssueKeys),
-          removeUnusedScenery: fixRemoveUnused,
-          maxBaseLength,
-          destination: fixDestination,
-          customOutputFolder: fixCustomFolder || undefined,
-          overwriteExisting: confirmedOverwrite,
-        }),
+      const { result, meta } = await postJob<{ result: FixMapResponse; meta?: IndexMetaResponse }>('/api/workshop/fix-apply', {
+        mapId: currentMapEntry.id,
+        ...sizeRequest,
+        selectedIssueKeys: Array.from(selectedIssueKeys),
+        removeUnusedScenery: fixRemoveUnused,
+        overwriteExisting: Boolean(approved),
+        expectedOutputPath: approved?.outputMapPath,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t('Could not save the _f.pms map'));
-      setFixSingleResult(data.result);
-      if (data.meta) onMetaUpdated(data.meta);
+      setFixSingleResult(result);
+      if (meta) onMetaUpdated(meta);
     } catch (err) {
       setFixError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -417,71 +426,46 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     }
   };
 
-  const handleScanBatchIssues = async () => {
-    setScanningBatch(true);
+  /** Runs a long job of the size tab with progress; its Stop button aborts the signal */
+  const runSizeJob = async (kind: 'scan' | 'repair', work: (onProgress: (done: number, total: number) => void, stop: AbortSignal) => Promise<void>) => {
+    const stop = new AbortController();
+    sizeStopRef.current = stop;
+    setSizeJob({ kind, done: 0, total: 0 });
     setFixError(null);
-    setBatchFixDoneSummary(null);
+    setSizeRepair(null);
     try {
-      const candidates = await onResolveBatchCandidates();
-      const mapIds = candidates.map((c) => c.id);
-      const res = await fetch('/api/workshop/fix-batch-scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mapIds,
-          maxBaseLength,
-          destination: fixDestination,
-          customOutputFolder: fixCustomFolder || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t('Batch scan failed'));
-      const found = data.items as BatchScanFixItem[];
-      setBatchItems(found);
-      // Select maps that don't already have a _f sibling (and don't collide with another map's name) by default
-      setSelectedBatchMapIds(
-        new Set(found.filter((i) => !i.alreadyHasFixedSibling && !i.nameCollisionWith).map((i) => i.mapId))
-      );
+      await work((done, total) => setSizeJob({ kind, done, total, stopping: stop.signal.aborted }), stop.signal);
     } catch (err) {
       setFixError(err instanceof Error ? err.message : String(err));
     } finally {
-      setScanningBatch(false);
+      setSizeJob(null);
+      sizeStopRef.current = null;
     }
   };
 
-  const handleApplyBatchFix = async () => {
-    if (selectedBatchMapIds.size === 0) return;
-    setApplyingBatch(true);
-    setFixError(null);
-    try {
-      const res = await fetch('/api/workshop/fix-batch-apply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mapIds: Array.from(selectedBatchMapIds),
-          removeUnusedScenery: fixRemoveUnused,
-          maxBaseLength,
-          destination: fixDestination,
-          customOutputFolder: fixCustomFolder || undefined,
-          overwriteExisting: fixOverwriteExisting,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t('Batch fix failed'));
-      setBatchFixDoneSummary({
-        fixedMapsCount: data.fixedMapsCount,
-        totalFixedProps: data.totalFixedProps,
-        skippedExistingCount: data.skippedExistingCount ?? 0,
-        failed: Array.isArray(data.failed) ? data.failed : [],
-        outputDir: data.outputDir,
-      });
-      if (data.meta) onMetaUpdated(data.meta);
-    } catch (err) {
-      setFixError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setApplyingBatch(false);
-    }
-  };
+  const handleScanBatchIssues = () => runSizeJob('scan', async (onProgress, stop) => {
+    const candidates = await onResolveBatchCandidates();
+    const scan = await scanSizes(candidates.map((c) => c.id), sizeRequest, onProgress, stop);
+    setSizeScan({ ...scan, list: onResolveBatchCandidates, target: sizeTarget });
+    // Maps that already have a _f sibling or collide with another map's name are not ticked by default
+    const taken = takenNames(scan.items);
+    setSelectedBatchMapIds(new Set(scan.items.filter((i) => !i.alreadyHasFixedSibling && !taken.has(i.mapId)).map((i) => i.mapId)));
+  });
+
+  const handleApplyBatchFix = () => runSizeJob('repair', async (onProgress, stop) => {
+    if (!currentScan) return;
+    const summary = await repairSizes(
+      currentScan.items.filter((i) => selectedBatchMapIds.has(i.mapId)),
+      { ...sizeRequest, removeUnusedScenery: fixRemoveUnused, overwriteExisting: fixOverwriteExisting },
+      onProgress,
+      stop
+    );
+    setSizeRepair({ ...summary, replacedEarlier: fixOverwriteExisting });
+    const fixed = new Set(summary.fixedMapIds);
+    setSizeScan({ ...currentScan, items: currentScan.items.map((i) => (fixed.has(i.mapId) ? { ...i, alreadyHasFixedSibling: true } : i)) });
+    setSelectedBatchMapIds((prev) => new Set([...prev].filter((id) => !fixed.has(id))));
+    if (fixed.size > 0 && fixDestination === 'soldat_maps') onMetaUpdated(await fetchIndexMeta(true));
+  });
 
   const previewIsCurrent =
     optPreview !== null &&
@@ -520,8 +504,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   const handleShowPreviewInViewport = () => {
     if (!optPreview || !currentMapEntry) return;
     const f = optPreview.fidelity;
-    // The quality the preview was baked with (the select may have changed since)
-    const quality = Number(JSON.parse(optPreview.optionsKey).supersample) || supersample;
+    const quality = previewQuality(optPreview);
     const banner = t('Optimize result preview ({name}.pms, {ss}×, not saved)', { name: derivedOptName, ss: quality });
     onApplyLivePreviewMap(
       optPreview.previewMap,
@@ -536,8 +519,10 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     onClose();
   };
 
-  const handleRunOptimization = async (confirmedOverwrite = false) => {
+  // `approved` is the check the owner confirmed: the save may replace only that file
+  const handleRunOptimization = async (approved: DerivedTargetCheck | null = null) => {
     if (!currentMapEntry || !currentMapData) return;
+    const targetKey = optTargetKeyRef.current;
     const controller = new AbortController();
     abortOptRef.current = controller;
     setOptimizing(true);
@@ -547,8 +532,9 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     setPendingOptOverwrite(null);
 
     try {
-      if (!confirmedOverwrite) {
+      if (!approved) {
         const check = await checkOptimizeTarget(currentMapEntry.id, optOptions);
+        if (optTargetKeyRef.current !== targetKey) return;
         if (check.mapExists) {
           setPendingOptOverwrite(check);
           return;
@@ -558,16 +544,16 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
         currentMapEntry.id,
         currentMapData,
         optOptions,
-        confirmedOverwrite,
         (p, msg) => {
           setOptProgress(p);
           setOptStatus(msg);
         },
         controller.signal,
         // Reuse the tiles of an up-to-date preview instead of baking everything again
-        previewIsCurrent && optPreview ? { plan: optPreview.plan, tiles: optPreview.tiles } : undefined
+        previewIsCurrent && optPreview ? { plan: optPreview.plan, tiles: optPreview.tiles } : undefined,
+        approved ? { overwritePolicy: 'always', expectedOutputPath: approved.outputMapPath } : undefined
       );
-      setOptResult(result);
+      setOptResult({ ...result, quality: optOptions.supersample });
       onMetaUpdated(meta);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
@@ -588,7 +574,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     setOptBatchProgress(null);
     try {
       const candidates = await onResolveBatchCandidates();
-      if (candidates.length === 0) throw new Error(t('No maps to optimize in the pack selection / current filter.'));
+      if (candidates.length === 0) throw new Error(t('There are no maps to work on: neither selected nor in the list.'));
       const summary = await runOptimizeBatch(
         candidates,
         optOptions,
@@ -617,6 +603,70 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     }
   };
 
+  const openTab = (id: WorkshopTab) => {
+    followNeeds.current = false;
+    setTab(id);
+  };
+  const planOfMap = optPlan && optPlan.mapId === currentMapEntry?.id ? optPlan : null;
+  const mergeable = planOfMap && !mergedFrom ? planOfMap.groups.reduce((acc, g) => acc + g.propIndices.length, 0) : 0;
+  const needs: Array<[WorkshopTab, string]> = [];
+  if (missingFiles) needs.push(['missing', tp(missingFiles, '{n} missing file', '{n} missing files')]);
+  if (wrongSizes) needs.push(['fix', tp(wrongSizes, '{n} scenery with a wrong size', '{n} sceneries with a wrong size')]);
+  if (mergeable) needs.push(['optimize', tp(mergeable, '{n} scenery to merge', '{n} sceneries to merge')]);
+
+  // It stands on top while the map has wrong sizes, because merging would bake them into the layers
+  const fixFirstOption = (
+    <label className="flex items-start gap-2.5 bg-zinc-950/80 border border-amber-500/25 rounded-lg p-3 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={fixFirst}
+        onChange={(e) => setFixFirst(e.target.checked)}
+        className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-amber-500"
+      />
+      <span className="space-y-0.5">
+        <span className="block font-semibold text-zinc-200">
+          {tr('Fix the 1.7.1 scenery sizes first (like {f}), then merge', { f: <code>_f</code> })}
+        </span>
+        <span className="block text-[11px] text-zinc-400 leading-relaxed">
+          {tr(
+            'Merging a map with stretched sceneries would bake the error into the PNG layers. The recommended fixes are applied in memory (no intermediate file) and the result is named {name}.',
+            { name: <code>_f_o</code> }
+          )}
+          {fixFirst && optPlan && optPlan.mapId === currentMapEntry?.id && (
+            <span className={planFixCount > 0 ? 'text-amber-300' : 'text-zinc-500'}>
+              {' '}
+              {planFixCount > 0
+                ? tp(
+                    planFixCount,
+                    'This map: {n} scenery will be fixed before merging.',
+                    'This map: {n} sceneries will be fixed before merging.'
+                  )
+                : t('This map needs no fixes — the result will be saved as a plain _o.')}
+            </span>
+          )}
+        </span>
+      </span>
+    </label>
+  );
+
+  const nameLength = (
+    <label className="flex flex-wrap items-center gap-2 text-zinc-300">
+      {t('Map name length limit:')}
+      <select
+        value={tab === 'walls' ? wallNameLength : maxBaseLength}
+        disabled={busy}
+        onChange={(e) => (tab === 'walls' ? setWallNameLength : setMaxBaseLength)(Number(e.target.value))}
+        className="bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-amber-500"
+        title={t('Maximum filename length before .pms')}
+      >
+        <option value={16}>{t('16 characters (legacy compatibility)')}</option>
+        <option value={20}>{t('20 characters')}</option>
+        <option value={24}>{t('24 characters')}</option>
+        <option value={32}>{t('32 characters')}</option>
+      </select>
+    </label>
+  );
+
   const optDestinationLabel =
     optDestination === 'soldat_maps'
       ? t('Soldat/maps (visible in the game right away)')
@@ -641,6 +691,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   return (
     <div
       {...backdropProps}
+      aria-label={t('PMS Map Workshop')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className={'bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl w-full flex flex-col overflow-hidden '+(tab==='walls'?'max-w-[1720px] max-h-[96dvh]':'max-w-5xl max-h-[92vh]')}>
@@ -662,7 +713,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
 
           <button
             type="button"
-            disabled={optimizing || fixingSingle || applyingBatch || previewing || optBatchRunning || wallBusy}
+            disabled={busy}
             onClick={onClose}
             aria-label={t('Close workshop')}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
@@ -671,109 +722,66 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
           </button>
         </div>
 
-        {/* Main Feature Tabs + Max Filename Length Setting */}
-        <fieldset disabled={wallBusy} className="px-5 py-2.5 bg-zinc-950/50 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center bg-zinc-950 border border-zinc-800 rounded-lg p-1 gap-1">
-            <button
-              type="button"
-              onClick={() => setTab('fix')}
-              className={`px-3.5 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                tab === 'fix'
-                  ? 'bg-amber-600 text-white shadow'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              {t('1. Soldat 1.7.1 Scenery Fix (_f.pms)')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('optimize')}
-              className={`px-3.5 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                tab === 'optimize'
-                  ? 'bg-emerald-600 text-white shadow'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              {t('2. Optimize Sceneries — Layer Merging (_o.pms)')}
-            </button>
-            <button type="button" onClick={()=>setTab('walls')} disabled={optimizing || fixingSingle || applyingBatch || previewing || optBatchRunning}
-              className={'rounded-md px-3 py-1.5 font-semibold '+(tab==='walls'?'bg-amber-600 text-white':'text-zinc-300 hover:bg-zinc-800')}>{t('Wall protection')}</button>
-            <button type="button" onClick={onOpenSimilar} disabled={optimizing || fixingSingle || applyingBatch || previewing || optBatchRunning}
-              className="flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">
-              <Columns2 size={14}/>{t('Find similar to selected')}
-            </button>
+        <fieldset disabled={busy} className="min-w-0 px-5 py-2.5 bg-zinc-950/50 border-b border-zinc-800 space-y-2 text-xs">
+          <div className="flex w-fit flex-wrap items-center bg-zinc-950 border border-zinc-800 rounded-lg p-1 gap-1">
+            {([
+              ['optimize', Layers, t('Merge layers or archive')],
+              ['missing', ImageOff, t('Missing scenery')],
+              ['walls', Shield, t('Wall protection')],
+              ['fix', Wrench, t('Scenery sizes 1.7.1')],
+            ] as const).map(([id, Icon, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={tab === id}
+                onClick={() => openTab(id)}
+                className={`px-3.5 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  tab === id ? 'bg-amber-600 text-white shadow' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+              </button>
+            ))}
           </div>
-
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={onOpenArchiveCleaner}
-              disabled={optimizing || fixingSingle || applyingBatch || previewing || optBatchRunning}
-              className="inline-flex items-center gap-1.5 rounded border border-zinc-700 px-2.5 py-1 font-semibold text-emerald-300 hover:bg-zinc-800 disabled:opacity-40">
-              <Archive size={14}/>{t('Clean archive')}
-            </button>
-            <span className="text-zinc-400 text-[11px]">{t('Map name length limit:')}</span>
-            <select
-              value={tab==='walls'?wallNameLength:maxBaseLength}
-              onChange={(e) => (tab==='walls'?setWallNameLength:setMaxBaseLength)(Number(e.target.value))}
-              className="bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 font-mono text-zinc-200 focus:outline-none focus:border-amber-500"
-              title={t('Maximum filename length before .pms')}
-            >
-              <option value={16}>{t('16 characters (legacy compatibility)')}</option>
-              <option value={20}>{t('20 characters')}</option>
-              <option value={24}>{t('24 characters')}</option>
-              <option value={32}>{t('32 characters')}</option>
-            </select>
-          </div>
+          {currentMapEntry && (
+            <div className="flex flex-wrap items-center gap-2 text-zinc-300">
+              <span>{tr('What {name} needs:', { name: <strong className="text-zinc-100">{currentMapEntry.baseName}</strong> })}</span>
+              {needs.map(([id, label]) => (
+                <button key={id} type="button" onClick={() => openTab(id)}
+                  className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer">
+                  {label}
+                </button>
+              ))}
+              {loadingAnalysis || (loadingOptPlan && !planOfMap) ? (
+                <span className="text-zinc-500">{t('Checking the map…')}</span>
+              ) : needs.length === 0 && analysisMatchesMap && planOfMap ? (
+                <span className="text-emerald-300">{t('nothing. The files are there, the sizes are right and there is nothing to merge.')}</span>
+              ) : null}
+            </div>
+          )}
         </fieldset>
 
         {/* Body */}
-        {tab==='walls' ? <WallProtectionPanel current={currentMapEntry} batchCount={batchCount}
-          batchLabel={batchSourceLabel} resolve={onResolveBatchCandidates} busy={wallBusy} setBusy={setWallBusy} maxLength={wallNameLength}/> : tab === 'fix' ? (
+        {tab==='missing' ? <MissingSceneryPanel current={currentMapEntry} batchCount={batchCount}
+          batchLabel={batchSourceLabel} resolve={onResolveBatchCandidates} busy={missingBusy} setBusy={setMissingBusy} maxLength={maxBaseLength}
+          draft={missingDraft} settings={<MoreSettings>{nameLength}</MoreSettings>}/>
+        : tab==='walls' ? <WallProtectionPanel current={currentMapEntry} batchCount={batchCount}
+          batchLabel={batchSourceLabel} resolve={onResolveBatchCandidates} busy={wallBusy} setBusy={setWallBusy} maxLength={wallNameLength}
+          draft={wallDraft} more={<MoreSettings>{nameLength}</MoreSettings>}/> : tab === 'fix' ? (
           <div className="flex-1 min-h-0 flex flex-col p-5 space-y-4 overflow-y-auto text-xs">
-            {/* Scope Switch: Current Map vs Collection Batch */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setFixScope('single')}
-                  className={`px-3 py-1.5 rounded font-semibold cursor-pointer ${
-                    fixScope === 'single'
-                      ? 'bg-zinc-800 text-amber-300 border border-amber-500/30'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {t('Current map ({name} → {derived}.pms)', {
-                    name: currentMapEntry?.baseName || '—',
-                    derived: derivedFixName,
-                  })}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFixScope('batch')}
-                  className={`px-3 py-1.5 rounded font-semibold cursor-pointer ${
-                    fixScope === 'batch'
-                      ? 'bg-zinc-800 text-amber-300 border border-amber-500/30'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {t('Batch Scan & Fix ({count} — {source})', { count: batchMapsLabel, source: batchSourceLabel })}
-                </button>
-              </div>
-
-              <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={fixRemoveUnused}
-                  onChange={(e) => setFixRemoveUnused(e.target.checked)}
-                  className="rounded border-zinc-700 bg-zinc-900 text-amber-500"
-                />
-                {t('Also remove dead (unused) scenery entries from the .pms header')}
-              </label>
+            <div className="flex">
+              <ScopeSwitch value={fixScope} chosen="text-amber-300 border-amber-500/30" locked={busy}
+                onChange={(scope) => { setFixScope(scope); setFixError(null); }}
+                single={t('Current map ({name} → {derived}.pms)', {
+                  name: currentMapEntry?.baseName || '—',
+                  derived: derivedFixName,
+                })}
+                batch={t('Batch Scan & Fix ({count} — {source})', { count: batchMapsLabel, source: batchSourceLabel })}/>
             </div>
 
-            {/* Destination Selector */}
-            <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg p-3 grid grid-cols-12 gap-3 items-center">
+            {/* Destination Selector: locked while a target check or a save is running */}
+            <fieldset disabled={busy} className="min-w-0 bg-zinc-950/70 border border-zinc-800 rounded-lg p-3 grid grid-cols-12 gap-3 items-center">
               <div className="col-span-5">
                 <label className="block text-[11px] text-zinc-400 mb-1">
                   {tr('Where to save the {files} files:', { files: <code>*_f.pms</code> })}
@@ -838,7 +846,21 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   </div>
                 )}
               </div>
-            </div>
+            </fieldset>
+            <MoreSettings>
+              <fieldset disabled={busy} className="min-w-0">
+              <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={fixRemoveUnused}
+                  onChange={(e) => setFixRemoveUnused(e.target.checked)}
+                  className="rounded border-zinc-700 bg-zinc-900 text-amber-500"
+                />
+                {t('Also remove dead (unused) scenery entries from the .pms header')}
+              </label>
+              </fieldset>
+              {nameLength}
+            </MoreSettings>
 
             {fixScope === 'single' ? (
               <>
@@ -920,12 +942,12 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                                   </span>
                                   {issue.isVanilla && (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-300 border border-sky-500/25">
-                                      Vanilla 1.6
+                                      {t('Vanilla (Soldat)')}
                                     </span>
                                   )}
                                 </div>
                                 <div className="text-[11px] text-zinc-400 mt-0.5">
-                                  {tText(issue.reasonLabelPl)} • {t("author's scale (sample):")}{' '}
+                                  {tText(issue.reasonLabel)} • {t("author's scale (sample):")}{' '}
                                   <code className="font-mono text-zinc-300">
                                     {issue.sampleScaleX.toFixed(2)} × {issue.sampleScaleY.toFixed(2)}
                                   </code>
@@ -964,7 +986,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 {pendingFixOverwrite && (
                   <OverwriteConfirmPanel
                     check={pendingFixOverwrite}
-                    onConfirm={() => handleApplySingleFix(true)}
+                    onConfirm={() => handleApplySingleFix(pendingFixOverwrite)}
                     onCancel={() => setPendingFixOverwrite(null)}
                   />
                 )}
@@ -984,6 +1006,12 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                         <div className="text-[11px] font-mono text-zinc-400 truncate">
                           {fixSingleResult.outputPath}
                         </div>
+                        {fixSingleResult.removedLostPropCount > 0 && <div>{tp(fixSingleResult.removedLostPropCount,
+                          '{n} object without a picture was left out. The game never drew it.',
+                          '{n} objects without a picture were left out. The game never drew them.')}</div>}
+                        {fixSingleResult.records && (
+                          <div className={fixSingleResult.records.error ? 'text-amber-200' : undefined}>{carriedText(fixSingleResult.records)}</div>
+                        )}
                         {fixSingleResult.backupDir && (
                           <div className="text-[11px] text-sky-300 truncate" title={fixSingleResult.backupDir}>
                             {t('Previous version of the file saved in a backup: {dir}', { dir: fixSingleResult.backupDir })}
@@ -1036,7 +1064,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       (selectedPropFixCount === 0 &&
                         (!fixRemoveUnused || (analysis?.unusedSceneryCount ?? 0) === 0))
                     }
-                    onClick={() => handleApplySingleFix(false)}
+                    onClick={() => handleApplySingleFix(null)}
                     className="px-5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-bold flex items-center gap-2 shadow-lg shadow-amber-950/50 cursor-pointer"
                   >
                     <Wrench className="w-4 h-4" />
@@ -1068,21 +1096,61 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={scanningBatch || applyingBatch}
+                    disabled={busy || batchCount === 0}
                     onClick={handleScanBatchIssues}
-                    className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-amber-500/30 font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                    className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-amber-300 border border-amber-500/30 font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <Search className="w-4 h-4" />
-                    {scanningBatch ? t('Scanning maps...') : t('Scan maps for 1.7.1 errors')}
+                    {t('Scan maps for 1.7.1 errors')}
                   </button>
                 </div>
 
-                <div className="flex-1 min-h-44 bg-zinc-950 border border-zinc-800 rounded-lg flex flex-col overflow-hidden">
+                {sizeJob && (
+                  <div role="status" className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-3 text-zinc-300">
+                      <span>
+                        {sizeJob.kind === 'scan' ? t('Scanning maps...') : t('Fixing the selected maps...')}{' '}
+                        {sizeJob.total > 0 && t('{done} of {total}', { done: sizeJob.done.toLocaleString(locale), total: sizeJob.total.toLocaleString(locale) })}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={sizeJob.stopping}
+                        onClick={() => {
+                          sizeStopRef.current?.abort();
+                          setSizeJob((job) => job && { ...job, stopping: true });
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white font-semibold cursor-pointer"
+                      >
+                        {t('Stop')}
+                      </button>
+                    </div>
+                    <div className="w-full h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-800">
+                      <div className="h-full bg-amber-500 transition-all duration-150" style={{ width: `${(100 * sizeJob.done) / Math.max(1, sizeJob.total)}%` }} />
+                    </div>
+                  </div>
+                )}
+
+                <fieldset disabled={busy} className="min-w-0 flex-1 min-h-44 bg-zinc-950 border border-zinc-800 rounded-lg flex flex-col overflow-hidden">
+                  {currentScan && (currentScan.unreadable > 0 || currentScan.checked < currentScan.total) && (
+                    <div className="px-3.5 py-2 text-[11px] text-amber-300 border-b border-zinc-800">
+                      {currentScan.checked < currentScan.total &&
+                        t('Stopped after {done} of {total} maps.', { done: currentScan.checked, total: currentScan.total }) + ' '}
+                      {currentScan.unreadable > 0 &&
+                        tp(currentScan.unreadable, '{n} map could not be read and was not checked.', '{n} maps could not be read and were not checked.')}
+                    </div>
+                  )}
+                  {currentScan && currentScan.skippedResults > 0 && (
+                    <div className="px-3.5 py-2 text-[11px] text-sky-300 border-b border-zinc-800">
+                      {tp(currentScan.skippedResults, 'Left out {n} map that already is a repaired one (_f).', 'Left out {n} maps that already are repaired ones (_f).')}
+                    </div>
+                  )}
                   {batchItems === null ? (
                     <div className="p-8 text-center text-zinc-500">
-                      {t('Click “{button}” to find every map with stretched sceneries in a few seconds.', {
-                        button: t('Scan maps for 1.7.1 errors'),
-                      })}
+                      {sizeScan
+                        ? t('The map list or the settings have changed since the last scan. Scan again.')
+                        : t('Click “{button}” to find every map with stretched sceneries. The whole library takes about half a minute.', {
+                            button: t('Scan maps for 1.7.1 errors'),
+                          })}
                     </div>
                   ) : batchItems.length === 0 ? (
                     <div className="p-8 text-center text-emerald-300 font-semibold">
@@ -1156,12 +1224,12 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                                         {t('Already has an _f file on disk')}
                                       </span>
                                     )}
-                                    {item.nameCollisionWith && (
+                                    {batchTaken.has(item.mapId) && (
                                       <span
                                         className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30"
                                         title={t('Once the names are shortened, both maps would produce the same _f file — change the name length limit')}
                                       >
-                                        {t('Same output name as {name}', { name: item.nameCollisionWith })}
+                                        {t('Same output name as {name}', { name: batchTaken.get(item.mapId)! })}
                                       </span>
                                     )}
                                   </div>
@@ -1179,7 +1247,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       </div>
                     </>
                   )}
-                </div>
+                </fieldset>
 
                 {fixError && (
                   <div className="bg-red-950/80 border border-red-700 rounded-lg px-3.5 py-2 text-red-200">
@@ -1187,47 +1255,64 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   </div>
                 )}
 
-                {batchFixDoneSummary && (
-                  <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-lg p-3 flex items-center justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2 text-emerald-200 font-semibold">
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                        {tp(
-                          batchFixDoneSummary.fixedMapsCount,
-                          'Created {n} fixed *_f.pms map (sceneries corrected in total: {props})',
-                          'Created {n} fixed *_f.pms maps (sceneries corrected in total: {props})',
-                          { props: batchFixDoneSummary.totalFixedProps }
-                        )}
+                {sizeRepair && currentScan && (
+                  <ResultBox
+                    done={sizeRepair.fixedMapIds.length}
+                    failed={sizeRepair.failed.length}
+                    stopped={sizeRepair.cancelled || sizeRepair.stoppedEarly}
+                    title={tp(
+                      sizeRepair.fixedMapIds.length,
+                      'Created {n} fixed *_f.pms map (sceneries corrected in total: {props})',
+                      'Created {n} fixed *_f.pms maps (sceneries corrected in total: {props})',
+                      { props: sizeRepair.totalFixedProps }
+                    )}
+                  >
+                    {(sizeRepair.cancelled || sizeRepair.stoppedEarly) && (
+                      <div className="text-amber-200">
+                        {sizeRepair.stoppedEarly
+                          ? t('Stopped after {done} of {total} maps because of the errors.', { done: sizeRepair.done, total: sizeRepair.total })
+                          : t('Stopped after {done} of {total} maps.', { done: sizeRepair.done, total: sizeRepair.total })}
                       </div>
-                      {batchFixDoneSummary.skippedExistingCount > 0 && (
-                        <div className="text-[11px] text-sky-300">
-                          {tp(
-                            batchFixDoneSummary.skippedExistingCount,
-                            'Skipped {n} map whose _f file already existed (tick “Overwrite existing” to recreate it).',
-                            'Skipped {n} maps whose _f file already existed (tick “Overwrite existing” to recreate them).'
-                          )}
-                        </div>
-                      )}
-                      {batchFixDoneSummary.failed.length > 0 && (
-                        <div className="text-[11px] text-red-300 truncate" title={batchFixDoneSummary.failed.map((f) => `${f.mapId}: ${f.error}`).join('\n')}>
+                    )}
+                    {sizeRepair.skippedExistingCount > 0 && (
+                      <div className="text-[11px] text-sky-300">
+                        {sizeRepair.replacedEarlier
+                          ? tp(
+                              sizeRepair.skippedExistingCount,
+                              'Skipped {n} map: its _f file was not made by Studio or has been changed.',
+                              'Skipped {n} maps: their _f files were not made by Studio or have been changed.'
+                            )
+                          : tp(
+                              sizeRepair.skippedExistingCount,
+                              'Skipped {n} map whose _f file already existed (tick “Replace earlier results” below to make it again).',
+                              'Skipped {n} maps whose _f file already existed (tick “Replace earlier results” below to make them again).'
+                            )}
+                      </div>
+                    )}
+                    {sizeRepair.failed.length > 0 && (
+                      <details className="text-[11px] text-red-300">
+                        <summary className="cursor-pointer">
                           {t('Errors: {count} (e.g. {map}: {error})', {
-                            count: batchFixDoneSummary.failed.length,
-                            map: batchFixDoneSummary.failed[0].mapId,
-                            error: batchFixDoneSummary.failed[0].error,
+                            count: sizeRepair.failed.length,
+                            map: sizeRepair.failed[0].mapId,
+                            error: sizeRepair.failed[0].error,
                           })}
-                        </div>
-                      )}
-                    </div>
-                    {batchFixDoneSummary.outputDir && (
+                        </summary>
+                        <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all">
+                          {sizeRepair.failed.map((f) => `${f.mapId}: ${f.error}`).join('\n')}
+                        </pre>
+                      </details>
+                    )}
+                    {sizeRepair.outputDir && (
                       <button
                         type="button"
-                        onClick={() => openPathInExplorer(batchFixDoneSummary.outputDir!)}
+                        onClick={() => openPathInExplorer(sizeRepair.outputDir!)}
                         className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 flex items-center gap-1 cursor-pointer"
                       >
                         <FolderOpen className="w-3.5 h-3.5" /> {t('Open folder')}
                       </button>
                     )}
-                  </div>
+                  </ResultBox>
                 )}
 
                 <div className="flex items-center justify-between gap-3">
@@ -1235,273 +1320,85 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     <input
                       type="checkbox"
                       checked={fixOverwriteExisting}
+                      disabled={busy}
                       onChange={(e) => setFixOverwriteExisting(e.target.checked)}
                       className="rounded border-zinc-700 bg-zinc-900 text-amber-500"
                     />
-                    {tr('Overwrite existing {file} files (skipped by default)', { file: <code>_f.pms</code> })}
+                    {t('Replace earlier results that nobody has changed since (the previous version goes to a backup). Files that Studio did not create are never overwritten.')}
                   </label>
                   <button
                     type="button"
-                    disabled={applyingBatch || selectedBatchMapIds.size === 0}
+                    disabled={busy || !currentScan || selectedBatchMapIds.size === 0}
                     onClick={handleApplyBatchFix}
                     className="px-5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-bold flex items-center gap-2 shadow-lg shadow-amber-950/50 cursor-pointer"
                   >
                     <Wrench className="w-4 h-4" />
-                    {applyingBatch
-                      ? t('Fixing the selected maps...')
-                      : t('Fix selected maps ({count}) → *_f.pms', { count: selectedBatchMapIds.size })}
+                    {t('Fix selected maps ({count}) → *_f.pms', { count: currentScan ? selectedBatchMapIds.size : 0 })}
                   </button>
                 </div>
               </div>
             )}
           </div>
         ) : (
-          /* TAB 2: OPTIMIZE SCENERIES — LAYER MERGER (_o.pms) */
+          /* Layer merging and archiving */
           <div className="flex-1 min-h-0 grid grid-cols-12 divide-x divide-zinc-800 text-xs overflow-hidden">
             {/* Left Settings Column */}
-            <div className="col-span-6 p-5 space-y-3.5 overflow-y-auto">
-              <div className="bg-zinc-950/80 border border-zinc-800 rounded-lg p-3 space-y-2">
-                <div className="font-semibold text-zinc-200 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-emerald-400" />
-                  {tr('Layers to merge (like the manual optimization in {map})', { map: <code>deagle5</code> })}
-                </div>
-                <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  {t('Merges dozens or hundreds of overlapping bricks, shadows, walls and bushes on the same layer into single, perfectly aligned PNG sheets — completely removing alpha flickering and taking load off the game engine.')}
-                </p>
-
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  <LayerMergeCard
-                    checked={mergeBack}
-                    onChange={setMergeBack}
-                    title={t('Layer 0: Back')}
-                    subtitle={t('Behind the player')}
-                  />
-                  <LayerMergeCard
-                    checked={mergeMid}
-                    onChange={setMergeMid}
-                    title={t('Layer 1: Middle')}
-                    subtitle={t('Behind the polygons')}
-                  />
-                  <LayerMergeCard
-                    checked={mergeFront}
-                    onChange={setMergeFront}
-                    title={t('Layer 2: Front')}
-                    subtitle={t('Hiding spots')}
-                  />
-                </div>
-              </div>
-
-              {/* Fix 1.7.1 sizes first (A5): one click instead of _f followed by _o */}
-              <label className="flex items-start gap-2.5 bg-zinc-950/80 border border-amber-500/25 rounded-lg p-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={fixFirst}
-                  onChange={(e) => setFixFirst(e.target.checked)}
-                  className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-amber-500"
-                />
-                <span className="space-y-0.5">
-                  <span className="block font-semibold text-zinc-200">
-                    {tr('Fix the 1.7.1 scenery sizes first (like {f}), then merge', { f: <code>_f</code> })}
-                  </span>
-                  <span className="block text-[11px] text-zinc-400 leading-relaxed">
-                    {tr(
-                      'Merging a map with stretched sceneries would bake the error into the PNG layers. The recommended fixes are applied in memory (no intermediate file) and the result is named {name}.',
-                      { name: <code>_f_o</code> }
-                    )}
-                    {fixFirst && optPlan && optPlan.mapId === currentMapEntry?.id && (
-                      <span className={planFixCount > 0 ? 'text-amber-300' : 'text-zinc-500'}>
-                        {' '}
-                        {planFixCount > 0
-                          ? tp(
-                              planFixCount,
-                              'This map: {n} scenery will be fixed before merging.',
-                              'This map: {n} sceneries will be fixed before merging.'
-                            )
-                          : t('This map needs no fixes — the result will be saved as a plain _o.')}
-                      </span>
-                    )}
-                  </span>
-                </span>
-              </label>
-
-              {/* Archive (_a): the map keeps working when shared files are replaced by other packs or a game update */}
-              <label className="flex items-start gap-2.5 bg-zinc-950/80 border border-sky-500/30 rounded-lg p-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={archiveMode}
-                  onChange={(e) => setArchiveMode(e.target.checked)}
-                  className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-sky-500"
-                />
-                <span className="space-y-0.5">
-                  <span className="block font-semibold text-zinc-200">
-                    {tr('Archive the map ({a}): its own copy of every file it uses', { a: <code>_a</code> })}
-                  </span>
-                  <span className="block text-[11px] text-zinc-400 leading-relaxed">
+            <div className="col-span-6 p-5 overflow-y-auto">
+            <fieldset disabled={busy} className="min-w-0 space-y-3.5">
+              <div role="radiogroup" className="space-y-2">
+                <ModeCard checked={!archiveMode} onChoose={() => setArchiveMode(false)} title={tr('Merge the layers ({o})', { o: <code>_o</code> })}>
+                    {t('Merges dozens or hundreds of overlapping bricks, shadows, walls and bushes on the same layer into single, perfectly aligned PNG sheets — completely removing alpha flickering and taking load off the game engine.')}
+                </ModeCard>
+                {/* The map keeps working when shared files are replaced by other packs or a game update */}
+                <ModeCard checked={archiveMode} onChoose={() => setArchiveMode(true)} title={tr('Archive the map ({a}): its own copy of every file it uses', { a: <code>_a</code> })}>
                     {t('Merges the layers like Optimize, default sceneries included, then gives every scenery that stays a single prop and the polygon texture a copy named after the map. Another pack or a game update can no longer replace them. Unused entries are removed.')}
                     {archiveMode && (
                       <span className="text-sky-300">
                         {' '}
-                        {tr('Result: {name}. Turn off all three layers to only copy the files, without baking.', {
+                        {tr('Result: {name}. To only copy the files, without merging, turn off all three layers under “More settings”.', {
                           name: <code>{derivedOptName}.pms</code>,
                         })}
                       </span>
                     )}
-                  </span>
-                </span>
-              </label>
-
-              {/* Quality & Tile Size */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium text-zinc-300 mb-1">
-                    {t('PNG layer quality')}
-                  </label>
-                  <select
-                    value={String(supersampleChoice)}
-                    onChange={(e) =>
-                      setSupersampleChoice(
-                        e.target.value === 'auto'
-                          ? 'auto'
-                          : (Number(e.target.value) as 1 | 2 | 3 | 4)
-                      )
-                    }
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="auto">
-                      {t('Auto — the sharpest that fits the memory limit (now: {ss}×)', { ss: supersample })}
-                    </option>
-                    <option value={1}>{t('1× Economy — blurry in game (thin details fade)')}</option>
-                    <option value={2}>{t('2× Medium — slightly soft at 1080p (scale 0.5)')}</option>
-                    <option value={3}>{t('3× Sharp — good for 1080p (scale 0.333)')}</option>
-                    <option value={4}>{t('4× Maximum — sharpest: HD sceneries, 1440p and 4K (large files, scale 0.25)')}</option>
-                  </select>
-                  {optPlan && (
-                    <div className="text-[10px] text-zinc-500 mt-1">
-                      {t(
-                        'Layer size: up to {mp} MPx (~{mb} MB VRAM, empty areas are cropped). At 1080p the game shows about 2.25 px per world unit: 1× is clearly blurry, 2× a little soft, 3× sharp; 4× keeps the most detail of HD sceneries and pays off from 1440p up.',
-                        {
-                          mp: optPlan.estimatedMegapixelsBySupersample[supersample - 1].toFixed(1),
-                          mb: Math.round(optPlan.estimatedMegapixelsBySupersample[supersample - 1] * 4),
-                        }
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block font-medium text-zinc-300 mb-1">
-                    {t('Maximum PNG tile size')}
-                  </label>
-                  <select
-                    value={maxTilePx}
-                    onChange={(e) => setMaxTilePx(Number(e.target.value) as 2048 | 4096)}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value={2048}>{t('2048 × 2048 px (100% GPU compatibility)')}</option>
-                    <option value={4096}>{t('4096 × 4096 px (fewer files, more texture memory)')}</option>
-                  </select>
-                </div>
+                </ModeCard>
               </div>
 
-              {/* Author-Intent Protection Rules */}
-              <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg p-3 space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  {t("Author's Intent Protection (Z-Order Safe)")}
-                </div>
+              {(wrongSizes > 0 || fixFirst) && fixFirstOption}
 
-                <label className="flex items-start gap-2 opacity-90">
-                  <input
-                    type="checkbox"
-                    checked={true}
-                    disabled
-                    className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
-                  />
-                  <div>
-                    <div className="text-zinc-200">
-                      {tr('Always keep animated {gif} sceneries separate (fire, water, blinking lamps)', {
-                        gif: <code>.gif</code>,
-                      })}
-                    </div>
-                    <div className="text-[10px] text-zinc-500">
-                      {t('Splits the layer before and after the animation, keeping the order in which objects cover each other 100% intact')}
-                    </div>
-                  </div>
+              <div>
+                <label className="block font-medium text-zinc-300 mb-1">
+                  {t('PNG layer quality')}
                 </label>
-
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={preserveGiantProps}
-                    onChange={(e) => setPreserveGiantProps(e.target.checked)}
-                    className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
-                  />
-                  <div className="flex-1">
-                    <div className="text-zinc-200 flex items-center justify-between gap-2">
-                      <span>{tr('Keep huge backgrounds / fog (e.g. {file}) without baking', { file: <code>fade.png</code> })}</span>
-                      {preserveGiantProps && (
-                        <input
-                          type="number"
-                          min={500}
-                          max={8000}
-                          step={100}
-                          value={giantPropThresholdPx}
-                          onChange={(e) => setGiantPropThresholdPx(Number(e.target.value) || 1600)}
-                          className="w-20 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-200"
-                          title={t('Scenery size threshold in the game world (px)')}
-                        />
-                      )}
-                    </div>
-                    <div className="text-[10px] text-zinc-500">
-                      {t('Prevents giant empty sky textures from being generated outside the play area')}
-                    </div>
+                <select
+                  value={String(supersampleChoice)}
+                  onChange={(e) =>
+                    setSupersampleChoice(
+                      e.target.value === 'auto'
+                        ? 'auto'
+                        : (Number(e.target.value) as 1 | 2 | 3 | 4)
+                    )
+                  }
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="auto">
+                    {t('Auto — the sharpest that fits the memory limit (now: {ss}×)', { ss: supersample })}
+                  </option>
+                  <option value={1}>{t('1× Economy — blurry in game (thin details fade)')}</option>
+                  <option value={2}>{t('2× Medium — slightly soft at 1080p (scale 0.5)')}</option>
+                  <option value={3}>{t('3× Sharp — good for 1080p (scale 0.333)')}</option>
+                  <option value={4}>{t('4× Maximum — sharpest: HD sceneries, 1440p and 4K (large files, scale 0.25)')}</option>
+                </select>
+                {optPlan && (
+                  <div className="text-[10px] text-zinc-500 mt-1">
+                    {t(
+                      'Layer size: up to {mp} MPx (~{mb} MB VRAM, empty areas are cropped). At 1080p the game shows about 2.25 px per world unit: 1× is clearly blurry, 2× a little soft, 3× sharp; 4× keeps the most detail of HD sceneries and pays off from 1440p up.',
+                      {
+                        mp: optPlan.estimatedMegapixelsBySupersample[supersample - 1].toFixed(1),
+                        mb: Math.round(optPlan.estimatedMegapixelsBySupersample[supersample - 1] * 4),
+                      }
+                    )}
                   </div>
-                </label>
-
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={skipIsolatedSingleProps}
-                    onChange={(e) => setSkipIsolatedSingleProps(e.target.checked)}
-                    className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
-                  />
-                  <div>
-                    <div className="text-zinc-200">
-                      {t("Don't create a new PNG for a single isolated scenery (e.g. the author's signature)")}
-                    </div>
-                  </div>
-                </label>
-
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={optClassicBmp}
-                    onChange={(e) => setOptClassicBmp(e.target.checked)}
-                    className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
-                  />
-                  <div>
-                    <div className="text-zinc-200">
-                      {tr('Use the classic Soldat 1.6 textures ({bmp}) instead of HD ({png}) when merging', {
-                        bmp: <code>.bmp</code>,
-                        png: <code>.png</code>,
-                      })}
-                    </div>
-                  </div>
-                </label>
-
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={optRemoveUnused || archiveMode}
-                    disabled={archiveMode}
-                    onChange={(e) => setOptRemoveUnused(e.target.checked)}
-                    className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
-                  />
-                  <div>
-                    <div className="text-zinc-200">
-                      {tr('Clear old, replaced scenery entries from the {pms} header', { pms: <code>.pms</code> })}
-                    </div>
-                  </div>
-                </label>
+                )}
               </div>
 
               {/* Destination */}
@@ -1551,37 +1448,158 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   </div>
                 )}
               </div>
+
+              <MoreSettings>
+                {!(wrongSizes > 0 || fixFirst) && fixFirstOption}
+                <div className="bg-zinc-950/80 border border-zinc-800 rounded-lg p-3 space-y-2">
+                  <div className="font-semibold text-zinc-200">
+                    {tr('Layers to merge (like the manual optimization in {map})', { map: <code>deagle5</code> })}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <LayerMergeCard
+                      checked={mergeBack}
+                      onChange={setMergeBack}
+                      title={t('Layer 0: Back')}
+                      subtitle={t('Behind the player')}
+                    />
+                    <LayerMergeCard
+                      checked={mergeMid}
+                      onChange={setMergeMid}
+                      title={t('Layer 1: Middle')}
+                      subtitle={t('Behind the polygons')}
+                    />
+                    <LayerMergeCard
+                      checked={mergeFront}
+                      onChange={setMergeFront}
+                      title={t('Layer 2: Front')}
+                      subtitle={t('Hiding spots')}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-medium text-zinc-300 mb-1">
+                    {t('Maximum PNG tile size')}
+                  </label>
+                  <select
+                    value={maxTilePx}
+                    onChange={(e) => setMaxTilePx(Number(e.target.value) as 2048 | 4096)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value={2048}>{t('2048 × 2048 px (100% GPU compatibility)')}</option>
+                    <option value={4096}>{t('4096 × 4096 px (fewer files, more texture memory)')}</option>
+                  </select>
+                </div>
+                <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg p-3 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    {t("Author's Intent Protection (Z-Order Safe)")}
+                  </div>
+
+                  <label className="flex items-start gap-2 opacity-90">
+                    <input
+                      type="checkbox"
+                      checked={true}
+                      disabled
+                      className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                    />
+                    <div>
+                      <div className="text-zinc-200">
+                        {tr('Always keep animated {gif} sceneries separate (fire, water, blinking lamps)', {
+                          gif: <code>.gif</code>,
+                        })}
+                      </div>
+                      <div className="text-[10px] text-zinc-500">
+                        {t('Splits the layer before and after the animation, keeping the order in which objects cover each other 100% intact')}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={preserveGiantProps}
+                      onChange={(e) => setPreserveGiantProps(e.target.checked)}
+                      className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                    />
+                    <div className="flex-1">
+                      <div className="text-zinc-200 flex items-center justify-between gap-2">
+                        <span>{tr('Keep huge backgrounds / fog (e.g. {file}) without baking', { file: <code>fade.png</code> })}</span>
+                        {preserveGiantProps && (
+                          <input
+                            type="number"
+                            min={500}
+                            max={8000}
+                            step={100}
+                            value={giantPropThresholdPx}
+                            onChange={(e) => setGiantPropThresholdPx(Number(e.target.value) || 1600)}
+                            className="w-20 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-200"
+                            title={t('Scenery size threshold in the game world (px)')}
+                          />
+                        )}
+                      </div>
+                      <div className="text-[10px] text-zinc-500">
+                        {t('Prevents giant empty sky textures from being generated outside the play area')}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={skipIsolatedSingleProps}
+                      onChange={(e) => setSkipIsolatedSingleProps(e.target.checked)}
+                      className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                    />
+                    <div>
+                      <div className="text-zinc-200">
+                        {t("Don't create a new PNG for a single isolated scenery (e.g. the author's signature)")}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={optClassicBmp}
+                      onChange={(e) => setOptClassicBmp(e.target.checked)}
+                      className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                    />
+                    <div>
+                      <div className="text-zinc-200">
+                        {tr('Use the classic Soldat 1.6 textures ({bmp}) instead of HD ({png}) when merging', {
+                          bmp: <code>.bmp</code>,
+                          png: <code>.png</code>,
+                        })}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={optRemoveUnused || archiveMode}
+                      disabled={archiveMode}
+                      onChange={(e) => setOptRemoveUnused(e.target.checked)}
+                      className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                    />
+                    <div>
+                      <div className="text-zinc-200">
+                        {tr('Clear old, replaced scenery entries from the {pms} header', { pms: <code>.pms</code> })}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+                {nameLength}
+              </MoreSettings>
+            </fieldset>
             </div>
 
             {/* Right Plan Preview & Execution Column */}
             <div className="col-span-6 p-5 flex flex-col space-y-3.5 overflow-y-auto">
-              {/* Scope Switch: Current Map vs Collection Batch */}
-              <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-lg shrink-0">
-                <button
-                  type="button"
-                  disabled={optBatchRunning}
-                  onClick={() => setOptScope('single')}
-                  className={`px-3 py-1.5 rounded font-semibold truncate cursor-pointer disabled:cursor-not-allowed ${
-                    optScope === 'single'
-                      ? 'bg-zinc-800 text-emerald-300 border border-emerald-500/30'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {t('Current map ({name})', { name: currentMapEntry?.baseName || '—' })}
-                </button>
-                <button
-                  type="button"
-                  disabled={optimizing || previewing}
-                  onClick={() => setOptScope('batch')}
-                  className={`px-3 py-1.5 rounded font-semibold truncate cursor-pointer disabled:cursor-not-allowed ${
-                    optScope === 'batch'
-                      ? 'bg-zinc-800 text-emerald-300 border border-emerald-500/30'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {t('Batch ({count} — {source})', { count: batchMapsLabel, source: batchSourceLabel })}
-                </button>
-              </div>
+              <ScopeSwitch value={optScope} chosen="text-emerald-300 border-emerald-500/30" locked={optBatchRunning || optimizing || previewing}
+                onChange={setOptScope}
+                single={t('Current map ({name})', { name: currentMapEntry?.baseName || '—' })}
+                batch={t('Batch ({count} — {source})', { count: batchMapsLabel, source: batchSourceLabel })}/>
 
               {optScope === 'batch' ? (
                 <OptimizeBatchPanel
@@ -1602,14 +1620,12 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 />
               ) : (
               <>
-              {isOptimizeResult && currentMapEntry && (
+              {mergedFrom && currentMapEntry && (
                 <div className="bg-amber-950/40 border border-amber-600/50 rounded-lg px-3 py-2 text-amber-100 flex gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
                   <span>
-                    {t(
-                      '{name} is already an Optimize Sceneries result: its sceneries are baked layers. Baking them again only blurs them, so optimize the original map ({original}) instead.',
-                      { name: currentMapEntry.baseName, original: stripDerivedSuffix(currentMapEntry.baseName) }
-                    )}
+                    {t('{name} already is a result of merging. Merging its layers again would only blur them.', { name: currentMapEntry.baseName })}
+                    {mergedFrom.original && ' ' + t('Merge the original map {original} instead.', { original: mergedFrom.original })}
                   </span>
                 </div>
               )}
@@ -1757,7 +1773,6 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 <FidelityCard
                   preview={optPreview}
                   stale={!previewIsCurrent}
-                  supersample={supersample}
                   onShowInViewport={handleShowPreviewInViewport}
                 />
               )}
@@ -1772,7 +1787,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
               {pendingOptOverwrite && !optimizing && (
                 <OverwriteConfirmPanel
                   check={pendingOptOverwrite}
-                  onConfirm={() => handleRunOptimization(true)}
+                  onConfirm={() => handleRunOptimization(pendingOptOverwrite)}
                   onCancel={() => setPendingOptOverwrite(null)}
                 />
               )}
@@ -1805,7 +1820,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     <div className="text-[11px] text-zinc-400">
                       {optResult.generatedPngFiles.length > 0 &&
                         t('Quality: {ss}× • compositing: {mode}', {
-                          ss: supersample,
+                          ss: optResult.quality,
                           mode: optResult.floatPrecision
                             ? t('floating point (full alpha precision)')
                             : t('8-bit (GPU without float)'),
@@ -1847,6 +1862,9 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       )}
                     </div>
                   )}
+                  {optResult.records && (
+                    <div className={optResult.records.error ? 'text-amber-200' : undefined}>{carriedText(optResult.records)}</div>
+                  )}
                   {optResult.backupDir && (
                     <div className="text-[11px] text-sky-300 truncate" title={optResult.backupDir}>
                       {t('Previous versions of the overwritten files were saved in a backup: {dir}', {
@@ -1882,8 +1900,10 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 {(optimizing || previewing) && (
                   <button
                     type="button"
+                    disabled={optimizing && optProgress >= SAVING_PROGRESS}
+                    title={optimizing && optProgress >= SAVING_PROGRESS ? t('The map is being saved, so this can no longer be cancelled') : undefined}
                     onClick={() => abortOptRef.current?.abort()}
-                    className="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white font-semibold cursor-pointer"
                   >
                     {t('Cancel')}
                   </button>
@@ -1893,7 +1913,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   disabled={
                     optimizing ||
                     previewing ||
-                    isOptimizeResult ||
+                    Boolean(mergedFrom) ||
                     !currentMapData ||
                     !optPlan ||
                     optPlan.groups.length === 0
@@ -1910,13 +1930,13 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   disabled={
                     optimizing ||
                     previewing ||
-                    isOptimizeResult ||
+                    Boolean(mergedFrom) ||
                     !currentMapData ||
                     !optPlan ||
                     // An archive is useful without merging too: it still copies the files
                     (optPlan.groups.length === 0 && !archiveMode)
                   }
-                  onClick={() => handleRunOptimization(false)}
+                  onClick={() => handleRunOptimization(null)}
                   className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold flex items-center gap-2 shadow-lg shadow-emerald-950/50 cursor-pointer"
                 >
                   <Layers className="w-4 h-4" />
@@ -1971,7 +1991,7 @@ const OptimizeBatchPanel: React.FC<{
   onCancel,
 }) => {
   const overall = progress ? (progress.index + progress.mapProgress) / Math.max(1, progress.total) : 0;
-  const failures = summary ? summary.items.filter((i) => i.status === 'failed') : [];
+  const failures = summary ? summary.items.filter((i) => i.status === 'failed' || (i.status === 'done' && i.detail)) : [];
   const overLimits = summary
     ? summary.items.filter((i) => i.status === 'done' && (i.limitWarnings?.length ?? 0) > 0)
     : [];
@@ -2059,10 +2079,11 @@ const OptimizeBatchPanel: React.FC<{
       )}
 
       {summary && !running && (
-        <div className="bg-emerald-950/50 border border-emerald-500/40 rounded-lg p-3 space-y-1.5">
-          <div className="font-semibold text-emerald-200 flex items-center gap-2">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-            {archive
+        <ResultBox
+          done={summary.done}
+          failed={summary.failed}
+          stopped={summary.cancelled || summary.stoppedEarly}
+          title={summary.archive
               ? tp(summary.total, '{status}: archived {done} of {n} map', '{status}: archived {done} of {n} maps', {
                   status: headline,
                   done: summary.done,
@@ -2071,7 +2092,7 @@ const OptimizeBatchPanel: React.FC<{
                   status: headline,
                   done: summary.done,
                 })}
-          </div>
+        >
           {summary.done > 0 && (
             <div className="text-[11px] text-zinc-300">
               {t('Sceneries: {before} → {after} • PNG layers: {size}', {
@@ -2134,7 +2155,7 @@ const OptimizeBatchPanel: React.FC<{
               </button>
             </div>
           )}
-        </div>
+        </ResultBox>
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-1 mt-auto">
@@ -2167,6 +2188,9 @@ const OptimizeBatchPanel: React.FC<{
   );
 };
 
+/** The quality a preview was baked with; the setting may have changed since */
+const previewQuality = (preview: OptimizePreview) => Number(JSON.parse(preview.optionsKey).supersample);
+
 function rateFidelity(f: FidelityReport): { label: string; cls: string } {
   const sharp = f.sharpnessPct ?? 100;
   if (sharp < 85) {
@@ -2193,9 +2217,8 @@ function limitWarningText(warning: string): string {
 const FidelityCard: React.FC<{
   preview: OptimizePreview;
   stale: boolean;
-  supersample: number;
   onShowInViewport: () => void;
-}> = ({ preview, stale, supersample, onShowInViewport }) => {
+}> = ({ preview, stale, onShowInViewport }) => {
   const f = preview.fidelity;
   const rating = f ? rateFidelity(f) : null;
   const totalPx = preview.tiles.reduce((acc, tile) => acc + tile.pngWidth * tile.pngHeight, 0);
@@ -2208,7 +2231,7 @@ const FidelityCard: React.FC<{
             preview.tiles.length,
             'Result preview: {n} PNG tile ({mpx} MPx), quality {ss}×',
             'Result preview: {n} PNG tiles ({mpx} MPx), quality {ss}×',
-            { mpx: (totalPx / 1e6).toFixed(1), ss: supersample }
+            { mpx: (totalPx / 1e6).toFixed(1), ss: previewQuality(preview) }
           )}
         </div>
         <button
@@ -2345,6 +2368,51 @@ const OverwriteConfirmPanel: React.FC<{
         {t('Overwrite file')}
       </button>
     </div>
+  </div>
+);
+
+/** What is rarely changed; closed until somebody needs it */
+const MoreSettings: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <details className="bg-zinc-950/40 border border-zinc-800 rounded-lg">
+    <summary className="px-3 py-2 font-semibold text-zinc-300 cursor-pointer">{t('More settings')}</summary>
+    <div className="px-3 pb-3 space-y-3">{children}</div>
+  </details>
+);
+
+const ModeCard: React.FC<{ checked: boolean; onChoose: () => void; title: React.ReactNode; children: React.ReactNode }> = ({ checked, onChoose, title, children }) => (
+  <label className={`flex items-start gap-2.5 border rounded-lg p-3 cursor-pointer ${checked ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-zinc-950/80 border-zinc-800'}`}>
+    <input type="radio" name="workshop-mode" checked={checked} onChange={onChoose} className="mt-0.5" />
+    <span className="space-y-0.5">
+      <span className="block font-semibold text-zinc-200">{title}</span>
+      <span className="block text-[11px] text-zinc-400 leading-relaxed">{children}</span>
+    </span>
+  </label>
+);
+
+/** The open map or the whole map list. `locked`: a run is on, which the other side must not cover. */
+const ScopeSwitch: React.FC<{
+  value: 'single' | 'batch';
+  onChange: (value: 'single' | 'batch') => void;
+  chosen: string;
+  locked: boolean;
+  single: string;
+  batch: string;
+}> = ({ value, onChange, chosen, locked, ...labels }) => (
+  <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-lg shrink-0">
+    {(['single', 'batch'] as const).map((scope) => (
+      <button
+        key={scope}
+        type="button"
+        aria-pressed={value === scope}
+        disabled={locked && value !== scope}
+        onClick={() => onChange(scope)}
+        className={`px-3 py-1.5 rounded font-semibold truncate cursor-pointer disabled:cursor-not-allowed ${
+          value === scope ? `bg-zinc-800 border ${chosen}` : 'text-zinc-400 hover:text-zinc-200'
+        }`}
+      >
+        {labels[scope]}
+      </button>
+    ))}
   </div>
 );
 

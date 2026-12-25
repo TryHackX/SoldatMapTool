@@ -17,6 +17,7 @@ export type AssetCategory =
   | 'textures/edges'
   | 'textures/objects'
   | 'scenery-gfx'
+  | 'sparks-gfx'
   | 'objects-gfx'
   | 'interface-gfx'
   | 'weapons-gfx';
@@ -30,8 +31,14 @@ export class SoldatAssetResolver {
   private dirIndexes = new Map<string, Map<string, DirFileEntry>>();
   private packageIndexes = new Map<string, Map<string, Map<string, DirFileEntry>>>();
   private packageKeys = new Map<string,string>();
+  private lostFileAt = -Infinity;
+  /** Stands for all picture files as the last reload found them */
+  public pictures = '';
+  /** Changes when a reload found other pictures than before: what was resolved earlier may then be wrong */
+  public version = 0;
 
-  constructor(soldatRoot: string, extraSources: ExtraMapSource[] = []) {
+  constructor(soldatRoot: string, extraSources: ExtraMapSource[] = [],
+    private readonly mode: 'full' | 'dependency-check' = 'full') {
     this.soldatRoot = soldatRoot;
     this.extraSources = extraSources;
     this.reload();
@@ -41,10 +48,10 @@ export class SoldatAssetResolver {
     return this.soldatRoot;
   }
 
+  /** The folders themselves are read by the next reload(). */
   public updateSources(soldatRoot: string, extraSources: ExtraMapSource[]): void {
     this.soldatRoot = soldatRoot;
     this.extraSources = extraSources;
-    this.reload();
   }
 
   public reload(): void {
@@ -69,12 +76,15 @@ export class SoldatAssetResolver {
       }
     }
 
-    const coreCategories = [
+    // Workshop reviews check current filenames, never stale scan results. They need no metadata
+    // or render assets, and an unreadable directory must not pass for an empty one.
+    const coreCategories = this.mode === 'dependency-check' ? ['textures', 'scenery-gfx'] : [
       'maps',
       'textures',
       'textures/edges',
       'textures/objects',
       'scenery-gfx',
+      'sparks-gfx',
       'objects-gfx',
       'interface-gfx',
       'weapons-gfx',
@@ -112,7 +122,7 @@ export class SoldatAssetResolver {
         if (checkedRoots.has(normKey)) continue;
         const hasTex = fs.existsSync(path.join(candRoot, 'textures'));
         const hasScen = fs.existsSync(path.join(candRoot, 'scenery-gfx'));
-        if (hasTex || hasScen) {
+        if (this.mode === 'dependency-check' || hasTex || hasScen) {
           checkedRoots.add(normKey);
           this.indexDirectoryIntoCategory('textures', path.join(candRoot, 'textures'), prio);
           this.indexDirectoryIntoCategory(
@@ -125,37 +135,52 @@ export class SoldatAssetResolver {
         }
       }
     }
+    this.compareWithLastReload();
+  }
+
+  private compareWithLastReload(): void {
+    const hash = createHash('sha256').update(this.soldatRoot).update([...this.readonlyExact].join('\n'));
+    for (const [category, files] of this.dirIndexes) {
+      if (category === 'maps') continue; // the scanner reads the maps itself
+      hash.update('\0' + category);
+      for (const f of files.values()) hash.update(`\n${f.fullPath}|${f.size}|${f.mtimeMs}`);
+    }
+    const pictures = hash.digest('hex');
+    if (pictures !== this.pictures) this.version++;
+    this.pictures = pictures;
   }
 
   private indexDirectoryIntoCategory(categoryKey: string, absDir: string, priority: number, indexes=this.dirIndexes): void {
+    if (this.mode === 'dependency-check' && categoryKey === 'textures/edges') return;
     let map = indexes.get(categoryKey);
     if (!map) {
       map = new Map<string, DirFileEntry>();
       indexes.set(categoryKey, map);
     }
-    if (!fs.existsSync(absDir)) return;
-
+    if (this.mode === 'full' && !fs.existsSync(absDir)) return;
     try {
       const entries = fs.readdirSync(absDir, { withFileTypes: true });
       for (const entry of entries) {
-        if (!entry.isFile()) continue;
+        if (!entry.isFile() && !(this.mode === 'dependency-check' && entry.isSymbolicLink())) continue;
         const lower = entry.name.toLowerCase();
         const prior = map.get(lower);
         if (prior && prior.sourcePriority < priority) continue;
 
         const fullPath = path.join(absDir, entry.name);
         let size = 0, mtimeMs = 0;
-        try {
-          const meta=fs.statSync(fullPath);size=meta.size;mtimeMs=meta.mtimeMs;
-        } catch {
-          size = 0;
+        if (this.mode === 'full') {
+          try {
+            const meta=fs.statSync(fullPath);size=meta.size;mtimeMs=meta.mtimeMs;
+          } catch {
+            size = 0;
+          }
         }
         const record={diskName:entry.name,fullPath,size,mtimeMs,sourcePriority:priority};
         if(!map.has(lower))map.set(lower,record);
         map.set('\0'+entry.name,record);
       }
-    } catch {
-      // Ignore unreadable dir
+    } catch (error) {
+      if (this.mode === 'dependency-check' && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
 
@@ -176,6 +201,7 @@ export class SoldatAssetResolver {
     if(index)return index;
     index=new Map();
     for(const category of ['scenery-gfx','textures','textures/edges']){
+      if(this.mode === 'dependency-check' && category === 'textures/edges') continue;
       let folder:string|undefined=root;
       for(const component of category.split('/')){
         try {
@@ -183,7 +209,10 @@ export class SoldatAssetResolver {
           const name=dirs.find(e=>e.name===component)?.name??(dirs.length===1?dirs[0].name:undefined);
           if(!name){folder=undefined;break;}
           folder=path.join(folder,name);
-        }catch{folder=undefined;break;}
+        }catch(error){
+          if (this.mode === 'dependency-check') throw error;
+          folder=undefined;break;
+        }
       }
       if(folder)this.indexDirectoryIntoCategory(category,folder,2,index);
     }
@@ -406,6 +435,25 @@ export class SoldatAssetResolver {
     }
 
     return null;
+  }
+
+  /**
+   * The same for a file that is about to be read. The picture folders are read only by a forced scan, so a picture
+   * deleted since then is still in the lists: they are read again, but not for every missing file of a map.
+   */
+  public findExistingRenderFile(
+    category: AssetCategory,
+    rawFilename: string,
+    preferClassicBmp = false,
+    packageRoot?: string
+  ): DirFileEntry | null {
+    const entry = this.findBestRenderFile(category, rawFilename, preferClassicBmp, packageRoot);
+    if (!entry || fs.existsSync(entry.fullPath)) return entry;
+    if (performance.now() - this.lostFileAt < 5000) return null;
+    this.reload();
+    this.lostFileAt = performance.now();
+    const next = this.findBestRenderFile(category, rawFilename, preferClassicBmp, packageRoot);
+    return next && fs.existsSync(next.fullPath) ? next : null;
   }
 
   public getExactDiskEntry(

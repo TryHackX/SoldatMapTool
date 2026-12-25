@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import sharp from 'sharp';
 import { OptimizeMapOptions } from '../src/shared/apiTypes';
@@ -14,20 +13,17 @@ import {
   moveDuplicateMaps,
   moveUnusedScenery,
 } from '../src/server/libraryTools';
+import { normalizeSources } from '../src/server/appConfig';
 import { SoldatMapWorkshop } from '../src/server/mapFixerOptimizer';
 import { crcManifestEntries, generateCrcManifestContent } from '../src/server/packBuilder';
 import { PackPresetStore } from '../src/server/packPresets';
-import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { normalizeTags, UserDataStore } from '../src/server/userDataStore';
 import { buildSyntheticPms } from './helpers';
+import { openScanner, soldatFolder, tempDir } from './scratch';
 
 function makeEnv() {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-features-'));
-  const root = path.join(base, 'Soldat');
-  for (const dir of ['maps', 'scenery-gfx', 'textures']) fs.mkdirSync(path.join(root, dir), { recursive: true });
-  const cache = path.join(base, 'cache');
-  const thumbs = path.join(cache, 'thumbnails');
-  fs.mkdirSync(thumbs, { recursive: true });
+  const { base, root, cache, thumbs } = soldatFolder('sms-features-');
+  for (const dir of ['scenery-gfx', 'textures']) fs.mkdirSync(path.join(root, dir));
   const writeMap = (name: string, bytes: Uint8Array, dir = path.join(root, 'maps')) => {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${name}.pms`), bytes);
@@ -51,7 +47,7 @@ const OPT: OptimizeMapOptions = {
 };
 
 // ------------------------------------------------------------------------------------------------
-// C4: search syntax
+// Search syntax
 // ------------------------------------------------------------------------------------------------
 
 test('search syntax: comparisons, fields, flags, weather, negation and quoting', () => {
@@ -85,7 +81,7 @@ test('search syntax: unknown keys and invalid values stay plain words', () => {
 });
 
 // ------------------------------------------------------------------------------------------------
-// C4 + C5: filtering in the scanner, favourites and tags
+// Filtering in the scanner, favourites and tags
 // ------------------------------------------------------------------------------------------------
 
 test('scanner filters with the search syntax, favourites and user tags', async () => {
@@ -93,7 +89,7 @@ test('scanner filters with the search syntax, favourites and user tags', async (
   env.writeMap('ctf_alpha', buildSyntheticPms({ props: 5, title: 'Alpha' }));
   env.writeMap('ctf_beta', buildSyntheticPms({ props: 1, title: 'Beta' }));
   env.writeMap('inf_gamma', buildSyntheticPms({ props: 3, title: 'Gamma', scenery: ['tree.png'] }));
-  const scanner = new SoldatMapScanner(env.root, [], [], env.cache, env.thumbs);
+  const scanner = openScanner(env.root, [], [], env.cache, env.thumbs);
   const store = new UserDataStore(path.join(env.base, 'user-data.json'));
   scanner.setUserDataStore(store);
   await scanner.scanAsync(true);
@@ -126,8 +122,32 @@ test('scanner filters with the search syntax, favourites and user tags', async (
   assert.deepEqual(scanner.getMapEntryWithUserData('inf_gamma')?.tags, ['Turniej', 'do testu']);
 });
 
+test('a searched word finds the maps of that name first and says of the others where it stands', async () => {
+  const env = makeEnv();
+  env.writeMap('ctf_alpha', buildSyntheticPms({ props: 1, title: 'Alpha', scenery: ['Bunker_door.png'] }));
+  env.writeMap('ctf_beta', buildSyntheticPms({ props: 1, title: 'The old bunker' }));
+  env.writeMap('ctf_gamma', buildSyntheticPms({ props: 1, title: 'Gamma', scenery: ['bunker2.png'] }));
+  env.writeMap('zz_Bunker', buildSyntheticPms({ props: 1, title: '' }));
+  const scanner = openScanner(env.root, [], [], env.cache, env.thumbs);
+  await scanner.scanAsync(true);
+  const rows = (searchQuery: string, more = {}) => scanner.queryMaps({ searchQuery, ...more }).items.map(({ id, foundIn }) => [id, foundIn?.name]);
+  const all = [['ctf_beta', undefined], ['zz_Bunker', undefined], ['ctf_alpha', 'Bunker_door.png'], ['ctf_gamma', 'bunker2.png']];
+  assert.deepEqual(rows('bunker'), all);
+  assert.deepEqual([...rows('bunker', { limit: 2 }), ...rows('bunker', { offset: 2, limit: 2 })], all, 'the pages follow one another');
+  assert.deepEqual(scanner.queryMatchingIds({ searchQuery: 'bunker' }), all.map(([id]) => id));
+  assert.deepEqual(rows('bunker ctf_'), [['ctf_beta', undefined], ['ctf_alpha', 'Bunker_door.png'], ['ctf_gamma', 'bunker2.png']]);
+  assert.deepEqual(rows('default zz_'), [['zz_Bunker', 'default.bmp']]);
+  assert.deepEqual(rows('scen:bunker').map(([id]) => id), ['ctf_alpha', 'ctf_gamma']);
+  assert.deepEqual(['uses:bunker2.bmp', 'uses:"BUNKER_door.png"', 'uses:bunker', 'uses:bunker2'].map((query) => rows(query).map(([id]) => id)),
+    [['ctf_gamma'], ['ctf_alpha'], [], ['ctf_gamma']], 'exactly this picture, whatever its extension');
+  assert.equal(rows('-bunker').length, 0);
+
+  const place = (locateId: string, more = {}) => scanner.queryMaps({ searchQuery: 'bunker', limit: 1, locateId, ...more }).locatedIndex;
+  assert.deepEqual([place('ctf_gamma'), place('ctf_beta'), place('ctf_gamma', { searchQuery: 'zz' })], [3, 0, -1]);
+});
+
 test('user data store normalizes tags, drops empty entries and survives a reload', () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sms-userdata-')), 'user-data.json');
+  const file = path.join(tempDir('sms-userdata-'), 'user-data.json');
   assert.deepEqual(normalizeTags(['  A  b ', 'a B', '', 42, 'x"y']), ['A b', 'x y']);
   const store = new UserDataStore(file);
   store.update('m1', { favorite: true, tags: ['one'] });
@@ -139,11 +159,11 @@ test('user data store normalizes tags, drops empty entries and survives a reload
 });
 
 // ------------------------------------------------------------------------------------------------
-// D1 / D2: pack presets and CRC manifest
+// Pack presets and CRC manifest
 // ------------------------------------------------------------------------------------------------
 
 test('pack presets keep only valid options and persist', () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sms-presets-')), 'pack-presets.json');
+  const file = path.join(tempDir('sms-presets-'), 'pack-presets.json');
   const store = new PackPresetStore(file);
   store.save('  Serwer   CTF ', { packName: 'CTF', outputFormat: 'smap', splitBy: 'bogus', bogus: 1 });
   const [preset] = new PackPresetStore(file).list();
@@ -159,7 +179,7 @@ test('pack presets keep only valid options and persist', () => {
 test('CRC32 manifest lists every map with its OpenSoldat checksum and size', async () => {
   const env = makeEnv();
   env.writeMap('ctf_alpha', buildSyntheticPms({ props: 2 }));
-  const scanner = new SoldatMapScanner(env.root, [], [], env.cache, env.thumbs);
+  const scanner = openScanner(env.root, [], [], env.cache, env.thumbs);
   await scanner.scanAsync(true);
   const entry = scanner.getMapEntry('ctf_alpha')!;
   const packed = [
@@ -172,13 +192,13 @@ test('CRC32 manifest lists every map with its OpenSoldat checksum and size', asy
       sampleMaps: ['ctf_alpha'],
     },
   ];
-  const text = generateCrcManifestContent('Test', crcManifestEntries(packed, [entry], true));
+  const text = generateCrcManifestContent('Test', crcManifestEntries(packed, [entry]));
   const crc = (entry.crc32 >>> 0).toString(16).toUpperCase().padStart(8, '0');
   assert.ok(text.includes(`ctf_alpha;${crc};${entry.fileSize};maps/ctf_alpha.pms`));
 });
 
 // ------------------------------------------------------------------------------------------------
-// A5: fix 1.7.1 sizes first, then optimize
+// Fix 1.7.1 sizes first, then optimize
 // ------------------------------------------------------------------------------------------------
 
 test('fixFirst applies the recommended 1.7.1 fixes and names the result _f_o only when something changed', async () => {
@@ -191,9 +211,9 @@ test('fixFirst applies the recommended 1.7.1 fixes and names the result _f_o onl
       .toBuffer()
   );
   env.writeMap('ctf_fix', buildSyntheticPms({ props: 4, scenery: ['a.png'] }));
-  const scanner = new SoldatMapScanner(env.root, [], [], env.cache, env.thumbs);
+  const scanner = openScanner(env.root, [], [], env.cache, env.thumbs);
   await scanner.scanAsync(true);
-  const workshop = new SoldatMapWorkshop(scanner, path.join(env.base, 'exports'), env.cache, path.join(env.base, 'backups'));
+  const workshop = new SoldatMapWorkshop(scanner, path.join(env.base, 'exports'), env.cache, path.join(env.base, 'backups'), path.join(env.base, 'generator'));
 
   const plain = await workshop.planSceneryOptimization('ctf_fix', OPT);
   assert.equal(plain.derivedBaseName, 'ctf_fix_o');
@@ -210,7 +230,7 @@ test('fixFirst applies the recommended 1.7.1 fixes and names the result _f_o onl
 });
 
 // ------------------------------------------------------------------------------------------------
-// C2 / C3: library tidy-up
+// Library tidy-up
 // ------------------------------------------------------------------------------------------------
 
 test('duplicate groups: keeper suggestion, last-copy protection and move to backup', async () => {
@@ -222,7 +242,7 @@ test('duplicate groups: keeper suggestion, last-copy protection and move to back
   const pairBytes = buildSyntheticPms({ props: 3, title: 'Pair' });
   env.writeMap('ctf_one', pairBytes);
   env.writeMap('ctf_two', pairBytes);
-  const scanner = new SoldatMapScanner(
+  const scanner = openScanner(
     env.root,
     [{ id: 'arch', path: archive, label: 'Archiwum', recursive: true, enabled: true }],
     [],
@@ -256,7 +276,7 @@ test('unused scenery report skips used (also .bmp/.png variants) and default gam
     fs.writeFileSync(path.join(env.root, 'scenery-gfx', name), Buffer.alloc(name === 'orphan.png' ? 300 : 10));
   }
   env.writeMap('ctf_used', buildSyntheticPms({ props: 2, scenery: ['a.png', 'tree.bmp'] }));
-  const scanner = new SoldatMapScanner(env.root, [], [], env.cache, env.thumbs);
+  const scanner = openScanner(env.root, [], [], env.cache, env.thumbs);
   await scanner.scanAsync(true);
 
   const report = computeUnusedScenery(scanner);
@@ -271,4 +291,65 @@ test('unused scenery report skips used (also .bmp/.png variants) and default gam
   assert.equal(result.failed.length, 1, 'a file that is in use is never moved');
   assert.equal(fs.existsSync(path.join(env.root, 'scenery-gfx', 'orphan.png')), false);
   assert.ok(fs.existsSync(path.join(result.backupDir!, 'orphan.png')));
+
+  // A map that cannot be read is indexed without its scenery list. Whatever it uses would look
+  // unused, so nothing is moved until every map of the library could be read.
+  fs.writeFileSync(path.join(env.root, 'scenery-gfx', 'pine.png'), Buffer.alloc(20));
+  env.writeMap('ctf_broken', Buffer.from('not a map'));
+  await scanner.scanAsync(true);
+  assert.equal(scanner.getScanStatus().failedFiles, 1);
+  await assert.rejects(moveUnusedScenery(scanner, ['pine.png'], path.join(env.base, 'backups')), LibraryError);
+  assert.ok(fs.existsSync(path.join(env.root, 'scenery-gfx', 'pine.png')));
+});
+
+test('while a source of maps is away nothing its maps may use is moved, and its ratings stay with it', async () => {
+  const env = makeEnv(), archive = path.join(env.base, 'drive', 'archive'), backups = path.join(env.base, 'backups');
+  fs.mkdirSync(archive, { recursive: true });
+  for (const name of ['used.png', 'only-archive.png']) fs.writeFileSync(path.join(env.root, 'scenery-gfx', name), Buffer.alloc(20));
+  env.writeMap('ctf_used', buildSyntheticPms({ props: 1, scenery: ['used.png'] }));
+  fs.writeFileSync(path.join(archive, 'ctf_far.pms'), buildSyntheticPms({ props: 1, scenery: ['only-archive.png'] }));
+  // A source can be a whole drive. Windows keeps folders there that nobody can open; they hold no maps.
+  for (const name of ['System Volume Information', '$RECYCLE.BIN']) {
+    fs.mkdirSync(path.join(archive, name));
+    fs.writeFileSync(path.join(archive, name, 'ctf_thrown_away.pms'), buildSyntheticPms({ props: 1, scenery: ['used.png'] }));
+  }
+  const sources = normalizeSources([{ path: archive, label: 'Archive' }]);
+  const scanner = openScanner(env.root, sources, [], env.cache, env.thumbs);
+  await scanner.scanAsync(true);
+  assert.deepEqual([scanner.getScanStatus().unavailableSources, computeUnusedScenery(scanner).items], [[], []]);
+  const [{ id }] = sources, far = `${id}:ctf_far`;
+  assert.ok(scanner.getMapEntry(far));
+  assert.equal(scanner.getAllEntries().some(entry => entry.id.includes('thrown_away')), false);
+
+  fs.renameSync(path.join(env.base, 'drive'), path.join(env.base, 'unplugged'));
+  await scanner.scanAsync(true);
+  assert.deepEqual(scanner.getScanStatus().unavailableSources, [{ id, label: 'Archive', path: archive }]);
+  assert.deepEqual(computeUnusedScenery(scanner).unavailableSources.map(source => source.path), [archive]);
+  await assert.rejects(moveUnusedScenery(scanner, ['only-archive.png'], backups), (error: Error) => error instanceof LibraryError && error.message.includes(archive));
+  assert.ok(fs.existsSync(path.join(env.root, 'scenery-gfx', 'only-archive.png')));
+
+  // The folder is somewhere else now: with the same id its maps are the same maps, and they are not read again.
+  const moved = path.join(env.base, 'unplugged', 'archive');
+  scanner.updateConfig(env.root, normalizeSources([{ ...sources[0], path: moved }]));
+  await scanner.scanAsync(true);
+  assert.ok(scanner.getMapEntry(far));
+  assert.deepEqual(scanner.getScanStatus().unavailableSources, []);
+  fs.renameSync(path.join(env.base, 'unplugged'), path.join(env.base, 'drive'));
+  scanner.updateConfig(env.root, sources);
+  await scanner.scanAsync(true);
+  assert.deepEqual([scanner.getScanStatus().parsedFiles, !!scanner.getMapEntry(far)], [0, true], 'the known maps of an absent folder are not forgotten');
+
+  // Without its maps folder the game itself is such a source.
+  fs.renameSync(path.join(env.root, 'maps'), path.join(env.root, 'maps away'));
+  await scanner.scanAsync(true);
+  assert.deepEqual(scanner.getScanStatus().unavailableSources.map(source => source.id), ['soldat']);
+});
+
+test('the same folder gets the same id as a source every time, and never one that is taken', () => {
+  const folder = path.resolve('some', 'maps');
+  const [first] = normalizeSources([{ path: folder }]);
+  assert.equal(normalizeSources([{ path: path.resolve('other') }, { path: folder }])[1].id, first.id);
+  assert.equal(normalizeSources([{ path: folder, id: 'src_older' }])[0].id, 'src_older');
+  const both = normalizeSources([{ ...first, path: path.resolve('moved') }, { path: folder }]).map(source => source.id);
+  assert.deepEqual([both[0], both[1]], [first.id, first.id + '_2']);
 });

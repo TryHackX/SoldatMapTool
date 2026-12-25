@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {CLIMB_MOVES,type ClimbMove,type DrillAttempt} from '../climbMoveDrills';
+import {startJob} from '../workerJob';
 import {drawTunnelPreview} from './drawTunnelPreview';
 import {locale,t} from '../../i18n';
 import {SOLDIER_COLLISION} from '@shared/soldatConstants';
@@ -18,16 +19,12 @@ function MovePreview({move}:{move:ClimbMove}) {
   const canvas=useRef<HTMLCanvasElement>(null);
   useEffect(()=>{
     let job:Worker|undefined, url:string|undefined;
-    const fail=()=>{job?.terminate();setError(true);};
     try {
-      job=new Worker(new URL('../climbMoveDrills.worker.ts',import.meta.url),{type:'module'});
-      job.onerror=fail; job.onmessageerror=fail;
-      job.onmessage=({data}:MessageEvent<Omit<DrillView,'url'>&{bytes:Uint8Array<ArrayBuffer>}>)=>{
+      job=startJob<Omit<DrillView,'url'>&{bytes:Uint8Array<ArrayBuffer>}>(new Worker(new URL('../climbMoveDrills.worker.ts',import.meta.url),{type:'module'}),move,(data,worker)=>{
         url=URL.createObjectURL(new Blob([data.bytes],{type:'application/octet-stream'}));
-        setResult({...data,url}); job?.terminate();
-      };
-      job.postMessage(move);
-    } catch {fail();}
+        setResult({...data,url}); worker.terminate();
+      },()=>setError(true));
+    } catch {setError(true);}
     return ()=>{job?.terminate();if(url) URL.revokeObjectURL(url);};
   },[move]);
   useEffect(()=>{
@@ -44,7 +41,7 @@ function MovePreview({move}:{move:ClimbMove}) {
   const speedUnit=t('u/tick');
   return <>
     <canvas ref={canvas} width={600} height={220} className="block w-full rounded" aria-label={t('Training platforms and pilot trajectory')}/>
-    <p role="status">{t('{passed}/{total} model runs reached the flag.',{passed:attempts.length,total:result.total})}</p>
+    <p role="status">{t('{passed}/{total} pilot runs reached the flag.',{passed:attempts.length,total:result.total})}</p>
     {!!attempts.length && <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 text-xs tabular-nums">
       {[
         ['Run-up used',range(attempts.map(a=>a.runup))+' u'],

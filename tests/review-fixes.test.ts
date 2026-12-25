@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import { isSameMapFamily } from '../src/shared/mapFamily';
@@ -11,24 +10,16 @@ import { installFileLogger } from '../src/server/logger';
 import { LibraryError, moveDuplicateMaps, runLibraryOperation } from '../src/server/libraryTools';
 import { executePackBuild } from '../src/server/packBuilder';
 import { PackPresetStore } from '../src/server/packPresets';
-import { duplicateIdentityKey, SoldatMapScanner } from '../src/server/soldatScanner';
+import { duplicateIdentityKey } from '../src/server/soldatScanner';
 import { UserDataStore } from '../src/server/userDataStore';
 import { extractZipSafely, ZIP_LIMITS, ZipSafetyError } from '../src/server/zipSafety';
 import { buildSyntheticPms } from './helpers';
-
-function tempDir(prefix: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
+import { openScanner, soldatFolder, tempDir } from './scratch';
 
 async function scannerWith(maps: Record<string, Uint8Array | Buffer>, extra?: { dir: string; label: string }) {
-  const base = tempDir('sms-review-');
-  const root = path.join(base, 'Soldat');
-  fs.mkdirSync(path.join(root, 'maps'), { recursive: true });
-  for (const [name, bytes] of Object.entries(maps)) fs.writeFileSync(path.join(root, 'maps', `${name}.pms`), bytes);
-  const cache = path.join(base, 'cache');
-  fs.mkdirSync(path.join(cache, 'thumbnails'), { recursive: true });
+  const { base, root, cache, thumbs } = soldatFolder('sms-review-', maps);
   const sources = extra ? [{ id: 'arch', path: extra.dir, label: extra.label, recursive: true, enabled: true }] : [];
-  const scanner = new SoldatMapScanner(root, sources, [], cache, path.join(cache, 'thumbnails'));
+  const scanner = openScanner(root, sources, [], cache, thumbs);
   await scanner.scanAsync(true);
   return { base, root, scanner };
 }

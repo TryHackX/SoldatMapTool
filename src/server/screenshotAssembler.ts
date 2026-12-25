@@ -2,8 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import sharp from 'sharp';
+import { screenshotSideLimit, type IfExists, type ScreenshotFolderCheck } from '../shared/screenshots';
 import { t } from './i18n';
-import { WorkshopError, writeFileAtomic } from './safeFileWriter';
+import { placeNew, WorkshopError, writeFileAtomic } from './safeFileWriter';
 
 interface TileSession {
   id: string;
@@ -22,7 +23,6 @@ const sessions = new Map<string, TileSession>();
 
 // Sessions abandoned by the browser (closed tab, aborted batch) are discarded after this long
 const TILE_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
-const MAX_OUTPUT_DIM = 65000; // PNG / libvips practical limit per side
 
 export function sanitizeScreenshotSubfolder(rawSubfolder?: string): string {
   if (!rawSubfolder) return '';
@@ -31,6 +31,62 @@ export function sanitizeScreenshotSubfolder(rawSubfolder?: string): string {
     .replace(/\.\./g, '_')
     .replace(/^[/\\]+|[/\\]+$/g, '')
     .trim();
+}
+
+export const screenshotPath = (folder: string, subfolder: string | undefined, fileName: string): string =>
+  path.join(folder, sanitizeScreenshotSubfolder(subfolder), fileName.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_'));
+
+export interface PublishedScreenshot {
+  outputPath: string;
+  fileName: string;
+  sizeBytes: number;
+  skipped?: boolean;
+}
+
+/**
+ * Moves a finished temporary file to `target`. Whether the name is taken is decided at this moment, so an image that
+ * somebody retouched or another export wrote meanwhile is replaced only when that was asked for.
+ */
+export function publishScreenshot(tempFile: string, target: string, ifExists: IfExists, sizeBytes: number): PublishedScreenshot {
+  const published = (outputPath: string) => ({ outputPath, fileName: path.basename(outputPath), sizeBytes });
+  try {
+    if (ifExists === 'replace') {
+      fs.renameSync(tempFile, target);
+      return published(target);
+    }
+    const { dir, name, ext } = path.parse(target);
+    for (let n = 1; ; n++) {
+      const file = n === 1 ? target : path.join(dir, `${name}-${n}${ext}`);
+      if (placeNew(tempFile, file)) return published(file);
+      if (ifExists === 'skip') return { ...published(file), sizeBytes: 0, skipped: true };
+    }
+  } finally {
+    fs.rmSync(tempFile, { force: true });
+  }
+}
+
+/** Which of these pictures are in the folder already, and how much room its disk has. */
+export async function checkScreenshotFolder(
+  folder: string,
+  files: ReadonlyArray<{ fileName: string; subfolder?: string }>
+): Promise<ScreenshotFolderCheck> {
+  const listed = new Map<string, Set<string>>();
+  const existing: number[] = [];
+  for (const [i, { fileName, subfolder }] of files.entries()) {
+    const target = screenshotPath(folder, subfolder, fileName);
+    const dir = path.dirname(target);
+    let names = listed.get(dir);
+    if (!names) {
+      names = new Set((await fs.promises.readdir(dir).catch(() => [])).map((name) => name.toLowerCase()));
+      listed.set(dir, names);
+    }
+    // The list answers for most names at once; whether another case is the same file, only the disk knows
+    if (names.has(path.basename(target).toLowerCase()) && fs.existsSync(target)) existing.push(i);
+  }
+  let disk = folder;
+  while (!fs.existsSync(disk) && path.dirname(disk) !== disk) disk = path.dirname(disk);
+  const freeBytes = await fs.promises.statfs(disk).then((s) => s.bavail * s.bsize, () => null);
+  return { folder, existing, freeBytes };
 }
 
 /**
@@ -65,16 +121,17 @@ export function createTileSession(params: {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
     throw new Error(t('Invalid image dimensions.'));
   }
-  if (width > MAX_OUTPUT_DIM || height > MAX_OUTPUT_DIM) {
+  const format = params.format === 'jpeg' || params.format === 'webp' ? params.format : 'png';
+  const limit = screenshotSideLimit(format);
+  if (width > limit || height > limit) {
     throw new Error(
       t('The {width}×{height} px image exceeds the limit of {limit} px per side — reduce the scale.', {
         width,
         height,
-        limit: MAX_OUTPUT_DIM,
+        limit,
       })
     );
   }
-  const format = params.format === 'jpeg' || params.format === 'webp' ? params.format : 'png';
 
   const id = crypto.randomUUID();
   const tempDir = path.join(params.cacheRoot, 'tile-sessions', id);
@@ -120,7 +177,7 @@ export function addSessionTile(
     throw new Error(t('Empty tile.'));
   }
   const tilePath = path.join(session.tempDir, `tile_${x}_${y}.png`);
-  writeFileAtomic(tilePath, pngBuffer);
+  writeFileAtomic(tilePath, pngBuffer, false);
   session.lastActivity = Date.now();
   // A re-sent tile replaces the previous one instead of being composited twice
   session.tiles = session.tiles.filter((tile) => tile.left !== x || tile.top !== y);
@@ -144,31 +201,25 @@ export async function finalizeTileSession(
   sessionId: string,
   outputDir: string,
   customFileName?: string,
-  subfolder?: string
-): Promise<{ outputPath: string; fileName: string; sizeBytes: number }> {
+  subfolder?: string,
+  ifExists: IfExists = 'replace'
+): Promise<PublishedScreenshot> {
   const session = getOpenSession(sessionId);
   session.finalizing = true;
   let staged: string | undefined;
   try {
     if (!session.tiles.length) throw new WorkshopError(t('Empty tile.'), 400);
-    const cleanSub = sanitizeScreenshotSubfolder(subfolder);
-    const finalDir = cleanSub ? path.join(outputDir, cleanSub) : outputDir;
-    fs.mkdirSync(finalDir, { recursive: true });
-
     const ext = session.format === 'jpeg' ? 'jpg' : session.format;
-    const base = (customFileName || `${session.mapName}_100pct`).replace(
-      /[<>:"/\\|?*\x00-\x1F]/g,
-      '_'
-    );
-    const fileName = base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`;
-    const outputPath = path.join(finalDir, fileName);
+    const base = customFileName || `${session.mapName}_100pct`;
+    const target = screenshotPath(outputDir, subfolder, base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
 
     let pipeline = sharp({
       create: {
         width: session.width,
         height: session.height,
         channels: 4,
-        background: { r: 0, g: 0, b: 0, alpha: 1 },
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
       },
       limitInputPixels: false,
       sequentialRead: true,
@@ -188,18 +239,11 @@ export async function finalizeTileSession(
       pipeline = pipeline.png({ compressionLevel: 6 });
     }
 
-    staged = path.join(finalDir, '.screenshot-' + crypto.randomUUID() + '.tmp');
+    staged = path.join(path.dirname(target), '.screenshot-' + crypto.randomUUID() + '.tmp');
     const encoded = await pipeline.toFile(staged);
     // No asynchronous work between checking cancellation and publishing the completed image.
     if (!sessions.has(sessionId)) throw new WorkshopError(t('Tiled render session not found: {id}', {id:sessionId}), 404);
-    fs.renameSync(staged, outputPath);
-    staged = undefined;
-
-    return {
-      outputPath,
-      fileName,
-      sizeBytes: encoded.size,
-    };
+    return publishScreenshot(staged, target, ifExists, encoded.size);
   } finally {
     sessions.delete(sessionId);
     try {

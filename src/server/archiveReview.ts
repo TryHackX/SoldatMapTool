@@ -1,4 +1,4 @@
-import { open, rename, rm } from 'node:fs/promises';
+import { open, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { ArchiveCleanMap } from './archiveCleaner';
@@ -23,8 +23,14 @@ export function csvCell(value:string|number|undefined){
   s=s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
   return '"'+s.replaceAll('"','""')+'"';
 }
-/** The CSV and the recovery summary use the same ranked candidates. */
-export function indexReviewCandidates(maps:readonly ArchiveCleanMap[]) {
+/** Every occurrence of a map that the user deleted or excluded and that was therefore not exported */
+export async function writeLeftOutCsv(file:string,maps:readonly ArchiveCleanMap[]) {
+  const reasons={removed:'Deleted by you',excluded:'Excluded by you'};
+  const lines=[['Map file in the source','Reason','Polygons','Source SHA-256']];
+  for(const m of maps)if(m.leftOut)lines.push([m.source,reasons[m.leftOut],String(m.polygonCount??''),m.sha256]);
+  await writeFile(file,'\ufeff'+lines.map(line=>line.map(csvCell).join(';')).join('\r\n')+'\r\n',{flag:'wx'});
+}
+function indexReviewCandidates(maps:readonly ArchiveCleanMap[]) {
   const hashes:KeyIndex=new Map(),byName:KeyIndex=new Map(),bySize:KeyIndex=new Map(),byGeometry:KeyIndex=new Map();
   for(const m of maps){
     if(m.status==='blocked'||!m.output)continue;

@@ -1,5 +1,9 @@
 import fs from 'fs';
+import path from 'path';
 import { randomUUID } from 'node:crypto';
+
+/** The stores that could not be read since the program started, for the window to say so */
+export const brokenStores: Array<{ file: string; keptAs: string }> = [];
 
 /**
  * Reads a small JSON store (user data, pack presets). Returns null only when the file does not exist.
@@ -19,6 +23,7 @@ export function readJsonStoreFile(filePath: string): unknown {
   } catch {
     const backup = filePath + '.broken-' + randomUUID();
     fs.renameSync(filePath, backup);
+    brokenStores.push({ file: path.basename(filePath), keptAs: backup });
     console.warn(`[Soldat Map Studio] Invalid JSON. The original file was kept as ${backup}`);
     return null;
   }

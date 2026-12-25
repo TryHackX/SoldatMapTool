@@ -15,7 +15,7 @@ export class WorkshopError extends Error {
   }
 }
 
-export type GeneratedOutputKind = '_f' | '_o' | '_a' | 'editor';
+type GeneratedOutputKind = '_f' | '_o' | '_a' | 'editor';
 
 export interface GeneratedOutputRecord {
   crc32: number;
@@ -28,11 +28,13 @@ export interface GeneratedOutputRecord {
 
 /**
  * Writes via a temporary sibling file + rename so a crash or disk-full error never leaves a half-written map or PNG.
+ * The data is on the disk before it replaces the old file, so a power cut leaves one of the two. Without `flush` the file
+ * can be empty after a power cut: for the many files that are made again anyway.
  */
-export function writeFileAtomic(targetPath: string, data: Uint8Array): void {
+export function writeFileAtomic(targetPath: string, data: Uint8Array, flush = true): void {
   const tmp = `${targetPath}.${process.pid}.${Date.now()}.${Math.floor(Math.random() * 1e6)}.tmp`;
   try {
-    fs.writeFileSync(tmp, data);
+    fs.writeFileSync(tmp, data, { flush });
     fs.renameSync(tmp, targetPath);
   } catch (err) {
     try {
@@ -44,39 +46,31 @@ export function writeFileAtomic(targetPath: string, data: Uint8Array): void {
   }
 }
 
-/**
- * Copies files into `data/backups/<timestamp>/` right before they are overwritten or deleted.
- * One instance = one user operation, so all files touched together land in the same folder.
- */
-export class BackupSession {
-  private dir: string | null = null;
-  public readonly saved: string[] = [];
-
-  constructor(private readonly backupsRoot: string) {}
-
-  public preserve(filePath: string): string | undefined {
-    if (!fs.existsSync(filePath)) return;
-    if (!this.dir) {
-      const stamp = new Date().toISOString().replace(/[:T]/g, '-').replace(/\..+$/, '');
-      this.dir = path.join(this.backupsRoot, stamp);
-      for (let n = 2; fs.existsSync(this.dir); n++) {
-        this.dir = path.join(this.backupsRoot, `${stamp}_${n}`);
-      }
-      fs.mkdirSync(this.dir, { recursive: true });
+/** Gives a finished file its name only when the name is free: a hard link is created atomically, drives without them get
+ * an exclusive copy. The finished file stays. */
+export function placeNew(file: string, target: string): boolean {
+  try {
+    try {
+      fs.linkSync(file, target);
+    } catch (err) {
+      if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
     }
-    let target = path.join(this.dir, path.basename(filePath));
-    for (let n = 2; fs.existsSync(target); n++) {
-      const ext = path.extname(filePath);
-      target = path.join(this.dir, `${path.basename(filePath, ext)}_${n}${ext}`);
-    }
-    fs.copyFileSync(filePath, target);
-    this.saved.push(target);
-    return target;
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
   }
+}
 
-  public get directory(): string | null {
-    return this.dir;
-  }
+/** Puts a copied file on the disk for certain, before the original is replaced or removed. */
+export function flushFile(file: string): void {
+  const { mode } = fs.statSync(file);
+  // Windows flushes only a file that is open for writing, and the copy of a read-only file is read-only too
+  fs.chmodSync(file, mode | 0o200);
+  const handle = fs.openSync(file, 'r+');
+  try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
+  fs.chmodSync(file, mode);
 }
 
 /**
@@ -143,9 +137,5 @@ export class GeneratedOutputRegistry {
     } catch {
       return null;
     }
-  }
-
-  public isUnchanged(outputPath: string): boolean {
-    return this.getRecord(outputPath) !== null;
   }
 }

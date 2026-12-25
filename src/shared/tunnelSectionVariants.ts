@@ -1,4 +1,5 @@
 import type { PmsMapData } from './pmsParser';
+import { mulberry32 } from './random';
 import { rebuildTunnelSection, TUNNEL_WIDTH_OFFSET_RANGE, type TunnelProject, type TunnelSectionChange, type TunnelSectionResult } from './tunnelProject';
 
 const STYLES = ['chamber', 'pinch', 'step', 'spring'] as const;
@@ -11,18 +12,8 @@ export interface SectionVariant {
   result: TunnelSectionResult | {ok:false; reason:'no-landing'};
 }
 
-function randomSource(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let z = Math.imul(state ^ state >>> 15, state | 1);
-    z ^= z + Math.imul(z ^ z >>> 7, z | 61);
-    return ((z ^ z >>> 14) >>> 0) / 4294967296;
-  };
-}
-
 function design(project: TunnelProject, knot: number, style: SectionVariantStyle, seed: number) {
-  const random = randomSource(seed);
+  const random = mulberry32(seed);
   const between = (low: number, high: number) => low + Math.floor(random() * (high-low+1));
   const scale = project.settings.clearance / 132;
   const base = {pinGates:true, bounce:null};
@@ -53,7 +44,7 @@ export function generateSectionVariants(map: PmsMapData, project: TunnelProject,
   if (!Number.isInteger(seed) || seed < 0 || seed > 0x7fffffff || !Number.isInteger(count) || count < 2 || count > 4 ||
     !Number.isInteger(knotIndex) || knotIndex < 1 || knotIndex >= project.knots.length-1) throw new RangeError('Invalid section variant request');
 
-  const random = randomSource(seed ^ Math.imul(knotIndex, 0x85ebca6b) ^ project.settings.seed);
+  const random = mulberry32(seed ^ Math.imul(knotIndex, 0x85ebca6b) ^ project.settings.seed);
   const styles = [...STYLES];
   for (let i=styles.length-1; i>0; i--) {
     const j = Math.floor(random()*(i+1));

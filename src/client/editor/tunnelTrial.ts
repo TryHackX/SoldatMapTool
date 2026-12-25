@@ -1,10 +1,11 @@
 import { parsePmsFull, serializePms, type PmsMapData } from '@shared/pmsParser';
 import { MAX_TUNNEL_ROUTE_LENGTH } from '@shared/climbTunnel';
-import { SOLDIER_COLLISION } from '@shared/soldatConstants';
+import { SOLDIER_COLLISION, doesPolyCollideSoldier } from '@shared/soldatConstants';
+import { AIR, DRAG, GRAVITY, GROUND_DRAG, HIGH_JUMP, SIDE_JUMP } from '@shared/soldierPhysics';
 import { tunnelGateAt } from '@shared/tunnelSectionGates';
 import { pointInTriInclusive, segmentsIntersect } from '@shared/polygonGeometry';
 import { EditorSpatialIndex } from './spatialIndex';
-import { createSoldierPlaytestState, doesPolyCollideSoldier, stepSoldierPlaytest, type SoldierPlaytestState } from './soldierPlaytest';
+import { createSoldierPlaytestState, stepSoldierPlaytest, type SoldierPlaytestState } from './soldierPlaytest';
 
 import { finishRunSplits, planRunSplits, type SplitStamp, type TunnelRunSplit } from './tunnelRunSplits';
 export type { TunnelRunSplit } from './tunnelRunSplits';
@@ -23,16 +24,9 @@ export interface TunnelTrialRequest { map: PmsMapData; centerline: Point[]; foot
 
 /** The game reads single-precision vertices and normals. At a ledge this can change the chosen landing. */
 export function runPmsTunnelTrial(map: PmsMapData, centerline: readonly Point[], footholds?: readonly Point[], section?: TrialSection,
-  splitAnchors?: readonly number[], followLane = false) {
+  splitAnchors?: readonly number[]) {
   const saved = parsePmsFull(serializePms(map));
-  return runTunnelTrial(saved, centerline, footholds, section, false, splitAnchors, followLane);
-}
-
-/** The planner can cheaply check many sets of terrain against a complete successful input sequence. */
-export function recordPmsFlagTrial(map: PmsMapData, line: readonly Point[], footholds: readonly Point[], splitAnchors?: readonly number[]) {
-  const saved = parsePmsFull(serializePms(map));
-  const {controls,finishFraction: _fraction,...trial}:DriveResult = runTunnelTrial(saved,line,footholds,undefined,true,splitAnchors);
-  return {trial,controls};
+  return runTunnelTrial(saved, centerline, footholds, section, splitAnchors);
 }
 
 const dist = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
@@ -40,20 +34,22 @@ const dot = (a: Point, b: Point) => a.x * b.x + a.y * b.y;
 const delta = (a: Point, b: Point) => ({ x: b.x - a.x, y: b.y - a.y });
 const valid = (p: Point) => Number.isFinite(p.x) && Number.isFinite(p.y);
 const BRANCH_TICKS = 14;
+/** The longest jump from ledge to ledge, wind-up included. */
+const LEAP_TICKS = 140;
 const MAX_STEPS = 190000;
 const GATE_SPACING = 42;
 const BEAM_WIDTH = 6;
-interface DrivingPolicy { aim: 'gate' | 'shelf' | 'left' | 'right' | 'hold'; jump: boolean; jet?: boolean }
+interface DrivingPolicy { aim: 'gate' | 'shelf' | 'left' | 'right' | 'hold'; jump?: 'side' | 'high'; jet?: boolean }
 const FLOOR_POLICIES: DrivingPolicy[] = [
-  { aim: 'gate', jump: false }, { aim: 'gate', jump: true },
-  { aim: 'shelf', jump: false }, { aim: 'shelf', jump: true },
+  { aim: 'gate' }, { aim: 'gate', jump: 'side' }, { aim: 'gate', jump: 'high' },
+  { aim: 'shelf' }, { aim: 'shelf', jump: 'side' }, { aim: 'shelf', jump: 'high' },
 ];
 const SHAFT_POLICIES: DrivingPolicy[] = [
-  ...FLOOR_POLICIES, { aim: 'hold', jump: true }, { aim: 'left', jump: true },
-  { aim: 'right', jump: false }, { aim: 'right', jump: true },
+  ...FLOOR_POLICIES, { aim: 'hold', jump: 'high' }, { aim: 'left', jump: 'side' }, { aim: 'left', jump: 'high' },
+  { aim: 'right' }, { aim: 'right', jump: 'side' }, { aim: 'right', jump: 'high' },
 ];
-const RETRY_SHAFT_POLICIES: DrivingPolicy[] = [...SHAFT_POLICIES, { aim: 'left', jump: false }];
-const JET_POLICY: DrivingPolicy = {aim:'gate',jump:false,jet:true};
+const RETRY_SHAFT_POLICIES: DrivingPolicy[] = [...SHAFT_POLICIES, { aim: 'left' }];
+const JET_POLICIES: DrivingPolicy[] = [{ aim: 'gate', jet: true }, { aim: 'hold', jet: true }, { aim: 'gate', jump: 'high', jet: true }];
 const replayInput = (mask:number) => ({left:!!(mask&1),right:!!(mask&2),jump:!!(mask&4),jetpack:!!(mask&8),crouch:false});
 
 // Candidate lists in the editor's picking grid can include the entire rock wall. Cache a tighter
@@ -168,12 +164,6 @@ function gateCrossing(g: Gate, prev: Point, next: Point): number | undefined {
 }
 
 function clearSegment(a: Point, b: Point, index: TrialIndex) {
-  for (const col of index.map.colliders) {
-    if (!col.active) continue;
-    const seg = delta(a, b);
-    const t = Math.max(0, Math.min(1, dot(delta(a, col), seg) / (dot(seg, seg) || 1)));
-    if (Math.hypot(a.x + t * seg.x - col.x, a.y + t * seg.y - col.y) < Math.max(1, Math.abs(col.radius) / 2)) return false;
-  }
   const hits = index.queryPolygonCandidates(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
   for (const i of hits) {
     const poly = index.map.polygons[i];
@@ -187,18 +177,41 @@ function clearSegment(a: Point, b: Point, index: TrialIndex) {
   return true;
 }
 
-function aimForShelf(s: SoldierPlaytestState, options: Point[], jump: boolean) {
-  const vy = jump && s.grounded ? -2.85 : s.vy;
+/** The flight that starts here: how high the feet are after each tick and how far the body can have moved to each side. */
+function flightAhead(s: SoldierPlaytestState, jump: DrivingPolicy['jump']) {
+  const kind = !s.grounded || !jump ? undefined : jump === 'high' ? HIGH_JUMP : SIDE_JUMP;
+  const pushed = kind ? kind.windup + kind.pushes : 0;
+  const path: { rise: number; falling: boolean; left: number; right: number }[] = [];
+  let rise = 0, vy = kind ? 0 : s.vy, left = 0, right = 0, vLeft = s.vx, vRight = s.vx;
+  for (let tick = 1; tick <= 170; tick++) {
+    const waiting = !!kind && tick <= kind.windup, pushing = !!kind && !waiting && tick <= pushed;
+    if (!waiting) vy += GRAVITY - (pushing ? kind.up : 0);
+    const force = waiting ? 0 : pushing ? kind.forward : AIR;
+    vLeft -= force;
+    vRight += force;
+    rise -= vy;
+    left += vLeft;
+    right += vRight;
+    path.push({ rise, falling: vy > 0, left, right });
+    const drag = waiting ? DRAG * GROUND_DRAG : DRAG;
+    vy *= drag;
+    vLeft *= drag;
+    vRight *= drag;
+  }
+  return path;
+}
+
+function aimForShelf(s: SoldierPlaytestState, options: Point[], jump: DrivingPolicy['jump']) {
   let cost = Infinity, target: Point | undefined;
+  const path = flightAhead(s, jump), top = Math.max(...path.map(p => p.rise));
   for (const p of options) {
     const rise = s.y + 7 - p.y, dx = p.x - s.x;
-    // Time at which the playtest body descends onto this surface. The shelf must be
-    // reachable before that tick, and jumping under a same-side overhang hits its base.
-    const disc = vy * vy - 2 * 0.068 * rise;
-    if (disc < 0 || rise < -55 || Math.abs(dx) > 140) continue;
-    const ticks = (-vy + Math.sqrt(disc)) / 0.068;
-    if (ticks < 1 || Math.abs(dx) > ticks * Math.max(2.65, Math.abs(s.vx)) + 8) continue;
+    if (rise > top || rise < -55 || Math.abs(dx) > 140) continue;
     if (s.grounded && (rise < 3 || Math.abs(dx) < 26)) continue;
+    // The tick in which the feet come down to this surface: the shelf must be within reach by then, and jumping
+    // under an overhang on the same side hits its base.
+    const ticks = path.findIndex(f => f.falling && f.rise <= rise) + 1;
+    if (!ticks || dx < path[ticks - 1].left - 8 || dx > path[ticks - 1].right + 8) continue;
     const d = Math.abs(dx - s.vx * Math.min(14, ticks)) * 0.15 + Math.abs(rise - 28);
     if (d < cost) { target = p; cost = d; }
   }
@@ -234,7 +247,7 @@ function sectionRunUp(map: PmsMapData, index: TrialIndex, axis: readonly Point[]
     if (!clearSegment(start, origin, index)) return;
     let soldier = createSoldierPlaytestState(origin.x, origin.y, map);
     for (let tick = 0; tick < 120; tick++) {
-      const next = stepSoldierPlaytest(soldier, idle, map, index);
+      const next = stepSoldierPlaytest(soldier, idle, index);
       if (next.hazardState === 'deadly' || next.hazardState === 'hurts' || !clearSegment(soldier,next,index) ||
         dist(next,start) > 150 || (firstGate && dot(delta(firstGate.center,next),firstGate.tangent) >= 0)) return;
       if (next.grounded) return next;
@@ -303,20 +316,20 @@ export function prepareSectionTiming(request: TunnelTrialRequest): PreparedSecti
   const start = marker ? createSoldierPlaytestState(marker.x,marker.y,map) :
     sectionRunUp(map,index,centerline,section.approach,footholds,approachGates[0]);
   if (!start || !clearSegment(start,start,index)) return {ok:false,trial:noSectionTime('no-run-up')};
-  const run = driveGates(map,index,start,approachGates,entryGate.center,false,footholds,true,'record');
+  const run = driveGates(index,start,approachGates,entryGate.center,false,footholds,'record');
   if (!run.reached || !run.controls || run.finishFraction === undefined) {
     return {ok:false,trial:noSectionTime(run.reason === 'budget' ? 'budget' : 'no-run-up',run.trace)};
   }
-  const entryState = replayApproach(map,index,start,run.controls,entryGate);
+  const entryState = replayApproach(index,start,run.controls,entryGate);
   if (!entryState) return {ok:false,trial:noSectionTime('no-run-up')};
   return {ok:true, timing:{section,entryGate,exitGate,start,controls:run.controls,entryState,entryFraction:run.finishFraction,approachTrace:run.trace}};
 }
 
-function replayApproach(map: PmsMapData, index: TrialIndex, start: SoldierPlaytestState, controls: number[], entry: Gate) {
+function replayApproach(index: TrialIndex, start: SoldierPlaytestState, controls: number[], entry: Gate) {
   let soldier = start;
   for (let i=0; i<controls.length; i++) {
     const mask = controls[i];
-    const next = stepSoldierPlaytest(soldier,replayInput(mask),map,index);
+    const next = stepSoldierPlaytest(soldier,replayInput(mask),index);
     if (next.hazardState === 'hurts' || next.hazardState === 'deadly' || dist(soldier,next)>17 || !clearSegment(soldier,next,index)) return;
     if (i === controls.length-1 && (gateCrossing(entry,soldier,next) === undefined || !clearSegment(next,entry.center,index))) return;
     soldier = next;
@@ -334,7 +347,7 @@ export function runTimedSectionTrial(request: TunnelTrialRequest, prepared: Prep
   const map = parsePmsFull(serializePms(request.map));
   const index = new TrialIndex(map);
   if (!clearSegment(start,start,index)) return noSectionTime('no-run-up');
-  const runner = replayApproach(map,index,start,controls,entryGate);
+  const runner = replayApproach(index,start,controls,entryGate);
   if (!runner || dist(runner,entryState)>0.00001 || Math.hypot(runner.vx-entryState.vx,runner.vy-entryState.vy)>0.00001 ||
     runner.grounded !== entryState.grounded || runner.onIce !== entryState.onIce ||
     Math.abs(runner.jetFuel-entryState.jetFuel)>0.00001 || runner.maxJetFuel!==entryState.maxJetFuel ||
@@ -343,7 +356,7 @@ export function runTimedSectionTrial(request: TunnelTrialRequest, prepared: Prep
   const first = gates.findIndex(g => g.boundary === 'entry'), last = gates.findIndex(g => g.boundary === 'exit');
   if (first < 0 || last <= first) return noSectionTime('invalid-route');
   const timedGates = [...gates.slice(first+1,last), exitGate];
-  const {finishFraction,...result} = driveGates(map,index,runner,timedGates,exitGate.center,false,footholds,true,'measure');
+  const {finishFraction,...result} = driveGates(index,runner,timedGates,exitGate.center,false,footholds,'measure');
   if (result.reached) {
     const elapsed = result.ticks - 1 + (finishFraction ?? NaN) + (1-entryFraction);
     if (!(elapsed>0)) return noSectionTime('invalid-route',result.trace);
@@ -367,30 +380,10 @@ function safePilotStep(prev:Point, next:SoldierPlaytestState, aim:Point, index:T
     dist(next,aim)<=270 && clearSegment(prev,next,index);
 }
 
-export function followsFlagControls(source:PmsMapData, line:readonly Point[], controls:readonly number[]) {
-  if (line.length < 2 || line.length > 2048 || !line.every(valid)) return false;
-  const map = parsePmsFull(serializePms(source));
-  const spawn = nearestMarker(map,1,line[0]), flag = nearestMarker(map,6,line.at(-1)!);
-  if (!spawn || !flag || dist(spawn,line[0]) > 240 || dist(flag,line.at(-1)!) > 240) return false;
-  const gates = routeGates(line,spawn,flag);
-  const index = new TrialIndex(map);
-  if (!clearSegment(spawn,spawn,index)) return false;
-  let s = createSoldierPlaytestState(spawn.x,spawn.y,map), passed = 0;
-  for (const mask of controls) {
-    const g = gates[passed];
-    const next = stepSoldierPlaytest(s,replayInput(mask),map,index);
-    if (!safePilotStep(s,next,g?.center ?? flag,index)) return false;
-    if (g && gateCrossing(g,s,next) !== undefined) passed++;
-    if (passed===gates.length && reachesFlag(next,flag,index)) return true;
-    s = next;
-  }
-  return false;
-}
-
 /** A bounded input search for the editor's capsule playtest. Every successful branch is one
  * continuous sequence of controls, with no teleporting between checkpoints and no respawns. */
 export function runTunnelTrial(map: PmsMapData, centerline: readonly Point[], footholds: readonly Point[] = [], section?: TrialSection,
-  recordFlagInputs = false, splitAnchors?: readonly number[], followLane = false): TunnelTrialResult {
+  splitAnchors?: readonly number[]): TunnelTrialResult {
   const fail = (reason: Failure): TunnelTrialResult => ({ reached: false, ticks: 0, progress: 0, trace: [], reason });
   if (centerline.length < 2 || centerline.length > 2048 || !centerline.every(valid)) return fail('invalid-route');
   if (section && (![section.approach, section.entry, section.exit].every(Number.isInteger) || section.approach < 0 ||
@@ -414,8 +407,7 @@ export function runTunnelTrial(map: PmsMapData, centerline: readonly Point[], fo
   if (!runner) return fail('no-run-up');
   const splits = !section && splitAnchors ? planRunSplits(splitAnchors,gates,flag) : [];
   for (const range of splits) if (range.gate !== undefined) gates[range.gate].endsSplit = true;
-  return driveGates(map, index, runner, gates, flag, finishAtFlag, footholds, !!section || followLane,
-    recordFlagInputs ? 'record' : undefined,splits,followLane);
+  return driveGates(index, runner, gates, flag, finishAtFlag, footholds, undefined, splits);
 }
 
 interface DriveResult extends TunnelTrialResult {
@@ -423,9 +415,15 @@ interface DriveResult extends TunnelTrialResult {
   controls?: number[];
 }
 
-function driveGates(map: PmsMapData, index: TrialIndex, runner: SoldierPlaytestState, gates: Gate[],
-  flag: Point, finishAtFlag: boolean, footholds: readonly Point[], checkGateSight: boolean,
-  timing?: 'record' | 'measure', splits: ReturnType<typeof planRunSplits> = [], followLane = false): DriveResult {
+function branchInputs(end:Branch) {
+  const chunks:number[][]=[];
+  for(let b:Branch|undefined=end;b;b=b.parent)if(b.controls)chunks.push(b.controls);
+  return chunks.reverse().flat();
+}
+
+function driveGates(index: TrialIndex, runner: SoldierPlaytestState, gates: Gate[],
+  flag: Point, finishAtFlag: boolean, footholds: readonly Point[],
+  timing?: 'record' | 'measure', splits: ReturnType<typeof planRunSplits> = []): DriveResult {
   const initial: Branch = { soldier: runner, gate: 0, ticks: 0, score: -Infinity, steps: [{ x: runner.x, y: runner.y }] };
   let beam = [initial], best = initial, passBest = initial.score, noGain = 0, explored = 0, retried = false;
   const usableFeet = footholds.filter(valid);
@@ -433,7 +431,7 @@ function driveGates(map: PmsMapData, index: TrialIndex, runner: SoldierPlaytestS
 
   while (explored < MAX_STEPS) {
     if (!beam.length || noGain >= 15) {
-      if (retried || !gates.slice(Math.max(0, best.gate - 3), best.gate + 3).some(g => Math.abs(g.tangent.y) > 0.45)) break;
+      if (retried) break;
       // Explore a different takeoff sequence from an earlier point on the same physical run.
       // Keep the original parent chain, so time, velocities and the displayed path remain continuous.
       let restart = best;
@@ -449,10 +447,10 @@ function driveGates(map: PmsMapData, index: TrialIndex, runner: SoldierPlaytestS
       // a shelf, brake, or move away from its underside to permit the next jump.
       const gate = gates[start.gate];
       const nearShaft = gate && Math.abs(gate.tangent.y) > 0.45;
-      const groundPolicies = nearShaft ? (retried ? RETRY_SHAFT_POLICIES : SHAFT_POLICIES) : FLOOR_POLICIES;
+      const groundPolicies = retried ? RETRY_SHAFT_POLICIES : nearShaft ? SHAFT_POLICIES : FLOOR_POLICIES;
       // Flat run-ups keep their ground timing. Use fuel when the next gate is uphill or above reach.
-      const needsLift = followLane || (gate?.tangent.y ?? 0) < -0.15 || start.soldier.y - (gate?.center.y ?? flag.y) > 34;
-      const policies = start.soldier.jetFuel >= 1 && needsLift ? [...groundPolicies,JET_POLICY] : groundPolicies;
+      const needsLift = (gate?.tangent.y ?? 0) < -0.15 || start.soldier.y - (gate?.center.y ?? flag.y) > 34;
+      const policies = start.soldier.jetFuel >= 1 && needsLift ? [...groundPolicies,...JET_POLICIES] : groundPolicies;
       for (const policy of policies) {
         let s = start.soldier, passed = start.gate, ticks = start.ticks, latestSplit = start.latestSplit;
         const steps: Point[] = [];
@@ -460,26 +458,35 @@ function driveGates(map: PmsMapData, index: TrialIndex, runner: SoldierPlaytestS
         let validBranch = true;
         const shelf = gate && policy.aim === 'shelf' ? aimForShelf(s, footTargets[passed], policy.jump) : undefined;
         if (policy.aim === 'shelf' && !shelf) continue; // Same inputs as the gate policy.
-        for (let i = 0; i < BRANCH_TICKS; i++) {
+        // A jump to a shelf is one decision and ends where the feet come down
+        const leap = shelf !== undefined && policy.jump !== undefined && s.grounded && !s.jump;
+        let flying = false;
+        for (let i = 0; i < (leap ? LEAP_TICKS : BRANCH_TICKS); i++) {
           const g = gates[passed];
           const aim = g ?? { center: flag, tangent: { x: 0, y: 0 } };
           let targetX = aim.center.x + aim.tangent.x * 24;
           if (!g && s.maxJetFuel>0) targetX -= s.vx * (s.grounded ? 3 : 8);
-          if (shelf) targetX = shelf.x - s.vx * 5;
+          if (shelf) targetX = shelf.x - s.vx * (s.grounded ? 0 : 12);
           let dir = Math.sign(targetX - s.x);
           if (Math.abs(targetX - s.x) < 2 || policy.aim === 'hold') dir = 0;
           if (policy.aim === 'left') dir = -1;
           if (policy.aim === 'right') dir = 1;
-          const jet = policy.jet === true && s.jetFuel >= 1 && s.y + s.vy*6 > aim.center.y + Math.min(0,aim.tangent.y*18);
-          const next = stepSoldierPlaytest(s, { left: dir < 0, right: dir > 0, jump: policy.jump, crouch: false, jetpack: jet }, map, index);
-          controls?.push((dir < 0 ? 1 : dir > 0 ? 2 : 0) | (policy.jump ? 4 : 0) | (jet ? 8 : 0));
+          // A direction held at the start of a jump makes it the side jump
+          if (policy.jump === 'high' && (s.jump ? s.jump.direction === 0 : s.grounded)) dir = 0;
+          const jump = leap ? i === 0 || s.jump !== null
+            : policy.jump === 'high' || (policy.jump === 'side' && (dir !== 0 || s.jump !== null));
+          // Along the route the thrust stops at its height; a climb on the spot or out of a jump may go above it
+          const jet = policy.jet === true && s.jetFuel >= 1 &&
+            (policy.aim === 'hold' || !!policy.jump || s.y + s.vy*6 > aim.center.y + Math.min(0,aim.tangent.y*18));
+          const next = stepSoldierPlaytest(s, { left: dir < 0, right: dir > 0, jump, crouch: false, jetpack: jet }, index);
+          controls?.push((dir < 0 ? 1 : dir > 0 ? 2 : 0) | (jump ? 4 : 0) | (jet ? 8 : 0));
           explored++;
           if (!safePilotStep(s,next,aim.center,index)) {
             validBranch = false;
             break;
           }
           const fraction = g && gateCrossing(g, s, next);
-          if (fraction !== undefined && (!checkGateSight || clearSegment(next, g.center, index))) {
+          if (fraction !== undefined && clearSegment(next, g.center, index)) {
             if (g.endsSplit) {
               latestSplit = {tick:ticks+fraction,point:{x:s.x+(next.x-s.x)*fraction,y:s.y+(next.y-s.y)*fraction},previous:latestSplit};
             }
@@ -493,18 +500,16 @@ function driveGates(map: PmsMapData, index: TrialIndex, runner: SoldierPlaytestS
             const result: DriveResult = { reached: true, progress: 1, ticks, trace: trace(end) };
             if (splits.length) result.splits = finishRunSplits(splits,latestSplit,ticks,true,s);
             if (timing) result.finishFraction = fraction;
-            if (controls) {
-              const chunks: number[][] = [];
-              for (let b: Branch | undefined = end; b; b = b.parent) if (b.controls) chunks.push(b.controls);
-              result.controls = chunks.reverse().flat();
-            }
+            if (controls)result.controls=branchInputs(end);
             return result;
           }
+          if (leap && flying && s.grounded) break;
+          flying = !s.grounded;
         }
         if (!validBranch) continue;
         const g = gates[passed];
         const distanceAhead = g ? Math.max(0, -dot(delta(g.center, s), g.tangent)) : dist(s, flag);
-        const score = passed * GATE_SPACING - distanceAhead - (g ? (followLane ? 0.65 : 0.035) * dist(s, g.center) : 0);
+        const score = passed * GATE_SPACING - distanceAhead - (g ? 0.035 * dist(s, g.center) : 0);
         nextBeam.push({ soldier: s, gate: passed, ticks, score, steps, controls, latestSplit, parent: start });
       }
     }
@@ -529,13 +534,13 @@ function driveGates(map: PmsMapData, index: TrialIndex, runner: SoldierPlaytestS
       }
     }
     for (const b of nextBeam) {
-      const { x, y, vx, vy, grounded } = b.soldier;
+      const { x, y, vx, vy, grounded, jump } = b.soldier;
       const cell = [b.gate, Math.round(x / 10), Math.round(y / 8), Math.round(vx / 1.5), Math.round(vy), grounded,
-        Math.floor(b.soldier.jetFuel / 12)].join('/');
+        Math.floor(b.soldier.jetFuel / 12), jump && jump.direction + ':' + jump.ticks].join('/');
       if (cells.has(cell) || beam.includes(b)) continue;
       cells.add(cell);
       beam.push(b);
-      if (beam.length >= (onShaft ? BEAM_WIDTH * (retried ? 3 : 2) : BEAM_WIDTH)) break;
+      if (beam.length >= BEAM_WIDTH * (retried ? 3 : onShaft ? 2 : 1)) break;
     }
     if (beam.length && beam[0].score > best.score) best = beam[0];
     if (beam.length && beam[0].score > passBest + 0.25) { passBest = beam[0].score; noGain = 0; }

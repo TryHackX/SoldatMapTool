@@ -1,5 +1,6 @@
 import { EditorPrefabElementBundle } from '@shared/apiTypes';
-import { pruneUnusedScenery } from '@shared/sceneryDependencies';
+import type { MapAiMode } from '@shared/mapgen/api';
+import { propsWithScenery, pruneUnusedScenery } from '@shared/sceneryDependencies';
 import {
   computeMapBounds,
   createPolygonFromPoints,
@@ -22,7 +23,11 @@ import {
   PmsVertex,
   PmsWaypoint,
 } from '@shared/pmsParser';
+import { polygonSignedArea2 } from '@shared/polygonGeometry';
 import { RgbaColor } from '@shared/soldatConstants';
+import { mirrorScenery, mirroredOrigins, syncMirroredScenery } from '@shared/mirroredScenery';
+import { advance as followProps } from './choiceHistory';
+import type { SymmetrySide } from '@shared/symmetrizeMap';
 import {
   EditorSelection,
   EditorVertexRef,
@@ -39,21 +44,55 @@ export interface EditorHistoryEntry {
   afterMap: PmsMapData;
   beforeSelection: EditorSelection;
   afterSelection: EditorSelection;
+  /** The step that started mirrored decorating about this axis; `before` is the axis that applied until then. */
+  startsSceneryMirror?: { axisX: number; before: number | null };
+  /** Made while mirrored decorating was on */
+  mirrored?: boolean;
+  /** Mirrored decorating rebuilt the props: for each prop of afterMap, its slot in beforeMap, or -1 for a new one. */
+  propOrigins?: number[];
 }
 
 export interface EditorDocumentSnapshot {
   draftId: string;
   sourceMapId: string | null;
+  /** The map that was opened. `sourceMapId` moves on to the file of the last save. */
+  openedMapId: string | null;
+  mapAiMode?: MapAiMode;
+  /** The drawing of the Map AI it was made from, as the server keeps it. */
+  drawing?: string;
+  /** The library map that was opened, null for a new map. Saving under another name keeps it. */
   sourceBaseName: string | null;
   currentBaseName: string;
-  hasSavedOnce: boolean;
   projectFile: boolean;
   map: PmsMapData;
   savedMap: PmsMapData;
+  /** A generated map or a recovered draft: unsaved although nothing was edited. */
+  neverSaved: boolean;
   selection: EditorSelection;
   undoStack: EditorHistoryEntry[];
   redoStack: EditorHistoryEntry[];
   revision: number;
+  /** Mirrored decorating: a scenery edit on one half is mirrored onto the other half about x = axisX. */
+  sceneryMirror?: { axisX: number } | null;
+}
+
+/** A tunnel that is drawn or an automatic route that is chosen, but not inserted. Settings alone are no work to lose. */
+export function hasTunnelDraft({ editorSketch }: PmsMapData): boolean {
+  return editorSketch !== undefined && (editorSketch.method === 'auto' || editorSketch.path.length > 0);
+}
+
+/** Whether the map differs from its last saved state. Tunnel settings without a drawn tunnel do not count. */
+export function hasUnsavedChanges({ map, savedMap, neverSaved }: Pick<EditorDocumentSnapshot, 'map' | 'savedMap' | 'neverSaved'>): boolean {
+  if (neverSaved) return true;
+  if (map === savedMap) return false;
+  if (map.editorSketch === savedMap.editorSketch || hasTunnelDraft(map) || hasTunnelDraft(savedMap)) return true;
+  const keys = Object.keys({ ...map, ...savedMap }) as (keyof PmsMapData)[];
+  return keys.some((key) => key !== 'editorSketch' && map[key] !== savedMap[key]);
+}
+
+/** Holds more than a .pms can store, so Save writes the project file. */
+export function isEditableProject({ projectFile, map }: Pick<EditorDocumentSnapshot, 'projectFile' | 'map'>): boolean {
+  return Boolean(projectFile || map.editorTunnels?.length || hasTunnelDraft(map));
 }
 
 // A transaction (slider, repeated key) continues the previous undo step only within this pause
@@ -61,6 +100,40 @@ const TRANSACTION_MERGE_WINDOW_MS = 2000;
 // Ids made for a single gesture end with its start time (`obj_move_1732400000000`): a gesture stays one undo step
 // however long the pointer rests, while shared ids (arrow keys, wheel, colour pickers) keep the pause limit
 const GESTURE_TRANSACTION = /_\d{13}$/;
+let lastGesture = 0;
+
+/** The id of one gesture. Two gestures within the same millisecond stay two undo steps. */
+export function gestureId(name: string): string {
+  lastGesture = Math.max(Date.now(), lastGesture + 1);
+  return `${name}_${lastGesture}`;
+}
+
+type SceneryMirror = { axisX: number } | null;
+
+// Mirrored decorating overwrites the other half, so the history switches it on only by making the step again that
+// started it, and a step made without it switches it off
+function mirrorAfterUndo(now: SceneryMirror, step: EditorHistoryEntry): SceneryMirror {
+  const start = step.startsSceneryMirror;
+  if (!start) return now;
+  return now && start.before !== null ? { axisX: start.before } : null;
+}
+
+function mirrorAfterRedo(now: SceneryMirror, step: EditorHistoryEntry): SceneryMirror {
+  if (step.startsSceneryMirror) return { axisX: step.startsSceneryMirror.axisX };
+  return step.mirrored ? now : null;
+}
+
+// `raw` only remembers the bytes of the file, and the bounds follow from the objects
+const DERIVED = new Set(['raw', 'polyBounds', 'fullBounds']);
+
+function sameContent(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameContent(item, b[i]));
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => DERIVED.has(key) || sameContent(left[key], right[key]));
+}
 
 export function emptySelection(): EditorSelection {
   return {
@@ -131,7 +204,7 @@ export function countSelectedObjects(sel: EditorSelection): number {
   );
 }
 
-export function dedupeSortedIndices(indices: Iterable<number>, maxExclusive: number): number[] {
+function dedupeSortedIndices(indices: Iterable<number>, maxExclusive: number): number[] {
   const set = new Set<number>();
   for (const idx of indices) {
     if (Number.isInteger(idx) && idx >= 0 && idx < maxExclusive) {
@@ -141,7 +214,7 @@ export function dedupeSortedIndices(indices: Iterable<number>, maxExclusive: num
   return Array.from(set).sort((a, b) => a - b);
 }
 
-export function sanitizeSelectionForMap(sel: EditorSelection, map: PmsMapData): EditorSelection {
+function sanitizeSelectionForMap(sel: EditorSelection, map: PmsMapData): EditorSelection {
   const polySet = new Set<string>();
   const vertices: EditorVertexRef[] = [];
   for (const v of sel.vertices) {
@@ -324,7 +397,8 @@ function collectTargetPolygonVertices(
   return targets;
 }
 
-function withUpdatedBounds(map: PmsMapData): PmsMapData {
+/** Home, the "map centre" mirror axis and the playtest respawn line read the stored bounds: refresh them on edits */
+export function withUpdatedBounds(map: PmsMapData): PmsMapData {
   const b = computeMapBounds(map);
   return {
     ...map,
@@ -340,7 +414,7 @@ export function translateSelection(
   sel: EditorSelection,
   dx: number,
   dy: number,
-  options?: { weldSharedVertices?: boolean; worldAlignedUv?: boolean; texWidth?: number; texHeight?: number }
+  options?: { weldSharedVertices?: boolean; texWidth?: number; texHeight?: number }
 ): PmsMapData {
   if ((!Number.isFinite(dx) && !Number.isFinite(dy)) || (Math.abs(dx) < 1e-7 && Math.abs(dy) < 1e-7)) {
     return map;
@@ -362,8 +436,8 @@ export function translateSelection(
           ...v,
           x: nx,
           y: ny,
-          u: options?.worldAlignedUv ? nx / tw : v.u + (vSet.size < 3 ? dx / tw : 0),
-          v: options?.worldAlignedUv ? ny / th : v.v + (vSet.size < 3 ? dy / th : 0),
+          u: v.u + (vSet.size < 3 ? dx / tw : 0),
+          v: v.v + (vSet.size < 3 ? dy / th : 0),
         };
       }) as [PmsVertex, PmsVertex, PmsVertex];
       nextPolygons[pi] = rebuildPolygonGeometry(
@@ -537,7 +611,7 @@ export function scaleSelection(
   pivotY: number,
   options?: { weldSharedVertices?: boolean }
 ): PmsMapData {
-  if (!Number.isFinite(sx) || !Number.isFinite(sy)) return map;
+  if (!Number.isFinite(sx) || !Number.isFinite(sy) || (sx === 1 && sy === 1)) return map;
   const clampScale = (s: number) => (Math.abs(s) < 0.01 ? (s < 0 ? -0.01 : 0.01) : s);
   const csx = clampScale(sx);
   const csy = clampScale(sy);
@@ -573,10 +647,12 @@ export function scaleSelection(
       const oldCenter = computePropQuadCenter(p);
       const targetCenter = scalePt(oldCenter.x, oldCenter.y);
       const { raw: _raw, ...rest } = p;
+      // A reflection (one negative factor) also mirrors the tilt: Flip(Rot(a)) = Rot(-a) with a flipped local scale
       const tempProp: PmsProp = {
         ...rest,
         scaleX: p.scaleX * csx,
         scaleY: p.scaleY * csy,
+        rotation: (csx < 0) !== (csy < 0) ? -p.rotation : p.rotation,
       };
       const tempCenter = computePropQuadCenter(tempProp);
       nextProps[idx] = {
@@ -639,6 +715,23 @@ export function scaleSelection(
   });
 }
 
+/** Where a handle stands on the picture: 0 to 1 along its width and its height */
+function handlePlace(handle: GizmoHandleKind): { u: number; v: number } {
+  // Only the compass part of the handle name counts ("scale_se" itself contains both "s" and "e")
+  const dir = handle.startsWith('scale_') ? handle.slice(6) : '';
+  return { u: dir.includes('e') ? 1 : dir.includes('w') ? 0 : 0.5, v: dir.includes('s') ? 1 : dir.includes('n') ? 0 : 0.5 };
+}
+
+function propPoint(prop: PmsProp, u: number, v: number): { x: number; y: number } {
+  const c = computePropCorners(prop.x, prop.y, prop.width || 64, prop.height || 64, prop.scaleX, prop.scaleY, prop.rotation);
+  return { x: c[0] + (c[2] - c[0]) * u + (c[6] - c[0]) * v, y: c[1] + (c[3] - c[1]) * u + (c[7] - c[1]) * v };
+}
+
+export function propHandlePoint(prop: PmsProp, handle: GizmoHandleKind): { x: number; y: number } {
+  const { u, v } = handlePlace(handle);
+  return propPoint(prop, u, v);
+}
+
 /**
  * Stretches/scales a single scenery prop along its own rotated local quad axes (`computePropCorners`)
  * while keeping the opposite edge/corner anchored cleanly in world space.
@@ -652,34 +745,8 @@ export function stretchSinglePropLocal(
 ): PmsProp {
   const w = prop.width !== 0 ? prop.width : 64;
   const h = prop.height !== 0 ? prop.height : 64;
-  const c = computePropCorners(prop.x, prop.y, w, h, prop.scaleX, prop.scaleY, prop.rotation);
-
-  const ptAt = (corners: number[], u: number, v: number) => {
-    const topX = corners[0] + (corners[2] - corners[0]) * u;
-    const topY = corners[1] + (corners[3] - corners[1]) * u;
-    const botX = corners[6] + (corners[4] - corners[6]) * u;
-    const botY = corners[7] + (corners[5] - corners[7]) * u;
-    return {
-      x: topX + (botX - topX) * v,
-      y: topY + (botY - topY) * v,
-    };
-  };
-
-  // Only the compass part of the handle name counts ("scale_se" itself contains both "s" and "e")
-  const dir = handle.startsWith('scale_') ? handle.slice(6) : '';
-  const east = dir.includes('e');
-  const west = dir.includes('w');
-  const south = dir.includes('s');
-  const north = dir.includes('n');
-
-  let anchorU = 0.5;
-  let anchorV = 0.5;
-  if (east) anchorU = 0;
-  else if (west) anchorU = 1;
-  if (south) anchorV = 0;
-  else if (north) anchorV = 1;
-
-  const anchor = ptAt(c, anchorU, anchorV);
+  const { u, v } = handlePlace(handle);
+  const anchor = propPoint(prop, 1 - u, 1 - v);
   const r = -prop.rotation;
   const ux = Math.cos(r);
   const uy = Math.sin(r);
@@ -696,35 +763,17 @@ export function stretchSinglePropLocal(
   let nextScaleY = prop.scaleY;
 
   // The handle sits on the quad side it scales (u = 1 for east), so a flipped prop keeps its sign naturally
-  if (east) {
-    nextScaleX = clampScale(projU / w);
-  } else if (west) {
-    nextScaleX = clampScale(-projU / w);
-  }
+  if (u !== 0.5) nextScaleX = clampScale((u === 1 ? projU : -projU) / w);
+  if (v !== 0.5) nextScaleY = clampScale((v === 1 ? projV : -projV) / h);
 
-  if (south) {
-    nextScaleY = clampScale(projV / h);
-  } else if (north) {
-    nextScaleY = clampScale(-projV / h);
-  }
-
-  if (uniformAspect && dir.length === 2) {
+  if (uniformAspect && u !== 0.5 && v !== 0.5) {
     const baseRatio =
       Math.abs(prop.scaleX) > 1e-4 ? Math.abs(prop.scaleY / prop.scaleX) : 1;
     const signY = nextScaleY < 0 ? -1 : 1;
     nextScaleY = clampScale(signY * Math.abs(nextScaleX) * baseRatio);
   }
 
-  const tempCorners = computePropCorners(
-    prop.x,
-    prop.y,
-    w,
-    h,
-    nextScaleX,
-    nextScaleY,
-    prop.rotation
-  );
-  const tempAnchor = ptAt(tempCorners, anchorU, anchorV);
+  const tempAnchor = propPoint({ ...prop, scaleX: nextScaleX, scaleY: nextScaleY }, 1 - u, 1 - v);
   const { raw: _raw, ...rest } = prop;
   return {
     ...rest,
@@ -819,8 +868,8 @@ export function alignSelection(
     for (const idx of sel.colliders) {
       const col = map.colliders[idx];
       if (!col) continue;
-      const r = Math.abs(col.radius) * 0.5;
-      const { dx, dy } = deltaForBox(col.x - r, col.x + r, col.y - r, col.y + r);
+      // A point, as in the target box above: measuring its circle here moved it again on every click
+      const { dx, dy } = deltaForBox(col.x, col.x, col.y, col.y);
       if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) continue;
       const { raw: _raw, ...rest } = col;
       nextColliders[idx] = { ...rest, x: col.x + dx, y: col.y + dy };
@@ -877,8 +926,7 @@ export function makePolygonsClockwise(
   for (const pi of indices) {
     const poly = map.polygons[pi];
     if (!poly) continue;
-    const [a, b, c] = poly.vertices;
-    if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) >= 0) continue;
+    if (polygonSignedArea2(...poly.vertices) >= 0) continue;
     nextPolygons ??= [...map.polygons];
     nextPolygons[pi] = rebuildPolygonGeometry({ ...poly, raw: undefined }, { enforceCw: true });
     fixed++;
@@ -984,18 +1032,12 @@ export function extractSelectionBundle(
     .filter(Boolean)
     .map((col) => ({ x: col.x, y: col.y, radius: col.radius }));
 
-  const wpIdxMap = new Map<number, number>(); // old 1-based -> bundle 0-based
-  sel.waypoints.forEach((zeroIdx, relIdx) => {
-    const wp = map.waypoints[zeroIdx];
-    if (wp) {
-      wpIdxMap.set(zeroIdx + 1, relIdx);
-      if (wp.id > 0 && !wpIdxMap.has(wp.id)) wpIdxMap.set(wp.id, relIdx);
-    }
-  });
+  // Links name 1-based slots (the game ignores the stored id), so only the slot numbers are translated
+  const wpSlots = sel.waypoints.filter((idx) => map.waypoints[idx]);
+  const wpIdxMap = new Map<number, number>(wpSlots.map((zeroIdx, relIdx) => [zeroIdx + 1, relIdx])); // old 1-based -> bundle 0-based
 
-  const waypoints = sel.waypoints
+  const waypoints = wpSlots
     .map((idx) => map.waypoints[idx])
-    .filter(Boolean)
     .map((wp) => ({
       x: wp.x,
       y: wp.y,
@@ -1270,10 +1312,6 @@ export function reorderSelectedPolygons(
   return { nextMap: { ...map, polygons: tagged.map((x) => x.poly) }, nextSelected };
 }
 
-/**
- * Everything of the same kind as the selection: sceneries with the same image, polygons of the same type,
- * spawns of the same type, waypoints of the same path, and all colliders.
- */
 /** Which objects a bulk selection may take (visible and unlocked layers); everything when omitted */
 export interface SelectableFilter {
   polygon: (index: number) => boolean;
@@ -1283,6 +1321,10 @@ export interface SelectableFilter {
   waypoint: (index: number) => boolean;
 }
 
+/**
+ * Everything of the same kind as the selection: sceneries with the same image, polygons of the same type,
+ * spawns of the same type, waypoints of the same path, and all colliders.
+ */
 export function selectSimilarObjects(
   map: PmsMapData,
   sel: EditorSelection,
@@ -1413,8 +1455,28 @@ export function updateMapHeader(
   return unchanged ? map : next;
 }
 
+/** Prop origins of a history step whose before and/or after map was replaced by the compacted saved map */
+function followOrigins(origins: number[], beforeSaved: boolean, afterSaved: boolean, slots: Map<number, number>): number[] {
+  const values = beforeSaved ? origins.map((o) => (o >= 0 ? slots.get(o) ?? -1 : -1)) : origins;
+  if (!afterSaved) return values;
+  const out: number[] = [];
+  values.forEach((o, i) => { const k = slots.get(i); if (k !== undefined) out[k] = o; });
+  return out;
+}
+
 /**
- * Pure command-based Map Editor Document with unlimited Undo / Redo, drag coalescing, and History jump.
+ * Old prop slot -> slot in the saved map, when saving compacted the props (prepareMapForSave keeps exactly the drawn
+ * placements, in order). Null when the props were kept as they are, or the saved list is not that compaction.
+ */
+function savedPropSlots(from: PmsMapData, to: PmsMapData): Map<number, number> | null {
+  if (from.props === to.props) return null;
+  const slots = new Map<number, number>();
+  from.props.forEach((p, i) => { if (isPropRenderable(p, from.scenery.length)) slots.set(i, slots.size); });
+  return slots.size === to.props.length ? slots : null;
+}
+
+/**
+ * The open map with its history: every step keeps the whole map before and after it. The unchanged parts are shared.
  */
 export class EditorDocument {
   private nextEntryId = 1;
@@ -1423,8 +1485,11 @@ export class EditorDocument {
   constructor(opts: {
     map: PmsMapData;
     sourceMapId?: string | null;
+    openedMapId?: string | null;
     sourceBaseName?: string | null;
     initialBaseName?: string;
+    mapAiMode?: MapAiMode;
+    drawing?: string;
     draftId?: string;
     projectFile?: boolean;
     startDirty?: boolean; // a recovered draft holds work that was never saved
@@ -1433,20 +1498,23 @@ export class EditorDocument {
     const suggestedName =
       opts.initialBaseName ??
       (sourceBaseName ? makeEditedMapName(sourceBaseName, 24) : 'dm_untitled');
+    // The id also names this document as a writer when it saves, so two tabs opened in the same millisecond must differ
     const draftId =
       opts.draftId ??
-      `draft_${(sourceBaseName || suggestedName).replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40)}_${Date.now().toString(36)}`;
+      `draft_${(sourceBaseName || suggestedName).replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40)}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
     this.state = {
       draftId,
       sourceMapId: opts.sourceMapId ?? null,
+      openedMapId: opts.openedMapId ?? opts.sourceMapId ?? null,
+      mapAiMode: opts.mapAiMode,
+      drawing: opts.drawing,
       sourceBaseName,
       currentBaseName: suggestedName,
-      hasSavedOnce: false,
       projectFile: opts.projectFile === true,
       map: opts.map,
-      // A shallow copy differs from `map` (unsaved) but shares its arrays, so geometry and scenery count as untouched
-      savedMap: opts.startDirty ? { ...opts.map } : opts.map,
+      savedMap: opts.map,
+      neverSaved: opts.startDirty === true,
       selection: emptySelection(),
       undoStack: [],
       redoStack: [],
@@ -1459,7 +1527,7 @@ export class EditorDocument {
   }
 
   public isDirty(): boolean {
-    return this.state.map !== this.state.savedMap;
+    return hasUnsavedChanges(this.state);
   }
 
   public isGeometryDirty(): boolean {
@@ -1487,11 +1555,45 @@ export class EditorDocument {
 
   public removeUnusedScenery() {
     const map=this.state.map;
-    const {props,scenery,removedCount}=pruneUnusedScenery(map);
+    const {props,scenery,removedCount}=pruneUnusedScenery({...propsWithScenery(map),scenery:map.scenery});
     const snapshot=removedCount
       ? this.commit({label:'Remove unused scenery entries',nextMap:{...map,props,scenery}})
       : this.state;
     return {snapshot,removedCount};
+  }
+
+  /** Turns mirrored decorating on about x = axisX, or off with null. The map itself does not change. */
+  public setSceneryMirror(axisX: number | null): EditorDocumentSnapshot {
+    const next = axisX === null || !Number.isFinite(axisX) ? null : { axisX };
+    if ((this.state.sceneryMirror?.axisX ?? null) === (next?.axisX ?? null)) return this.state;
+    this.state = { ...this.state, sceneryMirror: next, revision: this.state.revision + 1 };
+    return this.state;
+  }
+
+  /**
+   * Keeps the scenery of one half, replaces the other half's scenery with its mirror image (one undo step) and
+   * turns mirrored decorating on, so later edits of either half are mirrored as well.
+   */
+  public mirrorSceneryFrom(side: SymmetrySide, axisX: number, fits?: (next: PmsMapData) => boolean): EditorDocumentSnapshot {
+    const made = mirrorScenery(this.state.map, axisX, side);
+    if (fits && !fits(made.map)) return this.state;
+    const kept = new Map<number, number>();
+    made.from.forEach((source, k) => { if (!made.mirrored[k]) kept.set(source, k); });
+    const props = this.state.selection.props.flatMap((i) => (kept.has(i) ? [kept.get(i)!] : []));
+    // The rebuild itself replaces the other half: it must not be read as an edit of that half
+    const before = this.state.sceneryMirror?.axisX ?? null;
+    const steps = this.state.undoStack.length;
+    this.state = { ...this.state, sceneryMirror: null };
+    this.commit({
+      label: side === 'left' ? 'Mirror the scenery of the left half' : 'Mirror the scenery of the right half',
+      nextMap: made.map,
+      nextSelection: { ...this.state.selection, props },
+    });
+    const stack = this.state.undoStack;
+    if (stack.length > steps) {
+      this.state = { ...this.state, undoStack: [...stack.slice(0, -1), { ...stack[steps], startsSceneryMirror: { axisX, before } }] };
+    }
+    return this.setSceneryMirror(axisX);
   }
 
   public setSelection(nextSelection: EditorSelection): EditorDocumentSnapshot {
@@ -1507,13 +1609,79 @@ export class EditorDocument {
   /**
    * Commits a map mutation onto the unlimited Undo stack.
    * Continuous pointer drags pass a shared `transactionId` so intermediate frames coalesce into one Undo step.
+   * `fits` is asked about the map with its mirrored scenery; when it says no, nothing changes.
    */
   public commit(params: {
     label: string;
     nextMap: PmsMapData;
     nextSelection?: EditorSelection;
     transactionId?: string;
+    fits?: (next: PmsMapData) => boolean;
   }): EditorDocumentSnapshot {
+    const mirror = this.state.sceneryMirror;
+    const last = this.state.undoStack.at(-1);
+    // A drag or slider continues the previous step only if nothing else happened in between: same transaction,
+    // the map is still that step's result (no undo, redo or other edit) and the selection did not change
+    const top =
+      params.transactionId &&
+      last?.transactionId === params.transactionId &&
+      last.afterMap === this.state.map &&
+      last.afterMap !== this.state.savedMap &&
+      selectionsEqual(last.afterSelection, this.state.selection) &&
+      (GESTURE_TRANSACTION.test(params.transactionId) || Date.now() - last.timestamp <= TRANSACTION_MERGE_WINDOW_MS)
+        ? last
+        : null;
+    if (top && sameContent(params.nextMap, top.beforeMap)) {
+      // Back where the gesture began: it leaves no step, and the next frame starts a new one
+      this.state = {
+        ...this.state,
+        map: top.beforeMap,
+        selection: sanitizeSelectionForMap(params.nextSelection ?? top.beforeSelection, top.beforeMap),
+        undoStack: this.state.undoStack.slice(0, -1),
+        redoStack: [],
+        revision: this.state.revision + 1,
+      };
+      return this.state;
+    }
+    // Bringing the front-most object to the front, choosing the layer it is on: nothing to undo and nothing to save
+    if (sameContent(params.nextMap, this.state.map)) params = { ...params, nextMap: this.state.map };
+    let origins: { base: PmsMapData; ids: number[] } | undefined;
+    if (mirror && params.nextMap !== this.state.map && params.nextMap.props !== this.state.map.props) {
+      // A drag recomputes every frame from where it started: that map tells which half the gesture edits
+      const gestureStart = params.transactionId && last?.transactionId === params.transactionId &&
+        last.afterMap === this.state.map ? last.beforeMap : undefined;
+      const selection = params.nextSelection ?? this.state.selection;
+      const synced = syncMirroredScenery(this.state.map, params.nextMap, mirror.axisX,
+        { gestureStart, selectedProps: selection.props });
+      if (synced) {
+        // Lessons follow props by slot. The rebuild puts every original ahead of its mirror image, so a new stamp
+        // would look like an edit of an existing prop: record where each prop came from, relative to the map
+        // this edit (or the whole gesture) started from.
+        const base = gestureStart ?? this.state.map;
+        const preIds = followProps(base.props.map((_, i) => i), { label: params.label, beforeMap: base, afterMap: params.nextMap,
+          beforeSelection: this.state.selection, afterSelection: selection });
+        origins = { base, ids: mirroredOrigins(base, synced, preIds, mirror.axisX) };
+        const kept = new Map<number, number>(), copies = new Map<number, number>();
+        synced.from.forEach((source, k) => (synced.mirrored[k] ? copies : kept).set(source, k));
+        const props = new Set<number>();
+        let replaced = false;
+        for (const i of selection.props) {
+          const k = kept.get(i);
+          if (k === undefined) replaced = true;
+          else props.add(k);
+        }
+        // Props selected on the other half were replaced by mirrors: select the mirrors of the selected props
+        if (replaced) for (const i of selection.props) {
+          const k = copies.get(i);
+          if (k !== undefined) props.add(k);
+        }
+        params = {
+          ...params,
+          nextMap: synced.map,
+          nextSelection: { ...selection, props: [...props].sort((a, b) => a - b) },
+        };
+      }
+    }
     if (params.nextMap === this.state.map) {
       // Nothing changed in the map (e.g. a click that snapped back to the same spot): no history entry
       if (!params.nextSelection || selectionsEqual(params.nextSelection, this.state.selection)) {
@@ -1521,34 +1689,21 @@ export class EditorDocument {
       }
       return this.setSelection(params.nextSelection);
     }
+    if (params.fits && !params.fits(params.nextMap)) return this.state;
 
     const afterSelection = sanitizeSelectionForMap(
       params.nextSelection ?? this.state.selection,
       params.nextMap
     );
 
-    const top =
-      this.state.undoStack.length > 0
-        ? this.state.undoStack[this.state.undoStack.length - 1]
-        : null;
-
-    // A drag or slider continues the previous step only if nothing else happened in between: same transaction,
-    // the map is still that step's result (no undo, redo or other edit) and the selection did not change
-    if (
-      params.transactionId &&
-      top &&
-      top.transactionId === params.transactionId &&
-      top.afterMap === this.state.map &&
-      top.afterMap !== this.state.savedMap &&
-      selectionsEqual(top.afterSelection, this.state.selection) &&
-      (GESTURE_TRANSACTION.test(params.transactionId) || Date.now() - top.timestamp <= TRANSACTION_MERGE_WINDOW_MS)
-    ) {
+    if (top) {
       const updatedTop: EditorHistoryEntry = {
         ...top,
         label: params.label,
         timestamp: Date.now(),
         afterMap: params.nextMap,
         afterSelection,
+        propOrigins: origins?.base === top.beforeMap ? origins.ids : undefined,
       };
       const nextUndo = [...this.state.undoStack];
       nextUndo[nextUndo.length - 1] = updatedTop;
@@ -1572,6 +1727,8 @@ export class EditorDocument {
       afterMap: params.nextMap,
       beforeSelection: cloneSelection(this.state.selection),
       afterSelection,
+      ...(origins?.base === this.state.map ? { propOrigins: origins.ids } : {}),
+      ...(mirror ? { mirrored: true } : {}),
     };
 
     this.state = {
@@ -1582,6 +1739,14 @@ export class EditorDocument {
       redoStack: [],
       revision: this.state.revision + 1,
     };
+    return this.state;
+  }
+
+  /** Takes back the gesture that is still going on, as if it had never begun: nothing is left to redo. */
+  public cancelTransaction(transactionId: string): EditorDocumentSnapshot {
+    if (this.state.undoStack.at(-1)?.transactionId !== transactionId) return this.state;
+    this.undo();
+    this.state = { ...this.state, redoStack: this.state.redoStack.slice(0, -1) };
     return this.state;
   }
 
@@ -1596,6 +1761,7 @@ export class EditorDocument {
       undoStack: nextUndo,
       redoStack: [...this.state.redoStack, popped],
       revision: this.state.revision + 1,
+      sceneryMirror: mirrorAfterUndo(this.state.sceneryMirror ?? null, popped),
     };
     return this.state;
   }
@@ -1611,6 +1777,7 @@ export class EditorDocument {
       undoStack: [...this.state.undoStack, popped],
       redoStack: nextRedo,
       revision: this.state.revision + 1,
+      sceneryMirror: mirrorAfterRedo(this.state.sceneryMirror ?? null, popped),
     };
     return this.state;
   }
@@ -1631,6 +1798,10 @@ export class EditorDocument {
 
     const nextUndo = timeline.slice(0, clamped);
     const nextRedo = timeline.slice(clamped).reverse();
+    const current = this.state.undoStack.length;
+    const mirror = clamped < current
+      ? timeline.slice(clamped, current).reduceRight(mirrorAfterUndo, this.state.sceneryMirror ?? null)
+      : timeline.slice(current, clamped).reduce(mirrorAfterRedo, this.state.sceneryMirror ?? null);
 
     this.state = {
       ...this.state,
@@ -1639,6 +1810,7 @@ export class EditorDocument {
       undoStack: nextUndo,
       redoStack: nextRedo,
       revision: this.state.revision + 1,
+      sceneryMirror: mirror,
     };
     return this.state;
   }
@@ -1651,30 +1823,37 @@ export class EditorDocument {
     format: 'pms' | 'project' = 'pms'
   ): EditorDocumentSnapshot {
     const source = savedFromMap ?? this.state.map;
-    const projectOnlyData = Boolean(source.editorTunnels?.length || source.editorSketch ||
-      this.state.savedMap.editorTunnels?.length || this.state.savedMap.editorSketch);
     // A game export is independent of the editable file and its recovery baseline.
-    if (format === 'pms' && (this.state.projectFile || projectOnlyData)) return this.state;
+    if (format === 'pms' && isEditableProject({ projectFile: this.state.projectFile, map: source })) return this.state;
 
     const fileIdentity = format === 'project' ? {
       projectFile: true, currentBaseName: savedBaseName,
     } : {
       currentBaseName: savedBaseName, sourceMapId: newMapId ?? this.state.sourceMapId,
-      sourceBaseName: savedBaseName, hasSavedOnce: true,
     };
     // The save may finish after another edit or while a redo is available. Replace
     // every reference to the saved revision so returning to it also clears dirty.
-    const updateHistory = (entries: EditorHistoryEntry[]) => source === savedMap ? entries : entries.map(entry =>
-      entry.beforeMap === source || entry.afterMap === source ? {
+    // Saving edited scenery drops placements the game never draws, so later prop slots move up: selections made on
+    // the unsaved revision follow their props instead of landing on whatever now has the old number
+    const slots = savedPropSlots(source, savedMap);
+    const follow = (sel: EditorSelection) => slots ? { ...sel, props: sel.props.flatMap(i => slots.has(i) ? [slots.get(i)!] : []) } : sel;
+    const updateHistory = (entries: EditorHistoryEntry[]) => source === savedMap ? entries : entries.map(entry => {
+      if (entry.beforeMap !== source && entry.afterMap !== source) return entry;
+      // From the shorter list alone a moved prop would look like a deleted one: note first where each came from
+      const origins = slots && (entry.propOrigins ?? followProps(entry.beforeMap.props.map((_, i) => i), entry));
+      return {
         ...entry,
         beforeMap: entry.beforeMap === source ? savedMap : entry.beforeMap,
         afterMap: entry.afterMap === source ? savedMap : entry.afterMap,
-      } : entry
-    );
+        beforeSelection: entry.beforeMap === source ? follow(entry.beforeSelection) : entry.beforeSelection,
+        afterSelection: entry.afterMap === source ? follow(entry.afterSelection) : entry.afterSelection,
+        propOrigins: origins ? followOrigins(origins, entry.beforeMap === source, entry.afterMap === source, slots) : entry.propOrigins,
+      };
+    });
     const map = this.state.map === source ? savedMap : this.state.map;
     this.state = {
-      ...this.state, ...fileIdentity, map, savedMap,
-      selection: map === savedMap ? sanitizeSelectionForMap(this.state.selection, map) : this.state.selection,
+      ...this.state, ...fileIdentity, map, savedMap, neverSaved: false,
+      selection: map === savedMap ? sanitizeSelectionForMap(follow(this.state.selection), map) : this.state.selection,
       undoStack: updateHistory(this.state.undoStack),
       redoStack: updateHistory(this.state.redoStack),
       revision: this.state.revision + 1,

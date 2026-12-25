@@ -71,10 +71,12 @@ export interface EditorSnapSettings {
   snapToVertices: boolean;
   snapToEdges: boolean;
   angleSnap: boolean;
-  angleStepDeg: number;
   smartGuides: boolean;
   weldSharedVertices: boolean;
 }
+
+/** Turning and drawing with angle snap go in steps of 15 degrees. */
+export const ANGLE_STEP = Math.PI / 12;
 
 export const DEFAULT_EDITOR_SNAP: EditorSnapSettings = {
   snapToGrid: false,
@@ -82,7 +84,6 @@ export const DEFAULT_EDITOR_SNAP: EditorSnapSettings = {
   snapToVertices: true,
   snapToEdges: true,
   angleSnap: false,
-  angleStepDeg: 15,
   smartGuides: true,
   weldSharedVertices: true,
 };
@@ -90,6 +91,10 @@ export const DEFAULT_EDITOR_SNAP: EditorSnapSettings = {
 export type ColorBlendMode = 'replace' | 'multiply' | 'screen' | 'alpha_only';
 
 export interface EditorBrushSettings {
+  /** The brush changes colours, or the type of the polygons it passes */
+  paints: 'color' | 'type';
+  polyType: number;
+  typeRadius: number;
   color: RgbaColor;
   radius: number; // world units
   strength: number; // 0..1
@@ -101,6 +106,9 @@ export interface EditorBrushSettings {
 }
 
 export const DEFAULT_BRUSH_SETTINGS: EditorBrushSettings = {
+  paints: 'color',
+  polyType: 5,
+  typeRadius: 8,
   color: { r: 255, g: 255, b: 255, a: 255 },
   radius: 48,
   strength: 0.35,
@@ -215,5 +223,5 @@ export interface SelectionSummary {
   bounds: PmsBounds | null;
 }
 
-export type LeftDockTab = 'layers' | 'outliner' | 'assets' | 'prefabs';
-export type RightDockTab = 'properties' | 'settings' | 'validation' | 'poly_fixer' | 'history';
+export type LeftDockTab = 'layers' | 'outliner' | 'assets' | 'prefabs' | 'assistant';
+export type RightDockTab = 'properties' | 'validation' | 'poly_fixer' | 'history';

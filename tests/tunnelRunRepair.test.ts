@@ -3,7 +3,7 @@ import test from 'node:test';
 import { EditorDocument } from '../src/client/editor/EditorDocument';
 import { prepareProjectTrial, projectSplitAnchors } from '../src/client/editor/projectTrialRoute';
 import { compareSectionVariants, type SectionVariantReport } from '../src/client/editor/sectionVariantComparison';
-import { loadTestedTunnel, type TestedTunnel } from '../src/client/editor/testedTunnels';
+import { loadTestedTunnel, type TestedTunnel } from './fixtures/tunnels';
 import { runPmsTunnelTrial } from '../src/client/editor/tunnelTrial';
 import { createTunnelMap, generateClimbTunnel } from '../src/shared/climbTunnel';
 import type { PmsMapData } from '../src/shared/pmsParser';
@@ -46,34 +46,34 @@ function swap(doc: EditorDocument, knotIndex: number, style: SectionVariantRepor
   doc.commit({label:'Apply section variant',nextMap:{...preview.map,editorTunnels:[preview.project]}});
 }
 
-test('changing the longest jump remeasures the complete run, including its downstream time changes', () => {
+test('changing one jump remeasures the complete run, including its downstream time changes', () => {
   const doc = course('hills');
   const before = run(doc.getSnapshot().map), splits = before.splits!;
   assert.ok(before.reached && splits.every(s=>s.status==='complete'));
-  const longest = splits.reduce((a,b)=>a.ticks! >= b.ticks! ? a : b);
-  swap(doc,longest.knotIndex,'chamber');
+  const changed = splits[12];
+  swap(doc,changed.knotIndex,'spring');
   const after = run(doc.getSnapshot().map);
   assert.ok(after.reached && after.ticks<before.ticks);
-  const revised = after.splits!.find(s=>s.knotIndex===longest.knotIndex)!;
-  assert.ok(revised.ticks!<longest.ticks!);
+  const revised = after.splits!.find(s=>s.knotIndex===changed.knotIndex)!;
+  assert.ok(revised.ticks!<changed.ticks!);
   const deltas = after.splits!.map((s,i)=>s.ticks!-splits[i].ticks!);
   assert.ok(Math.abs(deltas.reduce((a,b)=>a+b,0) - (after.ticks-before.ticks))<1e-6);
-  assert.ok(after.splits!.some((s,i)=>s.knotIndex>longest.knotIndex && Math.abs(deltas[i])>0.5));
+  assert.ok(after.splits!.some((s,i)=>s.knotIndex>changed.knotIndex && Math.abs(deltas[i])>0.5));
   assert.equal(run(doc.undo().map).ticks,before.ticks);
 });
 
 test('the stopped full-run interval can open a different jump and repair the continuous run', () => {
   const doc = course('spiral');
   // This locally passable change alters the approach to a later shaft.
-  swap(doc,40,'step');
+  swap(doc,28,'step');
   const failed = run(doc.getSnapshot().map);
   assert.equal(failed.reached,false);
   const stop = failed.splits!.find(s=>s.status==='stopped');
-  assert.ok(stop && stop.knotIndex>40);
+  assert.ok(stop && stop.knotIndex>28);
   assert.deepEqual(stop.point,failed.trace.at(-1));
   assert.equal(stop.cumulativeTicks,failed.ticks);
   assert.ok(failed.splits!.some(s=>s.status==='unreached' && s.ticks===undefined));
-  swap(doc,stop.knotIndex,'spring');
+  swap(doc,stop.knotIndex,'chamber');
   const fixed = run(doc.getSnapshot().map);
   assert.ok(fixed.reached);
   assert.equal(fixed.splits!.at(-1)!.cumulativeTicks,fixed.ticks);

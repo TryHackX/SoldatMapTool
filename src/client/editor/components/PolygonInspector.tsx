@@ -5,9 +5,10 @@ import type { PmsMapData, PmsVertex } from '@shared/pmsParser';
 import { POLY_TYPES, type RgbaColor } from '@shared/soldatConstants';
 import { t,polyTypeName } from '../../i18n';
 import { rgbToHex, hexToRgb } from '../colorTools';
+import { setPolygonsType } from '../polygonTypeBrush';
 import type { EditorSelection, SelectionSummary } from '../types';
 import { EditorColorInput, NumberInput } from './EditorFields';
-import { PanelCard } from './EditorPanelCard';
+import { FoldSection, PanelCard } from './EditorPanelCard';
 import type { EditorRightDockProps } from './EditorRightDock';
 
 export function usePolygonColorInspector(map:PmsMapData, selection:EditorSelection, selectionSummary:SelectionSummary,
@@ -97,14 +98,13 @@ export function usePolygonColorInspector(map:PmsMapData, selection:EditorSelecti
   return {gradStartHex,setGradStartHex,gradEndHex,setGradEndHex,gradDir,setGradDir,applyLinearGradient,applyVertexColorToSelection};
 }
 
-type Props = Pick<EditorRightDockProps,'snapshot'|'onCommitMutation'|'onPolygonDrawOrder'|'onResetPolygonUv'|'onFlipPolygonWinding'> & {
-  colors:ReturnType<typeof usePolygonColorInspector>;
-};
+type Props = Pick<EditorRightDockProps,'snapshot'|'onCommitMutation'>;
+type Colors = {colors:ReturnType<typeof usePolygonColorInspector>};
 
-export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDrawOrder,onResetPolygonUv,onFlipPolygonWinding}:Props) {
+export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDrawOrder}:Props&Colors&Pick<EditorRightDockProps,'onPolygonDrawOrder'>) {
   const {map,selection}=snapshot;
   const selectedPolys=selection.polygons.map(i=>map.polygons[i]).filter(Boolean);
-  const {gradStartHex,setGradStartHex,gradEndHex,setGradEndHex,gradDir,setGradDir,applyLinearGradient,applyVertexColorToSelection}=colors;
+  const {applyVertexColorToSelection}=colors;
   return <>
     {(selectedPolys.length > 0 || selection.vertices.length > 0) && (
       <PanelCard
@@ -116,49 +116,12 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
       >
         {selectedPolys.length > 0 && (
           <>
-            {/* Draw order: later polygons are drawn over earlier ones */}
-            <div className="grid grid-cols-4 gap-1">
-              {(
-                [
-                  ['front', t('Bring to front'), <ArrowUpToLine key="f" className="w-3.5 h-3.5" />],
-                  ['forward', t('Step forward'), <ArrowUp key="u" className="w-3.5 h-3.5" />],
-                  ['backward', t('Step backward'), <ArrowDown key="d" className="w-3.5 h-3.5" />],
-                  ['back', t('Send to back'), <ArrowDownToLine key="b" className="w-3.5 h-3.5" />],
-                ] as const
-              ).map(([dir, title, icon]) => (
-                <button
-                  key={dir}
-                  type="button"
-                  onClick={() => onPolygonDrawOrder(dir)}
-                  title={title}
-                  className="py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center cursor-pointer"
-                >
-                  {icon}
-                </button>
-              ))}
-            </div>
             <label className="space-y-1 block">
               <span className="text-zinc-400 text-[11px]">{t('Polygon type (0–25)')}</span>
               <select
                 value={selectedPolys.every((o) => o.polyType === selectedPolys[0].polyType) ? selectedPolys[0].polyType : ''}
                 onChange={(e) => {
-                  const nextType = Number(e.target.value);
-                  const nextPolygons = [...map.polygons];
-                  for (const pi of selection.polygons) {
-                    const orig = nextPolygons[pi];
-                    if (!orig) continue;
-                    nextPolygons[pi] = rebuildPolygonGeometry(
-                      {
-                        ...orig,
-                        polyType: nextType,
-                        bounciness:
-                          nextType === 18 && orig.bounciness <= 0 ? 1.5 : orig.bounciness,
-                        raw: undefined,
-                      },
-                      { enforceCw: false }
-                    );
-                  }
-                  onCommitMutation('Change polygon type', { ...map, polygons: nextPolygons });
+                  onCommitMutation('Change polygon type', setPolygonsType(map, selection.polygons, Number(e.target.value)));
                 }}
                 className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-zinc-100"
               >
@@ -217,11 +180,15 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
                 ]
               : null);
           if (!sampleVert) return null;
+          const mixedAlpha =
+            selectedPolys.some((p) => p.vertices.some((v) => v.color.a !== sampleVert.color.a)) ||
+            selection.vertices.some((r) => (map.polygons[r.polyIndex]?.vertices[r.vertexIndex] ?? sampleVert).color.a !== sampleVert.color.a);
           return (
             <div className="flex items-center justify-between gap-2">
               <span className="text-zinc-400 text-[11px]">{t('Vertex color & alpha')}</span>
               <div className="flex items-center gap-1.5">
                 <EditorColorInput
+                  aria-label={t('Color')}
                   value={rgbToHex(sampleVert.color)}
                   onChange={(e) => {
                     const rgb = hexToRgb(e.target.value, sampleVert.color.a);
@@ -232,7 +199,9 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
                 <NumberInput
                   min={0}
                   max={255}
+                  aria-label={t('Opacity (alpha)')}
                   value={sampleVert.color.a}
+                  mixed={mixedAlpha}
                   onChange={(e) =>
                     applyVertexColorToSelection({
                       a: Math.max(0, Math.min(255, Number(e.target.value))),
@@ -245,109 +214,139 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
           );
         })()}
 
-        {/* Linear Gradient */}
-        <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
-          <div className="text-[10px] font-semibold text-zinc-400">
-            {t('Linear Vertex Gradient')}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <input
-              type="color"
-              value={gradStartHex}
-              onChange={(e) => setGradStartHex(e.target.value)}
-              className="w-6 h-6 rounded bg-transparent cursor-pointer"
-            />
-            <span className="text-zinc-500">→</span>
-            <input
-              type="color"
-              value={gradEndHex}
-              onChange={(e) => setGradEndHex(e.target.value)}
-              className="w-6 h-6 rounded bg-transparent cursor-pointer"
-            />
-            <select
-              value={gradDir}
-              onChange={(e) => setGradDir(e.target.value as 'tb' | 'bt' | 'lr' | 'rl')}
-              className="flex-1 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-[11px] text-zinc-100"
-            >
-              <option value="tb">{t('Top → Bottom')}</option>
-              <option value="bt">{t('Bottom → Top')}</option>
-              <option value="lr">{t('Left → Right')}</option>
-              <option value="rl">{t('Right → Left')}</option>
-            </select>
-            <button
-              type="button"
-              onClick={applyLinearGradient}
-              className="px-2 py-1 rounded bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-500/40 text-cyan-100 font-semibold cursor-pointer"
-            >
-              {t('Apply')}
-            </button>
-          </div>
-        </div>
-
-        {/* UV & Winding Tools */}
+        {/* Draw order: later polygons are drawn over earlier ones */}
         {selectedPolys.length > 0 && (
-          <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
-            <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-4 gap-1">
+            {(
+              [
+                ['front', t('Bring to front'), <ArrowUpToLine key="f" className="w-3.5 h-3.5" />],
+                ['forward', t('Step forward'), <ArrowUp key="u" className="w-3.5 h-3.5" />],
+                ['backward', t('Step backward'), <ArrowDown key="d" className="w-3.5 h-3.5" />],
+                ['back', t('Send to back'), <ArrowDownToLine key="b" className="w-3.5 h-3.5" />],
+              ] as const
+            ).map(([dir, title, icon]) => (
               <button
+                key={dir}
                 type="button"
-                onClick={onResetPolygonUv}
-                className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] cursor-pointer"
+                onClick={() => onPolygonDrawOrder(dir)}
+                title={title}
+                className="py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center cursor-pointer"
               >
-                {t('World-align UVs')}
+                {icon}
               </button>
-              <button
-                type="button"
-                onClick={onFlipPolygonWinding}
-                className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] cursor-pointer"
-              >
-                {t('Make clockwise')}
-              </button>
-            </div>
-
-            {selectedPolys.length === 1 && (
-              <div className="space-y-1 pt-1">
-                <div className="text-[10px] text-zinc-500">
-                  {t('Per-vertex UV coordinates')}
-                </div>
-                {selectedPolys[0].vertices.map((vert, vi) => (
-                  <div key={vi} className="grid grid-cols-5 items-center gap-1 font-mono text-[10px]">
-                    <span className="text-zinc-500">V{vi + 1}</span>
-                    <NumberInput
-                      step={0.05}
-                      value={Number(vert.u.toFixed(3))}
-                      onChange={(e) => {
-                        const pi = selection.polygons[0];
-                        const poly = map.polygons[pi];
-                        const nextVerts = [...poly.vertices] as [PmsVertex, PmsVertex, PmsVertex];
-                        nextVerts[vi] = { ...vert, u: Number(e.target.value) };
-                        const nextPolys = [...map.polygons];
-                        nextPolys[pi] = { ...poly, vertices: nextVerts }; // keeps the collision record
-                        onCommitMutation('Edit vertex UV', { ...map, polygons: nextPolys });
-                      }}
-                      className="col-span-2 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 text-zinc-100"
-                    />
-                    <NumberInput
-                      step={0.05}
-                      value={Number(vert.v.toFixed(3))}
-                      onChange={(e) => {
-                        const pi = selection.polygons[0];
-                        const poly = map.polygons[pi];
-                        const nextVerts = [...poly.vertices] as [PmsVertex, PmsVertex, PmsVertex];
-                        nextVerts[vi] = { ...vert, v: Number(e.target.value) };
-                        const nextPolys = [...map.polygons];
-                        nextPolys[pi] = { ...poly, vertices: nextVerts }; // keeps the collision record
-                        onCommitMutation('Edit vertex UV', { ...map, polygons: nextPolys });
-                      }}
-                      className="col-span-2 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 text-zinc-100"
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
+            ))}
           </div>
         )}
       </PanelCard>
     )}
-
   </>;
+}
+
+/** Colours across the selected polygons or corners */
+export function PolygonGradient({colors}:Colors) {
+  const {gradStartHex,setGradStartHex,gradEndHex,setGradEndHex,gradDir,setGradDir,applyLinearGradient}=colors;
+  return <FoldSection card title={t('Color gradient')}>
+    <div className="flex items-center gap-1.5">
+      <input
+        type="color"
+        title={t('Colour at the start')}
+        value={gradStartHex}
+        onChange={(e) => setGradStartHex(e.target.value)}
+        className="w-6 h-6 rounded bg-transparent cursor-pointer"
+      />
+      <span className="text-zinc-500">→</span>
+      <input
+        type="color"
+        title={t('Colour at the end')}
+        value={gradEndHex}
+        onChange={(e) => setGradEndHex(e.target.value)}
+        className="w-6 h-6 rounded bg-transparent cursor-pointer"
+      />
+      <select
+        title={t('Gradient direction')}
+        value={gradDir}
+        onChange={(e) => setGradDir(e.target.value as 'tb' | 'bt' | 'lr' | 'rl')}
+        className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-[11px] text-zinc-100"
+      >
+        <option value="tb">{t('Top → Bottom')}</option>
+        <option value="bt">{t('Bottom → Top')}</option>
+        <option value="lr">{t('Left → Right')}</option>
+        <option value="rl">{t('Right → Left')}</option>
+      </select>
+      <button
+        type="button"
+        onClick={applyLinearGradient}
+        className="px-2 py-1 rounded bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-500/40 text-cyan-100 font-semibold cursor-pointer"
+      >
+        {t('Apply')}
+      </button>
+    </div>
+  </FoldSection>;
+}
+
+/** Place of the texture and the order of the corners */
+export function PolygonTexture({snapshot,onCommitMutation,onResetPolygonUv,onFlipPolygonWinding}:Props&Pick<EditorRightDockProps,'onResetPolygonUv'|'onFlipPolygonWinding'>) {
+  const {map,selection}=snapshot;
+  const selectedPolys=selection.polygons.map(i=>map.polygons[i]).filter(Boolean);
+  return <FoldSection card title={t('Texture and corner order')}>
+    <div className="grid grid-cols-2 gap-1.5">
+      <button
+        type="button"
+        onClick={onResetPolygonUv}
+        className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] cursor-pointer"
+      >
+        {t('World-align UVs')}
+      </button>
+      <button
+        type="button"
+        onClick={onFlipPolygonWinding}
+        className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] cursor-pointer"
+      >
+        {t('Make clockwise')}
+      </button>
+    </div>
+
+    {selectedPolys.length === 1 && (
+      <div className="space-y-1 pt-1">
+        <div className="text-[10px] text-zinc-500">
+          {t('Per-vertex UV coordinates')}
+        </div>
+        {selectedPolys[0].vertices.map((vert, vi) => (
+          <div key={vi} className="grid grid-cols-5 items-center gap-1 font-mono text-[10px]">
+            <span className="text-zinc-500">V{vi + 1}</span>
+            <NumberInput
+              step={0.05}
+              aria-label={t('Texture U of vertex {n}', { n: vi + 1 })}
+              value={Number(vert.u.toFixed(3))}
+              onChange={(e) => {
+                const pi = selection.polygons[0];
+                const poly = map.polygons[pi];
+                const nextVerts = [...poly.vertices] as [PmsVertex, PmsVertex, PmsVertex];
+                nextVerts[vi] = { ...vert, u: Number(e.target.value) };
+                const nextPolys = [...map.polygons];
+                nextPolys[pi] = { ...poly, vertices: nextVerts }; // keeps the collision record
+                onCommitMutation('Edit vertex UV', { ...map, polygons: nextPolys });
+              }}
+              className="col-span-2 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 text-zinc-100"
+            />
+            <NumberInput
+              step={0.05}
+              aria-label={t('Texture V of vertex {n}', { n: vi + 1 })}
+              value={Number(vert.v.toFixed(3))}
+              onChange={(e) => {
+                const pi = selection.polygons[0];
+                const poly = map.polygons[pi];
+                const nextVerts = [...poly.vertices] as [PmsVertex, PmsVertex, PmsVertex];
+                nextVerts[vi] = { ...vert, v: Number(e.target.value) };
+                const nextPolys = [...map.polygons];
+                nextPolys[pi] = { ...poly, vertices: nextVerts }; // keeps the collision record
+                onCommitMutation('Edit vertex UV', { ...map, polygons: nextPolys });
+              }}
+              className="col-span-2 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 text-zinc-100"
+            />
+          </div>
+        ))}
+      </div>
+    )}
+  </FoldSection>;
 }

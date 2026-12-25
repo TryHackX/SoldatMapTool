@@ -2,6 +2,7 @@ import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
 import { inspectArchiveBmp, inspectArchiveTga } from './archiveLegacyImage';
+import { insideArchive } from './archiveInputs';
 import { encodePascalShortString } from '../shared/pmsParser';
 export type ResourceKind = 'scenery' | 'texture' | 'edge' | 'image';
 export type AssetFolder = 'scenery-gfx' | 'textures' | 'textures/edges';
@@ -108,9 +109,23 @@ export function recoverableImagePrefix(data: Buffer): { ext: string; expectedSiz
         pos += length + 12;
     }
 }
+// 64 bits in 13 base36 characters leave space for a readable hint even in
+// the 24-byte texture field. The input digest includes the associated edge.
+const nameSuffix = (hex: string) => BigInt('0x' + hex).toString(36).padStart(13, '0');
+/** The suffix that marks an asset with this content digest */
+export const contentSuffix = (digest: string) => nameSuffix(digest.slice(0, 16));
+/** The content suffix of an asset name that an earlier clean copy gave; undefined for any other name */
+export const suffixInName = (name: string) => /^s_[a-z0-9_-]*_([0-9a-z]{13})\.[a-z]+$/.exec(name)?.[1];
 /** Stem uniqueness matters: Soldat may prefer foo.png even when the PMS requests foo.bmp. */
 export class PortableNames {
     private readonly stems = new Set<string>();
+    /** Takes a name exactly as it is; false when it is too long or another file has it */
+    reserve(name: string, limit: number) {
+        const key = stem(name);
+        if (name.length > limit || this.stems.has(key)) return false;
+        this.stems.add(key);
+        return true;
+    }
     reserveMap(name: string) {
         if (!/^[a-z0-9_-]{1,24}\.pms$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./.test(name)) return false;
         const key = stem(name);
@@ -124,14 +139,11 @@ export class PortableNames {
         if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(base))
             base = '_' + base;
         const room = limit - extension.length;
-        // 64 bits in 13 base36 characters leave space for a readable hint even in
-        // the 24-byte texture field. The input digest includes the associated edge.
         if (namespaced) {
             const hint = base.slice(0,room - 16);
             for (let n=0;;n++) {
                 const hex = n<4 ? digest.slice(n*16,(n+1)*16) : digest.slice(0,12)+n.toString(16).padStart(4,'0');
-                const suffix = BigInt('0x'+hex).toString(36).padStart(13,'0');
-                const candidate = 's_'+hint+'_'+suffix;
+                const candidate = 's_'+hint+'_'+nameSuffix(hex);
                 if (!this.stems.has(candidate)) {
                     this.stems.add(candidate);
                     return candidate+extension;
@@ -195,11 +207,6 @@ export class AssetBindings {
     private readonly index = new Map<string, Candidates>();
     private readonly memo = new Map<string, Match>();
     private readonly completions = new Map<string, CatalogFile>();
-    *sceneryNames(): IterableIterator<string> {
-        for (const key of this.index.keys()) {
-            if (key.startsWith('scenery|') || key.startsWith('image|')) yield key.slice(key.indexOf('|')+1);
-        }
-    }
     setCompletion(file: CatalogFile, complete: CatalogFile) { this.completions.set(file.kind + '|' + file.sha256 + '|' + fold(file.name), complete); }
     completed(file: CatalogFile) { return this.completions.get(file.kind + '|' + file.sha256 + '|' + fold(file.name)); }
     add(file: CatalogFile, shared = true) {
@@ -239,25 +246,6 @@ export class AssetBindings {
                 }
         }
         return [...unique.values()];
-    }
-    /** Include every recorded content behind this spelling or a reversible legacy decoding.
-     * Used only as exclusion evidence; the actual choice must also have a direct release witness. */
-    sceneryCandidates(name: string): CatalogFile[] {
-        const seen = new Map<string,CatalogFile>();
-        const names = new Set([name,stem(name)+'.png']);
-        for (const raw of [...names]) for (const alias of originalSpellings(raw)) names.add(alias);
-        for (const n of names) {
-            for (const kind of ['scenery','image']) {
-                const group = this.index.get(kind+'|'+fold(n));
-                for (const bucket of [group?.global,group?.scopes.get('@soldat')]) {
-                    if (bucket) for (const bin of bucket.values()) for (const f of bin.values()) {
-                        const file=this.completed(f)??f;
-                        seen.set(file.sha256,file);
-                    }
-                }
-            }
-        }
-        return [...seen.values()];
     }
     private lookup(kind: 'scenery' | 'texture' | 'edge', raw: string, scope: string, modern: boolean, localOnly: boolean): Match {
         const name = raw.trim();
@@ -307,9 +295,12 @@ export class AssetBindings {
             if (local)
                 return { file: local };
             const cut = here.lastIndexOf('/');
-            if (cut < 0)
+            if (cut >= 0)
+                here = here.slice(0, cut).replace(/!$/, '');
+            else if (here && !scope.startsWith('@') && !insideArchive(scope))
+                here = ''; // the selected folder itself, the parent of its loose folders
+            else
                 break;
-            here = here.slice(0, cut).replace(/!$/, '');
         }
         if (localOnly)
             return { error: 'missing' };

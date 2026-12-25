@@ -12,6 +12,8 @@ export function mapAssetSource(map:PmsMapData): MapAssetSource | undefined {
   return source?.key ? {mapId:source.mapId,key:source.key} : undefined;
 }
 export function mapAssetOriginId(map:PmsMapData) { return (map as RenderMap)[scope]?.mapId; }
+/** `to` is another state of the map `from` and finds its pictures in the same place. */
+export function shareAssetSource(from:PmsMapData,to:PmsMapData) { (to as RenderMap)[scope]=(from as RenderMap)[scope]; }
 export function rememberAssetOrigin(map:PmsMapData,mapId:string) { (map as RenderMap)[scope]={mapId}; }
 /** A saved project can move to another installation. Bind to the current package only if it is indexed here. */
 export async function restoreAssetOrigin(map:PmsMapData,mapId?:string|null,signal?:AbortSignal) {

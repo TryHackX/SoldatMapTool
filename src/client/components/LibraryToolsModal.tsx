@@ -3,55 +3,78 @@ import {
   CaseMismatchReport,
   DuplicateGroup,
   DuplicatesResponse,
+  FirstNamesResult,
   IndexMetaResponse,
   LibraryMoveResult,
+  LibraryRestoreResult,
+  LibrarySwapResult,
   UnusedSceneryReport,
 } from '@shared/apiTypes';
+import { withNames } from '@shared/nearCopyTypes';
 import { locale, t, tp, tr, tText } from '../i18n';
+import { recordText, takenText } from '../utils/carriedRecords';
+import { jobRequest, postJob } from '../utils/jobRequest';
 import { formatBytes, openPathInExplorer } from '../utils/mapCache';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { ArchiveCleanerPanel } from './ArchiveCleanerPanel';
-import { AlertTriangle, Archive, CaseSensitive, CheckCircle2, Copy, FolderOpen, ImageOff, RefreshCw, X } from 'lucide-react';
+import { DeletedMapsPanel, useDeletedMaps } from './DeletedMapsPanel';
+import { NearCopiesPanel, useNearCopies } from './NearCopiesPanel';
+import { SimilarPictures, type SimilarityScope } from './MapSimilarityModal';
+import { RandomNamesPanel } from './RandomNamesPanel';
+import { ResultBox } from './ResultBox';
+import type { LibraryNote } from './UndoBar';
+import { AlertTriangle, Archive, CaseSensitive, CheckCircle2, ChevronDown, Columns2, Copy, FolderOpen, History, ImageOff, Images, PencilLine, RefreshCw, X } from 'lucide-react';
 
-export type LibraryToolsTab = 'duplicates' | 'unused' | 'case' | 'archive';
+export type LibraryToolsTab = 'duplicates' | 'near' | 'unused' | 'deleted' | 'names' | 'pictures' | 'case' | 'archive';
+/** Tabs that load what they show themselves */
+const OWN_PANEL: LibraryToolsTab[] = ['near', 'deleted', 'names', 'pictures', 'archive'];
 
 interface LibraryToolsModalProps {
   open: boolean;
   initialTab: LibraryToolsTab;
   libraryReady: boolean;
+  /** Maps of the library whose file is there more than once */
+  exactCopies?: number;
   onClose: () => void;
   onMetaUpdated: (meta: IndexMetaResponse) => void;
+  /** Maps moved out of the library here (`partial`: some of them failed), so the pack selection can drop them */
+  onMapsRemoved?: (attempted: string[], partial: boolean, result: LibraryMoveResult) => void;
+  /** Maps got their first names back here */
+  onMapsRenamed?: (result: FirstNamesResult) => void;
+  onMapsRestored?: (result: LibraryRestoreResult) => void;
+  /** Deleted maps took the places of their copies here */
+  onMapsSwapped?: (result: LibrarySwapResult) => void;
+  /** Counts the deletions undone in the bar at the bottom edge */
+  undone?: number;
+  /** A step that moved no file, for that bar, and what undoes the step it offers */
+  onStep?: (note: LibraryNote) => void;
+  onUndo?: () => void;
+  /** The maps whose scenery pictures the search for similar ones can start from */
+  similarity: SimilarityScope;
 }
 
 const GROUPS_PAGE = 150;
 const UNUSED_PAGE = 400;
 
 async function getJson<T>(url: string, isValid: (data: T) => boolean): Promise<T> {
-  const res = await fetch(url);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !isValid(data as T)) throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
-  return data as T;
-}
-
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data as T;
+  const data = await jobRequest<T>(url);
+  if (!isValid(data)) throw new Error('HTTP 200');
+  return data;
 }
 
 function formatDate(ms: number): string {
   return new Date(ms).toLocaleDateString(locale);
 }
 
-export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, initialTab, libraryReady, onClose, onMetaUpdated }) => {
+export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, initialTab, libraryReady, exactCopies = 0, onClose, onMetaUpdated, onMapsRemoved, onMapsRenamed, onMapsRestored, onMapsSwapped, undone = 0, onStep, onUndo, similarity }) => {
   const [tab, setTab] = useState<LibraryToolsTab>(initialTab);
+  const [more, setMore] = useState(false);
+  const nearCopies = useNearCopies(undone);
+  const deletedMaps = useDeletedMaps();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Why the list of a tab could not be loaded, until it is loaded again
+  const [loadErrors, setLoadErrors] = useState<Partial<Record<LibraryToolsTab, string>>>({});
   const [result, setResult] = useState<LibraryMoveResult | null>(null);
   const [confirming, setConfirming] = useState(false);
 
@@ -70,8 +93,10 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
   const [caseReport, setCaseReport] = useState<CaseMismatchReport | null>(null);
   const [selectedCase, setSelectedCase] = useState<Set<string>>(() => new Set());
 
+  const loadFailed = (which: LibraryToolsTab) => (err: unknown) =>
+    setLoadErrors((prev) => ({ ...prev, [which]: err instanceof Error ? err.message : String(err) }));
+
   const loadDuplicates = () => {
-    setError(null);
     getJson<DuplicatesResponse>('/api/library/duplicates', (d) => Array.isArray(d?.groups))
       .then((d) => {
         setDups(d);
@@ -80,32 +105,32 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
         setSelectedGroups(new Set(d.groups.filter((g) => g.sameName).map((g) => g.suggestedKeepId)));
         setGroupsShown(GROUPS_PAGE);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      .catch(loadFailed('duplicates'));
   };
 
   const loadUnused = () => {
-    setError(null);
     getJson<UnusedSceneryReport>('/api/library/unused-scenery', (d) => Array.isArray(d?.items))
       .then((d) => {
         setUnused(d);
         setSelectedNames(new Set());
         setUnusedShown(UNUSED_PAGE);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      .catch(loadFailed('unused'));
   };
 
   const loadCase = () => {
-    setError(null);
     getJson<CaseMismatchReport>('/api/library/case-mismatches', (d) => Array.isArray(d?.files))
       .then((d) => {
         setCaseReport(d);
         // Renaming to the one spelling all maps use is safe, so every such file starts selected
         setSelectedCase(new Set(d.files.filter((f) => f.renameTo).map(caseKey)));
       })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      .catch(loadFailed('case'));
   };
 
   const loadTab = (which: LibraryToolsTab) => {
+    setError(null);
+    setLoadErrors((prev) => ({ ...prev, [which]: undefined }));
     if (which === 'duplicates') loadDuplicates();
     else if (which === 'unused') loadUnused();
     else if (which === 'case') loadCase();
@@ -125,19 +150,26 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
       loadedRef.current = { duplicates: false, unused: false, case: false };
       which = initialTab;
       setTab(initialTab);
+      setMore(false);
       setDups(null);
       setUnused(null);
       setCaseReport(null);
+      setLoadErrors({});
       setResult(null);
       setError(null);
       setConfirming(false);
     }
-    if (which !== 'archive' && !loadedRef.current[which]) {
+    if ((which === 'duplicates' || which === 'unused' || which === 'case') && !loadedRef.current[which]) {
       loadedRef.current[which] = true;
       loadTab(which);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tab, initialTab]);
+
+  useEffect(() => {
+    if (open && tab === 'duplicates' && undone) loadTab(tab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [undone]);
 
   const dupMoveIds = useMemo(() => {
     if (!dups) return [];
@@ -165,18 +197,19 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
     try {
       const res =
         tab === 'duplicates'
-          ? await postJson<LibraryMoveResult>('/api/library/duplicates/move', { mapIds: dupMoveIds })
+          ? await postJob<LibraryMoveResult>('/api/library/duplicates/move', { mapIds: dupMoveIds })
           : tab === 'unused'
-          ? await postJson<LibraryMoveResult>('/api/library/unused-scenery/move', {
+          ? await postJob<LibraryMoveResult>('/api/library/unused-scenery/move', {
               names: Array.from(selectedNames),
             })
-          : await postJson<LibraryMoveResult>('/api/library/case-mismatches/rename', {
+          : await postJob<LibraryMoveResult>('/api/library/case-mismatches/rename', {
               files: (caseReport?.files ?? [])
                 .filter((f) => selectedCase.has(caseKey(f)))
                 .map((f) => ({ category: f.category, diskName: f.diskName })),
             });
       setResult(res);
       if (res.meta) onMetaUpdated(res.meta);
+      if (tab === 'duplicates' && res.moved > 0) elsewhere(onMapsRemoved)?.(dupMoveIds, res.failed.length > 0, res);
       loadTab(tab);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -186,9 +219,43 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
     }
   };
 
+  /** For the steps of the other tabs: an undo now takes back that step, not the last one among the near copies */
+  const elsewhere = <A extends unknown[]>(step?: (...args: A) => void) => step && ((...args: A) => {
+    nearCopies.before.current = null;
+    step(...args);
+  });
+
+  /** The last search for near copies goes on with the new names */
+  function renamed(result: FirstNamesResult) {
+    nearCopies.before.current = null;
+    nearCopies.setNear((now) => ({ ...now, report: now.report && { ...now.report, groups: withNames(now.report.groups, result.renamed) } }));
+    onMapsRenamed?.(result);
+  }
+
   const moveCount =
     tab === 'duplicates' ? dupMoveIds.length : tab === 'unused' ? selectedNames.size : selectedCase.size;
   const isRename = tab === 'case';
+  const moreOpen = more || tab === 'deleted' || tab === 'names' || tab === 'case' || tab === 'pictures' || tab === 'archive';
+  const openTab = (id: LibraryToolsTab) => {
+    setTab(id);
+    setConfirming(false);
+    setResult(null);
+  };
+  const tabButton = (id: LibraryToolsTab, label: string, icon: React.ReactNode) => (
+    <button
+      key={id}
+      type="button"
+      disabled={busy || (id !== 'archive' && !libraryReady)}
+      aria-pressed={tab === id}
+      onClick={() => openTab(id)}
+      className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+        tab === id ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
+  );
 
   return (
     <div
@@ -202,7 +269,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
             <h2 id="collection-cleanup-title" className="text-base font-bold text-zinc-100 flex items-center gap-2">
               <Archive className="w-5 h-5 text-emerald-400" /> {t('Collection clean-up')}
             </h2>
-            {tab !== 'archive' && <p className="text-[11px] text-zinc-400">
+            {tab !== 'archive' && tab !== 'pictures' && tab !== 'names' && <p className="text-[11px] text-zinc-400">
               {tr('Files are moved to {path} (with a RESTORE.txt list) — nothing is deleted.', {
                 path: <code>data/backups/</code>,
               })}
@@ -220,33 +287,29 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
         </div>
 
         <div className="px-5 py-2 border-b border-zinc-800 flex flex-wrap items-center gap-1">
-          {(
-            [
-              ['duplicates', t('Verified duplicates'), <Copy key="d" className="w-3.5 h-3.5" />],
-              ['unused', t('Unused sceneries'), <ImageOff key="u" className="w-3.5 h-3.5" />],
-              ['case', t('Letter case (Linux)'), <CaseSensitive key="c" className="w-3.5 h-3.5" />],
-              ['archive', t('Clean archive'), <Archive key="a" className="w-3.5 h-3.5" />],
-            ] as const
-          ).map(([id, label, icon]) => (
-            <button
-              key={id}
-              type="button"
-              disabled={busy || (id !== 'archive' && !libraryReady)}
-              aria-pressed={tab === id}
-              onClick={() => {
-                setTab(id);
-                setConfirming(false);
-                setResult(null);
-              }}
-              className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 cursor-pointer ${
-                tab === id ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {icon}
-              {label}
-            </button>
-          ))}
-          {tab !== 'archive' && <button
+          {tabButton('near', t('Near copies'), <Columns2 className="w-3.5 h-3.5" />)}
+          {tab === 'duplicates' && tabButton('duplicates', t('Verified duplicates'), <Copy className="w-3.5 h-3.5" />)}
+          {tabButton('unused', t('Unused sceneries'), <ImageOff className="w-3.5 h-3.5" />)}
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            disabled={busy}
+            onClick={() => setMore(!moreOpen)}
+            className="px-3 py-1.5 rounded-md font-semibold flex items-center gap-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+          >
+            {t('More')}
+            <ChevronDown className={`w-3.5 h-3.5 ${moreOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {moreOpen && (
+            <>
+              {tabButton('deleted', t('Deleted maps'), <History className="w-3.5 h-3.5" />)}
+              {tabButton('names', t('Names with a random ending'), <PencilLine className="w-3.5 h-3.5" />)}
+              {tabButton('pictures', t('Similar pictures'), <Images className="w-3.5 h-3.5" />)}
+              {tabButton('case', t('Letter case (Linux)'), <CaseSensitive className="w-3.5 h-3.5" />)}
+              {tabButton('archive', t('Clean archive'), <Archive className="w-3.5 h-3.5" />)}
+            </>
+          )}
+          {!OWN_PANEL.includes(tab) && <button
             type="button"
             disabled={busy}
             onClick={() => loadTab(tab)}
@@ -259,8 +322,21 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3">
-          {tab === 'archive' ? <ArchiveCleanerPanel onMetaUpdated={onMetaUpdated}/> : tab === 'duplicates' ? (
-            !dups ? (
+          {tab === 'near' && exactCopies > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-zinc-300">
+              {tp(exactCopies, '{n} map file is in the library more than once.', '{n} map files are in the library more than once.')}
+              <button
+                type="button"
+                onClick={() => openTab('duplicates')}
+                className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" /> {t('Show exact copies')}
+              </button>
+            </div>
+          )}
+          {tab === 'archive' ? <ArchiveCleanerPanel onMetaUpdated={onMetaUpdated}/> : tab === 'pictures' ? <SimilarPictures {...similarity}/> : tab === 'near' ? <NearCopiesPanel search={nearCopies} onMetaUpdated={onMetaUpdated} onMapsRemoved={onMapsRemoved} undone={undone} onStep={onStep} onUndo={onUndo}/> : tab === 'deleted' ? <DeletedMapsPanel list={deletedMaps} undone={undone} onRestored={elsewhere(onMapsRestored)} onSwapped={elsewhere(onMapsSwapped)} onStep={elsewhere(onStep)} onUndo={onUndo}/>
+            : tab === 'names' ? <RandomNamesPanel undone={undone} onRenamed={renamed} onMetaUpdated={onMetaUpdated} onMapsRemoved={elsewhere(onMapsRemoved)} onStep={elsewhere(onStep)} onUndo={onUndo}/> : tab === 'duplicates' ? (
+            !dups ? !loadErrors.duplicates && (
               <div className="text-zinc-500">{t('Loading duplicate groups...')}</div>
             ) : dups.groups.length === 0 ? (
               <div className="text-emerald-300 flex items-center gap-2">
@@ -320,9 +396,9 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                 )}
               </>
             )
-          ) : tab === 'case' ? (
+          ) : tab === 'case' ? !(loadErrors.case && !caseReport) && (
             <CaseMismatchPanel report={caseReport} selected={selectedCase} onSelect={setSelectedCase} />
-          ) : !unused ? (
+          ) : !unused ? !loadErrors.unused && (
             <div className="text-zinc-500">{t('Counting scenery files used by maps...')}</div>
           ) : (
             <>
@@ -334,6 +410,12 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                 <strong className="text-amber-200">{unused.unusedCount}</strong>{' '}
                 {tp(unused.unusedCount, 'unused ({size}).', 'unused ({size}).', { size: formatBytes(unused.unusedBytes) })}
               </div>
+              {unused.unavailableSources.length > 0 && (
+                <div role="alert" className="bg-amber-950/40 border border-amber-600/40 rounded-lg px-3 py-2 text-amber-100">
+                  {t('These map folders cannot be read now: {folders}. Their maps may use the scenery listed here, so nothing can be moved. Connect the drive or correct the folder in Settings, then refresh the list.',
+                    { folders: unused.unavailableSources.map((s) => s.path).join(', ') })}
+                </div>
+              )}
               <div className="bg-amber-950/40 border border-amber-600/40 rounded-lg px-3 py-2 text-amber-100 flex gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
@@ -404,13 +486,12 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
           )}
         </div>
 
-        {tab !== 'archive' && <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950/60 space-y-2">
-          {error && (
-            <div className="bg-red-950/80 border border-red-700 rounded px-3 py-1.5 text-red-200">{error}</div>
+        {!OWN_PANEL.includes(tab) && <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950/60 space-y-2">
+          {(error || loadErrors[tab]) && (
+            <div role="alert" className="bg-red-950/80 border border-red-700 rounded px-3 py-1.5 text-red-200">{error || loadErrors[tab]}</div>
           )}
           {result && (
-            <div className="bg-emerald-950/60 border border-emerald-500/40 rounded px-3 py-2 text-emerald-100 flex items-center justify-between gap-3">
-              <span>
+            <ResultBox done={result.moved} failed={result.failed.length} title={<>
                 {isRename
                   ? tp(result.moved, 'Renamed {n} file', 'Renamed {n} files')
                   : tp(result.moved, 'Moved {n} file', 'Moved {n} files')}
@@ -420,8 +501,8 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                     name: result.failed[0].name,
                     error: result.failed[0].error,
                   })}`}
-                .
-              </span>
+                . {takenText(result)}
+              </>}>
               {result.backupDir && (
                 <button
                   type="button"
@@ -431,7 +512,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
                   <FolderOpen className="w-3.5 h-3.5" /> {isRename ? t('Change list') : t('Backup')}
                 </button>
               )}
-            </div>
+            </ResultBox>
           )}
           <div className="flex items-center justify-between gap-3">
             <span className="text-zinc-400">
@@ -470,7 +551,7 @@ export const LibraryToolsModal: React.FC<LibraryToolsModalProps> = ({ open, init
             ) : (
               <button
                 type="button"
-                disabled={busy || moveCount === 0}
+                disabled={busy || moveCount === 0 || (tab === 'unused' && !!unused?.unavailableSources.length)}
                 onClick={() => setConfirming(true)}
                 className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-40 cursor-pointer"
               >
@@ -630,6 +711,7 @@ const DuplicateGroupCard: React.FC<{
             <span className="font-mono text-zinc-300 truncate" title={f.fullPath}>
               {f.fullPath}
             </span>
+            {f.record && <span className={`shrink-0 ${f.record.excluded ? 'text-rose-300' : 'text-amber-200'}`}>{recordText(f.record)}</span>}
           </span>
           <span className="text-zinc-500 shrink-0">
             {tText(f.sourceLabel)} • {formatBytes(f.fileSize)} • {formatDate(f.mtimeMs)}

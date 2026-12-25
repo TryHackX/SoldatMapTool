@@ -6,72 +6,84 @@ import {
   STEPS_NAMES,
   WEATHER_NAMES,
 } from '@shared/soldatConstants';
-import { lang, polyTypeName, t, tr, tText } from '../i18n';
-import { spawnTypeName } from '../renderer/OverlayRenderer';
+import { polyTypeName, spawnTypeName, t, tr, tText } from '../i18n';
+import { memoIgnoringCallbacks } from '../editor/memoIgnoringCallbacks';
+import { FoldSection } from '../editor/components/EditorPanelCard';
+import { CopiesOfMap } from './CopiesOfMap';
+import { MapJudgement } from './MapJudgement';
+import { MenuButton, MenuItem } from './Menu';
 import { formatBytes, openPathInExplorer } from '../utils/mapCache';
 import {
   AlertTriangle,
   Ban,
-  Check,
-  Copy,
+  ChevronDown,
   FileImage,
+  FilePenLine,
   FolderOpen,
   Info,
-  Layers,
-  PackagePlus,
-  Pencil,
+  Server,
+  Sparkles,
   Star,
   Tag,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
 
-// Weather / footstep names: shared code only has the Polish ones, so the English UI uses these
-const WEATHER_NAMES_EN: Record<number, string> = {
-  0: 'No weather',
-  1: 'Rain',
-  2: 'Sandstorm',
-  3: 'Snow',
-};
-const STEPS_NAMES_EN: Record<number, string> = {
-  0: 'Hard ground (metal/stone)',
-  1: 'Soft ground (dirt/grass)',
-  2: 'No footstep sounds',
-};
-const WEATHER_LABELS = lang === 'pl' ? WEATHER_NAMES : WEATHER_NAMES_EN;
-const STEPS_LABELS = lang === 'pl' ? STEPS_NAMES : STEPS_NAMES_EN;
-
 interface MapInspectorDrawerProps {
   map: MapIndexEntry | null;
+  /** These are still the details of the map before: they stay to be seen, and nothing can be done with them */
+  outdated?: boolean;
   loadingDetails?: boolean;
   detailsError?: string | null;
-  inPack: boolean;
-  onTogglePack: () => void;
-  onSelectMapById?: (mapId: string) => void;
-  onOpenWorkshop?: (tab: 'fix' | 'optimize' | 'walls') => void;
-  onEditMap?: () => void;
+  /** Change with the library and with the owner's ratings, so that both are read again */
+  libraryRevision: number;
+  ratingsRevision: number;
+  onRated: () => void;
+  onSelectMapById: (mapId: string) => void;
+  onCompareWith: (mapId: string) => void;
+  /** Without a tab the Workshop opens on what the map needs */
+  onOpenWorkshop: (tab?: 'missing') => void;
+  /** Opens the New map window with this map as the plan */
+  onDrawOnPlan: () => void;
+  onServer: () => void;
+  /** Only passed while Settings → Map management is on */
+  onRenameMap?: () => void;
+  onDeleteMap?: () => void;
   onUpdateUserData: (mapId: string, patch: MapUserDataPatch) => void;
   knownTags: string[];
 }
 
-export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
+const NO_COPIES: string[] = [];
+const ACTION = 'py-1 px-2 rounded-md border text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer';
+
+export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDrawer({
   map,
+  outdated = false,
   loadingDetails,
   detailsError,
-  inPack,
-  onTogglePack,
+  libraryRevision,
+  ratingsRevision,
+  onRated,
   onSelectMapById,
+  onCompareWith,
   onOpenWorkshop,
-  onEditMap,
+  onDrawOnPlan,
+  onServer,
+  onRenameMap,
+  onDeleteMap,
   onUpdateUserData,
   knownTags,
-}) => {
+}: MapInspectorDrawerProps) {
   const [tab, setTab] = useState<'stats' | 'assets'>('stats');
   const [hideUnusedScenery, setHideUnusedScenery] = useState(true);
   const [tagInput, setTagInput] = useState('');
   useEffect(() => setTagInput(''), [map?.id]);
 
   const mapTags = map?.tags ?? [];
+  // The field for a tag stands there while the map has one, or once it was asked for
+  const [tagging, setTagging] = useState('');
+  const taggable = mapTags.length > 0 || tagging === map?.id;
   const addTag = (raw: string) => {
     const tag = raw.replace(/[",]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!map || !tag) return;
@@ -128,37 +140,16 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
     .sort((a, b) => b.count - a.count);
 
   return (
-    <aside className="w-72 2xl:w-80 shrink-0 bg-zinc-900/90 border-l border-zinc-800/90 flex flex-col h-full select-none">
-      {/* Map Header & Quick Pack Button */}
+    <aside aria-busy={outdated} className={'w-72 2xl:w-80 shrink-0 bg-zinc-900/90 border-l border-zinc-800/90 flex flex-col h-full overflow-y-auto select-none' + (outdated ? ' opacity-60 transition-opacity delay-200' : '')}>
+      <fieldset disabled={outdated} className="contents">
+      {/* The map, what the owner said of it, its copies, its key numbers and what can be done with the file */}
       <div className="p-3 border-b border-zinc-800/80 space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="font-mono text-sm font-bold text-zinc-100 truncate">
-                {map.baseName}
-              </h2>
-              <button
-                type="button"
-                onClick={() => onUpdateUserData(map.id, { favorite: !map.favorite })}
-                title={map.favorite ? t('Remove from favorites') : t('Add to favorites')}
-                aria-label={map.favorite ? t('Remove from favorites') : t('Add to favorites')}
-                aria-pressed={Boolean(map.favorite)}
-                className={`p-1 rounded hover:bg-zinc-800 shrink-0 cursor-pointer ${
-                  map.favorite ? 'text-yellow-400' : 'text-zinc-500 hover:text-yellow-300'
-                }`}
-              >
-                <Star className="w-3.5 h-3.5" fill={map.favorite ? 'currentColor' : 'none'} />
-              </button>
-              <button
-                type="button"
-                onClick={() => openPathInExplorer(map.fullPath)}
-                title={t('Show in folder: {path}', { path: map.fullPath })}
-                aria-label={t('Show the map file in its folder')}
-                className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 shrink-0 cursor-pointer"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <h2 className="flex items-center gap-1.5 font-mono text-sm font-bold text-zinc-100">
+              <span className="truncate" title={map.baseName}>{map.baseName}</span>
+              {map.favorite && <Star className="w-3.5 h-3.5 shrink-0 text-yellow-400" fill="currentColor" role="img" aria-label={t('Favorite')} />}
+            </h2>
             <p className="text-[11px] text-zinc-400 truncate">
               {map.title || t('No description in the PMS header')}
             </p>
@@ -185,28 +176,48 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onTogglePack}
-          className={`w-full py-1.5 px-3 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-            inPack
-              ? 'bg-violet-600 hover:bg-violet-500 text-white'
-              : 'bg-zinc-800 hover:bg-violet-600/80 text-zinc-200 hover:text-white border border-zinc-700'
-          }`}
-        >
-          {inPack ? (
-            <>
-              <Check className="w-4 h-4" /> {t('In the pack (remove)')}
-            </>
-          ) : (
-            <>
-              <PackagePlus className="w-4 h-4" /> {t('Add map to pack')}
-            </>
+        <MapJudgement mapId={map.id} revision={libraryRevision + '/' + ratingsRevision} onSaved={onRated} />
+        <CopiesOfMap mapId={map.id} identical={map.duplicateMapIds ?? NO_COPIES} revision={libraryRevision + '/' + ratingsRevision} onCompare={onCompareWith} onOpen={onSelectMapById} />
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <MiniCounter label={t('Polygons')} value={map.polygonCount} />
+          <MiniCounter label={t('Active sceneries')} value={map.activePropCount} />
+          <MiniCounter label={t('Colliders')} value={map.activeColliderCount} />
+          <MiniCounter label={t('Spawn points')} value={map.activeSpawnCount} />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onRenameMap && (
+            <button type="button" onClick={onRenameMap} title={t('Rename the map file (F2)')} className={ACTION + ' border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700'}>
+              <FilePenLine className="w-3.5 h-3.5 text-cyan-300 shrink-0" />{t('Rename')}
+            </button>
           )}
-        </button>
+          {onDeleteMap && (
+            <button type="button" onClick={onDeleteMap} title={t('Move the map file to the backup folder (Del)')} className={ACTION + ' border-red-500/35 bg-red-600/10 text-red-200 hover:bg-red-600/25'}>
+              <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />{t('Delete')}
+            </button>
+          )}
+          <button type="button" onClick={() => onOpenWorkshop()} title={t('Fix scenery sizes, merge layers, find missing files or protect walls. The window opens on what this map needs.')}
+            className={ACTION + ' border-amber-500/35 bg-amber-600/15 text-amber-200 hover:bg-amber-600/30'}>
+            <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />{t('Repair and optimize')}
+          </button>
+          <button type="button" onClick={() => openPathInExplorer(map.fullPath)} title={t('Show in folder: {path}', { path: map.fullPath })} aria-label={t('Show the map file in its folder')}
+            className={ACTION + ' border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700'}>
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" />{t('Folder')}
+          </button>
+          <MenuButton title={t('More for this map')} className={ACTION + ' border-zinc-700 text-zinc-300 hover:bg-zinc-800'} button={<>{t('More')}<ChevronDown className="w-3 h-3" /></>}>
+            <MenuItem icon={<Star className="w-3.5 h-3.5 text-yellow-400" fill={map.favorite ? 'currentColor' : 'none'} />}
+              onSelect={() => onUpdateUserData(map.id, { favorite: !map.favorite })}>{map.favorite ? t('Remove from favorites') : t('Add to favorites')}</MenuItem>
+            {!taggable && <MenuItem icon={<Tag className="w-3.5 h-3.5" />} onSelect={() => setTagging(map.id)}>{t('Add a tag')}</MenuItem>}
+            <MenuItem icon={<Sparkles className="w-3.5 h-3.5 text-cyan-300" />} title={t('The Map AI draws a new map that keeps the broad layout of this one. Every shape is drawn anew.')}
+              onSelect={onDrawOnPlan}>{t('Draw on the plan of this map')}</MenuItem>
+            <MenuItem icon={<Server className="w-3.5 h-3.5 text-violet-400" />} title={t('Repairs copies of the maps where needed, checks them and packs them with their pictures, all in one go.')}
+              onSelect={onServer}>{t('Make ready for a server')}</MenuItem>
+          </MenuButton>
+        </div>
 
         {/* User tags (stored in data/user-data.json, searchable with tag:name) */}
-        <div className="flex flex-wrap items-center gap-1">
+        {taggable && <div className="flex flex-wrap items-center gap-1">
           <Tag className="w-3 h-3 text-zinc-500 shrink-0" />
           {mapTags.map((tag) => (
             <span
@@ -226,6 +237,7 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
           ))}
           <input
             type="text"
+            autoFocus={tagging === map.id}
             value={tagInput}
             list="sms-known-tags"
             onChange={(e) => setTagInput(e.target.value)}
@@ -245,58 +257,21 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
               <option key={tag} value={tag} />
             ))}
           </datalist>
-        </div>
-
-        {onEditMap && (
-          <button
-            type="button"
-            onClick={onEditMap}
-            title={t('Open this map in the interactive Map Editor')}
-            className="w-full py-1.5 px-3 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-100 border border-cyan-500/40 transition-colors cursor-pointer"
-          >
-            <Pencil className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-            <span>{t('Edit map')}</span>
-          </button>
-        )}
-
-        {onOpenWorkshop && (
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenWorkshop('fix')}
-              title={t('Fix stretched / enlarged sceneries after moving to Soldat 1.7.1 (saves an _f.pms version)')}
-              className="py-1.5 px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 bg-amber-600/15 hover:bg-amber-600/30 text-amber-200 border border-amber-500/35 transition-colors cursor-pointer"
-            >
-              <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>{t('Fix 1.7.1 (_f)')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenWorkshop('optimize')}
-              title={t(
-                'Merge overlapping sceneries on the Back/Mid/Front layers into clean PNG sheets without flicker (saves an _o.pms version)'
-              )}
-              className="py-1.5 px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 bg-teal-600/15 hover:bg-teal-600/30 text-teal-200 border border-teal-500/35 transition-colors cursor-pointer"
-            >
-              <Layers className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-              <span>Optimize Scen. (_o)</span>
-            </button>
-            <button type="button" className="col-span-2 rounded-md border border-zinc-700 py-1.5 text-xs text-amber-200 hover:bg-zinc-800"
-              onClick={()=>onOpenWorkshop('walls')}>{t('Wall protection')}</button>
-          </div>
-        )}
+        </div>}
 
         {map.missingAssetsCount > 0 && (
           <div className="bg-amber-500/15 border border-amber-500/40 rounded-md px-2.5 py-1.5 text-[11px] text-amber-200 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>
+            <div>
               {tr(
                 map.missingAssetsCount === 1
                   ? '{count} image file is missing on disk!'
                   : '{count} image files are missing on disk!',
                 { count: <strong>{map.missingAssetsCount}</strong> }
               )}
-            </span>
+              <button type="button" className="block font-semibold underline underline-offset-2 cursor-pointer"
+                onClick={()=>onOpenWorkshop('missing')}>{t('Review missing files')}</button>
+            </div>
           </div>
         )}
 
@@ -316,7 +291,8 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
                   value: v.value,
                   limit: v.limit,
                 })}
-                {v.key === 'maxProps' && ` — ${t('Optimize Scen. (_o) will help')}`}
+                {/* Names the button above in the same words */}
+                {v.key === 'maxProps' && ` — ${t('{button} will help', { button: t('Repair and optimize') })}`}
               </div>
             ))}
             {map.parseWarnings?.map((w, i) => (
@@ -327,31 +303,13 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
           </div>
         )}
 
-        {map.duplicateMapIds && map.duplicateMapIds.length > 0 && (
-          <div className="bg-orange-500/10 border border-orange-500/35 rounded-md p-2 text-[11px] text-orange-200 space-y-1">
-            <div className="flex items-center gap-1.5 font-semibold">
-              <Copy className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-              {t('Verified map copies ({count})', { count: map.duplicateMapIds.length })}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {map.duplicateMapIds.map((dupId) => (
-                <button
-                  key={dupId}
-                  type="button"
-                  onClick={() => onSelectMapById?.(dupId)}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-orange-500/30 font-mono text-[10px] text-orange-200 cursor-pointer truncate max-w-full"
-                >
-                  {dupId}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Tabs */}
       <div className="grid grid-cols-2 border-b border-zinc-800/80 text-xs font-medium">
         <button
+          type="button"
+          aria-pressed={tab === 'stats'}
           onClick={() => setTab('stats')}
           className={`py-2 flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
             tab === 'stats'
@@ -363,6 +321,8 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
           {t('Parameters')}
         </button>
         <button
+          type="button"
+          aria-pressed={tab === 'assets'}
           onClick={() => setTab('assets')}
           className={`py-2 flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
             tab === 'assets'
@@ -376,22 +336,20 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
+      <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
         {tab === 'stats' ? (
           <>
-            {/* Dimensions & Core */}
-            <div className="space-y-1.5">
-              <SectionTitle title={t('Geometry & environment')} />
-              <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 space-y-1.5">
+            <FoldSection card title={t('Geometry & environment')}>
+              <div className="space-y-1.5">
                 <StatRow label={t('Source')} value={tText(map.sourceLabel)} />
                 <StatRow
                   label={t('Polygon size')}
-                  value={`${Math.round(map.polyBounds.width)} × ${Math.round(map.polyBounds.height)} px`}
+                  value={t('{w} × {h} units', { w: Math.round(map.polyBounds.width), h: Math.round(map.polyBounds.height) })}
                   mono
                 />
                 <StatRow
                   label={t('Full frame (with scen.)')}
-                  value={`${Math.round(map.fullBounds.width)} × ${Math.round(map.fullBounds.height)} px`}
+                  value={t('{w} × {h} units', { w: Math.round(map.fullBounds.width), h: Math.round(map.fullBounds.height) })}
                   mono
                 />
                 <StatRow label={t('.pms size')} value={formatBytes(map.fileSize)} mono />
@@ -402,11 +360,11 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
                 />
                 <StatRow
                   label={t('Weather')}
-                  value={WEATHER_LABELS[map.weather] || t('Type {n}', { n: map.weather })}
+                  value={WEATHER_NAMES[map.weather] ? t(WEATHER_NAMES[map.weather]) : t('Type {n}', { n: map.weather })}
                 />
                 <StatRow
                   label={t('Ground (footsteps)')}
-                  value={STEPS_LABELS[map.steps] || t('Type {n}', { n: map.steps })}
+                  value={STEPS_NAMES[map.steps] ? t(STEPS_NAMES[map.steps]) : t('Type {n}', { n: map.steps })}
                 />
                 <StatRow
                   label={t('Jet fuel')}
@@ -446,32 +404,21 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
                     />
                   </div>
                 </div>
+                <div className="flex items-center justify-between pt-1 text-zinc-400">
+                  <span>{t('Sceneries:')}</span>
+                  <span>{t('Back:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[0]}</strong></span>
+                  <span>{t('Middle:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[1]}</strong></span>
+                  <span>{t('Front:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[2]}</strong></span>
+                </div>
+                <StatRow label={t('Bot waypoints')} value={String(map.activeWaypointCount)} mono />
               </div>
-            </div>
+            </FoldSection>
 
-            {/* Object / Layer Counts */}
-            <div className="space-y-1.5">
-              <SectionTitle title={t('Layer structure')} />
-              <div className="grid grid-cols-2 gap-1.5">
-                <MiniCounter label={t('Polygons')} value={map.polygonCount} />
-                <MiniCounter label={t('Active sceneries')} value={map.activePropCount} />
-                <MiniCounter label={t('Colliders')} value={map.activeColliderCount} />
-                <MiniCounter label={t('Bot waypoints')} value={map.activeWaypointCount} />
-              </div>
-              <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2 text-[11px] flex items-center justify-between text-zinc-400">
-                <span>{t('Back:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[0]}</strong></span>
-                <span>{t('Middle:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[1]}</strong></span>
-                <span>{t('Front:')} <strong className="text-zinc-200 font-mono">{map.propLevelCounts[2]}</strong></span>
-              </div>
-            </div>
-
-            {/* Spawns, Flags & Bonuses */}
-            <div className="space-y-1.5">
-              <SectionTitle title={t('Spawn points, flags & bonuses ({count})', { count: map.activeSpawnCount })} />
+            <FoldSection card title={t('Spawn points, flags & bonuses')}>
               {spawnEntries.length === 0 ? (
                 <div className="text-zinc-500 text-[11px]">{t('No spawn points on the map.')}</div>
               ) : (
-                <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg divide-y divide-zinc-800/60">
+                <div className="divide-y divide-zinc-800/60">
                   {spawnEntries.map(({ meta, team, count }) => (
                     <div key={team} className="px-2.5 py-1.5 flex items-center justify-between">
                       <span className="flex items-center gap-2 truncate">
@@ -490,12 +437,10 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
                   ))}
                 </div>
               )}
-            </div>
+            </FoldSection>
 
-            {/* Polygon Types Breakdown */}
-            <div className="space-y-1.5">
-              <SectionTitle title={t('Polygon types')} />
-              <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg divide-y divide-zinc-800/60">
+            <FoldSection card title={t('Polygon types')}>
+              <div className="divide-y divide-zinc-800/60">
                 {polyEntries.map(({ meta, id, count }) => (
                   <div key={id} className="px-2.5 py-1.5 flex items-center justify-between">
                     <span className="flex items-center gap-2 truncate">
@@ -511,7 +456,7 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
                   </div>
                 ))}
               </div>
-            </div>
+            </FoldSection>
           </>
         ) : (
           /* Assets / Dependencies Auditor Tab */
@@ -557,9 +502,10 @@ export const MapInspectorDrawer: React.FC<MapInspectorDrawerProps> = ({
           </div>
         )}
       </div>
+      </fieldset>
     </aside>
   );
-};
+});
 
 const AssetRowCard: React.FC<{ asset: ResolvedAssetInfo; mapId: string }> = ({ asset, mapId }) => {
   // Sceneries are shown with the in-game #00FF00 color key applied (transparent instead of a green box)

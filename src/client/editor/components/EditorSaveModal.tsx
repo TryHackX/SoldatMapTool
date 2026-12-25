@@ -4,16 +4,19 @@ import {
   EditorSaveDestination,
   EditorSaveResponse,
 } from '@shared/apiTypes';
+import { fileNameFrom, mapFileNameProblem, mapFileStem } from '@shared/mapFileName';
 import { makeEditedMapName } from '@shared/pmsParser';
 import { AlertTriangle, CheckCircle2, FolderOpen, Save, ShieldCheck, X } from 'lucide-react';
 import { t } from '../../i18n';
 import { useModalDismiss } from '../../utils/useModalDismiss';
 import { openPathInExplorer } from '../../utils/mapCache';
-import { EditorDocumentSnapshot } from '../EditorDocument';
+import { carriedText } from '../../utils/carriedRecords';
+import { EditorDocumentSnapshot, hasTunnelDraft } from '../EditorDocument';
 
 interface EditorSaveModalProps {
   open: boolean;
-  onClose: () => void;
+  leaveAfterSave: boolean;
+  onClose: (saved: boolean) => void;
   snapshot: EditorDocumentSnapshot;
   onSave: (opts: {
     baseName: string;
@@ -23,8 +26,36 @@ interface EditorSaveModalProps {
   }) => Promise<EditorSaveResponse>;
 }
 
+/** What the server resolves a save target from: a check or an overwrite approval holds only for these exact inputs. */
+export function saveTargetKey(baseName: string, destination: EditorSaveDestination, customFolder: string): string {
+  return JSON.stringify([baseName.trim(), destination, destination === 'custom' ? customFolder.trim() : '']);
+}
+
+/**
+ * The existence check and the overwrite tick both belong to one target. After the name or folder changes, the old
+ * check is not shown and the old tick authorizes nothing: the server then refuses an existing file (409) instead.
+ */
+export function overwriteDecision(
+  check: { key: string; data: EditorSaveCheckResponse } | null,
+  approvedKey: string | null,
+  key: string
+): { current: EditorSaveCheckResponse | null; needsConfirm: boolean; confirmOverwrite: boolean } {
+  const current = check?.key === key ? check.data : null;
+  const needsConfirm = Boolean(current?.exists);
+  return { current, needsConfirm, confirmOverwrite: needsConfirm && approvedKey === key };
+}
+
+function whatIsThere(check: EditorSaveCheckResponse): string {
+  if (check.isOwnSave) return t('You saved this file from this editor before. Saving replaces it.');
+  if (check.isSameAsSource) return t('This is the map you opened. Saving replaces it.');
+  return check.existingMapTitle
+    ? t('A map with this name is already there. Its title: {title}', { title: check.existingMapTitle })
+    : t('A map with this name is already there.');
+}
+
 export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   open,
+  leaveAfterSave,
   onClose,
   snapshot,
   onSave,
@@ -32,8 +63,10 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   const [baseName, setBaseName] = useState(snapshot.currentBaseName);
   const [destination, setDestination] = useState<EditorSaveDestination>('soldat_maps');
   const [customFolder, setCustomFolder] = useState('');
-  const [checkResult, setCheckResult] = useState<EditorSaveCheckResponse | null>(null);
-  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [check, setCheck] = useState<{ key: string; data: EditorSaveCheckResponse } | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [failedSaves, setFailedSaves] = useState(0);
+  const [approvedKey, setApprovedKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedResult, setSavedResult] = useState<EditorSaveResponse | null>(null);
@@ -41,27 +74,29 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setBaseName(snapshot.currentBaseName);
-    setConfirmOverwrite(false);
+    setCheck(null);
+    setApprovedKey(null);
     setSaveError(null);
     setSavedResult(null);
     // Only when the dialog opens: saving renames the document, and that must not wipe the result panel
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const backdropProps = useModalDismiss(open, onClose, saving);
+  const close = () => onClose(savedResult !== null);
+  const backdropProps = useModalDismiss(open, close, saving);
+  const stem = mapFileStem(baseName);
+  const { openedMapId, draftId } = snapshot;
 
-  // Live check whether target file exists so overwrite is ALWAYS explicit and backed up
+  // Live check whether target file exists so overwrite is ALWAYS explicit and backed up. A save that failed asks
+  // again: another program may have put a file there meanwhile.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setConfirmOverwrite(false);
+    const key = saveTargetKey(baseName, destination, customFolder);
+    setCheckError(null);
     const timer = window.setTimeout(async () => {
-      if (!baseName.trim()) {
-        setCheckResult(null);
-        return;
-      }
-      if (destination === 'custom' && !customFolder.trim()) {
-        setCheckResult(null);
+      if (mapFileNameProblem(stem, true) || (destination === 'custom' && !customFolder.trim())) {
+        setCheck(null);
         return;
       }
       try {
@@ -72,28 +107,39 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
             baseName: baseName.trim(),
             destination,
             customOutputFolder: customFolder.trim() || undefined,
+            sourceMapId: openedMapId,
+            documentId: draftId,
           }),
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as EditorSaveCheckResponse;
-        if (!cancelled) setCheckResult(data);
-      } catch {
-        // Ignore check failure
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+        if (!cancelled) setCheck({ key, data: data as EditorSaveCheckResponse });
+      } catch (err) {
+        if (!cancelled) setCheckError(err instanceof Error ? err.message : String(err));
       }
     }, 150);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, baseName, destination, customFolder]);
+  }, [open, baseName, stem, destination, customFolder, openedMapId, draftId, failedSaves]);
 
   if (!open) return null;
 
-  const needsOverwriteConfirm = Boolean(checkResult?.exists);
+  const targetKey = saveTargetKey(baseName, destination, customFolder);
+  const { current: checkResult, needsConfirm: needsOverwriteConfirm, confirmOverwrite } =
+    overwriteDecision(check, approvedKey, targetKey);
+  const nameProblem = mapFileNameProblem(stem, checkResult ? checkResult.exists : true);
+  const editedName = snapshot.sourceBaseName && makeEditedMapName(snapshot.sourceBaseName, 24);
+  const suggestions = [
+    ...(editedName ? [[editedName, t('Use safe {name}', { name: editedName })]] : []),
+    ...(snapshot.sourceBaseName ? [[snapshot.sourceBaseName, t('Original ({name})', { name: snapshot.sourceBaseName })]] : []),
+  ].filter(([name]) => name !== stem);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (needsOverwriteConfirm && !confirmOverwrite) return;
+    if (savedResult) return close();
+    if (saving || nameProblem || (needsOverwriteConfirm && !confirmOverwrite)) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -104,8 +150,11 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
         confirmOverwrite,
       });
       setSavedResult(res);
+      // A rating that could not follow the map is told first; closing the window then leaves as well
+      if (leaveAfterSave && !res.records?.error) onClose(true);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
+      setFailedSaves((count) => count + 1);
     } finally {
       setSaving(false);
     }
@@ -114,6 +163,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   return (
     <div
       {...backdropProps}
+      aria-label={t('Save Map (.pms)')}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <form
@@ -127,7 +177,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             disabled={saving}
             aria-label={t('Close')}
             className="text-zinc-400 hover:text-zinc-100 cursor-pointer disabled:opacity-40"
@@ -137,55 +187,57 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4 text-xs">
+          {hasTunnelDraft(snapshot.map) && !savedResult && (
+            <p className="flex items-start gap-2 bg-amber-500/15 border border-amber-500/40 rounded-lg p-3 text-amber-100">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              {t('The drawn tunnel is not part of the map yet. Insert it first.')}
+            </p>
+          )}
           {/* File Name + Safe _e Suggestion */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label className="font-semibold text-zinc-300">
+              <label htmlFor="editor-save-name" className="font-semibold text-zinc-300">
                 {t('Output map name (without .pms)')}
               </label>
-              {snapshot.sourceBaseName && (
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setBaseName(makeEditedMapName(snapshot.sourceBaseName!, 24))}
-                    className="text-emerald-300 hover:underline cursor-pointer"
-                  >
-                    {t('Use safe {name}', {
-                      name: makeEditedMapName(snapshot.sourceBaseName, 24),
-                    })}
-                  </button>
-                  <span className="text-zinc-600">•</span>
-                  <button
-                    type="button"
-                    onClick={() => setBaseName(snapshot.sourceBaseName!)}
-                    className="text-zinc-400 hover:text-zinc-200 hover:underline cursor-pointer"
-                  >
-                    {t('Original ({name})', { name: snapshot.sourceBaseName })}
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-1.5 text-[11px]">
+                {suggestions.map(([name, label], i) => (
+                  <React.Fragment key={name}>
+                    {i > 0 && <span className="text-zinc-600">•</span>}
+                    <button
+                      type="button"
+                      onClick={() => setBaseName(name)}
+                      className={`${name === editedName ? 'text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'} hover:underline cursor-pointer`}
+                    >
+                      {label}
+                    </button>
+                  </React.Fragment>
+                ))}
+              </div>
             </div>
             <input
               type="text"
               value={baseName}
               onChange={(e) => setBaseName(e.target.value)}
-              maxLength={48}
+              id="editor-save-name"
+              spellCheck={false}
+              aria-invalid={!!nameProblem}
               required
               autoFocus
               className="w-full bg-zinc-950 border border-zinc-700 rounded-md px-3 py-2 font-mono text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
             />
-            {baseName.trim().replace(/\.pms$/i,'').length>16 && <p className="text-amber-200">
+            {nameProblem && baseName && !savedResult && <p role="alert" className="text-amber-300">{t(nameProblem[0], nameProblem[1])}</p>}
+            {stem.length > 16 && !savedResult && <p className="text-zinc-500">
               {t('Legacy server tools display up to 16 bytes of the map name.')}
-              {' '}<button type="button" className="underline" onClick={()=>{
-                const ascii=baseName.trim().replace(/\.pms$/i,'').normalize('NFKD').replace(/\p{M}/gu,'').replace(/[^a-z0-9_-]/gi,'_');
-                setBaseName(makeEditedMapName(ascii,16));
+              {' '}<button type="button" className="underline" onClick={() => {
+                const ascii = fileNameFrom(stem);
+                setBaseName(snapshot.sourceBaseName ? makeEditedMapName(ascii, 16) : ascii.slice(0, 16).replace(/_+$/, ''));
               }}>{t('Suggest a short filename')}</button>
             </p>}
           </div>
 
           {/* Destination Selector */}
           <div className="space-y-1.5">
-            <label className="block font-semibold text-zinc-300">{t('Destination folder')}</label>
+            <span className="block font-semibold text-zinc-300">{t('Destination folder')}</span>
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
@@ -197,6 +249,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                 <button
                   key={id}
                   type="button"
+                  aria-pressed={destination === id}
                   onClick={() => setDestination(id)}
                   className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
                     destination === id
@@ -238,7 +291,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {t(
-                    'Atomic staging write + automatic sector grid & edge normals compilation + engine limit check'
+                    'The limits of the game are checked before the map is written.'
                   )}
                 </span>
               </div>
@@ -252,12 +305,10 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="font-semibold">
-                    {t('File already exists on disk!')}
+                    {checkResult && whatIsThere(checkResult)}
                   </div>
                   <div className="text-[11px] text-amber-200/90">
-                    {t(
-                      'Overwriting will first save an automatic timestamped backup in data/backups/ so the previous file is never lost.'
-                    )}
+                    {t('A copy of the file as it is now goes to data/backups first.')}
                   </div>
                 </div>
               </div>
@@ -265,17 +316,17 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                 <input
                   type="checkbox"
                   checked={confirmOverwrite}
-                  onChange={(e) => setConfirmOverwrite(e.target.checked)}
+                  onChange={(e) => setApprovedKey(e.target.checked ? targetKey : null)}
                   className="rounded border-amber-500/60 bg-zinc-950"
                 />
-                <span>{t('I want to overwrite {name}.pms (with backup)', { name: checkResult?.baseName || baseName })}</span>
+                <span>{t('I want to overwrite {name}.pms (with backup)', { name: checkResult?.baseName ?? '' })}</span>
               </label>
             </div>
           )}
 
-          {saveError && (
-            <div className="bg-red-500/15 border border-red-500/40 rounded-lg p-3 text-red-200">
-              {saveError}
+          {(saveError ?? checkError) && !savedResult && (
+            <div role="alert" className="bg-red-500/15 border border-red-500/40 rounded-lg p-3 text-red-200">
+              {saveError ?? checkError}
             </div>
           )}
 
@@ -299,6 +350,12 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                   {t('Show in folder')}
                 </button>
               </div>
+              {savedResult.records && (
+                <div className={savedResult.records.error ? 'text-amber-200' : undefined}>{carriedText(savedResult.records)}</div>
+              )}
+              {savedResult.correctionsFull && (
+                <div className="text-amber-200">{t('Map saved. The Map AI cannot learn from your changes to its scenery: the place for such corrections is full.')}</div>
+              )}
               {savedResult.backupDir && (
                 <div className="text-[11px] text-emerald-200/80 font-mono truncate">
                   {t('Backup saved in: {dir}', { dir: savedResult.backupDir })}
@@ -311,7 +368,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
         <div className="px-5 py-3 bg-zinc-950/70 border-t border-zinc-800 flex items-center justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             disabled={saving}
             className="px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer disabled:opacity-40"
           >
@@ -320,10 +377,10 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
           {!savedResult && (
             <button
               type="submit"
-              disabled={saving || !baseName.trim() || (needsOverwriteConfirm && !confirmOverwrite)}
+              disabled={saving || !!nameProblem || (needsOverwriteConfirm && !confirmOverwrite)}
               className="px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
             >
-              {saving ? t('Saving...') : needsOverwriteConfirm ? t('Backup & Overwrite .pms') : t('Save .pms')}
+              {saving ? t('Saving...') : needsOverwriteConfirm ? t('Backup & Overwrite .pms') : leaveAfterSave ? t('Save and leave') : t('Save .pms')}
             </button>
           )}
         </div>

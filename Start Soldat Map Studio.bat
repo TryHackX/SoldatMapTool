@@ -1,12 +1,14 @@
 @echo off
 chcp 65001 >nul
-title Soldat Map Studio - MPA Pro ^& 100%% Map Viewer ^& _f/_o Workshop
+title Soldat Map Studio
 cd /d "%~dp0"
 
 echo ============================================================
-echo   SOLDAT MAP STUDIO (MPA Pro + 100%% Map Viewer + _f/_o)
-echo   50,000+ maps ^| RSCS ^| Trenchwars ^| Custom prefixes
+echo   SOLDAT MAP STUDIO
 echo ============================================================
+
+rem The download for Windows brings its own Node.js
+if exist "runtime\node.exe" set "PATH=%~dp0runtime;%PATH%"
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -24,10 +26,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
-if not exist "node_modules" (
+node scripts\needs-install.mjs
+if errorlevel 1 (
     echo [1/3] Installing libraries...
-    call npm.cmd install
-    if errorlevel 1 (
+    rem npm also ends with negative numbers, which "if errorlevel 1" does not see
+    call npm.cmd install || (
         echo [ERROR] Installing the libraries failed.
         pause
         exit /b 1
@@ -40,8 +43,7 @@ node scripts\needs-build.mjs || set NEED_BUILD=1
 
 if "%NEED_BUILD%"=="1" (
     echo [2/3] Building the app interface ^(new sources detected^)...
-    call npm.cmd run build
-    if errorlevel 1 (
+    call npm.cmd run build || (
         echo [ERROR] Building the interface failed.
         pause
         exit /b 1
@@ -49,5 +51,4 @@ if "%NEED_BUILD%"=="1" (
 )
 
 echo [3/3] Starting Soldat Map Studio ...
-node scripts\serve.mjs --open
-pause
+node scripts\serve.mjs --open || pause

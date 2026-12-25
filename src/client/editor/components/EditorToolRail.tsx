@@ -4,46 +4,38 @@ import React from 'react';
 import {
   Bot,
   Mountain,
+  ChevronRight,
   CircleDot,
-  Copy,
+  Filter,
   Flag,
   Gamepad2,
   Grid,
   Hexagon,
   Image as ImageIcon,
   LassoSelect,
-  Magnet,
   MousePointer2,
   Paintbrush,
   Pentagon,
   Ruler,
   Shapes,
-  Sparkles,
   Sun,
-  Trash2,
   Triangle,
   Wand2,
   Waypoints,
 } from 'lucide-react';
+import { MenuButton, MenuItem } from '../../components/Menu';
 import { t } from '../../i18n';
-import { EditorToolId } from '../types';
+import { EditorToolId, SelectionFilterMode } from '../types';
 
 export interface EditorToolDescriptor {
   id: EditorToolId;
   labelEn: string;
   hintEn: string;
-  group: 'select' | 'polygon' | 'appearance' | 'entity' | 'measure';
+  group: 'select' | 'polygon' | 'appearance' | 'scenery' | 'entity' | 'measure';
   icon: React.ReactNode;
 }
 
 export const EDITOR_TOOLS: ReadonlyArray<EditorToolDescriptor> = [
-  {
-    id: 'climb_tunnel',
-    labelEn: 'Build climb tunnel',
-    hintEn: 'Draw the centre of your tunnel, then adjust its walls and obstacles in Properties.',
-    group: 'polygon',
-    icon: <Mountain className="w-4 h-4" />,
-  },
   {
     id: 'select',
     labelEn: 'Select & Transform',
@@ -89,7 +81,7 @@ export const EDITOR_TOOLS: ReadonlyArray<EditorToolDescriptor> = [
   {
     id: 'poly_shape',
     labelEn: 'Polygon shapes',
-    hintEn: 'Choose Box, Free, Ramp or Spike in Properties.',
+    hintEn: 'Choose Box, Free, Ramp or Spike in the Inspector.',
     group: 'polygon',
     icon: <Pentagon className="w-4 h-4" />,
   },
@@ -101,9 +93,16 @@ export const EDITOR_TOOLS: ReadonlyArray<EditorToolDescriptor> = [
     icon: <Wand2 className="w-4 h-4" />,
   },
   {
+    id: 'climb_tunnel',
+    labelEn: 'Build climb tunnel',
+    hintEn: 'Draw the centre of your tunnel, then adjust its walls and obstacles in the Inspector.',
+    group: 'polygon',
+    icon: <Mountain className="w-4 h-4" />,
+  },
+  {
     id: 'color_brush',
     labelEn: 'Vertex Color Brush',
-    hintEn: 'Drag to paint vertex & scenery colors/alpha • Alt+Click to sample color (eyedropper) • [ / ] changes radius',
+    hintEn: 'Drag to paint colors or polygon types • Alt+Click takes the color or type under the pointer • [ / ] changes radius',
     group: 'appearance',
     icon: <Paintbrush className="w-4 h-4" />,
   },
@@ -125,20 +124,20 @@ export const EDITOR_TOOLS: ReadonlyArray<EditorToolDescriptor> = [
     id: 'scenery',
     labelEn: 'Scenery Studio',
     hintEn: 'Click empty space (or Ctrl+Click) to stamp, drag to draw it at any size (Shift: free stretch) • Alt+Wheel scales, Alt+Shift+Wheel turns • Click a scenery to select & move it • Alt+Click samples',
-    group: 'entity',
+    group: 'scenery',
     icon: <ImageIcon className="w-4 h-4" />,
   },
   {
     id: 'spawn',
     labelEn: 'Place Spawn / Flag / Bonus',
-    hintEn: 'Choose spawn or item type in Properties, then click on the map to place',
+    hintEn: 'Choose spawn or item type in the Inspector, then click on the map to place',
     group: 'entity',
     icon: <Flag className="w-4 h-4" />,
   },
   {
     id: 'collider',
     labelEn: 'Place Collider',
-    hintEn: 'Click to place circular collider and drag to set diameter (player radius = d/2, bullet = d/1.7)',
+    hintEn: 'Click to place a round collider and drag to set its size. It stops bullets, soldiers walk through',
     group: 'entity',
     icon: <CircleDot className="w-4 h-4" />,
   },
@@ -165,111 +164,105 @@ export const EDITOR_TOOLS: ReadonlyArray<EditorToolDescriptor> = [
   },
 ];
 
+/** The groups that stand behind one button */
+const FOLDED: Partial<Record<EditorToolDescriptor['group'], string>> = { polygon: 'Polygons', appearance: 'Paint', entity: 'Objects' };
+
+const FILTERS: ReadonlyArray<[SelectionFilterMode, string]> = [
+  ['all', 'Everything'],
+  ['polygons', 'Polygons'],
+  ['sceneries', 'Sceneries'],
+  ['entities', 'Spawns, colliders and bots'],
+];
+
+const ToolIcon: React.FC<{ tool: EditorToolDescriptor }> = ({ tool }) => (
+  <span aria-hidden="true" className="studio-icon">
+    {tool.icon}<i>{String.fromCodePoint(toolGlyphs[tool.id])}</i>
+  </span>
+);
+
+const buttonStyle = (active: boolean) => `relative rounded-lg flex flex-col items-center justify-center border transition-colors cursor-pointer ${
+  active
+    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 shadow-sm shadow-cyan-950'
+    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 border-transparent'
+}`;
+
 interface EditorToolRailProps {
   activeTool: EditorToolId;
   onSelectTool: (tool: EditorToolId) => void;
-  onOpenImageTrace: () => void;
-  snapToGrid: boolean;
-  onToggleGridSnap: () => void;
-  hasSelection: boolean;
-  onDuplicate: () => void;
-  onDelete: () => void;
+  selectionFilter: SelectionFilterMode;
+  onChangeSelectionFilter: (mode: SelectionFilterMode) => void;
 }
 
-export const EditorToolRail: React.FC<EditorToolRailProps> = ({
-  activeTool,
-  onSelectTool,
-  onOpenImageTrace,
-  snapToGrid,
-  onToggleGridSnap,
-  hasSelection,
-  onDuplicate,
-  onDelete,
-}) => {
+export const EditorToolRail: React.FC<EditorToolRailProps> = ({ activeTool, onSelectTool, selectionFilter, onChangeSelectionFilter }) => {
   const keys = useToolKeys();
-  let prevGroup: string | null = null;
+  const filtered = selectionFilter !== 'all';
+
+  const group = (first: EditorToolDescriptor, name: string) => {
+    const tools = EDITOR_TOOLS.filter((tool) => tool.group === first.group);
+    const active = tools.find((tool) => tool.id === activeTool);
+    return (
+      <MenuButton
+        side="right"
+        name={active ? `${t(name)}: ${t(active.labelEn)}` : t(name)}
+        title={tools.map((tool) => `${t(tool.labelEn)} [${keys[tool.id]}]`).join('\n')}
+        className={buttonStyle(!!active) + ' w-11 h-10 gap-0.5'}
+        button={<>
+          <ToolIcon tool={active ?? first} />
+          <span className="text-[9px] font-semibold leading-none">{t(name)}</span>
+          <ChevronRight className="absolute right-0 top-0.5 w-2.5 h-2.5 opacity-65" />
+        </>}
+      >
+        {tools.map((tool) => (
+          <MenuItem key={tool.id} radio checked={tool.id === activeTool} icon={<ToolIcon tool={tool} />} keys={keys[tool.id]} title={t(tool.hintEn)} onSelect={() => onSelectTool(tool.id)}>
+            {t(tool.labelEn)}
+          </MenuItem>
+        ))}
+      </MenuButton>
+    );
+  };
 
   return (
-    <aside className="w-[52px] shrink-0 bg-zinc-950 border-r border-zinc-800/90 py-2 flex flex-col items-center justify-between select-none overflow-y-auto">
-      <div className="flex flex-col items-center gap-1">
-        {EDITOR_TOOLS.map((tool) => {
-          const showSep = prevGroup !== null && prevGroup !== tool.group;
-          prevGroup = tool.group;
-          const active = activeTool === tool.id;
-          return (
-            <React.Fragment key={tool.id}>
-              {showSep && <div className="w-6 h-px bg-zinc-800 my-0.5" />}
-              <button
-                type="button"
-                onClick={() => onSelectTool(tool.id)}
-                aria-label={`${t(tool.labelEn)} (${keys[tool.id]})`}
-                aria-pressed={active}
-                title={`${t(tool.labelEn)} [${keys[tool.id]}]\n${t(tool.hintEn)}`}
-                className={`relative rounded-lg flex flex-col items-center justify-center transition-colors cursor-pointer ${tool.id === 'climb_tunnel' || tool.id === 'poly_shape' ? 'w-11 h-10 gap-0.5' : 'w-8 h-8'} ${
-                  active
-                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 shadow-sm shadow-cyan-950'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 border border-transparent'
-                }`}
-              >
-                <span aria-hidden="true" className="studio-icon">
-                  {tool.icon}<i>{String.fromCodePoint(toolGlyphs[tool.id])}</i>
-                </span>
-                {tool.id === 'climb_tunnel' || tool.id === 'poly_shape' ? (
-                  <span className="text-[9px] font-semibold leading-none">{t(tool.id === 'climb_tunnel' ? 'Tunnel' : 'Shapes')}</span>
-                ) : <span className="absolute right-0.5 bottom-0 text-[8px] font-mono opacity-65">{keys[tool.id]}</span>}
-              </button>
-            </React.Fragment>
-          );
-        })}
-
-        <div className="w-6 h-px bg-zinc-800 my-0.5" />
-        <button
-          type="button"
-          onClick={onOpenImageTrace}
-          title={t('Image → Polygons Vectorizer & Blueprint Underlay')}
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-emerald-400 hover:text-emerald-200 hover:bg-emerald-500/15 border border-transparent transition-colors cursor-pointer"
-        >
-          <Sparkles className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Bottom Quick Toggles */}
-      <div className="flex flex-col items-center gap-1 pt-2 border-t border-zinc-800/80 mt-2">
-        <button
-          type="button"
-          onClick={onToggleGridSnap}
-          aria-pressed={snapToGrid}
-          title={`${t('Toggle Grid Snap')} [G]`}
-          className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-            snapToGrid
-              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/50'
-              : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 border border-transparent'
-          }`}
-        >
-          <Magnet className="w-4 h-4" />
-          <span className="absolute right-0.5 bottom-0 text-[8px] font-mono opacity-65">G</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onDuplicate}
-          disabled={!hasSelection}
-          title={`${t('Duplicate selection')} (Ctrl+D)`}
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 disabled:opacity-30 cursor-pointer"
-        >
-          <Copy className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onDelete}
-          disabled={!hasSelection}
-          title={`${t('Delete selection')} (Delete)`}
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-red-300 hover:bg-red-500/15 disabled:opacity-30 cursor-pointer"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
-      </div>
+    <aside className="w-[52px] shrink-0 bg-zinc-950 border-r border-zinc-800/90 py-2 flex flex-col items-center gap-1 select-none overflow-y-auto">
+      {EDITOR_TOOLS.map((tool, i) => {
+        const previous = EDITOR_TOOLS[i - 1];
+        const folded = FOLDED[tool.group];
+        const starts = previous?.group !== tool.group;
+        if (folded && !starts) return null;
+        const active = activeTool === tool.id;
+        return (
+          <React.Fragment key={tool.id}>
+            {previous && starts && (previous.group === 'select' || tool.group === 'measure') && <div className="w-6 h-px shrink-0 bg-zinc-800 my-0.5" />}
+            {folded ? group(tool, folded) : (
+              <div className="flex items-stretch">
+                <button
+                  type="button"
+                  onClick={() => onSelectTool(tool.id)}
+                  aria-label={`${t(tool.labelEn)} (${keys[tool.id]})`}
+                  aria-pressed={active}
+                  title={`${t(tool.labelEn)} [${keys[tool.id]}]\n${t(tool.hintEn)}`}
+                  className={buttonStyle(active) + ' w-8 h-8'}
+                >
+                  <ToolIcon tool={tool} />
+                  <span className="absolute right-0.5 bottom-0 text-[8px] font-mono opacity-65">{keys[tool.id]}</span>
+                </button>
+                {tool.id === 'select' && (
+                  <MenuButton
+                    side="right"
+                    name={t('Selection filter')}
+                    title={t('Choose what clicking, the box and the lasso may select')}
+                    className={`w-3.5 rounded flex items-center justify-center cursor-pointer ${filtered ? 'bg-amber-500/25 text-amber-200' : 'text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800/80'}`}
+                    button={filtered ? <Filter className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                  >
+                    {FILTERS.map(([mode, label]) => (
+                      <MenuItem key={mode} radio checked={selectionFilter === mode} onSelect={() => onChangeSelectionFilter(mode)}>{t(label)}</MenuItem>
+                    ))}
+                  </MenuButton>
+                )}
+              </div>
+            )}
+          </React.Fragment>
+        );
+      })}
     </aside>
   );
 };

@@ -1,43 +1,55 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MapCompactEntry, MapFixAnalysisResponse, MapIndexEntry, SceneryFixIssueGroup } from '@shared/apiTypes';
 import { computePropCorners, isPropRenderable, PmsMapData } from '@shared/pmsParser';
+import { pointInTriInclusive } from '@shared/polygonGeometry';
 import { POLY_TYPES, SOLDIER_COLLISION, SPAWN_TYPES } from '@shared/soldatConstants';
 import type { ViewportEditorBridge } from '../editor/useEditorController';
 import {
   loadSoldatAssetImage,
   loadSoldatObjectSprites,
   ObjectSpritesBundle,
-  ProcessedImageAsset,
 } from '../renderer/assetLoader';
-import { renderMapOverlays, RulerMeasurement, spawnTypeName } from '../renderer/OverlayRenderer';
+import { renderMapOverlays, RulerMeasurement } from '../renderer/OverlayRenderer';
+import { outlineFollower } from '../renderer/terrainOutline';
+import { LayerChip, OutlineChip, OutlineMenu, overlayCounts, PolyTypesChip } from './OverlayLayerChips';
+import { MenuButton, MenuGroup, MenuItem } from './Menu';
+import { NeverUsePicture } from './NeverUsePicture';
+import { canvasToBlob, SINGLE_PASS_LIMIT } from '../renderer/FullSizeExporter';
+import type { ShownView } from '../renderer/mapFilm';
 import { SoldatWebGLRenderer } from '../renderer/SoldatWebGLRenderer';
 import { mapAssetSource } from '../renderer/mapAssetSource';
+import { propImageAlphaAt, SEE_THROUGH_ALPHA } from '../renderer/seeThrough';
+import type { PaletteCommand } from '../utils/commandSearch';
+import { copyPicture } from '../utils/copyPicture';
+import { jobRequest } from '../utils/jobRequest';
+import { reasonOf } from '../utils/mapCache';
+import { weatherKind, type WeatherKind } from '../renderer/weatherTexture';
+import { useWeatherFrame, useWeatherMotion } from './useLiveWeather';
 import { RenderLayerVisibility } from '../renderer/types';
-import { polyTypeName, t, tText } from '../i18n';
-import { findFloorBelow, pointInTriangle } from '../utils/mapGeometry';
+import { polyTypeName, spawnTypeName, t, tText } from '../i18n';
+import { findFloorBelow } from '../utils/mapGeometry';
+import { useDrawnOutlineColor } from '../utils/outlineColor';
+import { restartScenery, sceneryTime, setSceneryMotion, useInView, useSceneryMotion } from '../utils/sceneryMotion';
+import { isAnyModalOpen } from '../utils/useModalDismiss';
 import {
   AlertTriangle,
-  Bot,
   Camera,
+  ChevronDown,
+  Clapperboard,
   Columns2,
-  CircleDot,
+  Copy,
+  Ellipsis,
   Eye,
   Flag,
-  Gift,
-  Grid,
-  History,
+  Gamepad2,
+  Layers,
   LocateFixed,
   MapIcon,
   Maximize2,
-  Monitor,
   Pencil,
   PersonStanding,
   Ruler,
-  ShieldAlert,
-  Sparkles,
   Trash2,
-  Users,
   Wrench,
   X,
   ZoomIn,
@@ -54,38 +66,46 @@ interface MapViewportProps {
   layers: RenderLayerVisibility;
   onChangeLayers: (next: RenderLayerVisibility) => void;
   onOpenFullSizeModal: () => void;
-  onOpenWorkshopModal?: (tab?: 'fix' | 'optimize') => void;
+  onMakeFilm?: () => void;
+  /** Is told what the view shows, for a film of it */
+  shownView?: React.RefObject<ShownView | null>;
+  /** Holds what can be done with the view of a library map, for the command palette */
+  viewCommands?: React.RefObject<(() => PaletteCommand[]) | null>;
   previewModeBanner?: string | null;
   // Texels per world unit of the previewed `_o` layers (their quality): zooming past it shows their resolution limit
   previewLayerQuality?: number | null;
   onClearPreviewMode?: () => void;
-  // B5: second map drawn right of a draggable divider (same camera)
-  compare?: { key: string; label: string; data: PmsMapData } | null;
-  mainLabel?: string;
+  // Other versions of this map: each opens beside it in the comparison window, and so does the original of a preview
   compareCandidates?: Array<{ id: string; baseName: string }>;
   onStartCompare?: (mapId: string) => void;
   onCompareWithOriginal?: (() => void) | null;
-  onStopCompare?: () => void;
   editorBridge?: ViewportEditorBridge | null;
+  /** Stands over the map while the editor is open */
+  editorPanel?: React.ReactNode;
   onEditCurrentMap?: () => void;
 }
 
 interface ViewTransform {
   centerX: number;
   centerY: number;
-  zoom: number; // CSS pixels per 1.0 Soldat world unit (1.0 = 100% native game scale!)
+  zoom: number; // CSS pixels per world unit; at 1080p the game shows about 2.25
 }
 
 // Viewport tools remembered between sessions (per browser)
 const VIEWPORT_PREFS_KEY = 'soldat-map-studio.viewport.v1';
+
+const BAR_BUTTON = 'px-2 py-1 rounded text-xs font-medium border bg-zinc-900/90 text-zinc-300 border-zinc-800 hover:text-zinc-100 hover:border-zinc-700 flex items-center gap-1 cursor-pointer';
+/** What the button Objects turns on and off */
+const OBJECT_LAYERS = ['showFlags', 'showSpawns', 'showBonuses', 'showColliders', 'showWaypoints'] as const;
 
 // What a click on the map selects in the object inspector
 type PickFilter = 'all' | 'sceneries' | 'polygons';
 const PICK_FILTERS: PickFilter[] = ['all', 'sceneries', 'polygons'];
 
 interface ViewportPrefs {
+  showWeather: boolean;
   showFixIssues: boolean;
-  showPlayerView: boolean;
+  showPlayerView: boolean; // this and showSoldier take the clicks on the map, so they are not remembered
   playerAspect: number; // width / height of the player's screen
   showSoldier: boolean; // real-size soldier at the cursor
   showMinimap: boolean;
@@ -93,6 +113,7 @@ interface ViewportPrefs {
 }
 
 const DEFAULT_VIEWPORT_PREFS: ViewportPrefs = {
+  showWeather: true,
   showFixIssues: false,
   showPlayerView: false,
   playerAspect: 16 / 9,
@@ -163,14 +184,14 @@ function loadViewportPrefs(): ViewportPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(VIEWPORT_PREFS_KEY) || '{}');
     return {
+      showWeather: typeof raw.showWeather === 'boolean' ? raw.showWeather : DEFAULT_VIEWPORT_PREFS.showWeather,
       showFixIssues: typeof raw.showFixIssues === 'boolean' ? raw.showFixIssues : DEFAULT_VIEWPORT_PREFS.showFixIssues,
-      showPlayerView:
-        typeof raw.showPlayerView === 'boolean' ? raw.showPlayerView : DEFAULT_VIEWPORT_PREFS.showPlayerView,
+      showPlayerView: false,
       playerAspect:
         typeof raw.playerAspect === 'number' && raw.playerAspect > 1 && raw.playerAspect < 3
           ? raw.playerAspect
           : DEFAULT_VIEWPORT_PREFS.playerAspect,
-      showSoldier: typeof raw.showSoldier === 'boolean' ? raw.showSoldier : DEFAULT_VIEWPORT_PREFS.showSoldier,
+      showSoldier: false,
       showMinimap: typeof raw.showMinimap === 'boolean' ? raw.showMinimap : DEFAULT_VIEWPORT_PREFS.showMinimap,
       pickFilter: PICK_FILTERS.includes(raw.pickFilter) ? raw.pickFilter : DEFAULT_VIEWPORT_PREFS.pickFilter,
     };
@@ -222,32 +243,53 @@ function computeMinimapGeometry(map: PmsMapData): MinimapGeometry {
 const MAX_CAMERA_COORD = 250000;
 const MAX_INTERACTIVE_FB_DIM = 4096;
 
+/** Gives a canvas the device pixels of the view it covers. The same size is left alone: setting it clears the canvas. */
+function fitCanvas(canvas: HTMLCanvasElement, vw: number, vh: number) {
+  const scale = Math.min(window.devicePixelRatio || 1, MAX_INTERACTIVE_FB_DIM / vw, MAX_INTERACTIVE_FB_DIM / vh);
+  const width = Math.max(1, Math.round(vw * scale));
+  const height = Math.max(1, Math.round(vh * scale));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+}
+
+/** An empty canvas over the map. Marks are sized in CSS pixels, so they stay readable on 125–200 % display scaling. */
+function clearedOverlay(canvas: HTMLCanvasElement | null, vw: number, vh: number) {
+  if (!canvas) return null;
+  fitCanvas(canvas, vw, vh);
+  const ctx = canvas.getContext('2d');
+  ctx?.setTransform(canvas.width / vw, 0, 0, canvas.height / vh, 0, 0);
+  ctx?.clearRect(0, 0, vw, vh);
+  return ctx;
+}
+
 function clampCoord(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.max(-MAX_CAMERA_COORD, Math.min(MAX_CAMERA_COORD, v));
 }
 
 export const MapViewport: React.FC<MapViewportProps> = ({
-  mapEntry,
-  mapKey,
-  mapData,
-  actionsEnabled,
+  mapEntry: nextEntry,
+  mapKey: nextKey,
+  mapData: nextData,
+  actionsEnabled: actionsAllowed,
   loading,
   error,
   layers,
   onChangeLayers,
   onOpenFullSizeModal,
-  onOpenWorkshopModal,
+  onMakeFilm,
+  shownView,
+  viewCommands,
   previewModeBanner,
   previewLayerQuality,
   onClearPreviewMode,
-  compare = null,
-  mainLabel,
   compareCandidates = [],
   onStartCompare,
   onCompareWithOriginal = null,
-  onStopCompare,
   editorBridge = null,
+  editorPanel,
   onEditCurrentMap,
 }) => {
   const editorBridgeRef = useRef(editorBridge);
@@ -257,6 +299,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const editorCanvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<SoldatWebGLRenderer | null>(null);
   const prevMapIdentityRef = useRef<string | null>(null);
   const viewportSizeRef = useRef({ width: 800, height: 600 });
@@ -267,8 +310,22 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   const [mapReadyOnGpu, setMapReadyOnGpu] = useState(false);
   // The loading overlay stays until the new map is on the GPU, but never hides a failed load
   const [gpuLoadFailed, setGpuLoadFailed] = useState(false);
+  const [gpuRetry, setGpuRetry] = useState(0);
   const [glRestoreTick, setGlRestoreTick] = useState(0);
   const [contextLost, setContextLost] = useState(false);
+
+  // While another map of the library loads, the one before stays whole: picture, camera, marks and name change together.
+  // Only `next…` is the map that was asked for.
+  const nextIdentity = nextData ? nextKey ?? `${nextData.mapName}:${nextData.polygons.length}` : null;
+  const [shownIdentity, setShownIdentity] = useState<string | null>(null);
+  const lastShown = useRef<{ mapEntry: typeof nextEntry; mapKey: string | null; mapData: PmsMapData } | null>(null);
+  const before = mapReadyOnGpu && nextData && !editorBridge?.active && shownIdentity !== nextIdentity ? lastShown.current : null;
+  const waiting = before !== null;
+  const { mapEntry, mapKey, mapData } = before ?? { mapEntry: nextEntry, mapKey: nextKey, mapData: nextData };
+  const actionsEnabled = actionsAllowed && !waiting;
+  useLayoutEffect(() => {
+    if (!waiting) lastShown.current = mapReadyOnGpu && nextData && !editorBridge?.active ? { mapEntry: nextEntry, mapKey: nextKey, mapData: nextData } : null;
+  });
 
   // Cursor inspection & Ruler
   const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number } | null>(null);
@@ -276,37 +333,50 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   const [rulerMode, setRulerMode] = useState(false);
   const [ruler, setRuler] = useState<RulerMeasurement | null>(null);
   const [prefs, setPrefs] = useState<ViewportPrefs>(loadViewportPrefs);
+  // Only remember the visibility preference. A temporary effect never reaches the PMS
+  // header and yields to a new map or a change to Weather in the editor (including undo).
+  const [weatherPreview, setWeatherPreview] = useState<WeatherKind | null>(null);
+  useEffect(() => setWeatherPreview(null), [mapKey, mapData?.weather]);
+  const mapWeather = weatherKind(mapData?.weather);
+  const selectedWeather = weatherPreview ?? mapWeather;
+  const weather = useWeatherFrame(prefs.showWeather && mapData ? selectedWeather : null);
   useEffect(() => {
     try {
-      localStorage.setItem(VIEWPORT_PREFS_KEY, JSON.stringify(prefs));
+      const { showPlayerView: _view, showSoldier: _soldier, ...remembered } = prefs;
+      localStorage.setItem(VIEWPORT_PREFS_KEY, JSON.stringify(remembered));
     } catch {
       // Ignore (private window / blocked storage)
     }
   }, [prefs]);
+  useEffect(() => {
+    setPrefs((p) => (p.showPlayerView || p.showSoldier ? { ...p, showPlayerView: false, showSoldier: false } : p));
+  }, [editorBridge?.active]);
 
-  // B2: props with 1.7.1 size problems of the current map file (keyed by id + CRC, so an edited file is re-analyzed)
+  // Props with 1.7.1 size problems of the current map file (keyed by id + CRC, so an edited file is re-analyzed)
   const analysisKey = mapKey ? `${mapKey}:${mapEntry?.crc32 ?? ''}` : null;
-  const [fixAnalysis, setFixAnalysis] = useState<{ key: string; analysis: MapFixAnalysisResponse | null } | null>(
+  const [fixAnalysis, setFixAnalysis] = useState<{ key: string; analysis?: MapFixAnalysisResponse; error?: string } | null>(
     null
   );
   useEffect(() => {
-    if (!prefs.showFixIssues || !mapKey || !analysisKey || fixAnalysis?.key === analysisKey) return;
+    if (editorBridge?.active || !prefs.showFixIssues || !mapKey || !analysisKey) return;
+    // A failure is not kept: switching the button on again asks again
+    if (fixAnalysis?.key === analysisKey && fixAnalysis.analysis) return;
     let cancelled = false;
-    fetch(`/api/workshop/fix-analyze/${encodeURIComponent(mapKey)}?maxLen=24`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((analysis: MapFixAnalysisResponse | null) => {
+    setFixAnalysis(null);
+    jobRequest<MapFixAnalysisResponse>(`/api/workshop/fix-analyze/${encodeURIComponent(mapKey)}?maxLen=24`)
+      .then((analysis) => {
         if (!cancelled) setFixAnalysis({ key: analysisKey, analysis });
       })
-      .catch(() => {
-        if (!cancelled) setFixAnalysis({ key: analysisKey, analysis: null });
+      .catch((err) => {
+        if (!cancelled) setFixAnalysis({ key: analysisKey, error: err instanceof Error ? err.message : String(err) });
       });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefs.showFixIssues, analysisKey]);
+  }, [prefs.showFixIssues, analysisKey, editorBridge?.active]);
 
-  // B4: minimap snapshot of the whole map, taken from the main renderer when the map or layers change
+  // Minimap snapshot of the whole map, taken from the main renderer when the map or layers change
   const minimapCanvasRef = useRef<HTMLCanvasElement>(null);
   const minimapImageRef = useRef<HTMLCanvasElement | null>(null);
   const minimapSourceRef = useRef<{
@@ -335,65 +405,35 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   // so the minimap must never be captured from a frame that still shows the old map or old textures
   const gpuMapRef = useRef<PmsMapData | null>(null);
 
-  // B5: compare renderer (own WebGL context on its own canvas, remounted per compared map)
-  const compareCanvasRef = useRef<HTMLCanvasElement>(null);
-  const compareRendererRef = useRef<SoldatWebGLRenderer | null>(null);
-  const [compareReady, setCompareReady] = useState(false);
-  const [splitPct, setSplitPct] = useState(50);
-  const splitDragRef = useRef(false);
-  // Fixed position (from the button's rect): the viewport clips overflow, and a wrapped toolbar can put the
-  // button at either edge of the map area
-  const [compareMenuPos, setCompareMenuPos] = useState<{ left: number; top: number } | null>(null);
-  const compareMenuOpen = compareMenuPos !== null;
-  const setCompareMenuOpen = (open: boolean) => {
-    if (!open) setCompareMenuPos(null);
-  };
-  useEffect(() => {
-    if (!compareMenuOpen) return;
-    const close = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement | null)?.closest?.('[data-compare-menu]')) setCompareMenuOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [compareMenuOpen]);
+  const animateWeather = useWeatherMotion(
+    Boolean(mapReadyOnGpu && mapData && weather),
+    glCanvasRef
+  );
+  const gifsMove = useSceneryMotion();
+  const animateGifs = useInView(Boolean(gifsMove && mapReadyOnGpu && mapData), glCanvasRef);
+  const outlineColor = useDrawnOutlineColor();
 
-  // A GPU reset also takes the comparison canvas: its renderer is rebuilt once the context comes back
-  const [compareRestoreTick, setCompareRestoreTick] = useState(0);
+  const [copied, setCopied] = useState<{ said: string; failed?: boolean } | null>(null);
   useEffect(() => {
-    const canvas = compareCanvasRef.current;
-    if (!compare || !canvas) return;
-    const renderer = new SoldatWebGLRenderer(canvas);
-    compareRendererRef.current = renderer;
-    setCompareReady(false);
-    let cancelled = false;
-    let restored = false;
-    renderer
-      .loadMap(compare.data, { preferClassicBmp: layers.preferClassicBmp })
-      .then((applied) => {
-        if (!cancelled && applied) setCompareReady(true);
-      })
-      .catch((err) => console.warn('[MapViewport] Could not load the comparison map:', err));
-    const onContextLost = (ev: Event) => {
-      ev.preventDefault();
-      setCompareReady(false);
-    };
-    const onContextRestored = () => {
-      restored = true;
-      setCompareRestoreTick((t) => t + 1);
-    };
-    canvas.addEventListener('webglcontextlost', onContextLost, false);
-    canvas.addEventListener('webglcontextrestored', onContextRestored, false);
-    return () => {
-      cancelled = true;
-      canvas.removeEventListener('webglcontextlost', onContextLost, false);
-      canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
-      // After a restore the canvas keeps its new context for the next renderer, so it must not be lost again
-      renderer.destroy(!restored);
-      if (compareRendererRef.current === renderer) compareRendererRef.current = null;
-      setCompareReady(false);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compare?.key, compare?.data, layers.preferClassicBmp, compareRestoreTick]);
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  /** The picture on the screen with the marks that are switched on, without the tools and frames laid over it */
+  const copyView = async () => {
+    const picture = glCanvasRef.current, marks = overlayCanvasRef.current;
+    if (!picture || !marks) return;
+    const longest = Math.max(picture.width, picture.height), scale = Math.min(1, SINGLE_PASS_LIMIT / longest);
+    const canvas = document.createElement('canvas');
+    const width = canvas.width = Math.round(picture.width * scale), height = canvas.height = Math.round(picture.height * scale);
+    const ctx = canvas.getContext('2d')!;
+    for (const layer of [picture, marks]) ctx.drawImage(layer, 0, 0, width, height);
+    try {
+      setCopied({ said: await copyPicture(canvasToBlob(canvas, 'image/png').then((blob) => ({ picture: blob, width, height, smaller: scale < 1 }))) });
+    } catch (err) {
+      setCopied({ said: reasonOf(err), failed: true });
+    }
+  };
 
   const [inspection, setInspection] = useState<{
     worldX: number;
@@ -467,37 +507,6 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     };
   }, [glRestoreTick]);
 
-  // Ensure mouse release outside window never leaves drag state active
-  useEffect(() => {
-    const clearDrag = (event: Event) => {
-      dragRef.current = null;
-      // Only a release outside the viewport (or a lost focus) still owes the editor its pointer-up
-      if (editorBridgeRef.current?.active && editorPointerPendingRef.current) {
-        editorPointerPendingRef.current = false;
-        editorBridgeRef.current.onPointerUp({
-          outsideViewport: true,
-          cancelled: event.type === 'blur',
-          worldX: 0,
-          worldY: 0,
-          clientX: 0,
-          clientY: 0,
-          button: 0,
-          shiftKey: false,
-          altKey: false,
-          ctrlKey: false,
-          metaKey: false,
-          zoom: Math.max(0.02, transformRef.current.zoom || 0.5),
-        });
-      }
-    };
-    window.addEventListener('mouseup', clearDrag);
-    window.addEventListener('blur', clearDrag);
-    return () => {
-      window.removeEventListener('mouseup', clearDrag);
-      window.removeEventListener('blur', clearDrag);
-    };
-  }, []);
-
   const focusBounds = useCallback((b: { left: number; right: number; top: number; bottom: number }) => {
     const vw = Math.max(1, viewportSizeRef.current.width);
     const vh = Math.max(1, viewportSizeRef.current.height);
@@ -530,7 +539,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && inspection && inspection.hits.length > 1) {
         const target = e.target as HTMLElement | null;
         if (target && target !== document.body && !containerRef.current?.contains(target)) return;
-        if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
+        if (target?.matches('input, select, textarea, [role="slider"]')) return;
         if (document.querySelector('[role="dialog"]')) return;
         e.preventDefault();
         const step = e.key === 'ArrowDown' ? 1 : -1;
@@ -643,6 +652,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     };
   }, []);
 
+  const lastFit = useRef<ViewTransform | null>(null);
   const fitMapToViewport = useCallback(
     (target: PmsMapData, vw = viewportSize.width, vh = viewportSize.height) => {
       const b = target.polyBounds;
@@ -652,64 +662,89 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       const totalH = Math.max(16, b.height + padY * 2);
       const fitZoom = Math.min(Math.max(1, vw) / totalW, Math.max(1, vh) / totalH);
 
-      setTransform({
+      const fitted = {
         centerX: clampCoord((b.left + b.right) * 0.5),
         centerY: clampCoord((b.top + b.bottom) * 0.5),
         zoom: Math.max(0.02, Math.min(4.0, fitZoom)),
-      });
+      };
+      lastFit.current = fitted;
+      setTransform(fitted);
     },
     [viewportSize.width, viewportSize.height]
   );
 
+  // Fit again when side panels take space, unless the user has moved or zoomed the camera.
+  useEffect(() => {
+    const fit = lastFit.current;
+    if (mapData && fit && transform.zoom===fit.zoom && transform.centerX===fit.centerX && transform.centerY===fit.centerY) {
+      fitMapToViewport(mapData);
+    }
+  }, [fitMapToViewport]);
+
   // Load map onto GPU (preserve camera when toggling Classic 1.6 vs HD or toggling Live _f Preview on the same map!)
   useEffect(() => {
-    if (!mapData || !rendererRef.current) {
+    if (!nextData || !rendererRef.current) {
       setMapReadyOnGpu(false);
-      setGpuLoadFailed(!!mapData);
+      setGpuLoadFailed(!!nextData);
       prevMapIdentityRef.current = null;
       return;
     }
     let cancelled = false;
-    const mapIdentity = mapKey ?? `${mapData.mapName}:${mapData.polygons.length}`;
-    const isDifferentMap = prevMapIdentityRef.current !== mapIdentity;
-    prevMapIdentityRef.current = mapIdentity;
+    const isDifferentMap = prevMapIdentityRef.current !== nextIdentity;
+    prevMapIdentityRef.current = nextIdentity;
+    setGpuLoadFailed(false);
+    const fit = () => {
+      setRuler(null);
+      fitMapToViewport(nextData, viewportSizeRef.current.width, viewportSizeRef.current.height);
+    };
+    // Back on the map that still stands there, before the one after it had arrived
+    const stays = waiting || (isDifferentMap && mapReadyOnGpu && shownIdentity === nextIdentity);
 
     if (isDifferentMap) {
-      setMapReadyOnGpu(false);
-      setGpuLoadFailed(false);
-      setRuler(null);
-      fitMapToViewport(mapData);
+      if (!stays) {
+        setMapReadyOnGpu(false);
+        fit();
+      }
     } else if (
-      rendererRef.current.updateMapFast(mapData, { preferClassicBmp: layers.preferClassicBmp })
+      rendererRef.current.updateMapFast(nextData, { preferClassicBmp: layers.preferClassicBmp })
     ) {
-      gpuMapRef.current = mapData;
+      gpuMapRef.current = nextData;
+      if (stays) fit();
+      setShownIdentity(nextIdentity);
       setMapReadyOnGpu(true);
       return;
     }
 
     gpuMapRef.current = null;
     rendererRef.current
-      .loadMap(mapData, { preferClassicBmp: layers.preferClassicBmp })
+      .loadMap(nextData, { preferClassicBmp: layers.preferClassicBmp })
       .then((applied) => {
         // `applied` is false when a newer map load superseded this one (fast keyboard navigation)
         if (!cancelled && applied) {
-          gpuMapRef.current = mapData;
+          gpuMapRef.current = nextData;
+          if (isDifferentMap) restartScenery();
+          setShownIdentity(nextIdentity);
           setMapReadyOnGpu(true);
-          if (!isDifferentMap && rendererRef.current) {
+          if (stays) fit();
+          else if (!isDifferentMap && rendererRef.current) {
             setTransform((t) => ({ ...t }));
           }
         }
       })
       .catch((err) => {
         console.warn('[MapViewport] Could not load the map onto the GPU:', err);
-        if (!cancelled) setGpuLoadFailed(true);
+        if (!cancelled) {
+          if (stays) fit();
+          setMapReadyOnGpu(false);
+          setGpuLoadFailed(true);
+        }
       });
 
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapData, mapKey, layers.preferClassicBmp, glRestoreTick]);
+  }, [nextData, nextKey, layers.preferClassicBmp, glRestoreTick, gpuRetry]);
 
   // Compute current world camera bounds
   const currentWorldBounds = useMemo(() => {
@@ -726,9 +761,13 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     };
   }, [viewportSize.width, viewportSize.height, transform]);
 
+  useLayoutEffect(() => {
+    if (shownView) shownView.current = mapData && mapReadyOnGpu ? { map: mapData, bounds: currentWorldBounds, layers, outlineColor, weather: prefs.showWeather ? selectedWeather : null } : null;
+  });
+
   // Outlines are only meaningful while mapData has the file's prop order (not for an `_o` preview)
   const issueOverlay = useMemo(() => {
-    if (!prefs.showFixIssues || previewModeBanner || !mapData || !fixAnalysis?.analysis) return null;
+    if (editorBridge?.active || !prefs.showFixIssues || previewModeBanner || !mapData || !fixAnalysis?.analysis) return null;
     if (fixAnalysis.key !== analysisKey) return null;
     const outlines: number[][] = [];
     const byProp = new Map<number, SceneryFixIssueGroup>();
@@ -741,30 +780,19 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       }
     }
     return { outlines, byProp };
-  }, [prefs.showFixIssues, previewModeBanner, mapData, fixAnalysis, analysisKey]);
+  }, [prefs.showFixIssues, previewModeBanner, mapData, fixAnalysis, analysisKey, editorBridge?.active]);
+  // What the button says: still at work while there is neither a result nor an error for this map
+  const fixState = prefs.showFixIssues && !previewModeBanner && analysisKey ? (fixAnalysis?.key === analysisKey ? fixAnalysis : { key: analysisKey }) : undefined;
 
-  // Render WebGL2 + 2D Tactical Overlay whenever camera, layers, or map changes
+  // The WebGL2 picture. The marks and the editor's tools have canvases of their own below, so that changing them leaves it alone
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
-    const ovCanvas = overlayCanvasRef.current;
     const renderer = rendererRef.current;
-    if (!glCanvas || !ovCanvas || !renderer) return;
+    if (!glCanvas || !renderer) return;
 
     const vw = Math.max(1, viewportSize.width);
     const vh = Math.max(1, viewportSize.height);
-    const dpr = window.devicePixelRatio || 1;
-    const safeScale = Math.min(dpr, MAX_INTERACTIVE_FB_DIM / vw, MAX_INTERACTIVE_FB_DIM / vh);
-    const pixelW = Math.max(1, Math.round(vw * safeScale));
-    const pixelH = Math.max(1, Math.round(vh * safeScale));
-
-    if (glCanvas.width !== pixelW || glCanvas.height !== pixelH) {
-      glCanvas.width = pixelW;
-      glCanvas.height = pixelH;
-    }
-    if (ovCanvas.width !== pixelW || ovCanvas.height !== pixelH) {
-      ovCanvas.width = pixelW;
-      ovCanvas.height = pixelH;
-    }
+    fitCanvas(glCanvas, vw, vh);
 
     if (mapData && mapReadyOnGpu) {
       if (prefs.showMinimap && gpuMapRef.current === mapData) {
@@ -812,37 +840,29 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           }
         }
       }
-      renderer.render(currentWorldBounds, layers);
-      const ctx = ovCanvas.getContext('2d');
-      if (ctx) {
-        // Markers and labels are sized in CSS pixels, so they stay readable on 125–200 % display scaling
-        ctx.setTransform(pixelW / vw, 0, 0, pixelH / vh, 0, 0);
-        renderMapOverlays(ctx, vw, vh, mapData, {
-          bounds: currentWorldBounds,
-          layers,
-          sprites,
-          ruler,
-          highlightOutline:
-            !editorBridge?.active && inspection ? inspection.hits[inspection.selected]?.outline ?? null : null,
-          issueOutlines: !editorBridge?.active ? issueOverlay?.outlines ?? null : null,
-        });
-        if (editorBridge?.active) {
-          editorBridge.renderOverlay(ctx, vw, vh, currentWorldBounds);
+      // Animation leaves the minimap, the editor's tools and a picture in which nothing moves alone
+      const drawView = (now: number, animationOnly: boolean) => {
+        const time = animateGifs ? sceneryTime(now) : undefined;
+        if (weather) weather.update(transform, vw, vh, animateWeather ? now : 0);
+        if (!animationOnly || (animateWeather && weather) || renderer.hasNextPicture(time)) {
+          renderer.render(currentWorldBounds, layers, { weather, time });
         }
+      };
+      let drawnAt = performance.now();
+      drawView(drawnAt, false);
+      const weatherMoves = animateWeather && weather && renderer.hasWeatherPass();
+      if (weatherMoves || (animateGifs && renderer.hasAnimations())) {
+        let frame: number;
+        const animate = (now: number) => {
+          if (now - drawnAt >= 16 && !isAnyModalOpen()) {
+            drawnAt = now;
+            drawView(now, true);
+          }
+          frame = requestAnimationFrame(animate);
+        };
+        frame = requestAnimationFrame(animate);
+        return () => cancelAnimationFrame(frame);
       }
-      const cmpRenderer = compareRendererRef.current;
-      const cmpCanvas = compareCanvasRef.current;
-      if (compare && compareReady && cmpRenderer && cmpCanvas) {
-        if (cmpCanvas.width !== pixelW || cmpCanvas.height !== pixelH) {
-          cmpCanvas.width = pixelW;
-          cmpCanvas.height = pixelH;
-        }
-        cmpRenderer.render(currentWorldBounds, layers);
-      }
-    } else {
-      const ctx = ovCanvas.getContext('2d');
-      ctx?.setTransform(1, 0, 0, 1, 0, 0);
-      ctx?.clearRect(0, 0, pixelW, pixelH);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -851,18 +871,62 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     layers,
     mapData,
     mapReadyOnGpu,
+    weather,
+    animateWeather,
+    animateGifs,
+    prefs.showMinimap,
+    minimapRefreshTick,
+    editorBridge?.active,
+  ]);
+
+  const followOutline = useMemo(() => outlineFollower(), [mapKey]);
+  const [outlineTick, setOutlineTick] = useState(0);
+
+  // Markers, outlines and the ruler
+  useEffect(() => {
+    const vw = Math.max(1, viewportSize.width);
+    const vh = Math.max(1, viewportSize.height);
+    const ctx = clearedOverlay(overlayCanvasRef.current, vw, vh);
+    if (!ctx || !mapData || !mapReadyOnGpu) return;
+    const outlined = editorBridge?.active && layers.showOutline ? followOutline(mapData.polygons) : null;
+    renderMapOverlays(ctx, vw, vh, mapData, {
+      bounds: currentWorldBounds,
+      layers,
+      sprites,
+      ruler,
+      highlightOutline:
+        !editorBridge?.active && inspection ? inspection.hits[inspection.selected]?.outline ?? null : null,
+      issueOutlines: issueOverlay?.outlines ?? null,
+      exactPlaces: !!editorBridge?.active,
+      outlinePolygons: outlined?.polygons,
+      outlineColor,
+    });
+    if (!outlined?.wait) return;
+    const timer = window.setTimeout(() => setOutlineTick((n) => n + 1), outlined.wait);
+    return () => window.clearTimeout(timer);
+  }, [
+    viewportSize,
+    currentWorldBounds,
+    layers,
+    outlineColor,
+    mapData,
+    mapReadyOnGpu,
     sprites,
     ruler,
     inspection,
     issueOverlay,
-    prefs.showMinimap,
-    minimapRefreshTick,
-    compare,
-    compareReady,
     editorBridge?.active,
-    editorBridge?.overlayRevision,
-    editorBridge?.renderOverlay,
+    followOutline,
+    outlineTick,
   ]);
+
+  // What the editor's tools show: selection, handles, the shape being drawn, the brush circle
+  useEffect(() => {
+    const vw = Math.max(1, viewportSize.width);
+    const vh = Math.max(1, viewportSize.height);
+    const ctx = clearedOverlay(editorCanvasRef.current, vw, vh);
+    if (ctx && mapData && mapReadyOnGpu) editorBridgeRef.current?.renderOverlay(ctx, vw, vh, currentWorldBounds);
+  }, [viewportSize, currentWorldBounds, mapData, mapReadyOnGpu, editorBridge?.active, editorBridge?.renderOverlay]);
 
   // Minimap: snapshot + rectangle of the current camera view
   useEffect(() => {
@@ -912,14 +976,9 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (minimapDragRef.current) moveCameraFromMinimap(e.clientX, e.clientY);
-      if (splitDragRef.current && containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        setSplitPct(Math.min(98, Math.max(2, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)));
-      }
     };
     const onUp = () => {
       minimapDragRef.current = false;
-      splitDragRef.current = false;
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -945,9 +1004,18 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     [currentWorldBounds, transform.zoom]
   );
 
+  /** A button went down on the map and is still held: the drag goes on wherever the pointer is. */
+  const isPressed = () => dragRef.current !== null || editorPointerPendingRef.current;
+  const lastPressedRef = useRef<MouseEvent | null>(null);
+
+  /** Where the right button went down: a drag with it is no click */
+  const rightPressRef = useRef<{ x: number; y: number } | null>(null);
+
   const handleMouseDown = (e: React.MouseEvent) => {
+    if (e.button === 2) rightPressRef.current = { x: e.clientX, y: e.clientY };
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest('[data-map-ui]')) return; // clicks inside floating panels
+    lastPressedRef.current = e.nativeEvent;
     if (e.button === 1) e.preventDefault(); // Middle-button pan must not start the browser autoscroll
 
     if (editorBridgeRef.current?.active) {
@@ -1027,7 +1095,6 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   const pendingMoveRef = useRef<{
     clientX: number;
     clientY: number;
-    buttons: number;
     shiftKey: boolean;
     altKey: boolean;
     ctrlKey: boolean;
@@ -1074,7 +1141,6 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         worldY: w.y,
         clientX: ev.clientX,
         clientY: ev.clientY,
-        buttons: ev.buttons,
         shiftKey: ev.shiftKey,
         altKey: ev.altKey,
         ctrlKey: ev.ctrlKey,
@@ -1093,10 +1159,11 @@ export const MapViewport: React.FC<MapViewportProps> = ({
 
     const hitRadius = 14 / Math.max(0.02, transformRef.current.zoom || 0.5);
     for (const sp of mapData.spawnpoints) {
-      if (!sp.active) continue;
+      const meta = SPAWN_TYPES[sp.team];
+      const shown = meta?.category === 'flag' ? layers.showFlags : meta?.category === 'spawn' ? layers.showSpawns : layers.showBonuses;
+      if (!sp.active || !meta || !shown) continue;
       if (Math.hypot(sp.x - w.x, sp.y - w.y) <= hitRadius) {
-        const meta = SPAWN_TYPES[sp.team];
-        setHoverHint(`${meta ? spawnTypeName(meta) : `Spawn Team ${sp.team}`} (${sp.x}, ${sp.y})`);
+        setHoverHint(`${spawnTypeName(meta)} (${sp.x}, ${sp.y})`);
         return;
       }
     }
@@ -1105,7 +1172,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       for (const col of mapData.colliders) {
         if (!col.active) continue;
         if (Math.hypot(col.x - w.x, col.y - w.y) <= Math.max(hitRadius, col.radius * 0.5)) {
-          setHoverHint(t('Collider #{n} • Diameter: {d} px', { n: col.index + 1, d: Math.round(col.radius) }));
+          setHoverHint(t('Collider #{n} • Diameter: {d} units', { n: col.index + 1, d: Math.round(col.radius) }));
           return;
         }
       }
@@ -1116,7 +1183,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     for (let c = candidates.length - 1; c >= 0; c--) {
       const i = candidates[c];
       const poly = mapData.polygons[i];
-      if (pointInTriangle(w.x, w.y, poly.vertices[0], poly.vertices[1], poly.vertices[2])) {
+      if (pointInTriInclusive(w.x, w.y, poly.vertices[0], poly.vertices[1], poly.vertices[2])) {
         const pMeta = POLY_TYPES[poly.polyType];
         const bounceInfo =
           poly.polyType === 18 && poly.bounciness > 0
@@ -1134,11 +1201,10 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   processPendingMouseMoveRef.current = processPendingMouseMove;
 
   // Mouse moves are coalesced to one state update per animation frame (pan + hover + cursor HUD)
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const queueMouseMove = (e: MouseEvent) => {
     pendingMoveRef.current = {
       clientX: e.clientX,
       clientY: e.clientY,
-      buttons: e.buttons,
       shiftKey: e.shiftKey,
       altKey: e.altKey,
       ctrlKey: e.ctrlKey,
@@ -1186,7 +1252,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         if (issue) {
           hit.details.push([
             t('1.7.1 issue'),
-            `${issue.reasonLabelPl}: ${issue.pmsWidth}×${issue.pmsHeight} → ${issue.expectedWidth}×${issue.expectedHeight}`,
+            `${issue.reasonLabel}: ${issue.pmsWidth}×${issue.pmsHeight} → ${issue.expectedWidth}×${issue.expectedHeight}`,
           ]);
         }
       }
@@ -1205,32 +1271,40 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     });
   };
 
-  // A left click without dragging opens the object inspector for everything under the cursor
-  const handleMouseUp = (e?: React.MouseEvent) => {
+  // The button comes up, over the map or beside it. A left click without dragging opens the object inspector for
+  // everything under the cursor
+  const releasePress = (e: MouseEvent) => {
+    if (!isPressed()) return;
+    processPendingMouseMove(); // the last piece of a quick move may still wait for its frame
     const drag = dragRef.current;
     dragRef.current = null;
+    if (!containerRef.current?.contains(e.target as Node)) {
+      setCursorWorld(null);
+      setHoverHint(null);
+    }
     if (editorBridgeRef.current?.active) {
       if (!editorPointerPendingRef.current) return;
       editorPointerPendingRef.current = false;
-      const w = e ? clientToWorld(e.clientX, e.clientY) : cursorWorld ?? { x: 0, y: 0 };
+      const w = clientToWorld(e.clientX, e.clientY);
       editorBridgeRef.current.onPointerUp({
         worldX: w.x,
         worldY: w.y,
-        clientX: e?.clientX ?? 0,
-        clientY: e?.clientY ?? 0,
-        button: e?.button ?? 0,
-        shiftKey: Boolean(e?.shiftKey),
-        altKey: Boolean(e?.altKey),
-        ctrlKey: Boolean(e?.ctrlKey),
-        metaKey: Boolean(e?.metaKey),
+        clientX: e.clientX,
+        clientY: e.clientY,
+        button: e.button,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
         zoom: Math.max(0.02, transform.zoom || 0.5),
       });
       return;
     }
-    if (!e || !drag || drag.mode !== 'pan' || e.button !== 0 || !mapData) return;
+    if (!drag || drag.mode !== 'pan' || e.button !== 0 || !mapData) return;
     if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 4) return;
     // Player view / soldier tools: a click leaves them on the map instead of opening the inspector
     if (prefs.showPlayerView || prefs.showSoldier) {
+      if (e.detail > 1) return; // the second press of a double click, which fits the map
       const w = clientToWorld(e.clientX, e.clientY);
       const placed = placeTools(w.x, w.y, e.shiftKey);
       const id = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
@@ -1253,56 +1327,50 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     runPick(w.x, w.y, prefs.pickFilter);
   };
 
-  // Compute entity summary & special poly legend directly from parsed PMS mapData
-  const { entitySummary, presentSpecialPolyTypes } = useMemo(() => {
-    if (!mapData) {
-      return {
-        entitySummary: { flags: 0, spawns: 0, bonuses: 0, colliders: 0, specialPolys: 0 },
-        presentSpecialPolyTypes: [],
-      };
-    }
-
-    let flags = 0;
-    let spawns = 0;
-    let bonuses = 0;
-    for (const sp of mapData.spawnpoints) {
-      if (!sp.active) continue;
-      const meta = SPAWN_TYPES[sp.team];
-      if (!meta) continue;
-      if (meta.category === 'flag') flags++;
-      else if (meta.category === 'spawn') spawns++;
-      else bonuses++;
-    }
-
-    let specialPolys = 0;
-    const polyCounts = new Map<number, number>();
-    for (const p of mapData.polygons) {
-      if (POLY_TYPES[p.polyType]?.isSpecial) {
-        specialPolys++;
-        polyCounts.set(p.polyType, (polyCounts.get(p.polyType) || 0) + 1);
+  const pressRef = useRef({ move: queueMouseMove, release: releasePress });
+  pressRef.current = { move: queueMouseMove, release: releasePress };
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!isPressed()) return;
+      if (e.buttons) {
+        lastPressedRef.current = e;
+        pressRef.current.move(e);
+      } else {
+        // The release was missed (a dialog of the system took it): the drag ends where it was last seen
+        pressRef.current.release(lastPressedRef.current ?? e);
       }
-    }
-
-    const legend = Array.from(polyCounts.entries())
-      .map(([pt, count]) => ({ meta: POLY_TYPES[pt], count }))
-      .filter((x) => Boolean(x.meta))
-      .sort((a, b) => b.count - a.count);
-
-    let activeCols = 0;
-    for (const c of mapData.colliders) {
-      if (c.active) activeCols++;
-    }
-
-    return {
-      entitySummary: {
-        flags,
-        spawns,
-        bonuses,
-        colliders: activeCols,
-        specialPolys,
-      },
-      presentSpecialPolyTypes: legend,
     };
+    const onUp = (e: MouseEvent) => pressRef.current.release(e);
+    const onBlur = () => {
+      if (!isPressed()) return;
+      dragRef.current = null;
+      pendingMoveRef.current = null;
+      setCursorWorld(null);
+      if (editorPointerPendingRef.current) {
+        editorPointerPendingRef.current = false;
+        editorBridgeRef.current?.onPointerCancel();
+      }
+    };
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  // The numbers on the layer buttons and the legend of special polygon types, straight from the parsed map
+  const layerCounts = useMemo(() => (mapData ? overlayCounts(mapData) : undefined), [mapData]);
+  const presentSpecialPolyTypes = useMemo(() => {
+    const polyCounts = new Map<number, number>();
+    for (const p of mapData?.polygons ?? []) {
+      if (POLY_TYPES[p.polyType]?.isSpecial) polyCounts.set(p.polyType, (polyCounts.get(p.polyType) || 0) + 1);
+    }
+    return Array.from(polyCounts.entries())
+      .map(([pt, count]) => ({ meta: POLY_TYPES[pt], count }))
+      .sort((a, b) => b.count - a.count);
   }, [mapData]);
 
   const toggleLayer = (key: keyof RenderLayerVisibility) => {
@@ -1312,321 +1380,198 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     });
   };
 
-  const cycleFrontSceneryMode = () => {
-    if (!layers.showSceneryFront) {
-      onChangeLayers({ ...layers, showSceneryFront: true, frontSceneryOpacity: 1.0 });
-    } else if (layers.frontSceneryOpacity > 0.6) {
-      onChangeLayers({ ...layers, showSceneryFront: true, frontSceneryOpacity: 0.35 });
-    } else {
-      onChangeLayers({ ...layers, showSceneryFront: false, frontSceneryOpacity: 1.0 });
-    }
+  const showWeatherAs = (kind: WeatherKind | null) => {
+    setWeatherPreview(kind);
+    setPrefs((p) => ({ ...p, showWeather: true }));
   };
 
-  const toggleAllTactical = () => {
-    const anyOn =
-      layers.showFlags || layers.showSpawns || layers.showBonuses || layers.showColliders;
-    onChangeLayers({
-      ...layers,
-      showFlags: !anyOn,
-      showSpawns: !anyOn,
-      showBonuses: !anyOn,
-      showColliders: !anyOn,
-    });
-  };
+  const objectsShown = OBJECT_LAYERS.some((layer) => layers[layer]);
+  const seeThrough = layers.showSceneryFront && layers.frontSceneryOpacity < 1;
+  const toggleFixIssues = () => setPrefs((p) => ({ ...p, showFixIssues: !p.showFixIssues }));
+  const fixIssuesTitle = previewModeBanner
+    ? t('1.7.1 issue outlines are not available in preview mode')
+    : fixState?.error
+    ? t('The map could not be checked: {reason} Switch the button off and on to try again.', { reason: fixState.error })
+    : t('Outline sceneries with wrong sizes after moving to Soldat 1.7.1 (what _f fixes)');
 
   // The canvas renders in device pixels; past `quality` device px per world unit a baked layer is only enlarged
   const devicePxPerUnit = transform.zoom * (window.devicePixelRatio || 1);
+  const weatherNames = [t('No weather'), t('Rain'), t('Sandstorm'), t('Snow')];
+  // Sidebars can leave a narrow map even on a large desktop display.
+  const compactTools = viewportSize.width < 790;
+  const stackedHud = viewportSize.width < 590;
+  // How much of the bar has words: the row never breaks, and what is on must stay in sight
+  const barRoom = viewportSize.width - (prefs.showFixIssues ? 140 : 0);
+  const barLabels = barRoom >= 900, someLabels = barRoom >= 600;
+  const gameScale = GAME_PX_PER_UNIT_1080P / (window.devicePixelRatio || 1);
   const layerZoomHint =
     previewModeBanner && previewLayerQuality && devicePxPerUnit > previewLayerQuality * 1.15
       ? {
           zoom: Math.round(transform.zoom * 100),
           q: previewLayerQuality,
-          game: Math.round((GAME_PX_PER_UNIT_1080P / (window.devicePixelRatio || 1)) * 100),
+          game: Math.round(gameScale * 100),
         }
       : null;
 
+  const toggleRuler = () => {
+    setRulerMode((v) => !v);
+    if (rulerMode) setRuler(null);
+  };
+  const listCommands = (): PaletteCommand[] => {
+    const layer = (key: keyof RenderLayerVisibility, label: string): PaletteCommand => ({ id: 'layer-' + key, label, category: t('Layers'), words: t('show, hide'), run: () => toggleLayer(key) });
+    const view = (id: string, label: string, words: string, run: () => void): PaletteCommand => ({ id: 'view-' + id, label, category: t('Map view'), words, missing: mapData ? null : t('Open a map first'), run });
+    return [
+      view('fit', t('Fit'), t('whole map, zoom, middle'), () => mapData && fitMapToViewport(mapData)),
+      view('game-scale', t('Game scale'), t('zoom, size in the game'), () => setTransform((p) => ({ ...p, zoom: gameScale }))),
+      { ...view('copy', t('Copy this view as a picture'), t('clipboard, Discord, paste'), () => void copyView()), missing: actionsEnabled && mapReadyOnGpu && !contextLost ? null : t('Open a map first') },
+      view('minimap', t('Minimap'), t('small map, corner'), () => setPrefs((p) => ({ ...p, showMinimap: !p.showMinimap }))),
+      view('ruler', t('Ruler'), t('measure, distance'), toggleRuler),
+      view('soldier', t('Soldier'), t('player, real size'), () => setPrefs((p) => ({ ...p, showSoldier: !p.showSoldier }))),
+      view('player', t('Player view'), t('screen of a player, frame'), () => setPrefs((p) => ({ ...p, showPlayerView: !p.showPlayerView }))),
+      view('issues', t('1.7.1 issues'), t('wrong size, scenery, new version of the game'), toggleFixIssues),
+      view('weather-off', t('Weather preview') + ': ' + t('Off'), t('rain, snow, sand'), () => setPrefs((p) => ({ ...p, showWeather: false }))),
+      view('weather-auto', t('Weather preview') + ': ' + t('Auto ({effect})', { effect: weatherNames[mapWeather ?? 0] }), t('rain, snow, sand'), () => showWeatherAs(null)),
+      ...([1, 2, 3] as const).map((kind) => view('weather-' + kind, t('Test {effect}', { effect: weatherNames[kind] }), t('weather'), () => showWeatherAs(kind))),
+      view('gifs', t('GIFs'), t('animation, move, stop'), () => setSceneryMotion(!gifsMove)),
+      layer('showBackground', t('Background')), layer('showPolygons', t('Polygons')), layer('showSmoothEdges', t('Edges')),
+      layer('showSceneryBack', t('Back scenery')), layer('showSceneryMid', t('Mid scenery')), layer('showSceneryFront', t('Front scenery')),
+      { ...layer('showSceneryFront', t('Front scenery see-through')), id: 'layer-see-through', run: () => onChangeLayers({ ...layers, showSceneryFront: true, frontSceneryOpacity: seeThrough ? 1 : 0.35 }) },
+      layer('showFlags', t('Flags')), layer('showSpawns', t('Spawn points')), layer('showBonuses', t('Bonuses')), layer('showColliders', t('Colliders')), layer('showWaypoints', t('Bots')),
+      layer('showPolyTypes', t('Polygon types')), layer('showOutline', t('Outline')), layer('showWireframe', t('Wireframe')), layer('showGrid', t('Sectors')),
+      layer('preferClassicBmp', t('Old pictures (BMP)')), layer('pixelatedFilter', t('Pixels')),
+    ];
+  };
+  useLayoutEffect(() => { if (viewCommands) viewCommands.current = editorBridge?.active ? null : listCommands; });
+
+  // The same in the library and in the editor
+  const pictureItems = <>
+    <MenuItem checked={gifsMove} onSelect={() => setSceneryMotion(!gifsMove)}
+      title={t('Play the animated GIF scenery like the game does. Turned off, every GIF stands on its first picture, as in screenshots.')}>{t('GIFs')}{layerCounts?.gifs ? ` (${layerCounts.gifs})` : ''}</MenuItem>
+    <MenuItem checked={layers.preferClassicBmp} onSelect={() => toggleLayer('preferClassicBmp')}
+      title={t('Switch between OpenSoldat HD textures (.png) and classic Soldat 1.6 textures (.bmp)')}>{t('Old pictures (BMP)')}</MenuItem>
+    <MenuItem checked={layers.pixelatedFilter} onSelect={() => toggleLayer('pixelatedFilter')} title={t('Sharp GL_NEAREST pixel filtering (no blur when zoomed in)')}>{t('Pixels')}</MenuItem>
+    <MenuGroup title={t('Weather preview')}>
+      <MenuItem radio checked={!prefs.showWeather} onSelect={() => setPrefs((p) => ({ ...p, showWeather: false }))}>{t('Off')}</MenuItem>
+      <MenuItem radio checked={prefs.showWeather && !weatherPreview} onSelect={() => showWeatherAs(null)}
+        title={t('Try an effect without changing the map. Choose Auto to follow the PMS settings.')}>{t('Auto ({effect})', { effect: weatherNames[mapWeather ?? 0] })}</MenuItem>
+      {([1, 2, 3] as const).map((kind) => (
+        <MenuItem key={kind} radio checked={prefs.showWeather && weatherPreview === kind} onSelect={() => showWeatherAs(kind)}>{t('Test {effect}', { effect: weatherNames[kind] })}</MenuItem>
+      ))}
+    </MenuGroup>
+  </>;
+  const screenshotLabel = Boolean(editorBridge?.active) || barLabels;
+  const screenshotButton = (
+    <button
+      type="button"
+      onClick={onOpenFullSizeModal}
+      disabled={!actionsEnabled}
+      title={t('Full-size map screenshot (100% / custom scale)')}
+      aria-label={t('Screenshot')}
+      className="flex items-center gap-1.5 px-2 py-1 rounded border border-emerald-600 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+    >
+      <Camera className="w-3.5 h-3.5" />
+      {screenshotLabel && t('Screenshot')}
+    </button>
+  );
+
   return (
     <main className="flex-1 min-w-0 relative bg-zinc-950 flex flex-col h-full overflow-hidden select-none">
-      {/* Top Floating Layer & Tactical Toolbar */}
+      {/* The bar above the map: one row in the library, the short one of the editor while that is open */}
+      {editorBridge?.active ? (
       <div className="z-20 bg-zinc-900/95 border-b border-zinc-800 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
-        {/* Classic Layers Group */}
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mr-0.5">
-            {t('View:')}
-          </span>
-          <LayerChip
-            active={layers.showBackground}
-            onClick={() => toggleLayer('showBackground')}
-            label={t('Background')}
-            title={t('Map background gradient')}
-          />
-          <LayerChip
-            active={layers.showPolygons}
-            onClick={() => toggleLayer('showPolygons')}
-            label={t('Polygons')}
-            title={t('Terrain textures and geometry')}
-          />
-          <LayerChip
-            active={layers.showSmoothEdges}
-            onClick={() => toggleLayer('showSmoothEdges')}
-            icon={<Sparkles className="w-3 h-3 text-emerald-400" />}
-            label={t('Edges')}
-            title={t('OpenSoldat smoothed terrain edges (textures/edges/)')}
-          />
-          <LayerChip
-            active={layers.showSceneryBack}
-            onClick={() => toggleLayer('showSceneryBack')}
-            label={t('Back scenery')}
-            title={t('Sceneries on layer 0 (behind the player)')}
-          />
-          <LayerChip
-            active={layers.showSceneryMid}
-            onClick={() => toggleLayer('showSceneryMid')}
-            label={t('Mid scenery')}
-            title={t('Sceneries on layer 1 (in front of the player, behind polygons)')}
-          />
-          <button
-            type="button"
-            onClick={cycleFrontSceneryMode}
-            title={t('Click to cycle cover (front sceneries): full 100% -> X-ray 35% -> hidden')}
-            className={`px-2 py-1 rounded text-xs font-medium border transition-colors flex items-center gap-1 cursor-pointer ${
-              !layers.showSceneryFront
-                ? 'bg-zinc-900 text-zinc-500 border-zinc-800'
-                : layers.frontSceneryOpacity < 1
-                ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
-                : 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            {!layers.showSceneryFront
-              ? t('Cover: off')
-              : layers.frontSceneryOpacity < 1
-              ? t('Cover: X-ray')
-              : t('Front scenery')}
-          </button>
-
-          <LayerChip
-            active={layers.preferClassicBmp}
-            onClick={() => toggleLayer('preferClassicBmp')}
-            icon={<History className="w-3 h-3 text-amber-400" />}
-            label={layers.preferClassicBmp ? 'BMP 1.6' : 'HD PNG'}
-            title={t('Switch between OpenSoldat HD textures (.png) and classic Soldat 1.6 textures (.bmp)')}
-            accent="amber"
-          />
-
-          <LayerChip
-            active={layers.pixelatedFilter}
-            onClick={() => toggleLayer('pixelatedFilter')}
-            label={t('Pixels')}
-            title={t('Sharp GL_NEAREST pixel filtering (no blur when zoomed in)')}
-          />
-
-          <div className="w-px h-4 bg-zinc-800 mx-0.5" />
-
-          {/* Tactical Overlays */}
-          <LayerChip
-            active={layers.showFlags}
-            onClick={() => toggleLayer('showFlags')}
-            icon={<Flag className="w-3.5 h-3.5 text-red-400" />}
-            label={t('Flags')}
-            badge={entitySummary.flags}
-            accent="rose"
-          />
-          <LayerChip
-            active={layers.showSpawns}
-            onClick={() => toggleLayer('showSpawns')}
-            icon={<Users className="w-3.5 h-3.5 text-sky-400" />}
-            label={t('Spawn points')}
-            badge={entitySummary.spawns}
-            accent="sky"
-          />
-          <LayerChip
-            active={layers.showBonuses}
-            onClick={() => toggleLayer('showBonuses')}
-            icon={<Gift className="w-3.5 h-3.5 text-emerald-400" />}
-            label={t('Bonuses')}
-            badge={entitySummary.bonuses}
-            accent="emerald"
-          />
-          <LayerChip
-            active={layers.showColliders}
-            onClick={() => toggleLayer('showColliders')}
-            icon={<CircleDot className="w-3.5 h-3.5 text-cyan-400" />}
-            label={t('Colliders')}
-            badge={entitySummary.colliders}
-            accent="cyan"
-          />
-          <LayerChip
-            active={layers.showPolyTypes}
-            onClick={() => toggleLayer('showPolyTypes')}
-            icon={<ShieldAlert className="w-3.5 h-3.5 text-amber-400" />}
-            label={t('Poly physics')}
-            badge={entitySummary.specialPolys}
-            accent="amber"
-          />
-          <LayerChip
-            active={layers.showWireframe}
-            onClick={() => toggleLayer('showWireframe')}
-            label={t('Wireframe')}
-            title={t('Triangle mesh (wireframe)')}
-          />
-          <LayerChip
-            active={layers.showWaypoints}
-            onClick={() => toggleLayer('showWaypoints')}
-            icon={<Bot className="w-3.5 h-3.5 text-yellow-400" />}
-            label={t('Bots')}
-            badge={mapEntry?.activeWaypointCount}
-          />
-          <LayerChip
-            active={layers.showGrid}
-            onClick={() => toggleLayer('showGrid')}
-            icon={<Grid className="w-3.5 h-3.5 text-zinc-400" />}
-            label={t('Sectors')}
-          />
-          <LayerChip
-            active={prefs.showFixIssues}
-            onClick={() => setPrefs((p) => ({ ...p, showFixIssues: !p.showFixIssues }))}
-            icon={<AlertTriangle className="w-3.5 h-3.5 text-amber-400" />}
-            label={t('1.7.1 issues')}
-            title={
-              previewModeBanner
-                ? t('1.7.1 issue outlines are not available in preview mode')
-                : t('Outline sceneries with wrong sizes after moving to Soldat 1.7.1 (what _f fixes)')
-            }
-            badge={issueOverlay?.byProp.size}
-            accent="amber"
-          />
-
-          <button
-            type="button"
-            onClick={toggleAllTactical}
-            className="ml-0.5 px-2 py-1 rounded text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
-            title={t('Toggle all objects (flags + spawn points + bonuses + colliders)')}
-          >
-            {t('All objects')}
-          </button>
+        <div className="flex flex-wrap items-center gap-1 min-w-0 max-h-[24vh] overflow-y-auto overscroll-contain">
+          <MenuButton className={BAR_BUTTON} button={<><Eye className="w-3.5 h-3.5" />{t('View')}<ChevronDown className="w-3 h-3" /></>}>
+            <MenuItem checked={layers.showBackground} onSelect={() => toggleLayer('showBackground')}>{t('Background')}</MenuItem>
+            <MenuItem checked={layers.showSmoothEdges} onSelect={() => toggleLayer('showSmoothEdges')} title={t('OpenSoldat smoothed terrain edges (textures/edges/)')}>{t('Edges')}</MenuItem>
+            <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')} title={t('Triangle mesh (wireframe)')}>{t('Wireframe')}</MenuItem>
+            <MenuItem checked={layers.showGrid} onSelect={() => toggleLayer('showGrid')}>{t('Sectors')}</MenuItem>
+            <MenuItem checked={editorBridge.reachShown} onSelect={editorBridge.onToggleReach} title={t('Colours the places a soldier reaches from the starts by running, jumping and with the jets')}>{t('Where a soldier can get to')}</MenuItem>
+            {pictureItems}
+          </MenuButton>
+          <PolyTypesChip active={layers.showPolyTypes} onClick={() => toggleLayer('showPolyTypes')} count={layerCounts?.specialPolys} />
+          <OutlineChip active={layers.showOutline} onClick={() => toggleLayer('showOutline')} />
         </div>
-
-        {/* Primary Actions: Workshop (_f / _o) + 100% Full Size Screenshot */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {compare ? (
-            <button
-              type="button"
-              onClick={() => onStopCompare?.()}
-              title={t('End the comparison of two map versions')}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer shrink-0"
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">{t('End comparison')}</span>
-            </button>
-          ) : (
-            (compareCandidates.length > 0 || onCompareWithOriginal) &&
-            onStartCompare && (
-              <div className="relative" data-compare-menu>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    if (compareMenuOpen) {
-                      setCompareMenuPos(null);
-                      return;
-                    }
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const menuWidth = 256;
-                    setCompareMenuPos({
-                      left: Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth)),
-                      top: rect.bottom + 4,
-                    });
-                  }}
-                  aria-expanded={compareMenuOpen}
-                  title={t('Compare with another version of this map (slider)')}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-sky-500/40 text-sky-100 text-xs font-semibold cursor-pointer shrink-0"
-                >
-                  <Columns2 className="w-3.5 h-3.5 text-sky-300" />
-                  <span className="hidden xl:inline">{t('Compare')}</span>
-                </button>
-                {/* In <body>: inside the toolbar's stacking context the preview banner below would cover it */}
-                {compareMenuPos &&
-                  createPortal(
-                  <div
-                    data-compare-menu
-                    className="fixed z-50 w-64 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl py-1 text-xs"
-                    style={{ left: compareMenuPos.left, top: compareMenuPos.top }}
-                  >
-                    <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-500">
-                      {t('Compare with (on the right)')}
-                    </div>
-                    {onCompareWithOriginal && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCompareMenuOpen(false);
-                          onCompareWithOriginal();
-                        }}
-                        className="w-full text-left px-3 py-1.5 hover:bg-zinc-800 text-zinc-100 cursor-pointer"
-                      >
-                        {t("This map's original (before changes)")}
-                      </button>
-                    )}
-                    {compareCandidates.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => {
-                          setCompareMenuOpen(false);
-                          onStartCompare(c.id);
-                        }}
-                        className="w-full text-left px-3 py-1.5 hover:bg-zinc-800 font-mono text-zinc-100 truncate cursor-pointer"
-                      >
-                        {c.baseName}
-                      </button>
-                    ))}
-                  </div>,
-                  document.body
-                )}
-              </div>
-            )
-          )}
-          {!editorBridge?.active && onEditCurrentMap && (
-            <button
-              type="button"
-              onClick={onEditCurrentMap}
-              disabled={!mapData}
-              title={t('Open this map in the interactive Map Editor')}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shadow-lg shadow-cyan-950/50 disabled:opacity-40 transition-all cursor-pointer shrink-0"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>{t('Edit map')}</span>
-            </button>
-          )}
-          {!editorBridge?.active && onOpenWorkshopModal && (
-            <button
-              type="button"
-              onClick={() => onOpenWorkshopModal('fix')}
-              disabled={!actionsEnabled}
-              title={t(
-                'Fix sceneries stretched by Soldat 1.7.1 (_f.pms) or merge scenery layers with Optimize Sceneries (_o.pms)'
-              )}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg shadow-amber-950/50 disabled:opacity-40 transition-all cursor-pointer shrink-0"
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span className="hidden 2xl:inline">{t('Fix 1.7.1 / Optimize (_f / _o)')}</span>
-              <span className="2xl:hidden">_f / _o</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onOpenFullSizeModal}
-            disabled={!actionsEnabled}
-            title={t('Full-size map screenshot (100% / custom scale)')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-950/50 disabled:opacity-40 transition-all cursor-pointer shrink-0"
-          >
-            <Camera className="w-4 h-4" />
-            <span className="hidden 2xl:inline">{t('Full-size screenshot (100%)')}</span>
-            <span className="2xl:hidden">{t('Screenshot')}</span>
-          </button>
-        </div>
+        {screenshotButton}
       </div>
+      ) : (
+      <div role="toolbar" aria-label={t('Map view')} className="z-20 bg-zinc-900/95 border-b border-zinc-800 px-3 py-1.5 flex items-center gap-1 overflow-x-auto [&>*]:shrink-0">
+        {onEditCurrentMap && (
+          <button
+            type="button"
+            onClick={onEditCurrentMap}
+            disabled={!actionsEnabled || !mapData || loading}
+            title={t('Open this map in the interactive Map Editor')}
+            aria-label={t('Edit map')}
+            className="flex items-center gap-1.5 px-2 py-1 rounded border border-cyan-600 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            {someLabels && t('Edit map')}
+          </button>
+        )}
+        <MenuButton name={t('Layers')} title={t('What the picture of the map shows')} className={BAR_BUTTON}
+          button={<><Layers className="w-3.5 h-3.5" />{someLabels && t('Layers')}<ChevronDown className="w-3 h-3" /></>}>
+          <MenuItem checked={layers.showBackground} onSelect={() => toggleLayer('showBackground')} title={t('Map background gradient')}>{t('Background')}</MenuItem>
+          <MenuItem checked={layers.showPolygons} onSelect={() => toggleLayer('showPolygons')} title={t('Terrain textures and geometry')}>{t('Polygons')}</MenuItem>
+          <MenuItem checked={layers.showSmoothEdges} onSelect={() => toggleLayer('showSmoothEdges')} title={t('OpenSoldat smoothed terrain edges (textures/edges/)')}>{t('Edges')}</MenuItem>
+          <MenuItem checked={layers.showSceneryBack} onSelect={() => toggleLayer('showSceneryBack')} title={t('Sceneries on layer 0 (behind the player)')}>{t('Back scenery')}</MenuItem>
+          <MenuItem checked={layers.showSceneryMid} onSelect={() => toggleLayer('showSceneryMid')} title={t('Sceneries on layer 1 (in front of the player, behind polygons)')}>{t('Mid scenery')}</MenuItem>
+          <MenuItem checked={layers.showSceneryFront} onSelect={() => toggleLayer('showSceneryFront')} title={t('Sceneries on layer 2 (in front of everything, they hide the player)')}>{t('Front scenery')}</MenuItem>
+          <MenuItem checked={seeThrough} onSelect={() => onChangeLayers({ ...layers, showSceneryFront: true, frontSceneryOpacity: seeThrough ? 1 : 0.35 })}
+            title={t('Shows what lies behind the front scenery')}>{t('Front scenery see-through')}</MenuItem>
+          {pictureItems}
+        </MenuButton>
+        <span className="inline-flex items-stretch">
+          <button type="button" onClick={() => onChangeLayers({ ...layers, ...Object.fromEntries(OBJECT_LAYERS.map((layer) => [layer, !objectsShown])) })}
+            aria-pressed={objectsShown} aria-label={t('Objects')} title={t('Flags, spawn points, bonuses, colliders and bot paths: all on or all off')}
+            className={`px-2 py-1 rounded-l text-xs font-medium border transition-colors flex items-center gap-1 cursor-pointer ${
+              objectsShown ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40' : 'bg-zinc-900/90 text-zinc-400 border-zinc-800 hover:text-zinc-200'}`}>
+            <Flag className="w-3.5 h-3.5" />
+            {barLabels && t('Objects')}
+          </button>
+          <MenuButton name={t('Choose the objects')} title={t('Choose the objects')} button={<ChevronDown className="w-3 h-3" />}
+            className="px-1 rounded-r border border-l-0 bg-zinc-900/90 text-zinc-300 border-zinc-800 hover:text-zinc-100 flex items-center cursor-pointer">
+            {([['showFlags', t('Flags'), layerCounts?.flags], ['showSpawns', t('Spawn points'), layerCounts?.spawns], ['showBonuses', t('Bonuses'), layerCounts?.bonuses],
+              ['showColliders', t('Colliders'), layerCounts?.colliders], ['showWaypoints', t('Bots'), layerCounts?.waypoints]] as const).map(([layer, label, count]) => (
+              <MenuItem key={layer} checked={layers[layer]} onSelect={() => toggleLayer(layer)}>{label}{count ? ` (${count})` : ''}</MenuItem>
+            ))}
+          </MenuButton>
+        </span>
+        <PolyTypesChip iconOnly={!barLabels} active={layers.showPolyTypes} onClick={() => toggleLayer('showPolyTypes')} count={layerCounts?.specialPolys} />
+        <OutlineMenu iconOnly={!barLabels} active={layers.showOutline} onClick={() => toggleLayer('showOutline')} />
+        {/* Only while it is on: the outlines on the map do not say that nothing was found */}
+        {prefs.showFixIssues && <LayerChip active iconOnly={!barLabels} onClick={toggleFixIssues}
+          icon={<AlertTriangle className="w-3.5 h-3.5 text-amber-400" />} label={t('1.7.1 issues')} title={fixIssuesTitle}
+          badge={fixState && (fixState.error ? t('failed') : fixState.analysis ? issueOverlay?.byProp.size || t('nothing found') : '…')} accent="amber" />}
+        <span className="flex-1" />
+        {compareCandidates.length > 0 || onCompareWithOriginal ? (
+          <MenuButton name={t('Compare')} title={t('Compare with another version of this map')} className={BAR_BUTTON}
+            button={<><Columns2 className="w-3.5 h-3.5 text-sky-300" />{barLabels && t('Compare')}<ChevronDown className="w-3 h-3" /></>}>
+            <MenuGroup title={t('Compare with')}>
+              {onCompareWithOriginal && <MenuItem onSelect={onCompareWithOriginal}>{t("This map's original (before changes)")}</MenuItem>}
+              {compareCandidates.map((c) => <MenuItem key={c.id} onSelect={() => onStartCompare?.(c.id)}>{c.baseName}</MenuItem>)}
+            </MenuGroup>
+          </MenuButton>
+        ) : (
+          <button type="button" disabled aria-label={t('Compare')} className={BAR_BUTTON + ' opacity-40'}
+            title={t('This map has no other version (_f, _o …). Copies with other names are in the map details.')}>
+            <Columns2 className="w-3.5 h-3.5" />
+            {barLabels && t('Compare')}
+          </button>
+        )}
+        {screenshotButton}
+        <MenuButton name={t('More')} title={t('More for the map view')} className={BAR_BUTTON}
+          button={<>{barLabels ? t('More') : <Ellipsis className="w-3.5 h-3.5" />}<ChevronDown className="w-3 h-3" /></>}>
+          {actionsEnabled && mapReadyOnGpu && !contextLost && (
+            <MenuItem icon={<Copy className="w-3.5 h-3.5 text-emerald-400" />} onSelect={copyView}
+              title={t('Copies what the map view shows now, to paste into Discord, a forum or a paint program')}>{t('Copy this view as a picture')}</MenuItem>
+          )}
+          {actionsEnabled && onMakeFilm && <MenuItem icon={<Clapperboard className="w-3.5 h-3.5 text-emerald-400" />} onSelect={onMakeFilm}>{t('Make a short film')}</MenuItem>}
+          <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')} title={t('Triangle mesh (wireframe)')}>{t('Wireframe')}</MenuItem>
+          <MenuItem checked={layers.showGrid} onSelect={() => toggleLayer('showGrid')}>{t('Sectors')}</MenuItem>
+          <MenuItem checked={prefs.showFixIssues} onSelect={toggleFixIssues} title={fixIssuesTitle}>{t('1.7.1 issues')}</MenuItem>
+        </MenuButton>
+      </div>
+      )}
 
       {/* Live Preview Mode Banner (when inspecting _f Scenery Repair Before/After) */}
       {previewModeBanner && (
@@ -1643,7 +1588,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
                   )}{' '}
                   <button
                     type="button"
-                    onClick={() => setTransform((p) => ({ ...p, zoom: GAME_PX_PER_UNIT_1080P / (window.devicePixelRatio || 1) }))}
+                    onClick={() => setTransform((p) => ({ ...p, zoom: gameScale }))}
                     title={t('Zoom to the in-game scale at 1080p')}
                     className="underline decoration-dotted hover:text-amber-100 cursor-pointer"
                   >
@@ -1669,10 +1614,12 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       <div
         ref={containerRef}
         onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
+        onMouseMove={(e) => {
+          // What follows the pointer stays where it was when the pointer goes to a panel over the map
+          if (!isPressed() && !(editorBridge?.active && (e.target as HTMLElement).closest('[data-map-ui]'))) queueMouseMove(e.nativeEvent);
+        }}
         onMouseLeave={() => {
-          handleMouseUp();
+          if (isPressed()) return;
           pendingMoveRef.current = null; // a queued frame must not resurrect the HUD after leaving
           setCursorWorld(null);
           setHoverHint(null);
@@ -1688,16 +1635,22 @@ export const MapViewport: React.FC<MapViewportProps> = ({
             });
             return;
           }
+          // Its two clicks opened the object inspector
+          setInspection(null);
           if (mapData) fitMapToViewport(mapData);
         }}
         onContextMenu={(e) => {
           if ((e.target as HTMLElement).closest('[data-map-ui]')) return;
           if (editorBridge?.active) {
-            const w = clientToWorld(e.clientX, e.clientY);
+            const w = clientToWorld(e.clientX, e.clientY), from = rightPressRef.current;
+            rightPressRef.current = null;
             if (
+              (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4) ||
               editorBridge.onContextMenu({
                 worldX: w.x,
                 worldY: w.y,
+                clientX: e.clientX,
+                clientY: e.clientY,
                 zoom: Math.max(0.02, transform.zoom || 0.5),
               })
             ) {
@@ -1714,23 +1667,33 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           rulerMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
         }`}
       >
-        <canvas ref={glCanvasRef} className="absolute inset-0 w-full h-full block" />
-        {compare && (
-          <canvas
-            key={`${compare.key}|${layers.preferClassicBmp}`}
-            ref={compareCanvasRef}
-            className="absolute inset-0 w-full h-full block pointer-events-none"
-            style={{ clipPath: `inset(0 0 0 ${splitPct}%)` }}
-          />
-        )}
+        <canvas
+          ref={glCanvasRef}
+          className="absolute inset-0 w-full h-full block"
+          style={{ visibility: mapData && mapReadyOnGpu ? 'visible' : 'hidden' }}
+        />
         <canvas
           ref={overlayCanvasRef}
           className="absolute inset-0 w-full h-full block pointer-events-none"
         />
+        {editorBridge?.active && (
+          <canvas ref={editorCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
+        )}
+        {editorBridge?.active && editorPanel}
 
         {/* Loading / Error Overlays */}
-        {(loading || (mapData && !mapReadyOnGpu && !contextLost && !gpuLoadFailed)) && (
-          <div className="absolute inset-0 bg-zinc-950/50 backdrop-blur-[2px] flex items-center justify-center z-10 pointer-events-none">
+        {gpuLoadFailed && mapData && !contextLost && !loading && !error && (
+          <div data-map-ui role="alert" className="absolute inset-0 z-30 flex flex-col gap-3 items-center justify-center bg-zinc-950/90 p-4 text-center text-xs text-amber-100 cursor-default">
+            {t('The map preview could not be loaded onto the GPU.')}
+            <button type="button" className="rounded border border-amber-500/50 px-3 py-1.5 hover:bg-amber-500/15"
+              onClick={() => setGpuRetry((n) => n + 1)}>
+              {t('Retry')}
+            </button>
+          </div>
+        )}
+        {/* It fades in after a moment, so that a map that is there at once brings no dark flash */}
+        {(loading || waiting || (mapData && !mapReadyOnGpu && !contextLost && !gpuLoadFailed)) && (
+          <div className="absolute inset-0 bg-zinc-950/50 backdrop-blur-[2px] flex items-center justify-center z-10 pointer-events-none animate-[appear_150ms_200ms_both]">
             <div className="bg-zinc-900 border border-zinc-700 px-4 py-2 rounded-lg text-xs text-zinc-200 shadow-xl">
               {t('Loading the map and textures onto the GPU...')}
             </div>
@@ -1755,19 +1718,26 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           </div>
         )}
 
+        {copied && (
+          <div role={copied.failed ? 'alert' : 'status'} className={`absolute top-16 left-1/2 z-20 max-w-md -translate-x-1/2 rounded-lg border px-4 py-2 text-xs shadow-xl pointer-events-none ${
+            copied.failed ? 'bg-red-950/95 border-red-700 text-red-200' : 'bg-emerald-950/95 border-emerald-600 text-emerald-100'}`}>
+            {copied.said}
+          </div>
+        )}
+
         {/* Active Map Floating Header Badge */}
         {!editorBridge?.active && mapEntry && (
-          <div className="absolute top-3 left-3 z-10 pointer-events-none bg-zinc-950/80 backdrop-blur-md border border-zinc-800/90 rounded-lg px-3 py-1.5 shadow-lg">
-            <div className="flex items-center gap-2">
+          <div className="absolute top-3 left-3 z-10 max-w-[calc(100%-1.5rem)] pointer-events-none bg-zinc-950/80 backdrop-blur-md border border-zinc-800/90 rounded-lg px-3 py-1.5 shadow-lg">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: mapEntry.badgeColor }}
               />
-              <span className="font-mono text-sm font-bold text-zinc-100">
+              <span className="font-mono text-sm font-bold text-zinc-100 truncate">
                 {mapEntry.baseName}
               </span>
               <span className="text-[11px] font-mono text-zinc-400">
-                ({Math.round(mapEntry.polyBounds.width)} × {Math.round(mapEntry.polyBounds.height)} px)
+                ({t('{w} × {h} units', { w: Math.round(mapEntry.polyBounds.width), h: Math.round(mapEntry.polyBounds.height) })})
               </span>
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/90 text-zinc-300">
                 {tText(mapEntry.modeGroupName)}
@@ -1799,32 +1769,6 @@ export const MapViewport: React.FC<MapViewportProps> = ({
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        {/* Compare divider: left = current map, right = compared version */}
-        {compare && (
-          <div className="absolute top-0 bottom-0 z-10 w-0" style={{ left: `${splitPct}%` }}>
-            <div className="absolute inset-y-0 -left-px w-0.5 bg-white/85 shadow-[0_0_6px_rgba(0,0,0,0.8)] pointer-events-none" />
-            <button
-              type="button"
-              data-map-ui
-              onMouseDown={(e) => {
-                e.preventDefault();
-                splitDragRef.current = true;
-              }}
-              aria-label={t('Drag to move the comparison divider')}
-              title={t('Drag to move the comparison divider')}
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-10 rounded bg-zinc-100 text-zinc-900 text-xs font-bold shadow-lg cursor-ew-resize flex items-center justify-center"
-            >
-              ⇔
-            </button>
-            <span className="absolute top-14 right-3 whitespace-nowrap text-[11px] font-mono bg-zinc-950/85 text-zinc-100 px-1.5 py-0.5 rounded pointer-events-none">
-              ◀ {mainLabel ?? mapEntry?.baseName ?? t('current map')}
-            </span>
-            <span className="absolute top-14 left-3 whitespace-nowrap text-[11px] font-mono bg-sky-950/90 text-sky-100 px-1.5 py-0.5 rounded pointer-events-none">
-              {compare.label} ▶{!compareReady && ` (${t('loading...')})`}
-            </span>
           </div>
         )}
 
@@ -1948,10 +1892,10 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         })()}
 
         {/* Minimap with the camera rectangle (click or drag to move the view) */}
-        {prefs.showMinimap && mapData && mapReadyOnGpu && minimapSourceRef.current.geo && minimapSourceRef.current.data === mapData && (
+        {prefs.showMinimap && mapData && mapReadyOnGpu && minimapSourceRef.current.geo && (editorBridge?.active || minimapSourceRef.current.data === mapData) && (
           <div
             data-map-ui
-            className="absolute left-3 bottom-14 z-10 bg-zinc-950/85 border border-zinc-700/80 rounded-md p-1 shadow-lg"
+            className={`absolute left-3 ${stackedHud ? 'bottom-24' : 'bottom-14'} z-10 bg-zinc-950/85 border border-zinc-700/80 rounded-md p-1 shadow-lg`}
           >
             <canvas
               ref={minimapCanvasRef}
@@ -1971,7 +1915,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         {inspection && (
           <div
             data-map-ui
-            className="absolute right-3 bottom-14 z-20 w-80 max-h-[55%] flex flex-col bg-zinc-950/95 backdrop-blur-md border border-fuchsia-500/40 rounded-lg shadow-2xl text-xs cursor-default"
+            className={`absolute right-3 ${stackedHud ? 'bottom-24' : 'bottom-14'} z-20 w-80 max-w-[calc(100%-1.5rem)] max-h-[55%] flex flex-col bg-zinc-950/95 backdrop-blur-md border border-fuchsia-500/40 rounded-lg shadow-2xl text-xs cursor-default`}
           >
             <div className="px-3 py-2 border-b border-zinc-800 flex items-center justify-between gap-2">
               <span className="font-semibold text-fuchsia-200">
@@ -2056,6 +2000,9 @@ export const MapViewport: React.FC<MapViewportProps> = ({
                             </span>
                           </div>
                         )}
+                        {hit.sceneryName && !hit.sceneryName.startsWith('__preview_') && (
+                          <div className="pt-1"><NeverUsePicture file={hit.sceneryName} /></div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2069,10 +2016,12 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         )}
 
         {/* Bottom Floating Camera & Coordinates HUD */}
-        <div className="absolute bottom-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none">
+        <div className={`absolute bottom-3 left-3 right-3 z-10 flex gap-1 pointer-events-none ${
+          stackedHud ? 'flex-col items-start' : 'items-center justify-between'
+        }`}>
           {/* Coordinates & Hover Inspector */}
-          <div className="flex items-center gap-2 bg-zinc-950/85 backdrop-blur-md border border-zinc-800 rounded-lg px-3 py-1.5 text-xs shadow-lg">
-            <span className="font-mono text-zinc-400">
+          <div className="flex items-center gap-2 min-w-0 max-w-full bg-zinc-950/85 backdrop-blur-md border border-zinc-800 rounded-lg px-3 py-1.5 text-xs shadow-lg">
+            <span className="font-mono text-zinc-400 truncate">
               {cursorWorld
                 ? `X: ${Math.round(cursorWorld.x)}  Y: ${Math.round(cursorWorld.y)}`
                 : t('Drag to pan • Scroll to zoom')}
@@ -2080,7 +2029,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
             {hoverHint && (
               <>
                 <span className="text-zinc-700">|</span>
-                <span className="text-emerald-300 font-medium">{hoverHint}</span>
+                <span className="text-emerald-300 font-medium truncate">{hoverHint}</span>
               </>
             )}
           </div>
@@ -2088,17 +2037,16 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           {/* Zoom & Ruler Controls */}
           <div
             data-map-ui
-            className="flex items-center gap-1 bg-zinc-950/90 backdrop-blur-md border border-zinc-800 rounded-lg p-1 shadow-lg pointer-events-auto shrink-0"
+            className="flex items-center gap-1 max-w-full overflow-x-auto [&>*]:shrink-0 bg-zinc-950/90 backdrop-blur-md border border-zinc-800 rounded-lg p-1 shadow-lg pointer-events-auto shrink-0"
           >
             {/* The editor has its own ruler tool [M]; clicks on the map belong to the editor tools */}
             {!editorBridge?.active && (
               <button
                 type="button"
-                onClick={() => {
-                  setRulerMode((v) => !v);
-                  if (rulerMode) setRuler(null);
-                }}
+                onClick={toggleRuler}
                 title={t('Distance ruler (click and drag on the map)')}
+                aria-pressed={rulerMode}
+                aria-label={t('Ruler')}
                 className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
                   rulerMode
                     ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/40'
@@ -2106,71 +2054,34 @@ export const MapViewport: React.FC<MapViewportProps> = ({
                 }`}
               >
                 <Ruler className="w-3.5 h-3.5" />
-                {t('Ruler')}
+                {!compactTools && t('Ruler')}
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setPrefs((p) => ({ ...p, showPlayerView: !p.showPlayerView }))}
-              title={
-                editorBridge?.active
-                  ? t("Player's view frame at the cursor (Soldat shows 480 units of height)")
-                  : t("Player's view frame at the cursor (Soldat shows 480 units of height) — click the map to leave one there")
-              }
-              aria-pressed={prefs.showPlayerView}
+            <MenuButton
+              name={t('Player')}
+              title={t('A soldier or the screen of a player at the cursor')}
               className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
-                prefs.showPlayerView
-                  ? 'bg-sky-500/25 text-sky-200 border border-sky-500/40'
-                  : 'text-zinc-300 hover:bg-zinc-800'
-              }`}
+                prefs.showPlayerView || prefs.showSoldier ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/40' : 'text-zinc-300 hover:bg-zinc-800'}`}
+              button={<><PersonStanding className="w-3.5 h-3.5" />{!compactTools && t('Player')}<ChevronDown className="w-3 h-3" /></>}
             >
-              <Monitor className="w-3.5 h-3.5" />
-              {t('Player view')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrefs((p) => ({ ...p, showSoldier: !p.showSoldier }))}
-              title={
-                editorBridge?.active
+              <MenuItem checked={prefs.showSoldier} onSelect={() => setPrefs((p) => ({ ...p, showSoldier: !p.showSoldier }))}
+                title={editorBridge?.active
                   ? t('Soldier at real size at the cursor (it stands on the floor below the cursor; hold Shift to see it in the air)')
-                  : t('Soldier at real size at the cursor — click the map to leave one (it stands on the floor below the cursor; hold Shift to place it in the air)')
-              }
-              aria-pressed={prefs.showSoldier}
-              className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors cursor-pointer ${
-                prefs.showSoldier
-                  ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/40'
-                  : 'text-zinc-300 hover:bg-zinc-800'
-              }`}
-            >
-              <PersonStanding className="w-3.5 h-3.5" />
-              {t('Soldier')}
-            </button>
-            {pins.length > 0 && !editorBridge?.active && (
-              <button
-                type="button"
-                onClick={() => updatePins(() => [])}
-                title={t('Remove all frames and soldiers left on this map')}
-                className="px-1.5 py-1 rounded text-xs text-zinc-300 hover:bg-zinc-800 hover:text-red-300 flex items-center gap-1 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {pins.length}
-              </button>
-            )}
-            {prefs.showPlayerView && (
-              <select
-                value={String(prefs.playerAspect)}
-                onChange={(e) => setPrefs((p) => ({ ...p, playerAspect: Number(e.target.value) }))}
-                aria-label={t("Player's screen aspect ratio")}
-                className="bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 text-[11px] text-zinc-200"
-              >
+                  : t('Soldier at real size at the cursor — click the map to leave one (it stands on the floor below the cursor; hold Shift to place it in the air)')}>{t('Soldier')}</MenuItem>
+              <MenuItem checked={prefs.showPlayerView} onSelect={() => setPrefs((p) => ({ ...p, showPlayerView: !p.showPlayerView }))}
+                title={editorBridge?.active
+                  ? t("Player's view frame at the cursor (Soldat shows 480 units of height)")
+                  : t("Player's view frame at the cursor (Soldat shows 480 units of height) — click the map to leave one there")}>{t('Player view')}</MenuItem>
+              {pins.length > 0 && !editorBridge?.active && (
+                <MenuItem icon={<Trash2 className="w-3.5 h-3.5" />} onSelect={() => updatePins(() => [])}>{t('Remove all frames and soldiers left on this map')} ({pins.length})</MenuItem>
+              )}
+              <MenuGroup title={t("Player's screen aspect ratio")}>
                 {PLAYER_ASPECTS.map(([label, value]) => (
-                  <option key={label} value={String(value)}>
-                    {label}
-                  </option>
+                  <MenuItem key={label} radio checked={prefs.playerAspect === value} onSelect={() => setPrefs((p) => ({ ...p, playerAspect: value }))}>{label}</MenuItem>
                 ))}
-              </select>
-            )}
+              </MenuGroup>
+            </MenuButton>
             <button
               type="button"
               onClick={() => setPrefs((p) => ({ ...p, showMinimap: !p.showMinimap }))}
@@ -2215,7 +2126,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
             <button
               type="button"
               onClick={() => setTransform((p) => ({ ...p, zoom: 1.0 }))}
-              title={t('Set the native game scale 100% (1:1 pixel)')}
+              title={t('One map unit = one pixel')}
               className={`px-2 py-1 rounded text-xs font-mono font-semibold transition-colors cursor-pointer ${
                 Math.abs(transform.zoom - 1.0) < 0.01
                   ? 'bg-emerald-600 text-white'
@@ -2227,65 +2138,42 @@ export const MapViewport: React.FC<MapViewportProps> = ({
 
             <button
               type="button"
-              onClick={() => mapData && fitMapToViewport(mapData)}
-              title={t('Fit the whole map to the window (double-click)')}
-              className="px-2 py-1 rounded text-xs text-zinc-300 hover:bg-zinc-800 flex items-center gap-1 cursor-pointer"
+              onClick={() => setTransform((p) => ({ ...p, zoom: gameScale }))}
+              title={t('Zoom to the in-game scale at 1080p')}
+              aria-label={t('Game scale')}
+              className={`px-2 py-1 rounded text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                Math.abs(transform.zoom - gameScale) < 0.01 ? 'bg-emerald-600 text-white' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+              }`}
             >
-              <Maximize2 className="w-3.5 h-3.5" />
-              {t('Fit')}
+              <Gamepad2 className="w-3.5 h-3.5" />
+              {!compactTools && t('Game scale')}
             </button>
 
             <button
               type="button"
-              onClick={() => setTransform((p) => ({ ...p, centerX: 0, centerY: 0 }))}
-              title={t('Center on point (0, 0)')}
-              className="p-1 rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+              onClick={() => mapData && fitMapToViewport(mapData)}
+              title={t('Fit the whole map to the window (double-click)')}
+              aria-label={t('Fit')}
+              className="px-2 py-1 rounded text-xs text-zinc-300 hover:bg-zinc-800 flex items-center gap-1 cursor-pointer"
             >
-              <LocateFixed className="w-3.5 h-3.5" />
+              <Maximize2 className="w-3.5 h-3.5" />
+              {!compactTools && t('Fit')}
             </button>
+
+            {editorBridge?.active && (
+              <button
+                type="button"
+                onClick={() => setTransform((p) => ({ ...p, centerX: 0, centerY: 0 }))}
+                title={t('Center on point (0, 0)')}
+                className="p-1 rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+              >
+                <LocateFixed className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </div>
     </main>
-  );
-};
-
-const LayerChip: React.FC<{
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  title?: string;
-  icon?: React.ReactNode;
-  badge?: number;
-  accent?: 'emerald' | 'rose' | 'sky' | 'cyan' | 'amber';
-}> = ({ active, onClick, label, title, icon, badge, accent = 'emerald' }) => {
-  const activeStyles: Record<string, string> = {
-    emerald: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40',
-    rose: 'bg-rose-500/15 text-rose-200 border-rose-500/40',
-    sky: 'bg-sky-500/15 text-sky-200 border-sky-500/40',
-    cyan: 'bg-cyan-500/15 text-cyan-200 border-cyan-500/40',
-    amber: 'bg-amber-500/15 text-amber-200 border-amber-500/40',
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title || label}
-      className={`px-2 py-1 rounded text-xs font-medium border transition-colors flex items-center gap-1 cursor-pointer ${
-        active
-          ? activeStyles[accent]
-          : 'bg-zinc-900/90 text-zinc-400 border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'
-      }`}
-    >
-      {icon}
-      <span>{label}</span>
-      {badge !== undefined && badge > 0 && (
-        <span className="font-mono text-[10px] px-1 rounded bg-black/35 text-zinc-300">
-          {badge}
-        </span>
-      )}
-    </button>
   );
 };
 
@@ -2389,7 +2277,7 @@ interface InspectHit {
   seeThrough?: boolean; // a scenery whose image is transparent at the clicked point
 }
 
-const LEVEL_NAMES = [t('Back (0)'), t('Middle (1)'), t('Front (2)')];
+const levelName = (level: number) => [t('Back (0)'), t('Middle (1)'), t('Front (2)')][level];
 
 // PMS stores radians; shown as degrees in (-180, 180] (e.g. 6.215 rad -> -3.9°)
 function radiansToSignedDegrees(rad: number): number {
@@ -2425,8 +2313,8 @@ function collectInspectHits(
     if (!levelVisible[p.level]) continue;
     const c = computePropCorners(p.x, p.y, p.width, p.height, p.scaleX, p.scaleY, p.rotation);
     const inside =
-      pointInTriangle(x, y, { x: c[0], y: c[1] }, { x: c[2], y: c[3] }, { x: c[4], y: c[5] }) ||
-      pointInTriangle(x, y, { x: c[0], y: c[1] }, { x: c[4], y: c[5] }, { x: c[6], y: c[7] });
+      pointInTriInclusive(x, y, { x: c[0], y: c[1] }, { x: c[2], y: c[3] }, { x: c[4], y: c[5] }) ||
+      pointInTriInclusive(x, y, { x: c[0], y: c[1] }, { x: c[4], y: c[5] }, { x: c[6], y: c[7] });
     if (!inside) continue;
     const sc = map.scenery[p.style - 1];
     const tinted = p.color.r !== 255 || p.color.g !== 255 || p.color.b !== 255;
@@ -2442,7 +2330,7 @@ function collectInspectHits(
       pmsSize: [p.width, p.height],
       outline: Array.from(c),
       details: [
-        [t('Layer'), LEVEL_NAMES[p.level]],
+        [t('Layer'), levelName(p.level)],
         [t('Size in PMS'), `${p.width} × ${p.height}`],
         [t('Scale'), `${p.scaleX.toFixed(3)} × ${p.scaleY.toFixed(3)}`],
         [
@@ -2469,7 +2357,7 @@ function collectInspectHits(
       const i = candidates[k];
       const poly = map.polygons[i];
       const [a, b, c] = poly.vertices;
-      if (!pointInTriangle(x, y, a, b, c)) continue;
+      if (!pointInTriInclusive(x, y, a, b, c)) continue;
       const meta = POLY_TYPES[poly.polyType];
       const hit: InspectHit = {
         kind: 'polygon',
@@ -2480,7 +2368,7 @@ function collectInspectHits(
         }),
         outline: [a.x, a.y, b.x, b.y, c.x, c.y],
         details: [
-          [t('Type'), `${poly.polyType} (${meta?.nameEn || '?'})`],
+          [t('Type'), `${poly.polyType} (${meta ? polyTypeName(meta) : '?'})`],
           ...poly.vertices.map((v, vi): [string, string] => [
             t('Vertex {n}', { n: vi + 1 }),
             `${v.x.toFixed(1)}, ${v.y.toFixed(1)} • ${toHexColor(v.color)} α${v.color.a}`,
@@ -2498,43 +2386,6 @@ function collectInspectHits(
   return [...propHits[2], ...polyFront, ...propHits[1], ...propHits[0], ...polyBack].filter(
     (h) => h.kind === 'polygon' || keptProps.has(h)
   );
-}
-
-// A scenery counts as visible at a point when its pixel there (times the prop's alpha) reaches this opacity:
-// below ~16% a fog or cloud is barely visible and should not hide what is behind it from a click
-const SEE_THROUGH_ALPHA = 40;
-
-/**
- * Opacity (0-255) of a prop's image at a world point: the point is mapped into the image through the prop's quad
- * (corner 0 = image top-left, 1 = top-right, 3 = bottom-left) and the most opaque pixel within ~3 screen pixels
- * counts, so thin lines stay clickable.
- */
-function propImageAlphaAt(outline: number[], x: number, y: number, img: ProcessedImageAsset, zoom: number): number {
-  const ex = outline[2] - outline[0];
-  const ey = outline[3] - outline[1];
-  const fx = outline[6] - outline[0];
-  const fy = outline[7] - outline[1];
-  const det = ex * fy - ey * fx;
-  if (Math.abs(det) < 1e-9) return 255;
-  const dx = x - outline[0];
-  const dy = y - outline[1];
-  const u = (dx * fy - dy * fx) / det;
-  const v = (ex * dy - ey * dx) / det;
-  const reach = 3 / Math.max(0.02, zoom);
-  const du = reach / Math.max(1e-6, Math.hypot(ex, ey));
-  const dv = reach / Math.max(1e-6, Math.hypot(fx, fy));
-  let best = 0;
-  for (const ou of [-du, 0, du]) {
-    for (const ov of [-dv, 0, dv]) {
-      const su = Math.min(1, Math.max(0, u + ou));
-      const sv = Math.min(1, Math.max(0, v + ov));
-      const px = Math.min(img.width - 1, Math.floor(su * img.width));
-      const py = Math.min(img.height - 1, Math.floor(sv * img.height));
-      const a = img.premultipliedData[(py * img.width + px) * 4 + 3];
-      if (a > best) best = a;
-    }
-  }
-  return best;
 }
 
 /**

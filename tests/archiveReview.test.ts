@@ -10,7 +10,7 @@ import express from 'express';
 import { analyzeCleanArchive, exportCleanArchive, type ArchiveCleanMap } from '../src/server/archiveCleaner';
 import { createArchiveJobs } from '../src/server/archiveJobs';
 import { writeArchiveReviewCsv } from '../src/server/archiveReview';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { fixtureMap } from './fixtures/maps';
 import { serializePms } from '../src/shared/pmsParser';
 
 async function temporary(t:{after(fn:()=>Promise<void>):void}){
@@ -44,7 +44,7 @@ test('analysis supplies review.csv immediately; export reproduces it and the job
   const root=await temporary(t),source=path.join(root,'input'),cache=path.join(root,'jobs'),exportsDir=path.join(root,'exports'),id=randomUUID();
   const work=path.join(cache,id,'work'),target=path.join(exportsDir,id);
   await fs.mkdir(source);await fs.mkdir(exportsDir);
-  await fs.writeFile(path.join(source,'alone.pms'),serializePms(createMapFromTemplate('arena',{texture:'absent.bmp'})));
+  await fs.writeFile(path.join(source,'alone.pms'),serializePms(fixtureMap('arena',{texture:'absent.bmp'})));
   const plan=await analyzeCleanArchive(source,work);assert.equal(plan.summary.blockedMaps,1);
   const csv=await fs.readFile(path.join(work,'review.csv'),'utf8');
   assert.match(csv,/absent.bmp/);assert.match(csv,/No ready counterpart found/);

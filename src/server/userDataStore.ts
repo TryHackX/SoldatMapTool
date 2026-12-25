@@ -15,7 +15,13 @@ export class UserDataStore {
   private entries = new Map<string, MapUserData>();
 
   constructor(private readonly filePath: string) {
-    const raw = readJsonStoreFile(filePath) as { maps?: Record<string, unknown> } | null;
+    this.load();
+  }
+
+  /** Reads the file, at the start and after another one was put in its place */
+  public load(): void {
+    this.entries = new Map();
+    const raw = readJsonStoreFile(this.filePath) as { maps?: Record<string, unknown> } | null;
     const maps = raw && typeof raw.maps === 'object' && raw.maps ? raw.maps : {};
     for (const [mapId, value] of Object.entries(maps)) {
       const clean = normalizeUserData(value as MapUserDataPatch);
@@ -45,6 +51,24 @@ export class UserDataStore {
     this.save(updated);
     this.entries = updated;
     return next ?? {};
+  }
+
+  /** A map file that takes another name gets a new id: its favourite mark and tags move with it. Those another map left
+   * under that name wait under `aside`. Returns what takes it back. */
+  public move(fromId: string, toId: string, aside: string): () => void {
+    const data = this.entries.get(fromId), there = this.entries.get(toId);
+    if (fromId === toId || (!data && !there)) return () => undefined;
+    const before = this.entries, updated = new Map(before);
+    updated.delete(fromId);
+    updated.delete(toId);
+    if (there) updated.set(aside, there);
+    if (data) updated.set(toId, data);
+    this.save(updated);
+    this.entries = updated;
+    return () => {
+      this.save(before);
+      this.entries = before;
+    };
   }
 
   public entriesList(): Array<[string, MapUserData]> {

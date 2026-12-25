@@ -19,11 +19,10 @@ const initialCriteria = { names: true, shape: true, sceneryNames: true, sceneryI
 const imageCriteria = { names: false, shape: false, sceneryNames: false, sceneryImages: true, texture: false, counts: false };
 const spriteKeys: SimilarityCriterion[] = ['sceneryNames', 'sceneryImages'];
 type Scope = 'pack' | 'filter' | 'current';
-type SearchMode = 'maps' | 'sceneries';
 type Job = { id: string; status: 'running' | 'complete' | 'failed' | 'cancelled'; done: number; total: number; error?: string;
   resultCount?: number; truncated?: boolean; approximate?: boolean; results?: LibraryPair[] };
-type Props = { open: boolean; onClose: () => void; ids: string[]; query: MapQueryRequest; totalFiltered: number;
-  activeId: string | null; activeName?: string; onOpenMap: (id: string) => void };
+export interface SimilarityScope { ids: string[]; query: MapQueryRequest; totalFiltered: number;
+  activeId: string | null; activeName?: string; onOpenMap: (id: string) => void; onCompare: (ids: [string, string]) => void }
 const jobsUrl = '/api/library/similar/jobs';
 const pageSize = 20;
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-zinc-200 hover:bg-zinc-700 disabled:opacity-40';
@@ -32,13 +31,30 @@ function pairKey(pair: LibraryPair) {
   return JSON.stringify([pair.leftId, pair.rightId, asset && asset.left, asset && asset.right]);
 }
 
-export function MapSimilarityModal({ open, onClose, ids, query, totalFiltered, activeId, activeName, onOpenMap }: Props) {
+/** The search for maps like the ticked ones. It keeps its settings and results while it is closed. */
+export function MapSimilarityModal({ open, onClose, ...scope }: SimilarityScope & { open: boolean; onClose: () => void }) {
+  const search = useSimilaritySearch('maps', open, scope);
+  const backdrop = useModalDismiss(open, onClose, false);
+  if (!open) return null;
+  return <div {...backdrop} aria-labelledby="similar-maps-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm">
+    <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 shadow-2xl">
+      <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-950/70 px-5 py-3">
+        <h2 id="similar-maps-title" className="flex items-center gap-2 text-base font-bold text-zinc-100">
+          <Columns2 size={18} className="text-emerald-400"/>{t('Find similar maps')}
+        </h2>
+        <button type="button" title={t('Close')} aria-label={t('Close')} onClick={onClose} className="rounded p-1.5 hover:bg-zinc-800"><X size={17}/></button>
+      </div>
+      <div className="space-y-4 overflow-y-auto p-4 sm:p-5">{search}</div>
+    </div>
+  </div>;
+}
+
+/** The search for scenery pictures that look alike, in the clean-up window */
+export const SimilarPictures = (scope: SimilarityScope) => useSimilaritySearch('sceneries', true, scope);
+
+function useSimilaritySearch(mode: 'maps' | 'sceneries', open: boolean, { ids, query, totalFiltered, activeId, activeName, onOpenMap, onCompare }: SimilarityScope) {
   const [choice, setChoice] = useState<Scope | null>(null);
-  const [mode, setMode] = useState<SearchMode>('maps');
-  const [mapCriteria, setMapCriteria] = useState(initialCriteria);
-  const [sceneryCriteria, setSceneryCriteria] = useState(imageCriteria);
-  const criteria = mode === 'maps' ? mapCriteria : sceneryCriteria;
-  const setCriteria = mode === 'maps' ? setMapCriteria : setSceneryCriteria;
+  const [criteria, setCriteria] = useState(mode === 'maps' ? initialCriteria : imageCriteria);
   const [threshold, setThreshold] = useState(80);
   const [draftFilter, setDraftFilter] = useState<DraftFilter>('all');
   const [againstLibrary, setAgainstLibrary] = useState(false);
@@ -64,7 +80,10 @@ export function MapSimilarityModal({ open, onClose, ids, query, totalFiltered, a
     query: scope === 'filter' ? query : undefined, mode, criteria, threshold, draftFilter, againstLibrary: compareOutsidePack }),
     [scope, ids, activeId, query, mode, criteria, threshold, draftFilter, compareOutsidePack]);
   const changed = !!job && payload !== runSettings;
-  const backdrop = useModalDismiss(open, onClose, false);
+  // Nobody can stop a search whose panel is gone, and it would keep the next one from starting
+  const left = useRef('');
+  left.current = running && jobId ? jobId : '';
+  useEffect(() => () => { if (left.current) void fetch(jobsUrl + '/' + encodeURIComponent(left.current) + '/cancel', { method: 'POST' }).catch(() => {}); }, []);
 
   useEffect(() => {
     if (!open || !jobId || pending) return;
@@ -107,7 +126,6 @@ export function MapSimilarityModal({ open, onClose, ids, query, totalFiltered, a
     finally { setPending(false); requestLock.current = false; }
   }
 
-  if (!open) return null;
   const pairs = job?.results ?? [];
   const count = job?.resultCount ?? pairs.length;
   const pair = pairs[pairIndex];
@@ -118,23 +136,8 @@ export function MapSimilarityModal({ open, onClose, ids, query, totalFiltered, a
     setJob(j => j && { ...j, results: undefined });
   };
 
-  return <div {...backdrop} aria-labelledby="similar-maps-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm">
-    <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 shadow-2xl">
-      <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-950/70 px-5 py-3">
-        <h2 id="similar-maps-title" className="flex items-center gap-2 text-base font-bold text-zinc-100">
-          <Columns2 size={18} className="text-emerald-400"/>{t('Find similar to selected')}
-        </h2>
-        <button type="button" title={t('Close')} aria-label={t('Close')} onClick={onClose} className="rounded p-1.5 hover:bg-zinc-800"><X size={17}/></button>
-      </div>
-      <div className="space-y-4 overflow-y-auto p-4 sm:p-5">
+  return <>
         <fieldset disabled={pending || running} className="space-y-3">
-          <div role="group" aria-label={t('Find similar items')} className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-zinc-200">{t('Find similar items')}</span>
-            {(['maps', 'sceneries'] as const).map(option => <button type="button" key={option} aria-pressed={mode === option}
-              onClick={() => setMode(option)} className={'rounded-md border px-3 py-1.5 font-semibold ' + (mode === option ?
-                'border-emerald-500/50 bg-emerald-500/15 text-emerald-200' : 'border-zinc-700 bg-zinc-950 text-zinc-400 hover:text-zinc-200')}>
-              {t(option === 'maps' ? 'Map pairs' : 'Scenery files')}</button>)}
-          </div>
           <label className="flex flex-wrap items-center gap-2 font-semibold text-zinc-200">
             {t('Maps to compare')}
             <select value={scope} onChange={e => setChoice(e.target.value as Scope)} className="max-w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5">
@@ -208,10 +211,8 @@ export function MapSimilarityModal({ open, onClose, ids, query, totalFiltered, a
                   onClick={() => selectPage(offset + pageSize)}><ChevronRight size={14}/></button>
               </div>}
             </div>
-            {pair && <SimilarityPairPreview key={pairKey(pair)} pair={pair} labels={labels} onOpenMap={onOpenMap}/>}
+            {pair && <SimilarityPairPreview key={pairKey(pair)} pair={pair} labels={labels} onOpenMap={onOpenMap} onCompare={onCompare}/>}
           </div>}
         </div>}
-      </div>
-    </div>
-  </div>;
+  </>;
 }

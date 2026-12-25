@@ -4,8 +4,8 @@ import { createTunnelMap, DEFAULT_TUNNEL, generateClimbTunnel } from '../src/sha
 import { isTunnelProject, createTunnelProject, rebuildTunnelSection, tunnelSectionPolygonIndices, tunnelTrialRoute } from '../src/shared/tunnelProject';
 import { parsePmsFull, serializePms, type PmsPolygon } from '../src/shared/pmsParser';
 import { prepareMapForSave, hasInwardNormals } from '../src/shared/pmsCompiler';
-import { makeQuadPolys } from '../src/shared/editorTemplates';
-import { loadTestedTunnel } from '../src/client/editor/testedTunnels';
+import { makeQuadPolys } from '../src/shared/emptyMap';
+import { loadTestedTunnel } from './fixtures/tunnels';
 
 function straight() {
   const path = [{ x: 0, y: 0 }, { x: 720, y: 0 }];
@@ -19,7 +19,7 @@ test('a bend rebuild preserves both ends, entity layers and every unchanged PMS 
   const { map, project } = straight();
   const input = parsePmsFull(serializePms(map));
   assert.ok(isTunnelProject(JSON.parse(JSON.stringify(project))));
-  assert.deepEqual(project.sourcePath, [{ x: 0, y: 0 }, { x: 720, y: 0 }]);
+  assert.deepEqual([project.restKnots[0], project.restKnots.at(-1)], [{ x: 0, y: 0 }, { x: 720, y: 0 }]);
   const k = 3, p = project.knots[k], changed = rebuildTunnelSection(input, project, k, { point: { x: p.x + 10, y: p.y - 12 } });
   assert.ok(changed.ok);
   assert.ok(changed.changedPolygons > 1 && changed.changedPolygons < input.polygons.length * 0.6);
@@ -110,8 +110,10 @@ test('validates metadata and refuses edits that collapse a bend or push its axis
   assert.deepEqual(rebuildTunnelSection(map, project, k, { point: project.knots[k - 1] }), { ok: false, reason: 'clearance' });
   assert.deepEqual(rebuildTunnelSection(map, project, k, { bounce: 4.5 }), { ok: false, reason: 'invalid' });
   assert.deepEqual(rebuildTunnelSection(map, project, k, {}), { ok: false, reason: 'unchanged' });
+  const solid = makeQuadPolys(p.x - 11, p.y - 22, p.x + 11, p.y, { polyType: 0 });
+  assert.deepEqual(rebuildTunnelSection({ ...map, polygons: [...map.polygons, ...solid] }, project, k, { point: { x: p.x, y: -12 } }), { ok: false, reason: 'clearance' });
   const mapWithCollider = { ...map, colliders: [{ x: p.x, y: p.y - 11, radius: 22, active: true, index: 0 }] };
-  assert.deepEqual(rebuildTunnelSection(mapWithCollider, project, k, { point: { x: p.x, y: -12 } }), { ok: false, reason: 'clearance' });
+  assert.ok(rebuildTunnelSection(mapWithCollider, project, k, { point: { x: p.x, y: -12 } }).ok, 'soldiers walk through colliders');
   const nonSolid = makeQuadPolys(p.x - 4, -110, p.x + 2, 110, { polyType: 3 });
   assert.ok(rebuildTunnelSection({ ...map, polygons: [...map.polygons, ...nonSolid] }, project, k, { point: { x: p.x, y: -12 } }).ok);
 });
@@ -126,6 +128,6 @@ test('a spiral edit remains on its own pass and preserves the saved local geomet
   assert.ok(result.ok);
   assert.ok(result.changedPolygons < 0.10 * map.polygons.length);
   assert.deepEqual(result.project.settings, example.settings);
-  assert.deepEqual(result.project.sourcePath, example.path);
+  assert.deepEqual(result.project.restKnots, project.restKnots);
   assert.ok(isTunnelProject(result.project));
 });

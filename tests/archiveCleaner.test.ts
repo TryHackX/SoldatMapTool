@@ -9,34 +9,15 @@ import sharp from 'sharp';
 import AdmZip from 'adm-zip';
 import { analyzeCleanArchive, exportCleanArchive, nameLatestMapVariants, shortenArchiveMapNames, type ArchiveCleanMap } from '../src/server/archiveCleaner';
 
-test('legacy export reserves short names and keeps duplicate rows and version filenames consistent',()=>{
-    const rows=['ctf_jd_alcoholic','ctf_jd_alcoholi_8d4a614e','ctf_jd_alcoholi_8d4a614e',
-        'ctf_jd_alcoholic_v2','ctf_jd_alc_8d4a6'].map(name=>({
-        output:name+'.pms',source:name,sha256:'',issues:[],status:'ready' as const,
-    }));
-    shortenArchiveMapNames(rows);
-    const names=rows.map(r=>r.output);
-    assert.equal(names[0],'ctf_jd_alcoholic.pms');
-    assert.equal(names[1],names[2]);
-    assert.equal(names[4],'ctf_jd_alc_8d4a6.pms');
-    assert.equal(new Set(names).size,4);
-    assert.ok(names.every(n=>n.length<=20));
-});
 import {writeArchiveGameZip} from '../src/server/archiveGameZip';
-import {recoverIndexedMapDates} from '../src/server/archiveMapDates';
 import {createWriteStream} from 'node:fs';
 import {readMissingArtworkText} from '../src/server/missingArtwork';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { sample } from './fixtures/maps';
 import { compileMapSectors } from '../src/shared/pmsCompiler';
-import { parsePmsFull, serializePms, type PmsProp } from '../src/shared/pmsParser';
-import { pruneUnusedScenery } from '../src/shared/sceneryDependencies';
-import { AssetBindings, inspectArchiveImage } from '../src/server/archiveBindings';
-import { PortableNames } from '../src/server/archiveBindings';
-import { executePackBuild, buildPackPreview } from '../src/server/packBuilder';
-import { SoldatMapScanner } from '../src/server/soldatScanner';
-import { soldatCrc32 } from '../src/shared/pmsParser';
-import type { PackBuildOptions } from '../src/shared/apiTypes';
-import { EditorDocument } from '../src/client/editor/EditorDocument';
+import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
+import { AssetBindings, inspectArchiveImage, PortableNames } from '../src/server/archiveBindings';
+import { skippedInstalledMaps } from '../src/server/archiveInstalledMaps';
+
 async function fixture(t: {
     after: (f: () => Promise<unknown>) => void;
 }) {
@@ -52,29 +33,19 @@ async function fixture(t: {
     return { src, work, out, put };
 }
 const image = (r: number) => sharp({ create: { width: 3, height: 2, channels: 4, background: { r, g: 60, b: 80, alpha: 1 } } }).png().toBuffer();
-test('borrowing a missing texture preserves conflicting source edges for review', async t => {
-    const {src,work,put} = await fixture(t);
-    const map = sample([],[],'ground.png');
-    await put('maps/A.pms',map);
-    await put('textures/edges/ground.png',await image(10));
-    const other = new AdmZip();
-    other.addFile('maps/A.pms',map);
-    other.addFile('textures/ground.png',await image(20));
-    other.addFile('textures/edges/ground.png',await image(30));
-    const pack = path.join(path.dirname(work),'edition.zip');
-    other.writeZip(pack);
-    const plan = await analyzeCleanArchive(src,work,{artworkRoots:[pack]});
-    assert.equal(plan.summary.blockedMaps,1);
-    assert.ok(plan.maps[0].issues.includes('edge/ground.png · conflicting package edges'));
+test('legacy export reserves short names and keeps duplicate rows and version filenames consistent',()=>{
+    const rows=['ctf_jd_alcoholic','ctf_jd_alcoholi_8d4a614e','ctf_jd_alcoholi_8d4a614e',
+        'ctf_jd_alcoholic_v2','ctf_jd_alc_8d4a6'].map(name=>({
+        output:name+'.pms',source:name,sha256:'',issues:[],status:'ready' as const,
+    }));
+    shortenArchiveMapNames(rows);
+    const names=rows.map(r=>r.output);
+    assert.equal(names[0],'ctf_jd_alcoholic.pms');
+    assert.equal(names[1],names[2]);
+    assert.equal(names[4],'ctf_jd_alc_8d4a6.pms');
+    assert.equal(new Set(names).size,4);
+    assert.ok(names.every(n=>n.length<=20));
 });
-const prop = (style: number): PmsProp => ({ active: true, index: 0, style, width: 0, height: 0, x: 20, y: 30, rotation: 0, scaleX: 1, scaleY: 1,
-    alpha: 200, color: { r: 144, g: 9, b: 40, a: 255 }, level: 2 });
-function sample(scenery: string[], used: number[], texture = 'Ground.BMP') {
-    const m = createMapFromTemplate('arena', { texture });
-    m.scenery = scenery.map((filename, i) => ({ index: i + 1, filename, date: 0, usedCount: 1 }));
-    m.props = used.map((n, i) => ({ ...prop(n), index: i }));
-    return Buffer.concat([serializePms(m), Buffer.from('PRESERVE-TAIL')]);
-}
 test('same PMS bytes retain distinct package graphics, mixed-case map filenames normalize and aliases deduplicate', async (t) => {
     const { src, work, out, put } = await fixture(t);
     const soil = await image(4), a = await image(7), b = await image(77);
@@ -118,6 +89,37 @@ test('exact case distinguishes sibling entries, foreign ambiguity is never settl
     assert.equal((b.resolve('scenery', 'Tree.bmp', 'pack') as any).file.sha256, 'one');
     assert.deepEqual(b.resolve('scenery', 'tree.bmp', 'pack'), { error: 'ambiguous' });
     assert.deepEqual(b.resolve('scenery', 'Tree.bmp', 'elsewhere'), { error: 'ambiguous' });
+});
+test('artwork of the selected folder belongs to its loose subfolders, never to the packs in it', () => {
+    const index = new AssetBindings();
+    const add = (scope: string, sha256: string) => index.add({ kind: 'scenery', name: 'tree.png', path: scope + '/scenery-gfx/tree.png', scope, sha256, size: 1, mtimeMs: 1 });
+    add('', 'root');
+    add('backup', 'other');
+    const found = (scope: string, localOnly = false) => {
+        const match = index.resolve('scenery', 'tree.png', scope, true, localOnly);
+        return 'file' in match ? match.file.sha256 : match.error;
+    };
+    assert.deepEqual(['', 'downloads', 'downloads/new', 'backup'].map(scope => found(scope)), ['root', 'root', 'root', 'other']);
+    for (const scope of ['p.zip', 'p.zip!/sub', 'packs/p.part1.rar', 'packs/p.7z!/a/b', '@installed', '@installed/downloads']) {
+        assert.equal(found(scope), 'ambiguous', scope);
+        assert.equal(found(scope, true), 'missing', scope);
+    }
+});
+test('a game file that cannot be read is left out and named, the analysis goes on', async t => {
+    const { src, work, put } = await fixture(t), installed = path.join(path.dirname(src), 'Soldat');
+    await put('maps/one.pms', sample([], [], 'none.bmp'));
+    await fs.mkdir(path.join(installed, 'maps'), { recursive: true });
+    await fs.mkdir(path.join(installed, 'textures'));
+    await fs.writeFile(path.join(installed, 'maps', 'good.pms'), sample([], [], 'other.bmp'));
+    await fs.writeFile(path.join(installed, 'readonly.txt'), 'textures/huge.bmp');
+    for (const huge of ['maps/huge.pms', 'textures/huge.bmp']) {
+        await fs.writeFile(path.join(installed, huge), '');
+        await fs.truncate(path.join(installed, huge), 128 * 1024 ** 2 + 1);
+    }
+    const plan = await analyzeCleanArchive(src, work, { includeInstalledMaps: true, includeMissing: true, soldatRoot: installed });
+    assert.deepEqual(plan.maps.map(m => m.source).sort(), ['@installed/maps/good.pms', 'maps/one.pms']);
+    assert.deepEqual(plan.issues.map(i => i.path).sort(), ['@installed/maps/huge.pms', '@installed/textures/huge.bmp', '@soldat/textures/huge.bmp']);
+    assert.deepEqual(skippedInstalledMaps(plan.issues).map(i => i.path), ['@installed/maps/huge.pms']);
 });
 test('a briefly locked staging folder can publish the same verified export', async t => {
     const { src, work, out, put } = await fixture(t);
@@ -346,31 +348,54 @@ test('identical original map or matching scenery metadata cannot overwrite an un
     assert.deepEqual(plan.maps.find(m=>m.source.startsWith('damaged/'))!.issues,['scenery/box.png · invalid-image']);
 });
 
-test('scenery evidence requires a directly packaged map, matching author stamp and intrinsic size, and exclusion of conflicting bytes',async t=>{
+test('maps that miss the same picture ask for it under one name, a picture of another date or size gets its own',async t=>{
     const {src,work,put}=await fixture(t);
-    const date=0x30b5a1da;
-    function authored(title:string,stamp:number) {
-        const m=parsePmsFull(sample(['box.png'],[1]));
+    function lost(title:string,date:number,width=3) {
+        const m=parsePmsFull(sample(['Lost.png'],[1]));
         m.mapName=title;
-        m.scenery[0].date=stamp;
-        m.props[0]={...m.props[0],raw:undefined,width:3,height:2};
+        m.scenery[0].date=date;
+        m.props[0]={...m.props[0],raw:undefined,width,height:2};
         return serializePms(m);
     }
-    await put('a/maps/original.pms',authored('Author edition',date));
-    await put('a/scenery-gfx/box.png',await image(31));
-    await put('b/maps/reuse.pms',authored('Different map',date));
-    await put('c/maps/unknown.pms',authored('Wrong date',date+1));
-    await put('orphan/scenery-gfx/box.png',await sharp({create:{width:8,height:8,channels:3,background:'red'}}).png().toBuffer());
-    await put('common/textures/ground.png',await image(5));
-    const plan=await analyzeCleanArchive(src,work);
-    const reuse=plan.maps.find(m=>m.source.includes('reuse.pms'))!;
-    assert.equal(reuse.status,'ready');
-    assert.match(reuse.repairs!.join(' '),/identical authored reference.*3x2.*a\/maps\/original.pms/);
-    assert.equal(plan.maps.find(m=>m.source.includes('unknown.pms'))!.status,'blocked');
-    await put('another/scenery-gfx/box.png',await image(32));
-    const conflicting=await analyzeCleanArchive(src,work+'-conflict');
-    assert.equal(conflicting.maps.find(m=>m.source.includes('reuse.pms'))!.status,'blocked');
+    await put('textures/ground.png',await image(5));
+    for (const [name,bytes] of Object.entries({one:lost('One',7),two:lost('Two',7),dated:lost('Dated',8),wide:lost('Wide',7,9),
+        unknown:lost('Unknown',0),unknown2:lost('Unknown 2',0)})) await put('maps/'+name+'.pms',bytes);
+    const plan=await analyzeCleanArchive(src,work,{includeMissing:true,portableAssetNames:true});
+    const asked=(name:string)=>plan.maps.find(m=>m.source==='maps/'+name+'.pms')!.missing![0].expected;
+    assert.equal(asked('one'),asked('two'));
+    assert.equal(new Set(['one','dated','wide','unknown','unknown2'].map(asked)).size,5);
 });
+
+test('a cancellation is heard while the maps are matched',async t=>{
+    const {src,work,put}=await fixture(t),controller=new AbortController(),seen:string[]=[];
+    await put('textures/ground.png',await image(5));
+    for (let i=0;i<800;i++) await put('maps/m'+i+'.pms',Buffer.concat([sample([],[]),Buffer.from([i&255,i>>8])]));
+    await assert.rejects(analyzeCleanArchive(src,work,{signal:controller.signal,onProgress:({phase,maps})=>{
+        if (phase!=='scan') seen.push(phase+' '+maps);
+        if (seen.length===1) setImmediate(()=>controller.abort());
+    }}),{name:'AbortError'});
+    assert.ok(!seen.includes('resolve 512'),seen.join(', '));
+});
+
+test('an export that does not fit on the disk says so before it writes anything',async t=>{
+    const {src,work,out,put}=await fixture(t);
+    await put('maps/A.pms',sample([],[]));
+    await put('textures/ground.png',await image(5));
+    const plan=await analyzeCleanArchive(src,work);
+    const files=(await fs.readdir(work+'/blobs',{recursive:true,withFileTypes:true})).filter(e=>e.isFile());
+    assert.equal(files.length,3); // the map, its texture and the map with the new name of the texture
+    t.mock.method(fs,'statfs',async()=>({bavail:1,bsize:100}));
+    await assert.rejects(exportCleanArchive(plan,out),/Not enough space on the disk/);
+    await assert.rejects(analyzeCleanArchive(src,work+'-2'),/almost full/);
+    t.mock.restoreAll();
+    t.mock.method(fs,'statfs',async()=>({bavail:1,bsize:plan.summary.exportBytes}));
+    await exportCleanArchive(plan,out);
+    const written=await Promise.all(['maps/a.pms','textures/'+plan.maps[0].texture!.toLowerCase().replace('bmp','png')].map(async f=>(await fs.stat(path.join(out,f))).size));
+    assert.equal(written.reduce((a,b)=>a+b),plan.summary.exportBytes);
+    t.mock.restoreAll();
+    assert.deepEqual(await fs.readdir(path.dirname(out)).then(names=>names.filter(n=>n.startsWith('.soldat-clean-'))),[]);
+});
+
 test('equal texture bytes with different edge graphics keep distinct names so each map gets its own edge', async (t) => {
     const { src, work, out, put } = await fixture(t), soil = await image(0);
     for (const [dir, color] of [['a', 1], ['b', 2]] as const) {
@@ -385,17 +410,6 @@ test('equal texture bytes with different edge graphics keep distinct names so ea
         const { texture } = parsePmsFull(await fs.readFile(path.join(out, 'maps', m.output!)));
         assert.deepEqual(await fs.readFile(path.join(out, 'textures', 'edges', texture)), await image(m.source.startsWith('a/') ? 1 : 2));
     }
-});
-test('compaction preserves inactive props and unrelated original bytes when changing a style number', () => {
-    const bytes = sample(['never.png', 'kept.png'], [2, 1]), parsed = parsePmsFull(bytes);
-    parsed.props[0].raw![33] = 99;
-    parsed.props[1].active = false;
-    const result = pruneUnusedScenery(parsed);
-    assert.equal(result.removedCount, 1);
-    assert.deepEqual(result.props.map(p => p.style), [1, 0]);
-    assert.equal(result.props[0].raw![33], 99);
-    assert.equal(result.props[0].raw![2], 1);
-    assert.deepEqual(result.scenery.map(d => d.filename), ['kept.png']);
 });
 test('portable game assets use fingerprinted names within PMS limits and a different edge changes the texture identity', async t=>{
     const {src,work,out,put}=await fixture(t);
@@ -425,17 +439,53 @@ test('portable game assets use fingerprinted names within PMS limits and a diffe
     const b=allocator.allocate('tree.bmp','.bmp',h.slice(0,16)+'f'.repeat(48),24,true);
     assert.notEqual(a,b);assert.ok(b.length<=24);
 });
-test('editor scenery cleanup creates one reversible history entry and a repeat is a no-op', () => {
-    const map = parsePmsFull(sample(['old.png', 'up.png'], [2]));
-    const doc = new EditorDocument({ map, initialBaseName: 'cleanup' });
-    const { snapshot, removedCount } = doc.removeUnusedScenery();
-    assert.equal(removedCount, 1);
-    assert.equal(snapshot.undoStack.length, 1);
-    assert.equal(snapshot.map.props[0].style, 1);
-    assert.equal(snapshot.map.scenery[0].filename, 'up.png');
-    assert.equal(doc.removeUnusedScenery().snapshot, snapshot);
-    assert.equal(doc.undo().map, map);
-    assert.deepEqual(doc.redo().map.scenery.map(x => x.filename), ['up.png']);
+test('cleaning a clean library again keeps the bytes and the name of every map', async t=>{
+    const {src,work,out,put}=await fixture(t);
+    // A PNG texture with a BMP edge: the edge is converted, so its bytes no longer give the suffix of the texture.
+    const edge=Buffer.alloc(54+3*4*4,90);edge.write('BM');edge.writeUInt32LE(edge.length,2);edge.writeUInt32LE(0,6);edge.writeUInt32LE(54,10);
+    edge.fill(0,14,54);edge.writeUInt32LE(40,14);edge.writeUInt32LE(4,18);edge.writeUInt32LE(4,22);edge.writeUInt16LE(1,26);edge.writeUInt16LE(24,28);
+    await put('maps/Edged.pms',sample(['Tree.bmp'],[1],'Ground.bmp'));
+    await put('maps/Lost.pms',sample(['Tree.bmp','Gone.png'],[1,2],'Ground.bmp'));
+    await put('maps/a_very_long_name_of_a_map.pms',sample([],[],'Plain.png'));
+    await put('scenery-gfx/Tree.png',await image(5));
+    await put('textures/Ground.png',await image(6));
+    await put('textures/edges/Ground.bmp',edge);
+    await put('textures/Plain.png',await image(6));
+    const options={includeMissing:true,portableAssetNames:true};
+    await exportCleanArchive(await analyzeCleanArchive(src,work,options),out);
+    let installed=out;
+    for (const pass of ['second','third']) {
+        const before=(await fs.readdir(path.join(installed,'maps'))).sort();
+        assert.equal(before.length,3);
+        const plan=await analyzeCleanArchive(src,work+pass,{...options,includeInstalledMaps:true,soldatRoot:installed});
+        for (const map of plan.maps.filter(m=>m.source.startsWith('@installed/'))) {
+            assert.equal(map.outputSha256,map.sha256,pass+' pass changed '+map.source);
+            assert.equal(map.output,path.posix.basename(map.source));
+        }
+        assert.equal(plan.summary.readyMaps,3,'the maps of the archive are the installed ones');
+        await exportCleanArchive(plan,out+pass);
+        for (const folder of ['maps','scenery-gfx','textures','textures/edges']) {
+            const names=async (root:string)=>(await fs.readdir(path.join(root,folder),{withFileTypes:true})).filter(e=>e.isFile()).map(e=>e.name).sort();
+            assert.deepEqual(await names(out+pass),await names(installed));
+            for (const name of await names(installed))
+                assert.deepEqual(await fs.readFile(path.join(out+pass,folder,name)),await fs.readFile(path.join(installed,folder,name)));
+        }
+        installed=out+pass;
+    }
+});
+test('a clean copy used as a source keeps the names that match the content',async t=>{
+    const {src,work,out,put}=await fixture(t);
+    await put('maps/Tree.pms',sample(['Tree.bmp'],[1],'Plain.png'));
+    await put('scenery-gfx/Tree.png',await image(5));
+    await put('textures/Plain.png',await image(6));
+    await exportCleanArchive(await analyzeCleanArchive(src,work,{portableAssetNames:true}),out);
+    const copy=await analyzeCleanArchive(out,work+'-copy',{portableAssetNames:true});
+    assert.equal(copy.maps[0].outputSha256,copy.maps[0].sha256);
+    // The same form of name on other content is not trusted: it could belong to another picture.
+    const [name]=await fs.readdir(path.join(out,'scenery-gfx'));
+    await fs.writeFile(path.join(out,'scenery-gfx',name),await image(99));
+    const changed=await analyzeCleanArchive(out,work+'-changed',{portableAssetNames:true});
+    assert.notEqual(changed.assets.find(a=>a.folder==='scenery-gfx')!.name,name);
 });
 test('combined archive keeps valid incomplete maps, available graphics and per-map repair names in the game ZIP',async t=>{
     const {src,work,out,put}=await fixture(t);
@@ -487,14 +537,6 @@ test('merged names follow the newest map even when a previous export gave that n
     const merged=await analyzeCleanArchive(src,work,{soldatRoot:installed,includeInstalledMaps:true,previousMaps:previous.maps});
     assert.equal(merged.maps.find(m=>m.source.startsWith('@installed/'))!.output,'race.pms');
     assert.match(merged.maps.find(m=>m.source.startsWith('RSCS/'))!.output!,/^race_[a-f0-9]+\.pms$/);
-    const nested=new AdmZip();nested.addFile('maps/Race.PMS',before);
-    nested.getEntry('maps/Race.PMS')!.header.time=new Date(2020,4,12,9,30);
-    const outer=new AdmZip();outer.addFile('Race!/pack!.zip',nested.toBuffer());outer.writeZip(path.join(src,'dates.zip'));
-    const record={...merged.maps.find(m=>m.source.startsWith('RSCS/'))!,source:'dates.zip!/Race!/pack!.zip!/maps/Race.PMS',sourceMtimeMs:0};
-    const unrelated={...record,sha256:'0'.repeat(64)};
-    await recoverIndexedMapDates(src,[record,unrelated]);
-    assert.equal(new Date(record.sourceMtimeMs).getUTCFullYear(),2020);
-    assert.equal(unrelated.sourceMtimeMs,0);
 });
 test('a newer alias cannot give the original map name to an obsolete revision',()=>{
     const records:ArchiveCleanMap[]=[
@@ -506,57 +548,20 @@ test('a newer alias cannot give the original map name to an obsolete revision',(
     assert.equal(records[1].output,'race.pms');
     assert.match(records[2].output!,/^race_b+/);
 });
-test('ZIP, split ZIP, SMAP and folder packs prune the actual map; preview and CRC manifest match exported bytes', async (t) => {
-    const { src, work, out, put } = await fixture(t);
-    const bytes = sample(['dead.png', 'used.png'], [2]);
-    const originalDate=Date.UTC(2010,6,1,12)/1000;
-    await put('maps/ctf_foo.PMS', bytes,originalDate);
-    await put('scenery-gfx/used.png', await image(7));
-    await put('scenery-gfx/dead.png', await image(8));
-    await put('textures/edges/Ground.png',await image(93));
-    await put('missing/ctf_foo.txt',Buffer.from('Scenery:\r\nunused-old.png -> dead.png\r\n\r\nTextures:\r\nold-terrain.bmp -> Ground.BMP\r\n\r\nEdges:\r\n'));
-    const thumbnails = path.join(work, 'thumbnails');
-    await fs.mkdir(thumbnails, { recursive: true });
-    const scanner = new SoldatMapScanner(src, [], [], work, thumbnails);
-    try {
-        await scanner.scanAsync(true);
-        for (const mode of ['folder', 'smap', 'zip', 'split'] as const) {
-            const options: PackBuildOptions = { mapIds: ['ctf_foo'], packName: 'Prune', outputFormat: mode === 'split' ? 'zip' : mode,
-                splitBy: mode === 'split' ? 'prefix' : 'none', excludeUnusedScenery: true, excludeVanillaAssets: false, includePngOverrides: true,
-                includeEdgeTextures: true, fixLinuxCase: true, generateMapsListTxt: true, generateReadmeManifest: false, generateCrcManifest: true };
-            const preview = buildPackPreview(options, scanner);
-            assert.equal(preview.files.find(f => f.category === 'map')?.sizeBytes, bytes.length - 55);
-            assert.ok(preview.files.some(f=>f.archivePath==='textures/edges/Ground.png'));
-            assert.doesNotMatch(preview.files.find(f=>f.archivePath==='missing/ctf_foo.txt')!.generatedText!,/unused-old/);
-            const built = await executePackBuild(options, scanner, path.join(out, mode));
-            let data: Buffer, manifest: string | undefined;
-            if (mode === 'folder') {
-                assert.equal((await fs.stat(path.join(built.outputPath,'maps','ctf_foo.pms'))).mtimeMs,originalDate*1000);
-                assert.match(await fs.readFile(path.join(built.outputPath,'missing','ctf_foo.txt'),'utf8'),/Textures:\r\nold-terrain.bmp -> Ground.BMP/);
-                data = await fs.readFile(path.join(built.outputPath, 'maps', 'ctf_foo.pms'));
-                manifest = await fs.readFile(path.join(built.outputPath, 'maps_crc32_Prune.txt'), 'utf8');
-            }
-            else {
-                const p = mode === 'split' ? path.join(built.outputPath, (await fs.readdir(built.outputPath))[0]) : built.outputPath;
-                const zip = new AdmZip(p);
-                assert.equal(zip.getEntry('maps/ctf_foo.pms')!.header.time.getFullYear(),2010);
-                assert.match(zip.readAsText('missing/ctf_foo.txt'),/Textures:\r\nold-terrain.bmp -> Ground.BMP/);
-                data = zip.readFile('maps/ctf_foo.pms')!;
-                const name = zip.getEntries().find(e => e.entryName.startsWith('maps_crc32_'))?.entryName;
-                if (name)
-                    manifest = zip.readAsText(name);
-                assert.equal(zip.getEntry('scenery-gfx/dead.png'), null);
-            }
-            const parsed = parsePmsFull(data);
-            assert.deepEqual(parsed.scenery.map(s => s.filename), ['used.png']);
-            assert.equal(parsed.props[0].style, 1);
-            assert.equal(data.length, bytes.length - 55);
-            if (mode !== 'smap')
-                assert.ok(manifest?.includes(';' + soldatCrc32(data).toString(16).toUpperCase().padStart(8, '0') + ';' + data.length + ';'));
-        }
-        assert.deepEqual(await fs.readFile(path.join(src, 'maps', 'ctf_foo.PMS')), bytes);
-    }
-    finally {
-        scanner['sqliteCache'].close();
-    }
+test('a clean installed map keeps its name, whatever aliases and newer versions there are',()=>{
+    const records:ArchiveCleanMap[]=[
+      ['Pack/Alias.pms','a',30],['Pack/Alias.pms','c',5],['@installed/maps/race.pms','a',30],
+      ['@installed/maps/Ctf.Two.pms','d',40],['@installed/maps/ctf_two.pms','e',20],['Pack/Race.pms','f',50],
+    ].map(([name,hash,time])=>({source:String(name),sha256:String(hash).repeat(64),outputSha256:String(hash).repeat(64),
+        status:'ready',issues:[],sourceMtimeMs:Number(time)}));
+    nameLatestMapVariants(records);
+    assert.equal(records[2].output,'race.pms');
+    assert.equal(records[0].output,'race.pms');
+    assert.equal(records[4].output,'ctf_two.pms');
+    assert.match(records[3].output!,/^ctf_two_d+\.pms$/);
+    assert.match(records[5].output!,/^race_f+\.pms$/);
+    const long:ArchiveCleanMap[]=['@installed/maps/ctf_a_long_name_here.pms','Pack/ctf_another_long_name.pms'].map((source,i)=>({source,
+        sha256:String(i),outputSha256:String(i),output:path.posix.basename(source),status:'ready',issues:[]}));
+    shortenArchiveMapNames(long);
+    assert.deepEqual(long.map(m=>m.output),['ctf_a_long_name_here.pms','ctf_another_long.pms']);
 });

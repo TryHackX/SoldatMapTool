@@ -4,10 +4,11 @@
  *   ctf_cs office          plain words: every word must appear in name / title / texture / scenery names
  *   props>300 polys<=1000  numeric comparisons (> >= < <= =, "props:300" means "= 300")
  *   tex:ananas scen:tree   text fields (substring, case-insensitive), "title:\"cs office\"" for spaces
+ *   uses:tree.png          maps with exactly this scenery picture, whatever its extension
  *   prefix:ctf_cs_         name starts with
- *   is:fav is:broken       flags (fav, vanilla, custom, broken, dup, incompatible, case)
- *   tag:turniej            user tags
- *   pogoda:snieg           weather (none / rain / sand / snow)
+ *   is:fav is:broken       flags (fav, vanilla, custom, broken, dup, incompatible, case, draft, draft-scenery)
+ *   tag:tournament         user tags
+ *   weather:snow           weather (none / rain / sand / snow); Polish keys and values work too (pogoda:snieg)
  *   -word, -tex:x, -is:dup negation
  *
  * Unknown keys and invalid values are kept as plain words, so nothing silently filters everything out.
@@ -27,7 +28,7 @@ export type SearchNumericField =
   | 'grenades'
   | 'jet';
 
-export type SearchTextField = 'name' | 'title' | 'tex' | 'scenery' | 'prefix' | 'mode' | 'source' | 'crc' | 'tag';
+export type SearchTextField = 'name' | 'title' | 'tex' | 'scenery' | 'uses' | 'prefix' | 'mode' | 'source' | 'crc' | 'tag';
 
 export type SearchFlag = 'fav' | 'vanilla' | 'custom' | 'broken' | 'dup' | 'incompatible' | 'case' | 'draft' | 'draft-scenery';
 
@@ -101,6 +102,9 @@ const TEXT_KEYS: Record<string, SearchTextField> = {
   sc: 'scenery',
   scenery: 'scenery',
   sceneria: 'scenery',
+  uses: 'uses',
+  uzywa: 'uses',
+  używa: 'uses',
   prefix: 'prefix',
   prefiks: 'prefix',
   mode: 'mode',
@@ -196,6 +200,12 @@ export function parseSearchQuery(input: string): ParsedSearchQuery {
   return { terms, structured: terms.some((t) => t.kind !== 'text') };
 }
 
+/** The same search without its term at this place in `terms` */
+export function withoutSearchTerm(input: string, index: number): string {
+  let place = 0;
+  return tokenize(input.trim()).filter((raw) => !parseToken(raw) || place++ !== index).join(' ');
+}
+
 function plainText(raw: string): SearchTerm | null {
   const negate = raw.length > 1 && raw.startsWith('-');
   const value = unquote(negate ? raw.slice(1) : raw).toLowerCase();
@@ -276,6 +286,7 @@ const TEXT_LABELS: Record<SearchTextField, string> = {
   title: 'title',
   tex: 'texture',
   scenery: 'scenery',
+  uses: 'with the picture',
   prefix: 'prefix',
   mode: 'mode',
   source: 'source',

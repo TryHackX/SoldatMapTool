@@ -4,18 +4,17 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { MapIndexEntry } from '../src/shared/apiTypes';
-import { createMapFromTemplate, makeQuadPolys } from '../src/shared/editorTemplates';
+import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import { serializePms, soldatCrc32 } from '../src/shared/pmsParser';
 import { isLibrarySnapshot } from '../src/shared/climbLibrary';
-import { DEFAULT_TUNNEL, NEW_TUNNEL_SETTINGS } from '../src/shared/climbTunnel';
-import { buildTimedCourse } from '../src/client/editor/timedTunnelCourse';
+import { DEFAULT_TUNNEL, NEW_TUNNEL_SETTINGS, createTunnelMap, generateClimbTunnel } from '../src/shared/climbTunnel';
+import { createTunnelProject } from '../src/shared/tunnelProject';
 import { encodeProjectFile, decodeProjectFile } from '../src/client/editor/projectFile';
 import type { ClimbGeometryProfile } from '../src/shared/climbSamples';
 import type { StyleDistribution } from '../src/shared/climbLibrary';
 import { isTunnelSettings } from '../src/shared/tunnelSketch';
-import { auditKey, climbFamilies, creditedAuthors, groupFamilies, inferredMode } from '../src/server/climbCollections';
+import { climbFamilies, creditedAuthors, groupFamilies, inferredMode } from '../src/server/climbCollections';
 import { loadClimbProfile } from '../src/server/courseProfile';
-import { reviewSample } from '../src/server/climbReview';
 
 function entry(name: string, crc32: number, extra: Partial<MapIndexEntry> = {}): MapIndexEntry {
   return { id: name, baseName: name, fullPath: name + '.pms', sourceId: 'main', sourceLabel: 'Local',
@@ -43,32 +42,28 @@ test('workshop variants, renamed copies and credited coauthors cannot cross the 
   assert.deepEqual(creditedAuthors(entry('foo',8,{title:'New Soldat Map'})),[]);
 });
 
-test('review labels outrank geometric inference; retrospective matrix does not use its own labels as predictions', () => {
+test('the category the owner confirmed wins over the guess from the file', () => {
   const ctf=entry('ctf_Field',1,{modeGroupId:'ctf',startJetGame:200});
   const hidden=entry('ctf_Hidden',2,{modeGroupId:'ctf'});
   const tw=entry('tw_Trench',3,{modeGroupId:'trenchwars'});
-  const uncertain=entry('kz_unsure',4,{tags:['mode:uncertain']});
-  const privateLabel={...ctf,tags:['mode:climb','mode:ctf']};
   assert.equal(inferredMode(hidden),'climb'); assert.equal(inferredMode(ctf),'ctf');
-  assert.equal(climbFamilies([ctf,hidden,tw,uncertain],{[auditKey(ctf)]:'climb'}).length,2);
-  assert.equal(climbFamilies([privateLabel],{[auditKey(ctf)]:'climb'}).length,0);
-  const report=reviewSample([ctf,hidden,tw,uncertain],{[auditKey(ctf)]:'climb',[auditKey(tw)]:'tw'},3);
-  assert.equal(report.matrix.ctf.climb,1); assert.equal(report.matrix.tw.tw,1); assert.equal(report.matrix.climb.uncertain,1);
-  assert.equal(report.items.find(i=>i.id===hidden.id)!.reviewed,null);
-  assert.equal(report.items.find(i=>i.id===uncertain.id)!.source,'owner');
+  const names=(confirmed:Record<string,'climb'|'ctf'>)=>climbFamilies([ctf,hidden,tw],
+    new Map(Object.entries(confirmed).map(([id,mode])=>[id,{mode,category:mode}]))).map(f=>f.name);
+  assert.deepEqual(names({}),['ctf_hidden']);
+  assert.deepEqual(names({ctf_Field:'climb',ctf_Hidden:'ctf',tw_Trench:'ctf'}),['ctf_field']);
 });
 
 test('selected family distributions and measured geometry survive JSON; empty folds stay empty and a retag changes selection', async t => {
   const dir=await mkdtemp(join(tmpdir(),'style-collection-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const rows=await Promise.all([15,90,130,55].map(async(gap,i)=>{
-    const map=createMapFromTemplate('empty',{title:'style',texture:'main.bmp'});
+    const map=createEmptyMap({title:'style',texture:'main.bmp'});
     map.polygons=[...makeQuadPolys(0,0,20,20), ...makeQuadPolys(20+gap,-6,30+gap+i*4,20,{polyType:i===0?18:0,bounciness:3})];
     const bytes=serializePms(map), name='kz_'+i, fullPath=join(dir,name+'.pms');
     await writeFile(fullPath,bytes);
     return entry(name,soldatCrc32(bytes),{fullPath,fileSize:bytes.length,tags:i===0?['Forest']:[],favorite:i===0});
   }));
-  const selected=await loadClimbProfile(rows,'tag:forest');
+  const selected=await loadClimbProfile(climbFamilies(rows),'tag:forest');
   assert.equal(selected.geometry.measuredMaps,1);
   assert.equal(selected.geometry.jumps[0].landingWidth,10);
   const s=selected.geometry.library!;
@@ -76,13 +71,13 @@ test('selected family distributions and measured geometry survive JSON; empty fo
   assert.notDeepEqual(s.wholeLibrary.gap,s.measured.gap); assert.ok(isLibrarySnapshot(s));
   assert.ok(isTunnelSettings(JSON.parse(JSON.stringify({...DEFAULT_TUNNEL,profile:selected.geometry}))));
   assert.equal(isLibrarySnapshot({...s,measured:{...s.measured,gap:[8,NaN,3]}}),false);
-  const empty=await loadClimbProfile(rows,'tag:forest',s.holdoutFamilies?'reference':'holdout');
+  const empty=await loadClimbProfile(climbFamilies(rows),'tag:forest',s.holdoutFamilies?'reference':'holdout');
   assert.equal(empty.geometry.measuredMaps,0); assert.equal(empty.geometry.library!.measured.gap,null);
-  const changed=await loadClimbProfile(rows.map(e=>({...e,tags:[]})),'tag:forest');
+  const changed=await loadClimbProfile(climbFamilies(rows.map(e=>({...e,tags:[]}))),'tag:forest');
   assert.equal(changed.geometry.measuredMaps,0);
 });
 
-test('a timed course with a full-sized four-metric library snapshot writes to disk and reopens with the measured samples intact', async t => {
+test('a tunnel project with a full-sized four-metric library snapshot writes to disk and reopens with the measured samples intact', async t => {
   const distribution: StyleDistribution = { gap:[16,61,137], rise:[-56,0,57], landingWidth:[11,32,96], rebound:[2,3,6] };
   const profile: ClimbGeometryProfile = {
     jumps:Array.from({length:6456},(_,i)=>({gap:16+i%90,rise:i%23-11,landingWidth:11+i%85})),
@@ -91,14 +86,14 @@ test('a timed course with a full-sized four-metric library snapshot writes to di
     library:{collection:'all',fold:'all',familyCount:2368,unknownAuthorFamilies:1216,referenceFamilies:1894,holdoutFamilies:474,
       measured:distribution,wholeLibrary:distribution,reference:distribution,holdout:distribution},
   };
-  const course=buildTimedCourse({terrain:{...NEW_TUNNEL_SETTINGS,direction:'across',palette:'glacier',profileSource:'library',profile},
-    pace:{targetSeconds:10,profile:'progressive',seed:123}});
-  assert.ok(course?.trial.reached);
+  const terrain={...NEW_TUNNEL_SETTINGS,direction:'across',palette:'glacier',profileSource:'library',profile} as const;
+  const draft=generateClimbTunnel(terrain);
+  const map=createTunnelMap(draft,terrain,{title:'ctf_race',texture:'default.bmp'});
+  const project=createTunnelProject(draft,terrain);
   const dir=await mkdtemp(join(tmpdir(),'full-style-project-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const path=join(dir,'ctf_race.smaproj');
-  await writeFile(path,encodeProjectFile('ctf_race',course.map));
+  await writeFile(path,encodeProjectFile('ctf_race',{...map,editorTunnels:[project]}));
   const opened=decodeProjectFile(await readFile(path));
-  assert.deepEqual(opened.tunnels[0].settings.profile,profile);
-  assert.deepEqual(opened.tunnels[0].pace,{targetSeconds:10,profile:'progressive',seed:123});
+  assert.deepEqual(opened.map.editorTunnels![0].settings.profile,profile);
 });

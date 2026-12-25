@@ -4,25 +4,65 @@ import {
   earClipTriangulate,
   polygonSignedArea2,
 } from './pmsCompiler';
-import { PmsMapData, PmsPolygon, PmsVertex, SOLDAT_MAP_LIMITS } from './pmsParser';
+import { PmsMapData, PmsPolygon, PmsVertex } from './pmsParser';
+import type { Point } from './polygonGeometry';
 import { RgbaColor } from './soldatConstants';
 
 export interface SurfaceCrustOptions {
   /** Thickness of the extruded grass/snow/ice top crust in world units (default 12) */
   thickness?: number;
-  /** Minimum upward normal component (0..1) to qualify as a walkable top surface (default 0.35) */
-  minUpwardDot?: number;
   /** Polygon type of the generated crust (default 0 = Normal, or 4 = Ice) */
   crustPolyType?: number;
-  bounciness?: number;
   /** Top outer edge color (e.g. bright grass green or snow white) */
   topColor?: RgbaColor;
   /** Bottom inner seam color (blends into underlying rock) */
   bottomColor?: RgbaColor;
-  /** Offset outward (> 0 sits above surface, < 0 embeds into rock; default 4) */
-  outwardOffset?: number;
   texWidth?: number;
   texHeight?: number;
+}
+
+/** The crust sits this far above the surface. */
+const CRUST_OFFSET = 4;
+/** Upward part (0..1) of the normal of an edge that counts as a walkable top. */
+const MIN_UPWARD = 0.35;
+
+interface ExposedEdge { a: Point; b: Point; outX: number; outY: number }
+
+const pointKey = (p: Point) => `${Math.round(p.x * 4)},${Math.round(p.y * 4)}`;
+const edgeKey = (a: Point, b: Point) => `${pointKey(a)}->${pointKey(b)}`;
+
+/** The edges of these polygons that touch the air, at least `shortest` long, with the direction out of the ground. */
+function exposedEdges(map: PmsMapData, indices: readonly number[], shortest: number): ExposedEdge[] {
+  const all = new Set<string>();
+  for (const { polyType, vertices: vs } of map.polygons) {
+    if (polyType === 24 || polyType === 25) continue;
+    for (let e = 0; e < 3; e++) all.add(edgeKey(vs[e], vs[(e + 1) % 3]));
+  }
+  const edges: ExposedEdge[] = [];
+  for (const i of indices) {
+    const vs = map.polygons[i].vertices;
+    if (polygonSignedArea2(...vs) <= 0) continue;
+    for (let e = 0; e < 3; e++) {
+      const a = vs[e], b = vs[(e + 1) % 3];
+      if (all.has(edgeKey(b, a))) continue; // a neighbour has the same edge the other way round
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+      // Clockwise with Y down: the outward normal is (dy, -dx)
+      if (len >= shortest) edges.push({ a, b, outX: dy / len, outY: -dx / len });
+    }
+  }
+  return edges;
+}
+
+/** The outward normals of the edges that meet in a corner, added up */
+function cornerNormals(edges: readonly ExposedEdge[]): Map<string, Point> {
+  const sums = new Map<string, Point>();
+  for (const { a, b, outX, outY } of edges) {
+    for (const corner of [a, b]) {
+      const key = pointKey(corner), sum = sums.get(key);
+      sums.set(key, { x: (sum?.x ?? 0) + outX, y: (sum?.y ?? 0) + outY });
+    }
+  }
+  return sums;
 }
 
 /**
@@ -46,105 +86,36 @@ export function generateSurfaceCrust(
   if (crustTargets.length === 0) return [];
 
   const thickness = Math.max(2, Math.min(128, options?.thickness ?? 12));
-  const outwardOffset = options?.outwardOffset ?? 4;
-  const minUpwardDot = options?.minUpwardDot ?? 0.35;
   const polyType = options?.crustPolyType ?? 0;
-  const bounciness = options?.bounciness ?? 1;
   const topColor = options?.topColor ?? { r: 92, g: 196, b: 74, a: 255 };
   const bottomColor = options?.bottomColor ?? { r: 44, g: 98, b: 42, a: 255 };
   const tw = options?.texWidth ?? 128;
   const th = options?.texHeight ?? 128;
 
-  // Identify internal shared seams (opposite directed edges) so crust only forms on exposed air boundaries!
-  const edgeKey = (x1: number, y1: number, x2: number, y2: number) =>
-    `${Math.round(x1 * 4)},${Math.round(y1 * 4)}->${Math.round(x2 * 4)},${Math.round(y2 * 4)}`;
+  // An upward-facing floor has its outward normal toward -Y
+  const edges = exposedEdges(map, crustTargets, 3).filter((edge) => -edge.outY >= MIN_UPWARD);
+  if (edges.length === 0) return [];
 
-  const allDirected = new Set<string>();
-  for (let i = 0; i < map.polygons.length; i++) {
-    const p = map.polygons[i];
-    if (p.polyType === 24 || p.polyType === 25) continue;
-    const vs = p.vertices;
-    for (let e = 0; e < 3; e++) {
-      allDirected.add(edgeKey(vs[e].x, vs[e].y, vs[(e + 1) % 3].x, vs[(e + 1) % 3].y));
-    }
-  }
-
-  interface TopSegment {
-    ax: number;
-    ay: number;
-    bx: number;
-    by: number;
-    outX: number;
-    outY: number;
-  }
-
-  const segments: TopSegment[] = [];
-  for (const pi of crustTargets) {
-    const poly = map.polygons[pi];
-    if (!poly) continue;
-    const vs = poly.vertices;
-    if (polygonSignedArea2(vs[0], vs[1], vs[2]) <= 0) continue;
-
-    for (let e = 0; e < 3; e++) {
-      const va = vs[e];
-      const vb = vs[(e + 1) % 3];
-      if (allDirected.has(edgeKey(vb.x, vb.y, va.x, va.y))) continue; // shared interior edge
-
-      const dx = vb.x - va.x;
-      const dy = vb.y - va.y;
-      const len = Math.hypot(dx, dy);
-      if (len < 3) continue;
-
-      // In CW Y-down space, inward normal is (-dy/len, dx/len), so outward normal into air is (dy/len, -dx/len).
-      // An upward-facing floor has outward normal pointing toward -Y (outY <= -minUpwardDot).
-      const outX = dy / len;
-      const outY = -dx / len;
-      if (-outY >= minUpwardDot) {
-        segments.push({ ax: va.x, ay: va.y, bx: vb.x, by: vb.y, outX, outY });
-      }
-    }
-  }
-
-  if (segments.length === 0) return [];
-
-  // Average outward miter vectors at shared vertices so connected slopes form seamless continuous crusts!
-  const vKey = (x: number, y: number) => `${Math.round(x * 4)},${Math.round(y * 4)}`;
-  const vertexNormalSum = new Map<string, { x: number; y: number }>();
-  const accumNormal = (x: number, y: number, nx: number, ny: number) => {
-    const k = vKey(x, y);
-    const cur = vertexNormalSum.get(k);
-    if (cur) {
-      cur.x += nx;
-      cur.y += ny;
-    } else {
-      vertexNormalSum.set(k, { x: nx, y: ny });
-    }
-  };
-
-  for (const s of segments) {
-    accumNormal(s.ax, s.ay, s.outX, s.outY);
-    accumNormal(s.bx, s.by, s.outX, s.outY);
-  }
-
-  const getMiter = (x: number, y: number, fallbackX: number, fallbackY: number) => {
-    const sum = vertexNormalSum.get(vKey(x, y));
-    if (!sum) return { x: fallbackX, y: fallbackY };
+  // Average outward miter vectors at shared vertices so connected slopes form seamless continuous crusts.
+  const normals = cornerNormals(edges);
+  const getMiter = (corner: Point, edge: ExposedEdge) => {
+    const sum = normals.get(pointKey(corner))!;
     const len = Math.hypot(sum.x, sum.y);
-    if (len < 1e-4) return { x: fallbackX, y: fallbackY };
-    return { x: sum.x / len, y: sum.y / len };
+    return len < 1e-4 ? { x: edge.outX, y: edge.outY } : { x: sum.x / len, y: sum.y / len };
   };
 
-  const innerOffset = outwardOffset - thickness;
+  const innerOffset = CRUST_OFFSET - thickness;
   const crustPolys: PmsPolygon[] = [];
 
-  for (const s of segments) {
-    const na = getMiter(s.ax, s.ay, s.outX, s.outY);
-    const nb = getMiter(s.bx, s.by, s.outX, s.outY);
+  for (const edge of edges) {
+    const { a, b } = edge;
+    const na = getMiter(a, edge);
+    const nb = getMiter(b, edge);
 
-    const aTop = { x: s.ax + na.x * outwardOffset, y: s.ay + na.y * outwardOffset };
-    const bTop = { x: s.bx + nb.x * outwardOffset, y: s.by + nb.y * outwardOffset };
-    const bBot = { x: s.bx + nb.x * innerOffset, y: s.by + nb.y * innerOffset };
-    const aBot = { x: s.ax + na.x * innerOffset, y: s.ay + na.y * innerOffset };
+    const aTop = { x: a.x + na.x * CRUST_OFFSET, y: a.y + na.y * CRUST_OFFSET };
+    const bTop = { x: b.x + nb.x * CRUST_OFFSET, y: b.y + nb.y * CRUST_OFFSET };
+    const bBot = { x: b.x + nb.x * innerOffset, y: b.y + nb.y * innerOffset };
+    const aBot = { x: a.x + na.x * innerOffset, y: a.y + na.y * innerOffset };
 
     const makeTri = (
       p0: { x: number; y: number; top: boolean },
@@ -154,7 +125,7 @@ export function generateSurfaceCrust(
       if (Math.abs(polygonSignedArea2(p0, p1, p2)) < 0.5) return;
       const base = createPolygonFromPoints([p0, p1, p2], {
         polyType,
-        bounciness,
+        bounciness: 1,
         color: topColor,
         texWidth: tw,
         texHeight: th,
@@ -197,7 +168,6 @@ export interface ProceduralIslandOptions {
   topColor?: RgbaColor;
   bottomColor?: RgbaColor;
   addGrassCrust?: boolean;
-  crustColor?: RgbaColor;
   texWidth?: number;
   texHeight?: number;
 }
@@ -277,14 +247,8 @@ export function generateProceduralIsland(options?: ProceduralIslandOptions): Pms
       rockPolys.map((_, i) => i),
       {
         thickness: 12,
-        outwardOffset: 4,
-        topColor: options?.crustColor ?? { r: 96, g: 205, b: 78, a: 255 },
-        bottomColor: {
-          r: Math.round((options?.crustColor?.r ?? 96) * 0.48),
-          g: Math.round((options?.crustColor?.g ?? 205) * 0.48),
-          b: Math.round((options?.crustColor?.b ?? 78) * 0.48),
-          a: 255,
-        },
+        topColor: { r: 96, g: 205, b: 78, a: 255 },
+        bottomColor: { r: 46, g: 98, b: 37, a: 255 },
         texWidth: tw,
         texHeight: th,
       }
@@ -300,8 +264,6 @@ export interface ReliefShadeOptions {
   sunAngleDeg?: number;
   /** Contrast strength 0..1 (default 0.45) */
   contrast?: number;
-  /** Ambient darkness applied to deep interior vertices away from air edges (default 0.3) */
-  interiorDarken?: number;
 }
 
 /**
@@ -323,58 +285,15 @@ export function applyDirectionalReliefShading(
   const sunDirX = Math.cos(sunRad);
   const sunDirY = Math.sin(sunRad);
   const contrast = Math.max(0.05, Math.min(1, options?.contrast ?? 0.45));
-  const interiorDarken = Math.max(0, Math.min(0.85, options?.interiorDarken ?? 0.28));
 
-  const edgeKey = (x1: number, y1: number, x2: number, y2: number) =>
-    `${Math.round(x1 * 4)},${Math.round(y1 * 4)}->${Math.round(x2 * 4)},${Math.round(y2 * 4)}`;
-  const vKey = (x: number, y: number) => `${Math.round(x * 4)},${Math.round(y * 4)}`;
-
-  const allDirected = new Set<string>();
-  for (const p of map.polygons) {
-    if (p.polyType === 24 || p.polyType === 25) continue;
-    const vs = p.vertices;
-    for (let e = 0; e < 3; e++) {
-      allDirected.add(edgeKey(vs[e].x, vs[e].y, vs[(e + 1) % 3].x, vs[(e + 1) % 3].y));
-    }
-  }
-
-  // Accumulate outward boundary normals per quantized vertex
-  const boundaryNormals = new Map<string, { x: number; y: number }>();
-  const addOutNormal = (x: number, y: number, ox: number, oy: number) => {
-    const k = vKey(x, y);
-    const cur = boundaryNormals.get(k);
-    if (cur) {
-      cur.x += ox;
-      cur.y += oy;
-    } else {
-      boundaryNormals.set(k, { x: ox, y: oy });
-    }
-  };
-
-  for (const p of map.polygons) {
-    if (p.polyType === 24 || p.polyType === 25) continue;
-    const vs = p.vertices;
-    if (polygonSignedArea2(vs[0], vs[1], vs[2]) <= 0) continue;
-    for (let e = 0; e < 3; e++) {
-      const va = vs[e];
-      const vb = vs[(e + 1) % 3];
-      if (allDirected.has(edgeKey(vb.x, vb.y, va.x, va.y))) continue;
-      const dx = vb.x - va.x;
-      const dy = vb.y - va.y;
-      const len = Math.hypot(dx, dy);
-      if (len < 1) continue;
-      const ox = dy / len;
-      const oy = -dx / len;
-      addOutNormal(va.x, va.y, ox, oy);
-      addOutNormal(vb.x, vb.y, ox, oy);
-    }
-  }
+  const terrain = map.polygons.flatMap((p, i) => (p.polyType === 24 || p.polyType === 25 ? [] : [i]));
+  const boundaryNormals = cornerNormals(exposedEdges(map, terrain, 1));
 
   const nextPolygons = map.polygons.map((poly, pi) => {
     if (!targetSet.has(pi)) return poly;
     const nextVerts = poly.vertices.map((v) => {
-      const bn = boundaryNormals.get(vKey(v.x, v.y));
-      let mult = 1 - interiorDarken; // Deep interior vertex away from exposed air
+      const bn = boundaryNormals.get(pointKey(v));
+      let mult = 0.72; // Deep interior vertex away from exposed air
       if (bn) {
         const len = Math.hypot(bn.x, bn.y);
         if (len > 1e-4) {
@@ -446,15 +365,13 @@ export function subdividePolygons(
 
   const nextPolygons: PmsPolygon[] = [];
   const newIndices: number[] = [];
-  let total = map.polygons.length;
 
   for (let i = 0; i < map.polygons.length; i++) {
     const poly = map.polygons[i];
-    if (!targetSet.has(i) || total + 3 > SOLDAT_MAP_LIMITS.maxPolys) {
+    if (!targetSet.has(i)) {
       nextPolygons.push(poly);
       continue;
     }
-    total += 3;
     const [v0, v1, v2] = poly.vertices;
     const m01 = lerpVert(v0, v1);
     const m12 = lerpVert(v1, v2);

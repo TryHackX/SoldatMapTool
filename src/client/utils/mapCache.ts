@@ -11,8 +11,9 @@ import {
 } from '@shared/apiTypes';
 import { parsePmsFull, PmsMapData } from '@shared/pmsParser';
 import { BuiltinPrefixOverrides, CustomPrefixRule } from '@shared/prefixUtils';
-import { t } from '../i18n';
+import { locale, t, tText } from '../i18n';
 import { setMapAssetSource, thumbnailUrls } from '../renderer/mapAssetSource';
+import { jobRequest, postJob } from './jobRequest';
 
 const parsedMapLru = new Map<string, PmsMapData>();
 const inFlight = new Map<string, Promise<PmsMapData>>();
@@ -46,8 +47,7 @@ export async function fetchAndParseMap(mapId: string): Promise<PmsMapData> {
   const promise = (async () => {
     const res = await fetch(`/api/maps/${encodeURIComponent(mapId)}/raw`);
     if (!res.ok) {
-      // App.tsx recognizes a missing map by "(404)" at the end of this message: keep "({status})" in every language
-      throw new Error(t('Could not load the map file {id} ({status})', { id: mapId, status: res.status }));
+      throw Object.assign(new Error(t('Could not load the map file {id} ({status})', { id: mapId, status: res.status })), { status: res.status });
     }
     const buf = await res.arrayBuffer();
     const parsed = parsePmsFull(buf);
@@ -72,8 +72,8 @@ export async function fetchAndParseMap(mapId: string): Promise<PmsMapData> {
   }
 }
 
-export async function fetchMapDetails(mapId: string, force = false): Promise<MapIndexEntry> {
-  if (!force && mapDetailsLru.has(mapId)) {
+export async function fetchMapDetails(mapId: string): Promise<MapIndexEntry> {
+  if (mapDetailsLru.has(mapId)) {
     const hit = mapDetailsLru.get(mapId)!;
     mapDetailsLru.delete(mapId);
     mapDetailsLru.set(mapId, hit);
@@ -94,114 +94,50 @@ export async function fetchMapDetails(mapId: string, force = false): Promise<Map
   return entry;
 }
 
+/** The reason of a failure for a sentence of the page. Browsers say only "Failed to fetch" when nothing answers. */
+export function reasonOf(err: unknown): string {
+  if (err instanceof TypeError && /fetch|network|load failed/i.test(err.message)) return t('the program does not answer. Is its window still open?');
+  return tText(err instanceof Error ? err.message : String(err));
+}
+
 /** Sets the favourite flag and/or tags of one map; the cached details of that map are updated too */
 export async function updateMapUserData(mapId: string, patch: MapUserDataPatch): Promise<MapUserDataResponse> {
   const generation = cacheGeneration;
-  const res = await fetch(`/api/maps/${encodeURIComponent(mapId)}/user-data`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || t('Could not save favorites / tags (HTTP {status})', { status: res.status }));
+  const data = await postJob<MapUserDataResponse>(`/api/maps/${encodeURIComponent(mapId)}/user-data`, patch);
   const cached = mapDetailsLru.get(mapId);
   if (cached && generation === cacheGeneration) mapDetailsLru.set(mapId, { ...cached, favorite: data.favorite, tags: data.tags });
-  return data as MapUserDataResponse;
+  return data;
 }
 
 export async function fetchIndexMeta(forceRefresh = false): Promise<IndexMetaResponse> {
-  const res = await fetch(`/api/index/meta${forceRefresh ? '?refresh=1' : ''}`);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-  if (forceRefresh) {
-    clearClientMapCaches();
-  }
-  return await res.json();
-}
-
-export async function fetchScanStatus(): Promise<ScanProgressStatus> {
-  const res = await fetch('/api/scan/status');
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return await res.json();
-}
-
-export async function queryMapsPage(
-  req: MapQueryRequest,
-  signal?: AbortSignal
-): Promise<MapQueryResponse> {
-  const res = await fetch('/api/maps/query', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
-    signal,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `HTTP ${res.status}`);
-  }
-  return await res.json();
-}
-
-export async function queryMatchingMapIds(req: MapQueryRequest): Promise<string[]> {
-  const res = await fetch('/api/maps/query-ids', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || t('Could not load the map list (HTTP {status})', { status: res.status }));
-  return Array.isArray(data.ids) ? data.ids : [];
-}
-
-export async function queryMatchingMapCompacts(
-  req: MapQueryRequest
-): Promise<MapCompactEntry[]> {
-  const res = await fetch('/api/maps/query-compacts', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || t('Could not load the map list (HTTP {status})', { status: res.status }));
-  return Array.isArray(data.items) ? data.items : [];
-}
-
-export async function saveCustomPrefixRules(
-  customRules: CustomPrefixRule[], builtinPrefixOverrides: BuiltinPrefixOverrides
-): Promise<IndexMetaResponse> {
-  const res = await fetch('/api/prefix-rules', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customRules, builtinPrefixOverrides }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `HTTP ${res.status}`);
-  }
-  const meta: IndexMetaResponse = await res.json();
-  if (!meta.builtinPrefixOverrides && Object.keys(builtinPrefixOverrides).length) {
-    throw Error(t('Restart Map Studio to apply built-in prefix changes.'));
-  }
-  mapDetailsLru.clear();
+  const meta = await jobRequest<IndexMetaResponse>(`/api/index/meta${forceRefresh ? '?refresh=1' : ''}`);
+  if (forceRefresh) clearClientMapCaches();
   return meta;
 }
+
+export const fetchScanStatus = () => jobRequest<ScanProgressStatus>('/api/scan/status');
+
+export const queryMapsPage = (req: MapQueryRequest, signal?: AbortSignal) =>
+  postJob<MapQueryResponse>('/api/maps/query', req, signal);
+
+export async function queryMatchingMapIds(req: MapQueryRequest): Promise<string[]> {
+  return (await postJob<{ ids: string[] }>('/api/maps/query-ids', req)).ids;
+}
+
+export async function queryMatchingMapCompacts(req: MapQueryRequest): Promise<MapCompactEntry[]> {
+  return (await postJob<{ items: MapCompactEntry[] }>('/api/maps/query-compacts', req)).items;
+}
+
+export const saveCustomPrefixRules = (customRules: CustomPrefixRule[], builtinPrefixOverrides: BuiltinPrefixOverrides) =>
+  postJob<IndexMetaResponse>('/api/prefix-rules', { customRules, builtinPrefixOverrides });
 
 export async function saveAppConfig(
   soldatPath: string,
   extraSources: ExtraMapSource[]
 ): Promise<IndexMetaResponse> {
-  const res = await fetch('/api/config', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ soldatPath, extraSources }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `HTTP ${res.status}`);
-  }
+  const meta = await postJob<IndexMetaResponse>('/api/config', { soldatPath, extraSources });
   clearClientMapCaches();
-  return await res.json();
+  return meta;
 }
 
 export function formatBytes(bytes: number): string {
@@ -209,36 +145,33 @@ export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB'];
   const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   const val = bytes / Math.pow(1024, i);
-  return `${val >= 100 || i === 0 ? Math.round(val) : val.toFixed(1)} ${units[i]}`;
+  const digits = val >= 100 || i === 0 ? 0 : 1;
+  return `${val.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false })} ${units[i]}`;
 }
 
+/** Says itself when the folder cannot be opened, so that no caller has to. */
 export async function openPathInExplorer(targetPath: string): Promise<void> {
-  await fetch('/api/system/open-path', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: targetPath }),
-  });
+  try {
+    await postJob('/api/system/open-path', { path: targetPath });
+  } catch (err) {
+    window.alert(t('Could not open the folder: {error}', { error: reasonOf(err) }));
+  }
 }
 
 async function pickSystemPath(url: string, body: unknown): Promise<string | null> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  try {
+    return (await postJob<{ path?: string }>(url, body)).path || null;
+  } catch (err) {
     // e.g. Linux without zenity / kdialog: say why nothing opened (the path can still be typed in)
-    if (data.error) window.alert(data.error);
+    window.alert(reasonOf(err));
     return null;
   }
-  return data.path || null;
 }
 
 export function pickSystemFolder(description: string): Promise<string | null> {
   return pickSystemPath('/api/system/pick-folder', { description });
 }
 
-export function pickSystemFile(filter?: string): Promise<string | null> {
-  return pickSystemPath('/api/system/pick-file', { filter });
+export function pickSystemFile(): Promise<string | null> {
+  return pickSystemPath('/api/system/pick-file', {});
 }

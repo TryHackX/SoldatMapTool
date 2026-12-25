@@ -1,24 +1,46 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MapCompactEntry, MapIndexEntry } from '@shared/apiTypes';
 import { PmsMapData } from '@shared/pmsParser';
+import { plannedPicture } from '@shared/screenshots';
 import { locale, t, tp, tr } from '../i18n';
 import {
-  ExportResultInfo,
+  buildScreenshotFileName,
+  checkScreenshotFolder,
+  drawPictureToCopy,
+  type ExportMapContext,
+  type ExportResultInfo,
   generateFullSizeScreenshot,
+  hasClearBackground,
+  resolveScreenshotSubfolder,
 } from '../renderer/FullSizeExporter';
+import {
+  batchProgressAfter,
+  distinctOutputNames,
+  needsQuestion,
+  parseBatchProgress,
+  planBatch,
+  resumeBatch,
+  type BatchProgress,
+} from '../utils/screenshotBatch';
+import type { ShownView } from '../renderer/mapFilm';
 import { DEFAULT_RENDER_LAYERS, FullSizeExportSettings, RenderLayerVisibility } from '../renderer/types';
+import type { CopiedPicture } from '../utils/copyPicture';
 import {
   fetchAndParseMap,
   formatBytes,
-  openPathInExplorer,
   pickSystemFolder,
   queryMatchingMapCompacts,
 } from '../utils/mapCache';
+import { setOutlineColor, useDrawnOutlineColor, useOutlineColor } from '../utils/outlineColor';
 import { useModalDismiss } from '../utils/useModalDismiss';
+import { OutlineColorChoice } from './OverlayLayerChips';
+import { MapFilmPanel } from './MapFilmPanel';
+import { MapSheetPanel } from './MapSheetPanel';
+import { intoView, ResultBox } from './ResultBox';
+import { Choices, FolderButton, RunError, RunProgress, SavedFile } from './ScreenshotParts';
 import {
+  AlertTriangle,
   Camera,
-  CheckCircle2,
-  Download,
   FolderOpen,
   History,
   Layers,
@@ -26,7 +48,16 @@ import {
   X,
 } from 'lucide-react';
 
-type BatchSettings = Omit<FullSizeExportSettings, 'saveToServerExports' | 'triggerBrowserDownload'>;
+type BatchSettings = Omit<FullSizeExportSettings, 'ifExists'> & { skipExisting: boolean };
+
+/** What a large batch would write, shown before it starts */
+interface BatchQuestion {
+  count: number;
+  existing: number;
+  bytes: number;
+  freeBytes: number | null;
+  smaller: Array<{ scale: number; bytes: number }>;
+}
 
 interface SavedBatchJob {
   ids: string[];
@@ -40,12 +71,13 @@ interface SavedBatchJob {
 const BATCH_JOB_KEY = 'soldat-map-studio.screenshot-batch.v1';
 const BATCH_PROGRESS_KEY = 'soldat-map-studio.screenshot-batch-progress.v1';
 
-function loadSavedBatchJob(): { job: SavedBatchJob; processed: number } | null {
+type SavedBatch = { job: SavedBatchJob; progress: BatchProgress };
+
+function loadSavedBatchJob(): SavedBatch | null {
   try {
     const job = JSON.parse(localStorage.getItem(BATCH_JOB_KEY) || 'null') as SavedBatchJob | null;
     if (!job || !Array.isArray(job.ids) || job.ids.length === 0 || !job.settings) return null;
-    const processed = Number(localStorage.getItem(BATCH_PROGRESS_KEY) || 0) || 0;
-    return { job, processed };
+    return { job, progress: parseBatchProgress(localStorage.getItem(BATCH_PROGRESS_KEY)) };
   } catch {
     return null;
   }
@@ -60,9 +92,11 @@ function storeBatchJob(job: SavedBatchJob): void {
   }
 }
 
-function storeBatchProgress(processed: number): void {
+// The failed maps and the skip count are kept with the position, so Resume neither forgets a missing picture nor
+// reports the batch as finished without errors
+function storeBatchProgress(progress: BatchProgress): void {
   try {
-    localStorage.setItem(BATCH_PROGRESS_KEY, String(processed));
+    localStorage.setItem(BATCH_PROGRESS_KEY, JSON.stringify(progress));
   } catch {
     // Ignore
   }
@@ -77,13 +111,21 @@ function clearSavedBatchJob(): void {
   }
 }
 
+/** One picture of this map, one of each map of the list, all of them on one picture, or a film */
+export type ScreenshotMode = 'single' | 'batch' | 'sheet' | 'film';
+
+/** The widths people know by name, offered beside the sizes in percent */
+const WIDTHS: number[] = [1920, 3840];
+
 interface ScreenshotModalProps {
   open: boolean;
-  initialBatchMode: boolean;
+  initialMode: ScreenshotMode;
   onClose: () => void;
   currentMapEntry: MapIndexEntry | MapCompactEntry | null;
   currentMapData: PmsMapData | null;
   currentLayers: RenderLayerVisibility;
+  /** What the view above the map shows, for a film */
+  shownView: React.RefObject<ShownView | null>;
   batchCount: number;
   batchSourceLabel: string;
   onResolveBatchCandidates: () => Promise<MapCompactEntry[]>;
@@ -91,33 +133,38 @@ interface ScreenshotModalProps {
 
 export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
   open,
-  initialBatchMode,
+  initialMode,
   onClose,
   currentMapEntry,
   currentMapData,
   currentLayers,
+  shownView,
   batchCount,
   batchSourceLabel,
   onResolveBatchCandidates,
 }) => {
-  const [mode, setMode] = useState<'single' | 'batch'>('single');
+  const [mode, setMode] = useState<ScreenshotMode>('single');
   const [scale, setScale] = useState<number>(1.0);
+  const [width, setWidth] = useState<number>();
   const [boundsMode, setBoundsMode] = useState<'poly' | 'full'>('poly');
   const [paddingPx, setPaddingPx] = useState<number>(64);
   const [format, setFormat] = useState<'png' | 'webp' | 'jpeg'>('png');
-  const [quality, setQuality] = useState<number>(92);
   const [includeWatermark, setIncludeWatermark] = useState(false);
-  const [triggerBrowserDownload, setTriggerBrowserDownload] = useState(true);
   const [subfolderMode, setSubfolderMode] = useState<'none' | 'mode' | 'prefix'>('none');
   const [skipExisting, setSkipExisting] = useState(true);
   const [customFolder, setCustomFolder] = useState('');
   const [exportLayers, setExportLayers] = useState<RenderLayerVisibility>(currentLayers);
+  const [look, setLook] = useState<'preview' | 'map' | 'own'>('preview');
+  const outline = useOutlineColor();
+  const outlineColor = useDrawnOutlineColor();
 
   const [running, setRunning] = useState(false);
+  const [panelRuns, setPanelRuns] = useState(false);
+  const busy = running || panelRuns;
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [lastResult, setLastResult] = useState<ExportResultInfo | null>(null);
+  const [lastResult, setLastResult] = useState<(ExportResultInfo & { draw?: () => Promise<CopiedPicture> }) | null>(null);
   const [batchStats, setBatchStats] = useState<{
     done: number;
     skipped: number;
@@ -125,40 +172,78 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
     total: number;
     firstError: string | null;
     stoppedEarly: boolean;
+    folder: string;
   } | null>(null);
+  const [batchMaps, setBatchMaps] = useState<MapCompactEntry[] | null>(null);
+  const [question, setQuestion] = useState<BatchQuestion | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const [savedJob, setSavedJob] = useState<{ job: SavedBatchJob; processed: number } | null>(null);
+  const [savedJob, setSavedJob] = useState<SavedBatch | null>(null);
 
   useEffect(() => {
     if (open) {
       setSavedJob(loadSavedBatchJob());
-      setMode(initialBatchMode ? 'batch' : 'single');
+      setMode(initialMode);
       setExportLayers(currentLayers);
+      setLook('preview');
+      setQuestion(null);
       setError(null);
       setLastResult(null);
       setBatchStats(null);
       setProgress(0);
       setStatusText('');
     }
-  }, [open, initialBatchMode, currentLayers]);
+  }, [open, initialMode, currentLayers]);
 
-  const backdropProps = useModalDismiss(open, onClose, running);
+  const manyMaps = mode === 'batch' || mode === 'sheet';
+  useEffect(() => {
+    if (!open || !manyMaps) return;
+    let current = true;
+    setBatchMaps(null);
+    // When this fails, the start of the batch asks again and says why
+    onResolveBatchCandidates().then((maps) => { if (current) setBatchMaps(maps); }, () => {});
+    return () => { current = false; };
+  }, [open, manyMaps, onResolveBatchCandidates]);
+
+  const batchPlan = useMemo(
+    () => batchMaps && planBatch(batchMaps, { scale, width, boundsMode, paddingPx, format }),
+    [batchMaps, scale, width, boundsMode, paddingPx, format]
+  );
+
+  const backdropProps = useModalDismiss(open, onClose, busy);
 
   if (!open) return null;
 
-  const srcBounds = currentMapEntry
-    ? boundsMode === 'full'
-      ? currentMapEntry.fullBounds
-      : currentMapEntry.polyBounds
-    : null;
-
-  const estW = srcBounds ? Math.max(16, Math.round((srcBounds.width + paddingPx * 2) * scale)) : 0;
-  const estH = srcBounds ? Math.max(16, Math.round((srcBounds.height + paddingPx * 2) * scale)) : 0;
-  const usesTiledMode = estW > 4096 || estH > 4096;
+  const picture = currentMapEntry && plannedPicture(currentMapEntry, { scale, width, boundsMode, paddingPx, format });
+  const tooLarge = batchPlan ? batchMaps!.length - batchPlan.fitting.length : 0;
+  const seeThrough = exportLayers.showSceneryFront && exportLayers.frontSceneryOpacity < 1;
+  const hasRoom = (bytes: number) => question?.freeBytes == null || bytes <= question.freeBytes;
+  const blocked = mode === 'single' ? !picture?.fits : batchPlan?.fitting.length === 0;
 
   const toggleExportLayer = (key: keyof RenderLayerVisibility) => {
+    setLook('own');
     setExportLayers((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const chooseSize = (size: number) => {
+    const known = WIDTHS.includes(size);
+    setWidth(known ? size : undefined);
+    if (!known) setScale(size);
+  };
+
+  // JPG files know no see-through places
+  const clearBackground = hasClearBackground({ layers: exportLayers, format });
+  const toggleClearBackground = () => {
+    setQuestion(null);
+    setLook('own');
+    setExportLayers((prev) => ({ ...prev, showBackground: clearBackground }));
+    if (!clearBackground && format === 'jpeg') setFormat('png');
+  };
+
+  // A question already asked is about the settings of that moment
+  const change = <T,>(set: (value: T) => void) => (value: T) => {
+    setQuestion(null);
+    set(value);
   };
 
   const handleStopBatch = () => {
@@ -167,18 +252,21 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
 
   const applyBatchSettings = (b: BatchSettings) => {
     setScale(b.scale);
+    setWidth(b.width);
     setBoundsMode(b.boundsMode);
     setPaddingPx(b.paddingPx);
     setFormat(b.format);
-    setQuality(b.quality);
     setExportLayers(b.layers);
+    setLook('own');
+    if (b.layers.showOutline) setOutlineColor({ byType: !b.outlineColor, color: b.outlineColor ?? outline.color });
     setIncludeWatermark(b.includeWatermark);
     setSubfolderMode(b.subfolderMode);
     setSkipExisting(b.skipExisting);
     setCustomFolder(b.customFolder ?? '');
   };
 
-  const handleGenerate = async (resume?: { job: SavedBatchJob; processed: number }) => {
+  /** `agreed` is the answer to the question before a large batch: the size to make them in */
+  const handleGenerate = async (resume?: SavedBatch, agreed?: { scale: number; width?: number }) => {
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -186,39 +274,42 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
     setError(null);
     setLastResult(null);
     setBatchStats(null);
+    setQuestion(null);
+    const card: NonNullable<ExportMapContext['card']> = {};
 
     try {
       if (mode === 'single') {
         if (!currentMapEntry) throw new Error(t('No map selected.'));
         const mapData = currentMapData ?? (await fetchAndParseMap(currentMapEntry.id));
+        const settings: FullSizeExportSettings = {
+          scale,
+          width,
+          boundsMode,
+          paddingPx,
+          format,
+          layers: exportLayers,
+          outlineColor,
+          includeWatermark,
+          subfolderMode,
+          ifExists: 'number',
+          customFolder: customFolder || undefined,
+        };
         const res = await generateFullSizeScreenshot(
           mapData,
           currentMapEntry.baseName,
+          settings,
           {
-            scale,
-            boundsMode,
-            paddingPx,
-            format,
-            quality,
-            layers: exportLayers,
-            saveToServerExports: true,
-            triggerBrowserDownload,
-            includeWatermark,
-            subfolderMode,
-            skipExisting: false,
-            customFolder: customFolder || undefined,
+            prefix: currentMapEntry.prefix,
+            modeGroupId: currentMapEntry.modeGroupId,
+            modeGroupName: currentMapEntry.modeGroupName,
+            signal: controller.signal,
           },
           (p, msg) => {
             setProgress(p);
             setStatusText(msg);
-          },
-          {
-            prefix: currentMapEntry.prefix,
-            modeGroupName: currentMapEntry.modeGroupName,
-            signal: controller.signal,
           }
         );
-        setLastResult(res);
+        setLastResult({ ...res, draw: () => drawPictureToCopy(mapData, currentMapEntry.baseName, settings) });
       } else {
         setStatusText(t('Fetching the list of maps for batch rendering...'));
         // A resumed batch uses exactly its saved settings (also "skip existing": the user may have chosen to
@@ -226,27 +317,37 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         const batch: BatchSettings = resume
           ? resume.job.settings
           : {
-              scale,
+              ...(agreed ?? { scale, width }),
               boundsMode,
               paddingPx,
               format,
-              quality,
               layers: exportLayers,
+              outlineColor,
               includeWatermark,
               subfolderMode,
               skipExisting,
               customFolder: customFolder || undefined,
             };
         if (resume) applyBatchSettings(batch);
+        else {
+          setScale(batch.scale);
+          setWidth(batch.width);
+        }
         let candidates = resume
           ? await queryMatchingMapCompacts({ statusFilter: 'in_pack', packMapIds: resume.job.ids })
-          : await onResolveBatchCandidates();
-        if (resume) {
-          // The server returns its own order: restore the batch order and drop what was already done
-          const order = new Map(resume.job.ids.map((id, i) => [id, i]));
-          candidates = candidates
-            .filter((c) => (order.get(c.id) ?? -1) >= resume.processed)
-            .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+          : planBatch(batchMaps ?? (await onResolveBatchCandidates()), batch).fitting;
+        const { skipExisting: skip, ...rest } = batch;
+        const full: FullSizeExportSettings = { ...rest, ifExists: skip ? 'skip' : 'replace' };
+        // Names are decided over the whole batch in its saved order, so a resumed batch writes the same files
+        const order = new Map((resume ? resume.job.ids : candidates.map((c) => c.id)).map((id, i) => [id, i]));
+        const outputNames = distinctOutputNames(
+          [...candidates].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
+          (entry, name) => (resolveScreenshotSubfolder(full, entry) ?? '') + '/' + buildScreenshotFileName(name, full)
+        );
+        const plan = resume ? resumeBatch(resume.job.ids, resume.progress, candidates) : null;
+        if (plan) {
+          // The server returns its own order: restore the batch order, drop what worked and retry what failed
+          candidates = plan.todo;
           if (candidates.length === 0) {
             clearSavedBatchJob();
             setSavedJob(null);
@@ -256,6 +357,30 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         } else if (candidates.length === 0) {
           throw new Error(t('No maps to batch-generate screenshots for.'));
         }
+        const folder = await checkScreenshotFolder(
+          candidates.map((entry) => ({
+            fileName: buildScreenshotFileName(outputNames.get(entry.id) ?? entry.baseName, full),
+            subfolder: resolveScreenshotSubfolder(full, entry),
+          })),
+          full.customFolder
+        );
+        const existing = new Set(skip ? folder.existing.map((i) => candidates[i].id) : []);
+        if (!resume && !agreed) {
+          const missing = candidates.filter((entry) => !existing.has(entry.id));
+          const { bytes } = planBatch(missing, batch);
+          if (needsQuestion(missing.length, bytes, folder.freeBytes)) {
+            setQuestion({
+              count: missing.length,
+              existing: existing.size,
+              bytes,
+              freeBytes: folder.freeBytes,
+              smaller: [0.5, 0.25].filter((s) => batch.width || s < batch.scale)
+                .map((s) => ({ scale: s, bytes: planBatch(candidates, { ...batch, scale: s, width: undefined }).bytes }))
+                .filter((s) => !batch.width || s.bytes < bytes),
+            });
+            return;
+          }
+        }
         if (!resume) {
           storeBatchJob({ ids: candidates.map((c) => c.id), total: candidates.length, startedAt: Date.now(), settings: batch });
         }
@@ -263,35 +388,41 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
 
         // Progress is counted over the whole batch, so a second interruption still resumes at the right map
         const total = resume ? resume.job.total : candidates.length;
-        let completed = resume ? Math.min(resume.processed, total) : 0;
-        let skipped = 0;
+        // Maps that worked before count once; the failed ones are tried again and counted by this run
+        let completed = plan ? Math.min(plan.doneBefore, total) : 0;
+        let skipped = plan ? plan.skipped : 0;
         let failed = 0;
+        const retryLeft = new Set(plan?.retry ?? []);
+        const failedIds: string[] = [];
+        let cursor = plan ? Math.min(resume!.progress.processed, total) : 0;
         let consecutiveFailures = 0;
         let firstError: string | null = null;
         let stoppedEarly = false;
         let lastOut: ExportResultInfo | null = null;
+        let paused = performance.now();
 
         for (const entry of candidates) {
           if (controller.signal.aborted) break;
 
-          setStatusText(
-            `[${completed + 1} / ${total}] ${entry.baseName} (${Math.round(
-              entry.polyWidth * batch.scale
-            )}×${Math.round(entry.polyHeight * batch.scale)} px)...`
-          );
-          setProgress(completed / total);
-
-          try {
+          const position = order.get(entry.id) ?? cursor;
+          if (existing.has(entry.id)) {
+            skipped++;
+            completed++;
+          } else try {
+            const { width, height } = plannedPicture(entry, batch);
+            setStatusText(`[${completed + 1} / ${total}] ${entry.baseName} (${width} × ${height} px)...`);
+            setProgress(completed / total);
             const parsed = await fetchAndParseMap(entry.id);
             const res = await generateFullSizeScreenshot(
               parsed,
-              entry.baseName,
-              { ...batch, saveToServerExports: true, triggerBrowserDownload: false },
-              undefined,
+              outputNames.get(entry.id) ?? entry.baseName,
+              full,
               {
                 prefix: entry.prefix,
+                modeGroupId: entry.modeGroupId,
                 modeGroupName: entry.modeGroupName,
                 signal: controller.signal,
+                card,
               }
             );
             lastOut = res;
@@ -303,24 +434,31 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
             console.warn(`Could not render map ${entry.baseName}:`, itemErr);
             completed++;
             failed++;
+            failedIds.push(entry.id);
             consecutiveFailures++;
             if (!firstError) {
               firstError = `${entry.baseName}: ${itemErr instanceof Error ? itemErr.message : String(itemErr)}`;
             }
-            // 10 failures in a row = systematic problem (unwritable folder, lost GPU): stop instead of grinding on
-            if (consecutiveFailures >= 10) {
-              stoppedEarly = true;
-              break;
-            }
+          }
+          retryLeft.delete(entry.id);
+          cursor = Math.max(cursor, position + 1);
+          // Saved before a stop too, so the map that failed last is retried on Resume
+          storeBatchProgress(batchProgressAfter(cursor, skipped, retryLeft, failedIds));
+          // 10 failures in a row = systematic problem (unwritable folder, lost GPU): stop instead of grinding on
+          if (consecutiveFailures >= 10) {
+            stoppedEarly = true;
+            break;
           }
 
-          setProgress(completed / total);
-          storeBatchProgress(completed);
-          // Yield event loop so Stop button & progress bar stay responsive across thousands of maps
-          await new Promise((r) => setTimeout(r, 8));
+          // Lets the Stop button and the progress bar work also while thousands of existing pictures are passed over
+          if (performance.now() - paused > 50) {
+            setProgress(completed / total);
+            await new Promise((r) => setTimeout(r, 0));
+            paused = performance.now();
+          }
         }
 
-        setBatchStats({ done: completed, skipped, failed, total, firstError, stoppedEarly });
+        setBatchStats({ done: completed, skipped, failed, total, firstError, stoppedEarly, folder: folder.folder });
         // Finished batches are forgotten; stopped or interrupted ones stay resumable
         if (!controller.signal.aborted && !stoppedEarly) clearSavedBatchJob();
         else setSavedJob(loadSavedBatchJob());
@@ -343,6 +481,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
+      card.renderer?.destroy(true);
       setRunning(false);
       abortRef.current = null;
     }
@@ -351,6 +490,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
   return (
     <div
       {...backdropProps}
+      aria-label={t('Screenshots of maps')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
@@ -359,12 +499,12 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
           <div className="flex items-center gap-2.5">
             <Camera className="w-5 h-5 text-emerald-400" />
             <h2 className="text-base font-bold text-zinc-100">
-              {t('Full-Size Screenshot Generator (100% View)')}
+              {t('Screenshots of maps')}
             </h2>
           </div>
           <button
             onClick={onClose}
-            disabled={running}
+            disabled={busy}
             aria-label={t('Close the screenshot generator')}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
           >
@@ -373,36 +513,48 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         </div>
 
         <div className="p-5 space-y-3.5 overflow-y-auto text-xs">
-          {/* Single vs Batch Mode Switch */}
-          <div className="grid grid-cols-2 gap-2 bg-zinc-950 border border-zinc-800 p-1 rounded-lg">
-            <button
-              type="button"
-              disabled={running}
-              onClick={() => setMode('single')}
-              className={`py-2 px-3 rounded-md font-semibold transition-colors cursor-pointer ${
-                mode === 'single'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {t('Single map ({name})', { name: currentMapEntry?.baseName || '—' })}
-            </button>
-            <button
-              type="button"
-              disabled={running}
-              onClick={() => setMode('batch')}
-              className={`py-2 px-3 rounded-md font-semibold transition-colors cursor-pointer ${
-                mode === 'batch'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {tp(batchCount, 'Batch Mode ({n} map — {source})', 'Batch Mode ({n} maps — {source})', {
+          {/* What to make */}
+          <div className="grid grid-cols-[1fr_1fr_auto_auto] gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-lg">
+            {([
+              ['single', t('This map ({name})', { name: currentMapEntry?.baseName || '—' })],
+              ['batch', tp(batchCount, '{n} map ({source})', '{n} maps ({source})', {
                 n: batchCount.toLocaleString(locale),
                 source: batchSourceLabel,
-              })}
-            </button>
+              })],
+              ['sheet', t('One sheet')],
+              ['film', t('Film')],
+            ] as const).map(([kind, name]) => (
+              <button
+                key={kind}
+                type="button"
+                disabled={busy}
+                aria-pressed={mode === kind}
+                onClick={() => change(setMode)(kind)}
+                className={`py-2 px-3 min-w-0 rounded-md font-semibold break-words transition-colors cursor-pointer ${
+                  mode === kind
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {name}
+              </button>
+            ))}
           </div>
+
+          {mode === 'sheet' && (
+            <MapSheetPanel maps={batchMaps} format={format} onFormat={setFormat} customFolder={customFolder || undefined} onRunning={setPanelRuns} />
+          )}
+          {mode === 'film' && (
+            <MapFilmPanel
+              view={shownView.current}
+              name={currentMapEntry?.baseName ?? 'map'}
+              subfolder={currentMapEntry ? resolveScreenshotSubfolder({ subfolderMode }, currentMapEntry) : undefined}
+              customFolder={customFolder || undefined}
+              onRunning={setPanelRuns}
+            />
+          )}
+
+          {(mode === 'single' || mode === 'batch') && <>
 
           {savedJob && mode === 'batch' && !running && (
             <div className="bg-sky-950/50 border border-sky-500/40 rounded-lg px-3 py-2 flex items-center justify-between gap-3 text-sky-100">
@@ -414,15 +566,18 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     'Interrupted batch: {done} of {n} map (started {date}). Resuming continues from map {next} with the same settings.',
                     'Interrupted batch: {done} of {n} maps (started {date}). Resuming continues from map {next} with the same settings.',
                     {
-                      done: Math.min(savedJob.processed, savedJob.job.total).toLocaleString(locale),
+                      done: Math.max(0, Math.min(savedJob.progress.processed, savedJob.job.total) - savedJob.progress.failedIds.length).toLocaleString(locale),
                       n: savedJob.job.total.toLocaleString(locale),
                       date: new Date(savedJob.job.startedAt).toLocaleString(locale, {
                         dateStyle: 'short',
                         timeStyle: 'short',
                       }),
-                      next: Math.min(savedJob.processed, savedJob.job.total) + 1,
+                      next: Math.min(savedJob.progress.processed, savedJob.job.total) + 1,
                     }
                   )}
+                  {savedJob.progress.failedIds.length > 0 &&
+                    ' ' + tp(savedJob.progress.failedIds.length,
+                      '{n} map that failed is tried again first.', '{n} maps that failed are tried again first.')}
                 </span>
               </div>
               <div className="flex gap-1.5 shrink-0">
@@ -447,394 +602,317 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
             </div>
           )}
 
-          {/* Scale & Framing */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1.5">
-                {t('Render scale')}
-              </label>
-              <div className="grid grid-cols-4 gap-1.5">
+          <fieldset disabled={running} className="min-w-0 space-y-3.5">
+            <Choices label={t('Size')} value={width ?? scale} onChange={change(chooseSize)}
+              options={[[1, '100%'], [2, '200%'], [WIDTHS[0], t('1920 px wide')], [WIDTHS[1], t('4K (3840 px wide)')]]} />
+            <div className="grid grid-cols-[1.5fr_1fr] gap-4">
+              <Choices label={t('What to show')} value={look}
+                onChange={change((next) => {
+                  setLook(next);
+                  setExportLayers(next === 'preview' ? currentLayers : DEFAULT_RENDER_LAYERS);
+                })}
+                options={[['preview', t('As in the preview')], ['map', t('Map only')]]} />
+              <Choices label={t('File format')} value={format} onChange={change(setFormat)}
+                options={[['png', 'PNG'], ['jpeg', 'JPG']]} />
+            </div>
+            <label className="flex items-center gap-2 text-zinc-300 cursor-pointer"
+              title={t('Leaves out the background of the map, so the picture can be laid over another one. It is saved as PNG or WEBP.')}>
+              <input type="checkbox" checked={clearBackground} onChange={toggleClearBackground} className="rounded border-zinc-700 bg-zinc-900" />
+              {t('Transparent background')}
+            </label>
+
+            {(seeThrough || exportLayers.pixelatedFilter) && (
+              <p className="flex items-center gap-1.5 text-amber-200">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 {[
-                  { v: 0.25, label: '25%' },
-                  { v: 0.5, label: '50%' },
-                  { v: 1.0, label: '100% (1:1)' },
-                  { v: 2.0, label: '200%' },
-                ].map((s) => (
-                  <button
-                    key={s.v}
-                    type="button"
-                    onClick={() => setScale(s.v)}
-                    className={`py-1.5 px-2 rounded border font-mono font-semibold transition-colors cursor-pointer ${
-                      scale === s.v
-                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+                  seeThrough && t('The cover will be see-through (X-ray).'),
+                  exportLayers.pixelatedFilter && t('Pixels will have sharp edges.'),
+                ].filter(Boolean).join(' ')}
+              </p>
+            )}
 
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1.5">
-                {t('Framing')}
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setBoundsMode('poly')}
-                  className={`py-1.5 px-2 rounded border font-medium cursor-pointer ${
-                    boundsMode === 'poly'
-                      ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  {t('Polygon Bounds')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBoundsMode('full')}
-                  className={`py-1.5 px-2 rounded border font-medium cursor-pointer ${
-                    boundsMode === 'full'
-                      ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  {t('Full (+Sceneries)')}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Padding & Format */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1.5">
-                {t('Padding around the map')}
-              </label>
-              <div className="grid grid-cols-5 gap-1">
-                {[0, 32, 64, 128, 256].map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setPaddingPx(p)}
-                    className={`py-1 rounded border font-mono cursor-pointer ${
-                      paddingPx === p
-                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                    }`}
-                  >
-                    {p}px
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1.5">{t('File format')}</label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {[
-                  { id: 'png', label: t('PNG (Lossless)') },
-                  { id: 'webp', label: 'WEBP' },
-                  { id: 'jpeg', label: 'JPG' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setFormat(f.id as 'png' | 'webp' | 'jpeg')}
-                    className={`py-1 rounded border font-medium cursor-pointer ${
-                      format === f.id
-                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Output Folder & Subfolder Organization */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">
-                {tr('Output folder (default: {path})', { path: <code>exports/screenshots</code> })}
-              </label>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={customFolder}
-                  onChange={(e) => setCustomFolder(e.target.value)}
-                  placeholder="exports/screenshots"
-                  className="flex-1 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 font-mono text-zinc-200 focus:outline-none focus:border-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const chosen = await pickSystemFolder(t('Choose the folder to save 100% screenshots in'));
-                    if (chosen) setCustomFolder(chosen);
-                  }}
-                  className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 shrink-0 cursor-pointer"
-                >
-                  ...
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-medium text-zinc-300 mb-1">
-                {t('Subfolder grouping')}
-              </label>
-              <select
-                value={subfolderMode}
-                onChange={(e) => setSubfolderMode(e.target.value as 'none' | 'mode' | 'prefix')}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-emerald-500"
-              >
-                <option value="none">{t('None (all in one folder)')}</option>
-                <option value="mode">{t('By game mode (RSCS, Trenchwars, CTF...)')}</option>
-                <option value="prefix">{t('By prefix (ctf_cs, tw, kz...)')}</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Output Resolution Preview Banner */}
-          {mode === 'single' && currentMapEntry && (
-            <div className="bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2 flex items-center justify-between">
-              <div>
-                <div className="text-zinc-400 text-[11px]">{t('Output screenshot resolution:')}</div>
-                <div className="font-mono text-sm font-bold text-emerald-300">
-                  {estW} × {estH} px
+            <div className="bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2">
+              {mode === 'single' ? picture && (
+                <div className={`font-mono text-sm font-bold ${picture.fits ? 'text-emerald-300' : 'text-red-300'}`}>
+                  {t('{w} × {h} px, about {size}', { w: picture.width, h: picture.height, size: formatBytes(picture.bytes) })}
                 </div>
-              </div>
-              <div className="text-right text-[11px] text-zinc-400">
-                {usesTiledMode ? (
-                  <span className="text-sky-300 font-medium">
-                    {t('GPU Tiled Mode + Sharp (large map > 4096px)')}
+              ) : (
+                <div className="font-mono text-sm font-bold text-emerald-300">
+                  {batchPlan
+                    ? tp(batchPlan.fitting.length, '{n} picture, about {size}', '{n} pictures, about {size}', {
+                        n: batchPlan.fitting.length.toLocaleString(locale),
+                        size: formatBytes(batchPlan.bytes),
+                      })
+                    : t('Counting…')}
+                </div>
+              )}
+              {mode === 'single' && picture && !picture.fits && (
+                <div className="text-red-200">
+                  {t('The {width}×{height} px image exceeds the limit of {limit} px per side — reduce the scale.',
+                    { width: picture.width, height: picture.height, limit: picture.limit })}
+                </div>
+              )}
+              {mode === 'batch' && tooLarge > 0 && (
+                <div className="text-amber-200">
+                  {tp(tooLarge, '{n} map is too large for this file type and is left out.',
+                    '{n} maps are too large for this file type and are left out.', { n: tooLarge.toLocaleString(locale) })}
+                </div>
+              )}
+            </div>
+
+            <details className="bg-zinc-950/40 border border-zinc-800 rounded-lg">
+              <summary className="px-3 py-2 font-semibold text-zinc-300 cursor-pointer">{t('More')}</summary>
+              <div className="px-3 pb-3 space-y-3.5">
+                <div className="grid grid-cols-2 gap-4">
+                  <Choices label={t('Smaller pictures')} value={width ?? scale} onChange={change(chooseSize)}
+                    options={[[0.25, '25%'], [0.5, '50%']]} />
+                  <Choices label={t('Other file format')} value={format} onChange={change(setFormat)} options={[['webp', 'WEBP']]} />
+                  <Choices label={t('Framing')} value={boundsMode} onChange={change(setBoundsMode)}
+                    options={[['poly', t('Polygon Bounds')], ['full', t('Full (+Sceneries)')]]} />
+                  <Choices label={t('Padding around the map')} value={paddingPx} onChange={change(setPaddingPx)}
+                    options={[0, 32, 64, 128, 256].map((p) => [p, `${p}`])} />
+                </div>
+
+                <div className="bg-zinc-950/75 border border-zinc-800 rounded-lg p-3 space-y-2">
+                  <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                    {t('Layers visible in the generated screenshot')}
                   </span>
-                ) : (
-                  <span className="text-emerald-400">{t('Fast single WebGL2 pass')}</span>
-                )}
-              </div>
-            </div>
-          )}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <LayerToggleBox
+                      checked={exportLayers.showBackground}
+                      onChange={() => toggleExportLayer('showBackground')}
+                      label={t('Background (Gradient)')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showPolygons}
+                      onChange={() => toggleExportLayer('showPolygons')}
+                      label={t('Polygons & Textures')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showSmoothEdges}
+                      onChange={() => toggleExportLayer('showSmoothEdges')}
+                      label={t('HD Terrain Edges')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showSceneryBack}
+                      onChange={() => toggleExportLayer('showSceneryBack')}
+                      label={t('Sceneries Back')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showSceneryMid}
+                      onChange={() => toggleExportLayer('showSceneryMid')}
+                      label={t('Sceneries Middle')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showSceneryFront}
+                      onChange={() => toggleExportLayer('showSceneryFront')}
+                      label={t('Sceneries Front')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.preferClassicBmp}
+                      onChange={() => toggleExportLayer('preferClassicBmp')}
+                      label={t('Soldat 1.6 Textures (.bmp)')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showFlags}
+                      onChange={() => toggleExportLayer('showFlags')}
+                      label={t('Flags (Alpha/Bravo)')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showSpawns}
+                      onChange={() => toggleExportLayer('showSpawns')}
+                      label={t('Player Spawns')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showBonuses}
+                      onChange={() => toggleExportLayer('showBonuses')}
+                      label={t('Bonuses & Weapons')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showColliders}
+                      onChange={() => toggleExportLayer('showColliders')}
+                      label={t('Colliders')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showPolyTypes}
+                      onChange={() => toggleExportLayer('showPolyTypes')}
+                      label={t('Polygon Physics')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showWaypoints}
+                      onChange={() => toggleExportLayer('showWaypoints')}
+                      label={t('Bot Paths')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showWireframe}
+                      onChange={() => toggleExportLayer('showWireframe')}
+                      label={t('Triangle Mesh')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showOutline}
+                      onChange={() => toggleExportLayer('showOutline')}
+                      label={t('Terrain Outline')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.showGrid}
+                      onChange={() => toggleExportLayer('showGrid')}
+                      label={t('Sectors / Axes')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.frontSceneryOpacity < 1}
+                      onChange={() => {
+                        setLook('own');
+                        setExportLayers((prev) => ({ ...prev, frontSceneryOpacity: prev.frontSceneryOpacity < 1 ? 1 : 0.35 }));
+                      }}
+                      label={t('See-through cover (X-ray)')}
+                    />
+                    <LayerToggleBox
+                      checked={exportLayers.pixelatedFilter}
+                      onChange={() => toggleExportLayer('pixelatedFilter')}
+                      label={t('Sharp pixels')}
+                    />
+                  </div>
+                  {exportLayers.showOutline && <div className="flex items-center gap-2 text-zinc-300">{t('Colour of the outline')}: <OutlineColorChoice /></div>}
+                </div>
 
-          {/* Layer Selection to Bake into Screenshot */}
-          <div className="bg-zinc-950/75 border border-zinc-800 rounded-lg p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-emerald-400" />
-                {t('Layers visible in the generated screenshot')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setExportLayers(DEFAULT_RENDER_LAYERS)}
-                className="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
-              >
-                {t('Reset to clean classic')}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              <LayerToggleBox
-                checked={exportLayers.showBackground}
-                onChange={() => toggleExportLayer('showBackground')}
-                label={t('Background (Gradient)')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showPolygons}
-                onChange={() => toggleExportLayer('showPolygons')}
-                label={t('Polygons & Textures')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showSmoothEdges}
-                onChange={() => toggleExportLayer('showSmoothEdges')}
-                label={t('HD Terrain Edges')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showSceneryBack}
-                onChange={() => toggleExportLayer('showSceneryBack')}
-                label={t('Sceneries Back')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showSceneryMid}
-                onChange={() => toggleExportLayer('showSceneryMid')}
-                label={t('Sceneries Middle')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showSceneryFront}
-                onChange={() => toggleExportLayer('showSceneryFront')}
-                label={t('Sceneries Front')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.preferClassicBmp}
-                onChange={() => toggleExportLayer('preferClassicBmp')}
-                label={t('Soldat 1.6 Textures (.bmp)')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showFlags}
-                onChange={() => toggleExportLayer('showFlags')}
-                label={t('Flags (Alpha/Bravo)')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showSpawns}
-                onChange={() => toggleExportLayer('showSpawns')}
-                label={t('Player Spawns')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showBonuses}
-                onChange={() => toggleExportLayer('showBonuses')}
-                label={t('Bonuses & Weapons')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showColliders}
-                onChange={() => toggleExportLayer('showColliders')}
-                label={t('Colliders')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showPolyTypes}
-                onChange={() => toggleExportLayer('showPolyTypes')}
-                label={t('Polygon Physics')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showWaypoints}
-                onChange={() => toggleExportLayer('showWaypoints')}
-                label={t('Bot Paths')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showWireframe}
-                onChange={() => toggleExportLayer('showWireframe')}
-                label={t('Triangle Mesh')}
-              />
-              <LayerToggleBox
-                checked={exportLayers.showGrid}
-                onChange={() => toggleExportLayer('showGrid')}
-                label={t('Sectors / Axes')}
-              />
-            </div>
-
-            <div className="pt-2 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeWatermark}
-                  onChange={(e) => setIncludeWatermark(e.target.checked)}
-                  className="rounded border-zinc-700 bg-zinc-900"
-                />
-                {t('Add a label with the map name and size in the corner')}
-              </label>
-
-              {mode === 'single' ? (
                 <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={triggerBrowserDownload}
-                    onChange={(e) => setTriggerBrowserDownload(e.target.checked)}
+                    checked={includeWatermark}
+                    onChange={(e) => setIncludeWatermark(e.target.checked)}
                     className="rounded border-zinc-700 bg-zinc-900"
                   />
-                  {t('Also download in the browser')}
+                  {t('Add a label with the map name and size in the corner')}
                 </label>
-              ) : (
-                <label className="flex items-center gap-2 text-emerald-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={skipExisting}
-                    onChange={(e) => setSkipExisting(e.target.checked)}
-                    className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
-                  />
-                  {t('Skip existing files (resuming a batch)')}
-                </label>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="screenshot-folder" className="block font-medium text-zinc-300 mb-1">
+                      {tr('Output folder (default: {path})', { path: <code>exports/screenshots</code> })}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        id="screenshot-folder"
+                        type="text"
+                        value={customFolder}
+                        onChange={(e) => change(setCustomFolder)(e.target.value)}
+                        placeholder="exports/screenshots"
+                        className="flex-1 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 font-mono text-zinc-200 focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const chosen = await pickSystemFolder(t('Choose the folder to save 100% screenshots in'));
+                          if (chosen) change(setCustomFolder)(chosen);
+                        }}
+                        title={t('Choose a folder...')}
+                        aria-label={t('Choose a folder...')}
+                        className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 shrink-0 cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="screenshot-grouping" className="block font-medium text-zinc-300 mb-1">
+                      {t('Subfolder grouping')}
+                    </label>
+                    <select
+                      id="screenshot-grouping"
+                      value={subfolderMode}
+                      onChange={(e) => change(setSubfolderMode)(e.target.value as 'none' | 'mode' | 'prefix')}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value="none">{t('None (all in one folder)')}</option>
+                      <option value="mode">{t('By game mode (RSCS, Trenchwars, CTF...)')}</option>
+                      <option value="prefix">{t('By prefix (ctf_cs, tw, kz...)')}</option>
+                    </select>
+                  </div>
+                </div>
+                {mode === 'batch' && (
+                  <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={skipExisting}
+                      onChange={(e) => change(setSkipExisting)(e.target.checked)}
+                      className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                    />
+                    {t('Skip pictures that exist already')}
+                  </label>
+                )}
+              </div>
+            </details>
+          </fieldset>
+
+          {question && !running && (
+            <div ref={intoView} role="alertdialog" aria-label={t('Before the batch starts')} className="bg-amber-950/50 border border-amber-500/40 rounded-lg p-3 space-y-2 text-amber-100">
+              <div className="font-semibold">
+                {tp(question.count, 'This will make {n} picture, about {size}.', 'This will make {n} pictures, about {size}.', {
+                  n: question.count.toLocaleString(locale),
+                  size: formatBytes(question.bytes),
+                })}
+              </div>
+              {question.existing > 0 && (
+                <div>
+                  {tp(question.existing, '{n} picture exists already and stays as it is.', '{n} pictures exist already and stay as they are.', {
+                    n: question.existing.toLocaleString(locale),
+                  })}
+                </div>
               )}
+              {question.freeBytes !== null && (
+                <div>{t('Free space on that disk: {size}.', { size: formatBytes(question.freeBytes) })}</div>
+              )}
+              {!hasRoom(question.bytes) && (
+                <div className="text-red-200 font-semibold">
+                  {t('They do not fit there. Choose a smaller size or a folder on another disk.')}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={!hasRoom(question.bytes)} onClick={() => handleGenerate(undefined, { scale, width })}
+                  className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold cursor-pointer">
+                  {t('Make them')}
+                </button>
+                {question.smaller.map((s) => (
+                  <button key={s.scale} type="button" disabled={!hasRoom(s.bytes)} onClick={() => handleGenerate(undefined, { scale: s.scale })}
+                    className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-100 font-semibold cursor-pointer">
+                    {t('Make them at {scale}% (about {size})', { scale: s.scale * 100, size: formatBytes(s.bytes) })}
+                  </button>
+                ))}
+                <button type="button" onClick={() => setQuestion(null)}
+                  className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">
+                  {t('Cancel')}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Progress Bar */}
-          {running && (
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-[11px] text-zinc-300">
-                <span className="truncate pr-2">{statusText}</span>
-                <span className="font-mono shrink-0">{Math.round(progress * 100)}%</span>
-              </div>
-              <div className="w-full h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-800">
-                <div
-                  className="h-full bg-emerald-500 transition-all duration-150"
-                  style={{ width: `${Math.round(progress * 100)}%` }}
-                />
-              </div>
-            </div>
+          {running && <RunProgress value={progress} text={statusText} />}
+
+          {error && <RunError>{error}</RunError>}
+
+          {batchStats && !running && (
+            <ResultBox
+              done={batchStats.done - batchStats.failed}
+              failed={batchStats.failed}
+              stopped={batchStats.done < batchStats.total}
+              title={tp(
+                batchStats.total,
+                'Processed {done} / {n} map (skipped: {skipped}, errors: {failed})',
+                'Processed {done} / {n} maps (skipped: {skipped}, errors: {failed})',
+                { done: batchStats.done, skipped: batchStats.skipped, failed: batchStats.failed }
+              )}
+            >
+              {batchStats.stoppedEarly && <div>{t('Stopped after 10 errors in a row.')}</div>}
+              {batchStats.firstError && <div className="font-mono break-words text-red-200">{batchStats.firstError}</div>}
+              <FolderButton path={lastResult?.outputPath ?? batchStats.folder} />
+            </ResultBox>
           )}
 
-          {error && (
-            <div className="bg-red-950/80 border border-red-700 rounded-lg px-3 py-2 text-red-200">
-              {error}
-            </div>
-          )}
-
-          {batchStats && batchStats.failed > 0 && !running && (
-            <div className="bg-red-950/70 border border-red-700 rounded-lg px-3 py-2 text-red-200 space-y-0.5">
-              <div className="font-semibold">
-                {batchStats.stoppedEarly
-                  ? tp(
-                      batchStats.failed,
-                      'Failed to generate {n} screenshot — stopped after 10 errors in a row.',
-                      'Failed to generate {n} screenshots — stopped after 10 errors in a row.'
-                    )
-                  : tp(batchStats.failed, 'Failed to generate {n} screenshot.', 'Failed to generate {n} screenshots.')}
-              </div>
-              {batchStats.firstError && <div className="text-[11px] font-mono truncate">{batchStats.firstError}</div>}
-            </div>
-          )}
-
-          {(lastResult || batchStats) && !running && (
-            <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-lg p-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                <div className="min-w-0">
-                  <div className="font-semibold text-emerald-200 truncate">
-                    {batchStats
-                      ? tp(
-                          batchStats.total,
-                          'Processed {done} / {n} map (skipped: {skipped}, errors: {failed})',
-                          'Processed {done} / {n} maps (skipped: {skipped}, errors: {failed})',
-                          { done: batchStats.done, skipped: batchStats.skipped, failed: batchStats.failed }
-                        )
-                      : lastResult
-                      ? `${lastResult.fileName} (${lastResult.width}×${lastResult.height} px • ${formatBytes(
-                          lastResult.sizeBytes
-                        )})`
-                      : t('Done!')}
-                  </div>
-                  {lastResult?.outputPath && (
-                    <div className="text-[11px] font-mono text-zinc-400 truncate">
-                      {lastResult.outputPath}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {lastResult?.outputPath && (
-                  <button
-                    type="button"
-                    onClick={() => openPathInExplorer(lastResult.outputPath!)}
-                    className="px-2.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 flex items-center gap-1 cursor-pointer"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" /> {t('Show folder')}
-                  </button>
-                )}
-                {mode === 'single' && lastResult?.downloadUrl && (
-                  <a
-                    href={lastResult.downloadUrl}
-                    download={lastResult.fileName}
-                    className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1"
-                  >
-                    <Download className="w-3.5 h-3.5" /> {t('Download')}
-                  </a>
-                )}
-              </div>
-            </div>
-          )}
+          {lastResult && !batchStats && !running && <SavedFile key={lastResult.outputPath} result={lastResult} draw={lastResult.draw} />}
+          </>}
         </div>
 
         {/* Footer */}
@@ -852,12 +930,12 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                 className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5" />
-                {mode === 'batch' ? t('Stop Batch') : t('Cancel')}
+                {mode === 'batch' ? t('Stop') : t('Cancel')}
               </button>
             )}
-            <button
+            {(mode === 'single' || mode === 'batch') && <button
               type="button"
-              disabled={running}
+              disabled={running || blocked || question !== null}
               onClick={() => handleGenerate()}
               className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-emerald-950/50 cursor-pointer"
             >
@@ -865,11 +943,13 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
               {running
                 ? t('Rendering...')
                 : mode === 'single'
-                ? t('Generate {scale}% Screenshot', { scale: Math.round(scale * 100) })
-                : tp(batchCount, 'Generate {n} Screenshot', 'Generate {n} Screenshots', {
-                    n: batchCount.toLocaleString(locale),
+                ? width
+                  ? t('Generate Screenshot {w} px wide', { w: width })
+                  : t('Generate {scale}% Screenshot', { scale: Math.round(scale * 100) })
+                : tp(batchPlan?.fitting.length ?? batchCount, 'Generate {n} Screenshot', 'Generate {n} Screenshots', {
+                    n: (batchPlan?.fitting.length ?? batchCount).toLocaleString(locale),
                   })}
-            </button>
+            </button>}
           </div>
         </div>
       </div>

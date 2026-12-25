@@ -14,6 +14,37 @@ export function patchPropFields(prop: PmsProp, fields: Partial<Pick<PmsProp, 'st
     }
     return updated;
 }
+
+/** Drop only the specified definitions and their placements, even on hidden layers.
+ * Unrelated unused definitions and the original draw order stay intact.
+ */
+export function removeSceneryStyles(map: Pick<PmsMapData, 'props' | 'scenery'>, removed: ReadonlySet<number>) {
+    const scenery: PmsSceneryDef[] = [];
+    const props: PmsProp[] = [];
+    const remap = new Uint32Array(map.scenery.length + 1);
+    for (const [i, def] of map.scenery.entries()) {
+        if (removed.has(i + 1)) continue;
+        remap[i + 1] = scenery.length + 1;
+        scenery.push({ ...def, index: scenery.length + 1 });
+    }
+    for (const prop of map.props) {
+        if (prop.style < 1 || prop.style > map.scenery.length) {
+            if (prop.active && prop.level <= 2) throw Error('Invalid active prop style');
+        } else if (removed.has(prop.style)) continue;
+        const style = remap[prop.style] || prop.style;
+        const record = style === prop.style ? prop : patchPropFields(prop, { style });
+        props.push({ ...record, index: props.length });
+    }
+    return { props, scenery };
+}
+
+/** The objects without those that point at no entry of the scenery list: the game never draws them */
+export function propsWithScenery(map: Pick<PmsMapData, 'props' | 'scenery'>) {
+    const kept = map.props.filter(p => !p.active || p.level > 2 || (p.style >= 1 && p.style <= map.scenery.length));
+    const lostCount = map.props.length - kept.length;
+    return { props: lostCount ? kept.map((p, index) => ({ ...p, index })) : map.props, lostCount };
+}
+
 export function pruneUnusedScenery(map: Pick<PmsMapData, 'props' | 'scenery'>): {
     props: PmsProp[];
     scenery: PmsSceneryDef[];

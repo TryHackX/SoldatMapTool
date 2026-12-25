@@ -1,15 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendTunnel, sketchExample, tunnelKnots, TunnelStroke } from '../src/client/editor/tunnelBlueprint';
+import { appendTunnel, createDraftTrialMap, sketchExample, tunnelKnots, TunnelStroke } from '../src/client/editor/tunnelBlueprint';
 import { EditorDocument, emptySelection } from '../src/client/editor/EditorDocument';
-import { DEFAULT_TUNNEL, generateClimbTunnel } from '../src/shared/climbTunnel';
-import { createMapFromTemplate } from '../src/shared/editorTemplates';
+import { runPmsTunnelTrial } from '../src/client/editor/tunnelTrial';
+import { DEFAULT_TUNNEL, NEW_TUNNEL_SETTINGS, generateClimbTunnel } from '../src/shared/climbTunnel';
+import { createEmptyMap } from '../src/shared/emptyMap';
+import { fixtureMap } from './fixtures/maps';
 import { prepareMapForSave } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms, SOLDAT_MAP_LIMITS } from '../src/shared/pmsParser';
 import { findPolyJunctions } from '../src/shared/polyJunctions';
 
 const settings = {...DEFAULT_TUNNEL, seed: 34};
 const draft = generateClimbTunnel(settings, [{x:1200,y:0},{x:1530,y:-40},{x:1800,y:50}]);
+
+test('tunnel strokes edit the nearest knot, insert on a segment and protect endpoints on removal', () => {
+  const points = [{x:0,y:0}, {x:80,y:0}, {x:85,y:0}, {x:190,y:0}];
+  const original = structuredClone(points);
+  const start = (x: number, shiftKey = false, altKey = false) =>
+    TunnelStroke.begin(points, {x,y:1}, {x,y:1}, 8, {shiftKey,altKey});
+  const drag = start(84)!;
+  assert.ok(drag.sample({x:84,y:-23}, {x:84,y:-23}, 0, true));
+  assert.deepEqual(drag.finish(false), [points[0], points[1], {x:84,y:-23}, points[3]]);
+  assert.deepEqual(start(130, true)!.finish(false), [...points.slice(0, 3), {x:130,y:1}, points[3]]);
+  assert.deepEqual(start(84, false, true)!.finish(false), [points[0], points[1], points[3]]);
+  assert.equal(start(0, false, true), null);
+  assert.equal(start(190, false, true), null);
+  assert.equal(start(240, true), null);
+  assert.equal(start(130, true)!.finish(true), null);
+  const moved = start(84, false, true)!;
+  moved.sample({x:88,y:12}, {x:88,y:12}, 0, true);
+  assert.equal(moved.finish(false), null);
+  assert.deepEqual(points, original);
+});
 
 test('clicks, pointer jitter and cancelled knot or pen gestures preserve the previous tunnel sketch', () => {
   const previous = [{x:0,y:0},{x:80,y:0},{x:160,y:0}];
@@ -50,35 +72,26 @@ test('pointer strokes retain their endpoints and bends when the same segments ar
   assert.deepEqual(tunnelKnots([]),[]);
 });
 
-test('spiral and rolling hills sketches at the current view centre produce complete tunnel previews', () => {
-  const center={x:450,y:-360}, width=118;
-  for (const kind of ['spiral','hills'] as const) {
-    const points=sketchExample(kind,center,width);
-    const origin=sketchExample(kind,{x:0,y:0},width);
-    assert.equal(points.length,origin.length);
-    assert.deepEqual(points,origin.map(p=>({x:p.x+center.x,y:p.y+center.y})));
-    const tunnel=generateClimbTunnel({...settings,clearance:width},points);
-    assert.ok(tunnel.validation.ok,tunnel.validation.reason);
-    assert.ok(tunnel.polygons.length>50);
-    assert.deepEqual(findPolyJunctions(tunnel.polygons),[],kind+' bedrock should have no exposed tip contacts');
-    assert.deepEqual(tunnel.spawnpoints.map(s=>s.team),[1,5,6]);
-    assert.deepEqual(tunnel.centerline[0],points[0]);
-    assert.deepEqual(tunnel.centerline.at(-1),points.at(-1));
-    if(kind==='hills') {
-      assert.ok(points.every((p,i)=>i===0 || p.x>points[i-1].x));
-      assert.ok(Math.min(...points.map(p=>p.y))<center.y-width/2);
-      assert.ok(Math.max(...points.map(p=>p.y))>center.y+width/2);
-    } else {
-      assert.ok(points.some((p,i)=>i>0 && p.x<points[i-1].x));
-      const radius=(p:{x:number;y:number})=>Math.hypot(p.x-center.x,p.y-center.y);
-      assert.ok(radius(points[0])>4*radius(points.at(-1)!));
-    }
-  }
+test('the rolling hills example at the view centre is a complete tunnel the soldier can finish', () => {
+  const center={x:450,y:-360}, width=NEW_TUNNEL_SETTINGS.clearance;
+  const points=sketchExample(center,width);
+  assert.deepEqual(points,sketchExample({x:0,y:0},width).map(p=>({x:p.x+center.x,y:p.y+center.y})));
+  const tunnel=generateClimbTunnel(NEW_TUNNEL_SETTINGS,points);
+  assert.ok(tunnel.validation.ok,tunnel.validation.reason);
+  assert.deepEqual(findPolyJunctions(tunnel.polygons),[],'bedrock should have no exposed tip contacts');
+  assert.deepEqual(tunnel.spawnpoints.map(s=>s.team),[1,5,6]);
+  assert.deepEqual(tunnel.centerline[0],points[0]);
+  assert.deepEqual(tunnel.centerline.at(-1),points.at(-1));
+  assert.ok(points.every((p,i)=>i===0 || p.x>points[i-1].x));
+  assert.ok(Math.min(...points.map(p=>p.y))<center.y-width/2);
+  assert.ok(Math.max(...points.map(p=>p.y))>center.y+width/2);
+  const map=createDraftTrialMap(tunnel,NEW_TUNNEL_SETTINGS)!;
+  assert.ok(runPmsTunnelTrial(map,tunnel.centerline,tunnel.footholds).reached);
 });
 
 test('inserting a tunnel with markers preserves existing map objects, updates bounds and undoes in one step', () => {
   assert.ok(draft.validation.ok,draft.validation.reason);
-  const base=createMapFromTemplate('arena',{title:'Existing arena',texture:'default.bmp'});
+  const base=fixtureMap('arena',{title:'Existing arena',texture:'default.bmp'});
   const before=serializePms(prepareMapForSave(base,{geometryDirty:true}));
   const doc=new EditorDocument({map:base});
   const selection={...emptySelection(),polygons:[0]};
@@ -109,7 +122,7 @@ test('inserting a tunnel with markers preserves existing map objects, updates bo
 });
 
 test('a blank canvas adopts the tunnel settings; maps with only entities keep their own background and fuel', () => {
-  const empty=createMapFromTemplate('empty');
+  const empty=createEmptyMap();
   const blank=appendTunnel(empty,draft,settings,false)!;
   assert.equal(blank.startJet,0);
   assert.equal(blank.bgColorTop,draft.background.top);
@@ -128,7 +141,7 @@ test('a blank canvas adopts the tunnel settings; maps with only entities keep th
 });
 
 test('capacity checks reject the whole insertion, accept exact limits and count markers only when requested', () => {
-  const base=createMapFromTemplate('empty');
+  const base=createEmptyMap();
   const atLimit={...base,
     polygons:Array.from({length:SOLDAT_MAP_LIMITS.maxPolys-draft.polygons.length},()=>draft.polygons[0]),
     spawnpoints:Array.from({length:SOLDAT_MAP_LIMITS.maxSpawnpoints-draft.spawnpoints.length},

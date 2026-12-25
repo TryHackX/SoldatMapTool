@@ -16,7 +16,7 @@ interface Ledge { left: number; right: number; leftY: number; rightY: number; po
 const solid = new Set([0, 2, 4, 5, 6, 7, 8, 9, 11, 18, 19, 20, 22]);
 
 // Only the exposed upper face is a foothold. Half a unit above an internal diagonal is still solid.
-export function measureClimbTerrain(polygons: readonly PmsPolygon[], recordSequences = false) {
+export function measureClimbTerrain(polygons: readonly PmsPolygon[]) {
   const boxes = polygons.filter(p => solid.has(p.polyType)).map(poly => ({
     poly, min: Math.min(...poly.vertices.map(v => v.x)), max: Math.max(...poly.vertices.map(v => v.x)),
   })).sort((a, b) => a.min - b.min);
@@ -49,12 +49,11 @@ export function measureClimbTerrain(polygons: readonly PmsPolygon[], recordSeque
     return true;
   }).sort((a, b) => a.left - b.left);
   const jumps: JumpSample[] = [], rebounds: number[] = [];
-  const successors = recordSequences ? new Map<number,{index:number; jump:JumpSample}>() : undefined;
   for (let i = 0; i < exposed.length; i++) {
     const a = exposed[i];
     const bouncy = a.poly.polyType === 18 && Number.isFinite(a.poly.bounciness) && a.poly.bounciness > 0;
     if (bouncy) rebounds.push(a.poly.bounciness);
-    let nearest: JumpSample | undefined, nearestIndex = -1, score = Infinity;
+    let nearest: JumpSample | undefined, score = Infinity;
     for (let j = i + 1; j < exposed.length; j++) {
       const b = exposed[j], gap = b.left - a.right, rise = a.rightY - b.leftY;
       if (gap > 170) break;
@@ -62,25 +61,15 @@ export function measureClimbTerrain(polygons: readonly PmsPolygon[], recordSeque
       const distance = Math.hypot(gap, rise);
       if (distance < score) {
         score = distance;
-        nearestIndex = j;
         nearest = { gap: Math.round(gap), rise: Math.round(rise), landingWidth: Math.round(b.right - b.left) };
       }
     }
-    if (nearest) {
-      const jump=bouncy ? {...nearest,rebound:a.poly.bounciness} : nearest;
-      jumps.push(jump);
-      successors?.set(i,{index:nearestIndex,jump});
-    }
+    if (nearest) jumps.push(bouncy ? { ...nearest, rebound: a.poly.bounciness } : nearest);
   }
   jumps.sort((a, b) => Math.hypot(a.gap, a.rise) - Math.hypot(b.gap, b.rise));
   rebounds.sort((a, b) => a - b);
-  const sequences: {previous:JumpSample; next:JumpSample}[] = [];
-  if (successors) for (const {index,jump} of successors.values()) {
-    const next = successors.get(index);
-    if (next) sequences.push({previous:jump,next:next.jump});
-  }
   const exposedLength = exposed.reduce((sum, edge) => sum + Math.hypot(edge.right - edge.left, edge.rightY - edge.leftY), 0);
-  return { jumps, rebounds, sequences, exposedLength };
+  return { jumps, rebounds, exposedLength };
 }
 
 // Limit each map's influence and keep real gap/height pairs together.

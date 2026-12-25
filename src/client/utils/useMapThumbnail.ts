@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { generateAndCacheThumbnail } from '../renderer/FullSizeExporter';
+import { drawThumbnail, generateAndCacheThumbnail } from '../renderer/FullSizeExporter';
+import type { PmsMapData } from '@shared/pmsParser';
 import { fetchAndParseMap } from './mapCache';
 import { thumbnailUrl, thumbnailUrls as resolvedUrls } from '../renderer/mapAssetSource';
 
@@ -8,7 +9,7 @@ interface ThumbJob {
   run: () => Promise<void>;
 }
 
-// LIFO bounded stack so scrolling across 50,000 maps always renders currently visible cards first!
+// The last card asked for is drawn first and the oldest are dropped, so fast scrolling draws what is on the screen
 const MAX_PENDING_JOBS = 28;
 const thumbStack: ThumbJob[] = [];
 // Jobs pushed out of the full stack. A card that is still mounted (e.g. a big screen showing more than
@@ -60,8 +61,7 @@ export interface MapThumbnailState {
 export function useMapThumbnail(
   mapId: string,
   crc32: number,
-  hasThumbnailOnDisk: boolean,
-  enabled: boolean
+  hasThumbnailOnDisk: boolean
 ): MapThumbnailState {
   const unsignedCrc = crc32 >>> 0;
   const serverUrl = thumbnailUrl(unsignedCrc,mapId);
@@ -73,7 +73,6 @@ export function useMapThumbnail(
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!enabled) return;
     setFailed(false);
 
     if (hasThumbnailOnDisk) {
@@ -104,7 +103,7 @@ export function useMapThumbnail(
         try {
           const parsed = await fetchAndParseMap(mapId);
           if (cancelled) return;
-          const generatedUrl = await generateAndCacheThumbnail(parsed, unsignedCrc);
+          const generatedUrl = await generateAndCacheThumbnail(parsed, unsignedCrc, mapId);
           if (generatedUrl) {
             if (generatedUrl.startsWith('blob:')) {
               if (cancelled) { URL.revokeObjectURL(generatedUrl); return; }
@@ -128,7 +127,31 @@ export function useMapThumbnail(
       cancelled = true;
       if (temporaryUrl) URL.revokeObjectURL(temporaryUrl);
     };
-  }, [mapId, unsignedCrc, hasThumbnailOnDisk, enabled, serverUrl]);
+  }, [mapId, unsignedCrc, hasThumbnailOnDisk, serverUrl]);
 
   return { url, failed };
+}
+
+/** A small picture of a map that is in no library, drawn in turn with the thumbnails and gone with the card. Undefined when it cannot be drawn. */
+export function useDrawnPicture(key: string, load: () => Promise<PmsMapData>): string | null | undefined {
+  const [url, setUrl] = useState<string | null | undefined>(null);
+  useEffect(() => {
+    let cancelled = false, drawn = '';
+    setUrl(null);
+    enqueueJob({
+      isCancelled: () => cancelled,
+      run: async () => {
+        const blob = await load().then(drawThumbnail).catch(() => null);
+        if (cancelled) return;
+        if (blob) drawn = URL.createObjectURL(blob);
+        setUrl(drawn || undefined);
+      },
+    });
+    drainStack();
+    return () => {
+      cancelled = true;
+      if (drawn) URL.revokeObjectURL(drawn);
+    };
+  }, [key]);
+  return url;
 }
