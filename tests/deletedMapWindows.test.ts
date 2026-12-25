@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { all, click, get, press, render, serve, settle, type } from './dom';
-import { createElement } from 'react';
+import { act, all, click, get, press, render, serve, settle, type } from './dom';
+import { createElement, useEffect } from 'react';
 import { DeletedMapsPanel, useDeletedMaps } from '../src/client/components/DeletedMapsPanel';
 import { MapBulkDeleteDialog, MapManageDialog } from '../src/client/components/MapManageDialogs';
 import { NearCopiesPanel, useNearCopies } from '../src/client/components/NearCopiesPanel';
 import { UndoBar, type LibraryNote } from '../src/client/components/UndoBar';
+import { useUndoSteps } from '../src/client/utils/useUndoSteps';
 import type {
   DeletedMap, DeletedMapReview, DeletedReason, LibraryMoveResult, LibraryRestoreResult, LibrarySwap, LibrarySwapResult, MapCompactEntry, MapIndexEntry,
 } from '../src/shared/apiTypes';
@@ -33,6 +34,7 @@ async function openPanel(props: Partial<PanelProps> = {}) {
     'GET /api/library/near-copies/compare': { score: 1, terrain: 1, scenery: 1, mirrored: false, identicalBytes: false, shared: 1, alike: true,
       differences: [line('Polygon types', { from: 'Normal', to: 'Deadly', count: 58 })] },
     'POST /api/library/near-copies/decide': { ok: true },
+    'POST /api/library/near-copies/kinds': (body: unknown) => ({ kinds: (body as { pairs: unknown[] }).pairs.map(() => ({ plays: true })) }),
     'POST /api/library/training/estimates': { estimates: {} },
     'POST /api/library/near-copies/hand-over': { taken: [{ id: 'dm_gone_1a27f', rating: 4 }] },
     'POST /api/library/delete': (body: unknown) => {
@@ -59,7 +61,7 @@ test('the stars of deleted maps go to their copies with one click, except those 
   assert.match(text(), /dm_gone → dm_gone_1a27f4 ★98\.5%/);
   await click(get('checkbox', /htf_gone/));
   await settle();
-  assert.deepEqual(calls.at(-1)!.body, { kind: 'stars', keys: ['3/3', '4/4'], made: true }, 'it is not offered by the next search either');
+  assert.deepEqual(calls.at(-1)!.body, { kind: 'stars', pairs: [['3/3', '4/4']], made: true }, 'it is not offered by the next search either');
   await click(get('button', 'Move the ratings (1)'));
   await settle();
   assert.deepEqual(calls.at(-1)!.body, { pairs: [{ from: 'dm_gone', to: 'dm_gone_1a27f' }] });
@@ -200,25 +202,72 @@ test('the window with the copies says which maps went and how to undo it; after 
     [['kz_cave'], false, { folder: 'backups' }], [['kz_cave_d7278', 'kz_cave_bad'], false, { folder: 'backups' }]]);
 });
 
-test('Undo that fails says why and can be pressed again', async (t) => {
+/** The bar at the bottom edge after these steps */
+function Bar({ notes, onUndone = () => {} }: { notes: LibraryNote[]; onUndone?: (result: LibraryRestoreResult) => void }) {
+  const steps = useUndoSteps(onUndone);
+  useEffect(() => notes.forEach(steps.note), []);
+  return createElement(UndoBar, { steps });
+}
+
+test('Undo that fails says why and can be pressed again, and one with nothing left to undo makes way for the step before', async (t) => {
   let answer: unknown = { restored: [], moved: 0, failed: [{ name: 'kz_cave.pms', error: 'A file named kz_cave.pms already exists in this folder.' }], meta: {} };
   const { calls, restore } = serve({ 'POST /api/library/undo': () => answer }), done: LibraryRestoreResult[] = [];
   t.after(restore);
   const undo = { folder: 'deleted-maps-1', step: 3 };
-  await render(createElement(UndoBar, { note: { text: 'Deleted kz_cave', undo }, onUndone: (result: LibraryRestoreResult) => done.push(result), onClose() {} }));
+  await render(createElement(Bar, { notes: [{ text: 'Deleted kz_first', undo: { folder: 'deleted-maps-0' } }, { text: 'Deleted kz_cave', undo }], onUndone: (result) => done.push(result) }));
   await click(get('button', 'Undo'));
   await settle();
   assert.match(text(), /Deleted kz_cave.*already exists in this folder/);
-  answer = new Response('{"error":"There is nothing to undo any more."}', { status: 409 });
+  answer = new Response('{"error":"There is nothing to undo any more."}', { status: 410 });
   await click(get('button', 'Undo'));
   await settle();
   assert.match(text(), /There is nothing to undo any more/);
   assert.doesNotMatch(text(), /already exists/);
   assert.deepEqual([done.length, calls.map(({ body }) => body)], [1, [undo, undo]]);
+  answer = { restored: [{ id: 'kz_first', name: 'kz_first' }], moved: 0, failed: [], meta: {} };
+  await click(get('button', 'Undo: Deleted kz_first'));
+  await settle();
+  assert.match(text(), /kz_first is back in the library\./);
+  assert.deepEqual([all('button', /^Undo/).length, calls.at(-1)!.body], [0, { folder: 'deleted-maps-0' }]);
+});
+
+test('closing the bar only hides it, but gives up a step that cannot be undone', async (t) => {
+  const { calls, restore } = serve({ 'POST /api/library/undo': (body: unknown) => (body as { folder: string }).folder === 'two' ? { restored: [], moved: 0, failed: [{ name: 'b.pms', error: 'in use' }], meta: {} }
+    : { restored: [{ id: 'a', name: 'a' }], moved: 0, failed: [], meta: {} } });
+  t.after(restore);
+  let steps: ReturnType<typeof useUndoSteps>;
+  const Page = () => { steps = useUndoSteps(() => {}); return createElement(UndoBar, { steps }); };
+  await render(createElement(Page));
+  await act(() => { steps.note({ text: 'Deleted a', undo: { folder: 'one' } }); steps.note({ text: 'Deleted b', undo: { folder: 'two' } }); });
+  await click(get('button', 'Close'));
+  assert.equal(text(), '');
+  await act(async () => { await steps.undo(); });
+  assert.match(text(), /Deleted b.*b\.pms: in use/);
+  await click(get('button', 'Close'));
+  await act(async () => { await steps.undo(); });
+  assert.deepEqual([text(), calls.map(({ body }) => body)], ['a is back in the library.', [{ folder: 'two' }, { folder: 'one' }]]);
+});
+
+test('a pack taken back in the window for new maps leaves the steps after it, and as the last step it goes with them', async (t) => {
+  const { restore } = serve({ 'POST /api/library/undo': (body: unknown) => (body as { added?: string }).added === 'stuck' ? { restored: [], moved: 0, left: [], failed: [{ name: 'c.pms', error: 'in use' }], meta: {} }
+    : { restored: [], moved: 0, left: ['a', 'b'], failed: [], meta: {} } });
+  t.after(restore);
+  let steps: ReturnType<typeof useUndoSteps>, undone = 0;
+  const Page = () => { steps = useUndoSteps(() => { undone++; }); return createElement(UndoBar, { steps }); };
+  await render(createElement(Page));
+  await act(() => { steps.note({ text: 'Added 1 map', undo: { added: 'one' } }); steps.note({ text: 'Added 2 maps', undo: { added: 'two' } }); });
+  await act(async () => { await steps.takeBack({ added: 'one' }); });
+  assert.deepEqual([steps!.depth, undone, /2 added maps are out of the library again\./.test(text())], [2, 1, true]);
+  assert.ok(get('button', 'Undo: Added 2 maps'));
+  await act(async () => { await steps.takeBack({ added: 'two' }); });
+  assert.equal(steps!.last?.text, 'Added 1 map');
+  // What did not work is said by the window that asked, and the step can still be undone
+  await act(async () => { assert.equal((await steps.takeBack({ added: 'stuck' })).failed.length, 1); });
+  assert.deepEqual([steps!.problem, steps!.depth], ['', 1]);
 });
 
 /** A deleted map as the server lists it, and what the search says of it */
-const gone = (name: string, own: Partial<DeletedMap> = {}): DeletedMap => ({ file: 'deleted-maps-2026-12-20-12-06-39/Soldat (main)/' + name + '.pms', name, key: name + '/1', deleted: '2026-12-20-12-06-39', ...own });
+const gone = (name: string, own: Partial<DeletedMap> = {}): DeletedMap => ({ file: 'deleted-maps-2026-12-20-12-06-39/Soldat (main)/' + name + '.pms', name, key: name + '/1', size: 2048, together: own.bulk ? 40 : 1, deleted: '2026-12-20-12-06-39', ...own });
 const loss = (name: string, reasons: DeletedReason[], copy: string | undefined, own: Partial<DeletedMapReview> = {}): DeletedMapReview =>
   ({ file: gone(name).file, reasons, newer: reasons.includes('scenery') ? 3 : 0, play: [], ...(copy && { copy: { id: copy, name: copy, key: copy + '/1' } }), ...own });
 const DELETED: Array<[DeletedMap, DeletedMapReview?]> = [
@@ -232,7 +281,7 @@ const DELETED: Array<[DeletedMap, DeletedMapReview?]> = [
 ];
 
 /** The tab with these maps, over a made-up server that remembers what it was told */
-async function openDeleted(t: TestContext, stranger?: string, firstNames: Record<string, string> = {}) {
+async function openDeleted(t: TestContext, stranger?: string, firstNames: Record<string, string> = {}, worth = true) {
   let left = DELETED, busy = '';
   const drop = (files: string[]) => { left = left.filter(([map]) => !files.includes(map.file)); };
   const told: { swapped: LibrarySwapResult[]; restored: LibraryRestoreResult[]; notes: LibraryNote[]; undo: number } = { swapped: [], restored: [], notes: [], undo: 0 };
@@ -254,10 +303,14 @@ async function openDeleted(t: TestContext, stranger?: string, firstNames: Record
       return { moved: done.length, failed: maps.length > done.length ? [{ name: 'x.pms', error: 'open in another program' }] : [], backupDir: 'C:\\backups', restored, undo: { folder: 'backups', back: [] }, meta: {} };
     },
     'POST /api/library/restore': (body: unknown) => {
-      const { files } = body as { files: string[] }, { name } = DELETED.find(([map]) => map.file === files[0])![0];
-      if (busy === files[0]) return { restored: [], moved: 0, failed: [{ name, error: 'disk full' }], meta: {} };
-      drop(files);
-      return { restored: [{ id: name, name }], moved: 0, failed: [], undo: { back: [] }, meta: {} };
+      const maps = DELETED.flatMap(([map]) => (body as { files: string[] }).files.includes(map.file) ? [map] : []), done = maps.filter(({ file }) => file !== busy);
+      drop(done.map(({ file }) => file));
+      return { restored: done.map(({ name }) => ({ id: name, name })), moved: 0, failed: maps.length > done.length ? [{ name: 'x', error: 'disk full' }] : [], undo: done.length ? { back: [] } : undefined, meta: {} };
+    },
+    'POST /api/library/removed/purge': (body: unknown) => {
+      const { files } = body as { files: string[] }, purged = files.filter((file) => file !== busy);
+      drop(purged);
+      return { purged, failed: files.length > purged.length ? [{ name: 'x.pms', error: 'open in another program' }] : [] };
     },
   });
   t.after(restore);
@@ -269,35 +322,92 @@ async function openDeleted(t: TestContext, stranger?: string, firstNames: Record
     onRestored: (result: LibraryRestoreResult) => told.restored.push(result), onStep: (note: LibraryNote) => told.notes.push(note), onUndo: () => { told.undo++; } });
   const page = await render(createElement(Tab, { undone: 0 }));
   await settle();
+  if (worth) await click(get('radio', /^Worth a look/));
+  await settle();
   const dialog = () => get('dialog', 'Compare a deleted map');
   return {
     told, calls, dialog, undone: (n: number) => page.rerender(createElement(Tab, { undone: n })), fail: (file: string) => { busy = file; },
     sent: (route: string) => calls.filter(({ path }) => path.endsWith(route)).map(({ body }) => body),
-    listed: () => [...document.querySelectorAll('li')].map((row) => row.querySelector('span')!.textContent),
+    listed: () => [...document.querySelectorAll('li')].map((row) => row.querySelector('input')?.getAttribute('aria-label')!.slice('Select '.length) ?? row.querySelector('span')!.textContent),
     /** The two maps in the window */
     pair: () => [...dialog().querySelectorAll('strong, select')].map((name) => name instanceof HTMLSelectElement ? name.value : name.textContent),
     press: async (key: string) => { await press(key, { on: dialog() }); await settle(150); },
   };
 }
 
-test('the deleted maps are listed by what was lost with them, those deleted by hand and all others under More', async (t) => {
-  const { listed, calls } = await openDeleted(t);
-  assert.equal(calls.filter(({ path }) => path.endsWith('/review')).length, 2, 'asked again until the search is done');
-  assert.match(text(), /^5 of the maps you deleted together with many others had something/);
-  assert.deepEqual(all('radio').map((chip) => [chip.textContent, chip.getAttribute('aria-checked')]), [['New scenery (3)', 'true'], ['Other polygon types (1)', 'false'], ['Plays differently (0)', 'false'], ['No copy left (1)', 'false']]);
+test('the bin lists every deleted map with what comes back with it; the maps worth a look are searched for only when he asks', async (t) => {
+  const { listed, calls } = await openDeleted(t, undefined, {}, false);
+  const asked = () => calls.filter(({ path }) => path.endsWith('/review')).length;
+  assert.deepEqual([asked(), listed().length, all('radio').map((chip) => [chip.textContent, chip.getAttribute('aria-checked')])], [0, 7, [['Everything (7)', 'true'], ['Worth a look', 'false']]]);
+  const row = (name: string) => [...document.querySelectorAll('li')].find((one) => one.textContent!.includes(name))!.textContent!;
+  assert.match(row('ctf_ash'), /12\/20\/26, 12:06.* · together with 39 other maps · 2\.0 KB/);
+  assert.equal(get('any', 'Your rating: 3 ★').closest('li')!.textContent!.includes('ctf_ash'), true);
+  assert.match(row('ctf_by_hand'), / · by itself · /);
+  assert.match(row('kz_twin'), /the same file is in the library as kz_twin_b/);
+  await type(get('field', 'Search by name'), 'KZ');
+  assert.deepEqual(listed(), ['kz_cave_1a27f', 'kz_cave_old', 'kz_alone', 'kz_twin']);
+  await click(get('radio', 'Worth a look'));
+  await settle();
+  assert.equal(asked(), 2, 'asked again until the search is done');
+});
+
+test('the deleted maps worth a look are listed by what was lost with them, those deleted by hand apart', async (t) => {
+  const { listed } = await openDeleted(t);
+  assert.match(text(), /5 of the maps you deleted together with many others had something/);
+  assert.deepEqual(all('radio', undefined, document.querySelector('[aria-label="Which deleted maps"]')!).map((chip) => [chip.textContent, chip.getAttribute('aria-checked')]),
+    [['New scenery (3)', 'true'], ['Other polygon types (1)', 'false'], ['Plays differently (0)', 'false'], ['No copy left (1)', 'false'], ['Deleted by hand (1)', 'false']]);
   assert.deepEqual(listed(), ['ctf_ash → ctf_ash_b', 'kz_cave_1a27f → kz_cave', 'kz_cave_old → kz_cave'], 'the most new pictures first');
   assert.match(document.querySelectorAll('li')[1].textContent!, /New scenery: 3Climb/);
   await click(get('radio', /Other polygon types/));
   assert.match(document.querySelector('ul')!.textContent!, /^dm_types → dm_types_bPolygon types12\/20\/26, 12:06/);
-  await click(get('button', 'More'));
-  await click(get('menuitem', /^Deleted by hand \(1\)$/));
+  await click(get('radio', /^Deleted by hand/));
   assert.deepEqual(listed(), ['ctf_by_hand → ctf_by_hand_b']);
-  await click(get('button', 'Deleted by hand'));
-  await click(get('menuitem', /^All, with search by name \(7\)$/));
-  assert.equal(listed().length, 7);
-  await type(get('field', 'Search by name'), 'KZ');
-  assert.deepEqual(listed(), ['kz_cave_1a27f', 'kz_cave_old', 'kz_alone', 'kz_twin']);
-  assert.match(text(), /kz_twinthe same file is in the library as kz_twin_b/);
+});
+
+test('ticked maps go back together, and what cannot stays in the bin with the reason', async (t) => {
+  const { listed, sent, fail, told } = await openDeleted(t, undefined, {}, false);
+  for (const name of ['ctf_ash', 'kz_alone', 'dm_types']) await click(get('checkbox', 'Select ' + name));
+  fail(gone('kz_alone').file);
+  await click(get('button', 'Put back (3)'));
+  await settle();
+  assert.deepEqual([sent('/restore'), told.restored.length], [[{ files: ['dm_types', 'ctf_ash', 'kz_alone'].map((name) => gone(name).file) }], 1]);
+  assert.match(text(), /x: disk full/);
+  assert.deepEqual(listed(), ['kz_cave_1a27f', 'kz_cave_old', 'ctf_by_hand', 'kz_alone', 'kz_twin']);
+});
+
+test('nothing goes for good without a question that says how many, how large and that it cannot be undone', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 29) });
+  const { listed, sent, fail } = await openDeleted(t, undefined, {}, false);
+  await click(get('checkbox', 'Select ctf_ash'));
+  await click(get('checkbox', 'Select kz_alone'));
+  await click(get('button', 'Delete for good (2)'));
+  const question = () => get('any', 'Delete for good?');
+  assert.match(question().textContent!, /^2 maps \(4\.0 KB\) go for good\. This cannot be undone\. 1 of them has your stars, category or exclusion\./);
+  await click(get('button', 'Cancel', question()));
+  assert.deepEqual([sent('/purge'), all('any', 'Delete for good?')], [[], []]);
+  // The older ones are only chosen by the menu; the question is the same. A name in the search field changes nothing about them.
+  await type(get('field', 'Search by name'), 'ctf_ash');
+  assert.deepEqual(listed(), ['ctf_ash']);
+  await click(get('button', 'More'));
+  assert.deepEqual(all('menuitem').map((item) => [item.textContent, (item as HTMLButtonElement).disabled]),
+    [['a week (7)', false], ['a month (0)', true], ['three months (0)', true], ['half a year (0)', true], ['a year (0)', true]]);
+  await click(get('menuitem', 'a week (7)'));
+  assert.match(question().textContent!, /^Everything deleted more than a week ago\. 7 maps/);
+  fail(gone('kz_twin').file);
+  await click(get('button', 'Delete for good (7)', question()));
+  await settle();
+  await type(get('field', 'Search by name'), '');
+  assert.equal((sent('/purge')[0] as { files: string[] }).files.length, 7);
+  assert.deepEqual([listed(), /6 maps are gone for good\./.test(text()), /x\.pms: open in another program/.test(text())], [['kz_twin'], true, true]);
+});
+
+test('a map whose name is taken says so and offers the free one', async (t) => {
+  const { restore } = serve({ 'GET /api/library/manage': { enabled: true }, 'GET /api/library/removed': { maps: [gone('ctf_x', { freeName: 'ctf_x_2', favorite: true, tags: ['fun'], junk: true })] } });
+  t.after(restore);
+  await render(createElement(() => createElement(DeletedMapsPanel, { list: useDeletedMaps(), undone: 0 })));
+  await settle();
+  assert.match(text(), /ctf_xfun.* · with the junk key · .*Another map is called ctf_x now\. This one comes back as ctf_x_2\./);
+  assert.ok(get('button', 'Put back as ctf_x_2'));
 });
 
 test('the three answers have the keys of the near copies, the normal name is chosen in advance, and Undo leads back to the map', async (t) => {
@@ -326,7 +436,7 @@ test('the three answers have the keys of the near copies, the normal name is cho
   assert.ok(get('button', 'Bring back the left one, delete the right one'));
 
   await key('ArrowRight');
-  assert.deepEqual(sent('/decide'), [{ kind: 'deleted', keys: ['kz_cave_1a27f/1', 'kz_cave/1'], made: true }]);
+  assert.deepEqual(sent('/decide'), [{ kind: 'deleted', pairs: [['kz_cave_1a27f/1', 'kz_cave/1']], made: true }]);
   assert.deepEqual(told.notes, [{ text: 'kz_cave_1a27f stays deleted', undo: { decided: { kind: 'deleted', pairs: [['kz_cave_1a27f/1', 'kz_cave/1']] } } }]);
   assert.deepEqual(pair(), ['kz_cave_old', 'kz_cave']);
   await key('b');
@@ -363,9 +473,7 @@ test('all maps that differ in nothing but the pictures are swapped after one que
 });
 
 test('a deleted map is found by its name, stands beside its copy and is put back from there', async (t) => {
-  const { told, listed, pair, press: key, fail, dialog, calls } = await openDeleted(t);
-  await click(get('button', 'More'));
-  await click(get('menuitem', /^All, with search/));
+  const { told, listed, pair, press: key, fail, dialog, calls } = await openDeleted(t, undefined, {}, false);
   await type(get('field', 'Search by name'), 'KZ');
   await click(get('button', /^kz_alone/));
   await settle(150);
@@ -395,7 +503,7 @@ test('a map without a copy never takes the place of another map that has little 
   assert.equal(all('button', /delete the right one|Keep both/, dialog()).length, 0);
   await key('b');
   await key('ArrowRight');
-  assert.deepEqual([sent('/restore'), sent('/decide')], [[], [{ kind: 'deleted', keys: ['kz_alone/1', 'kz_alone/1'], made: true }]], 'the other map is no copy, so the decision is about this one alone');
+  assert.deepEqual([sent('/restore'), sent('/decide')], [[], [{ kind: 'deleted', pairs: [['kz_alone/1', 'kz_alone/1']], made: true }]], 'the other map is no copy, so the decision is about this one alone');
 });
 
 test('the left arrow puts a map without a copy back and deletes nothing', async (t) => {
@@ -410,8 +518,28 @@ test('the left arrow puts a map without a copy back and deletes nothing', async 
 test('a deletion of which one map cannot come back says that the copies keep what they took over', async (t) => {
   const { restore } = serve({ 'POST /api/library/undo': { restored: [{ id: 'kz_cave', name: 'kz_cave' }], moved: 0, failed: [{ name: 'dm_x.pms', error: 'open in another program' }], meta: {} } });
   t.after(restore);
-  await render(createElement(UndoBar, { note: { text: 'Deleted 2 maps', undo: { folder: 'deleted-maps-1', step: 3 } }, onUndone() {}, onClose() {} }));
+  await render(createElement(Bar, { notes: [{ text: 'Deleted 2 maps', undo: { folder: 'deleted-maps-1', step: 3 } }] }));
   await click(get('button', 'Undo'));
   await settle();
   assert.match(text(), /dm_x\.pms: open in another program.*Until all maps are back, the copies that stayed keep the stars/);
+});
+
+test('the bin draws only the pictures that are in sight, and first asks for one that is drawn already', async (t) => {
+  const seen = new Map<Element, (entries: unknown[]) => void>(), real = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class { constructor(private readonly say: (entries: unknown[]) => void) {} observe(box: Element) { seen.set(box, this.say); } disconnect() {} } as never;
+  t.after(() => { globalThis.IntersectionObserver = real; });
+  const maps = Array.from({ length: 130 }, (_, i) => gone('ctf_' + i, { key: (i + 1).toString(16) + '/2048' }));
+  const { calls, restore } = serve({ 'GET /api/library/manage': { enabled: true }, 'GET /api/library/removed': { maps }, '/api/thumbnails/1': () => new Response('picture') });
+  t.after(restore);
+  await render(createElement(() => createElement(DeletedMapsPanel, { list: useDeletedMaps(), undone: 0 })));
+  await settle();
+  const pictures = () => calls.filter(({ path }) => path.startsWith('/api/thumbnails/')).map(({ path, query }) => [path, query.get('mapId')]);
+  assert.deepEqual([document.querySelectorAll('li').length, pictures()], [100, []]);
+  await click(get('button', 'Show more (30 left)'));
+  assert.equal(document.querySelectorAll('li').length, 130);
+  const box = document.querySelector('li span')!;
+  await act(() => seen.get(box)!([{ isIntersecting: true }]));
+  await settle(60);
+  assert.deepEqual(pictures(), [['/api/thumbnails/1', maps[0].file]]);
+  assert.equal(document.querySelectorAll('li img').length, 1);
 });

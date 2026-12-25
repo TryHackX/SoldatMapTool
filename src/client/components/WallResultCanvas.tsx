@@ -41,6 +41,6 @@ export function WallResultCanvas({map,view}:{map:PmsMapData;view:View}) {
   useEffect(()=>{currentView.current=view;redraw.current();},[view]);
   return <><canvas ref={canvas} data-render={status} aria-label={t('Map with textures and scenery')} className="absolute inset-0 h-full w-full"/>
     {status!=='ready' && <span role="status" className="pointer-events-none absolute left-3 top-3 z-10 rounded bg-zinc-900 px-2 py-1">
-      {t(status==='loading'?'Loading map textures…':'Could not render the textured map. Switch to the mask view.')}
+      {t(status==='loading'?'Loading map textures…':'Could not show the textures. Go back to the mask.')}
     </span>}</>;
 }

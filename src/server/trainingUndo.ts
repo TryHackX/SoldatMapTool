@@ -13,7 +13,8 @@ type Summary = {
   rating?: number | null;
 };
 
-const historyLimit = 32;
+/** So many steps are kept. Every map deleted with the junk key is one, and he may take back all of them one after another. */
+export const HISTORY_STEPS = 1000;
 const hasHistory = (db: DatabaseSync) =>
   db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='training_undo'").get();
 const empty = (s?: Stored) => !s || (s.categoryId === null && s.rating === null);
@@ -62,7 +63,7 @@ export function rememberAssignment(db: DatabaseSync, revision: number, changes: 
     .run(revision, JSON.stringify(summary), JSON.stringify(rows));
   db.prepare(`DELETE FROM training_undo WHERE revision <= (
     SELECT revision FROM training_undo ORDER BY revision DESC LIMIT 1 OFFSET ?
-  )`).run(historyLimit);
+  )`).run(HISTORY_STEPS);
 }
 
 /** The newest step with a map that is still in the library. A step of deleted maps only is passed over: it is

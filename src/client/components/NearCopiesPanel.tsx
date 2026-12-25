@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { Columns2, Loader2, Search, Square, Star, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { Columns2, Equal, Loader2, Search, Sparkles, Square, Star, Trash2 } from 'lucide-react';
 import type { IndexMetaResponse, LibraryMoveResult, OwnedMap, OwnerRecord } from '@shared/apiTypes';
 import {
   bulkRemovals, CERTAIN_COPY, normalNames, reachesScore, withDecision, withNames, withoutMembers, withoutPair, withRecords, type NearCopyGroup, type NearCopyMember,
@@ -10,6 +10,8 @@ import { locale, t, tp } from '../i18n';
 import { recordText, renamedText, takenText } from '../utils/carriedRecords';
 import { jobRequest, postJob } from '../utils/jobRequest';
 import { decideCopies, deleteMaps, fetchMapManagement, handOverRatings } from '../utils/mapManagement';
+import { countPairs, easyRemovals, filterGroups, type PairFilter, type Removal } from '../utils/pairFilter';
+import { usePairKinds } from '../utils/usePairKinds';
 import { NearCopyCompare, type Decided } from './NearCopyCompare';
 import { RecordShown } from './StarPicker';
 import type { LibraryNote } from './UndoBar';
@@ -21,6 +23,18 @@ const size = (bytes: number) => (bytes / 1024).toLocaleString(locale, { maximumF
 const filesOf = (members: NearCopyMember[]) => members.flatMap((m): Array<[string, string]> => m.key ? [[m.id, m.key]] : []);
 const withGroups = (report: NearCopyReport, groups: NearCopyGroup[]): NearCopyReport =>
   ({ ...report, groups, extraCopies: groups.reduce((n, g) => n + g.members.length - 1, 0) });
+/** The copies the search is certain of, and the suggested map of each group */
+const certainRemovals = (groups: NearCopyGroup[]): Removal[] => {
+  const certain = new Set(bulkRemovals(groups));
+  return groups.flatMap((group) => { const go = group.members.filter((m) => certain.has(m)); return go.length ? [{ group, stays: group.members.find((m) => m.suggested)!, go }] : []; });
+};
+const FILTERS = (): Array<[PairFilter | undefined, name: string, title?: string]> => [
+  [undefined, t('All pairs')],
+  ['pictures', t('Only the scenery pictures'), t('Everything stands in the same place and plays the same. Only some scenery files, or the texture of the ground, show another picture, mostly the new, larger drawing of the same thing.')],
+  ['name', t('Only the name'), t('The maps are the same but for their names, or the names of their picture files.')],
+  ['plays', t('Plays differently'), t('Polygon types, spawn points, bonuses, bot waypoints, colliders, fuel or kits differ.')],
+  ['rated', t('One of them rated'), t('You gave stars to one map of the pair and not to the other one.')],
+];
 /** Whether many maps that stay get the normal names in one go: on unless he has switched it off */
 export function useNormalNames(): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(() => { try { return window.localStorage.getItem(NAMES_KEY) !== '0'; } catch { return true; } });
@@ -47,38 +61,43 @@ export interface NearCopies {
   shown: number;
   /** The group on which the comparison was closed */
   at: number;
+  /** Only pairs of this kind are listed */
+  filter?: PairFilter;
   searching: boolean;
   problem: string;
 }
 
-/** Keeps the search where the window stays. `undone` counts what was undone in the bar at the bottom edge. */
-export function useNearCopies(undone = 0) {
+/** Keeps the search where the window stays. `undone` counts what was undone in the bar at the bottom edge, `depth` says how many
+ * steps can still be undone. */
+export function useNearCopies(undone = 0, depth = 0) {
   const [near, setNear] = useState<NearCopies>({ threshold: 97, report: null, shown: PAGE, at: 0, searching: false, problem: '' });
   const running = useRef<AbortController>(undefined);
-  /** The report as it was before the last step, which is the one that can be undone */
-  const before = useRef<NearCopyReport | null>(null);
+  /** The report as it was before each step that changed it, with the number of steps before that one */
+  const before = useRef<Array<{ depth: number; report: NearCopyReport | null }>>([]);
   useEffect(() => () => running.current?.abort(), []);
   useEffect(() => {
-    const { current } = before;
-    if (current) setNear((now) => ({ ...now, report: current }));
-    before.current = null;
+    const step = before.current.find((one) => one.depth === depth);
+    if (step) setNear((now) => ({ ...now, report: step.report }));
+    before.current = before.current.filter((one) => one.depth < depth);
   }, [undone]);
+  /** Call it with the report before a step that can be undone */
+  const remember = (report: NearCopyReport | null) => { before.current = [...before.current.filter((one) => one.depth < depth), { depth, report }]; };
 
-  /** `all`: also the pairs he keeps both of */
-  async function search(all = false) {
+  /** `all`: also the pairs he keeps both of; `ground`: maps with exactly the same polygons, whatever the similarity */
+  async function search({ all = false, ground = false } = {}) {
     running.current?.abort();
     const controller = running.current = new AbortController();
-    before.current = null;
+    before.current = [];
     setNear((now) => ({ ...now, searching: true, problem: '' }));
     try {
-      const report = await jobRequest<NearCopyReport>(`/api/library/near-copies?threshold=${near.threshold}${all ? '&all=1' : ''}`, { signal: controller.signal });
-      setNear((now) => ({ ...now, report, shown: PAGE, at: 0, searching: false }));
+      const report = await jobRequest<NearCopyReport>(`/api/library/near-copies?${ground ? 'ground=1' : 'threshold=' + near.threshold}${all ? '&all=1' : ''}`, { signal: controller.signal });
+      setNear((now) => ({ ...now, report, shown: PAGE, at: 0, filter: undefined, searching: false }));
     } catch (e) {
       if (running.current !== controller) return;
       setNear((now) => ({ ...now, searching: false, problem: controller.signal.aborted ? '' : e instanceof Error ? e.message : String(e) }));
     }
   }
-  return { near, setNear, before, search, stop: () => running.current?.abort() };
+  return { near, setNear, remember, search, stop: () => running.current?.abort(), ...usePairKinds(near.report?.groups) };
 }
 
 /** Deleted maps whose stars or category their copy in the library does not have: one button hands them over */
@@ -103,7 +122,7 @@ function RatingsLeft({ items, onDone }: { items: RatingLeft[]; onDone: (taken: O
     const made = !without.has(from);
     setProblem('');
     try {
-      await decideCopies('stars', keys, made);
+      await decideCopies('stars', [keys], made);
       setWithout((old) => { const next = new Set(old); if (made) next.add(from); else next.delete(from); return next; });
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
@@ -138,7 +157,7 @@ function RatingsLeft({ items, onDone }: { items: RatingLeft[]; onDone: (taken: O
  * "Near copies" tab of the clean-up window: maps that differ only in their name, a few bytes or the
  * archive variant of a scenery file, found by content. The owner compares them side by side and keeps one.
  */
-export function NearCopiesPanel({ search: { near, setNear, before, search, stop }, onMetaUpdated, onMapsRemoved, undone = 0, onStep, onUndo }: {
+export function NearCopiesPanel({ search: { near, setNear, remember, search, stop, kinds, left }, onMetaUpdated, onMapsRemoved, undone = 0, onStep, onUndo }: {
   search: ReturnType<typeof useNearCopies>;
   onMetaUpdated: (meta: IndexMetaResponse) => void;
   /** Maps moved to the backup folder here (`partial`: some failed), so the pack selection drops them as well */
@@ -150,21 +169,22 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
   /** Undoes what the bar offers; not given while it offers nothing */
   onUndo?: () => void;
 }) {
-  const { threshold, report, shown, at, searching } = near;
+  const { threshold, report, shown, at, filter, searching } = near;
   const [problem, setProblem] = useState('');
   const [notice, setNotice] = useState('');
   /** What the map kept last took over from the deleted one: the comparison window covers the notice */
   const [taken, setTaken] = useState('');
   const [canDelete, setCanDelete] = useState(false);
   const [compareAt, setCompareAt] = useState<number | null>(null);
-  const [bulk, setBulk] = useState<'idle' | 'confirm' | 'running'>('idle');
+  /** The maps of the button he has pressed: they stay the same while he reads the question */
+  const [bulk, setBulk] = useState<{ plan: Removal[]; running?: boolean }>();
   const [naming, setNaming] = useNormalNames();
   const change: Dispatch<SetStateAction<NearCopyReport | null>> = (next) => setNear((now) => ({ ...now, report: typeof next === 'function' ? next(now.report) : next }));
 
   useEffect(() => {
-    fetchMapManagement().then(setCanDelete).catch(() => setCanDelete(false));
+    fetchMapManagement().then(({ enabled }) => setCanDelete(enabled)).catch(() => setCanDelete(false));
   }, []);
-  useEffect(() => { setNotice(''); setTaken(''); }, [undone]);
+  useEffect(() => { setNotice(''); setTaken(''); setBulk(undefined); }, [undone]);
   // While the tab was closed maps may have been deleted, changed or rated elsewhere
   useEffect(() => {
     if (!report?.groups.length) return;
@@ -176,22 +196,29 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
     return () => { live = false; };
   }, []);
   // Without this the next search would open the comparison by itself
-  const empty = !report?.groups.length;
+  const listed = useMemo(() => report ? filterGroups(report.groups, filter, kinds, report.all) : [], [report, filter, kinds]);
+  const empty = !listed.length;
   useEffect(() => { if (empty) setCompareAt(null); }, [empty]);
 
-  function find(all = false) {
+  function find(what?: Parameters<typeof search>[0]) {
     setCompareAt(null);
-    setBulk('idle');
+    setBulk(undefined);
     setProblem('');
-    void search(all);
+    void search(what);
   }
+  function choose(next?: PairFilter) {
+    setBulk(undefined);
+    setNear((now) => ({ ...now, filter: next, shown: PAGE, at: 0 }));
+  }
+  /** What a decision leaves of the groups on the list */
+  const seen = (groups: NearCopyGroup[]) => filterGroups(groups, filter, kinds, report!.all);
 
   async function deleteOne(member: NearCopyMember, kept: NearCopyMember, name: string): Promise<Decided | undefined> {
     const result = await deleteMaps([member.id], [[member.id, kept.id]], name === kept.name ? [] : [[kept.id, name]], filesOf([member, kept]));
     if (result.meta) onMetaUpdated(result.meta);
     if (result.failed.length) throw new Error(result.failed[0].error);
     if (result.moved > 0) {
-      before.current = report;
+      remember(report);
       onMapsRemoved?.([member.id], false, result);
     }
     // Groups, best scores and suggestions are worked out again, so the bulk action never relies on a member that is gone
@@ -199,40 +226,39 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
     change((r) => r && withGroups(r, groups));
     setTaken([takenText(result, kept.name), renamedText(result)].filter(Boolean).join(' · '));
     setNotice(t('Moved {name} to {folder}', { name: member.name, folder: result.backupDir ?? '' }));
-    return result.moved > 0 ? { groups, stays: result.renamed?.[0]?.id ?? kept.id } : undefined;
+    return result.moved > 0 ? { groups: seen(groups), stays: result.renamed?.[0]?.id ?? kept.id } : undefined;
   }
 
   async function keepBoth(left: NearCopyMember, right: NearCopyMember, both: boolean): Promise<Decided> {
     const keys: [string, string] = [left.key!, right.key!];
-    await decideCopies('both', keys, both);
+    await decideCopies('both', [keys], both);
     const groups = report!.all ? withDecision(report!.groups, left.id, right.id, both) : withoutPair(report!.groups, left.id, right.id);
     // Two maps that only a third one joins are no pair of the search
     const pair = report!.groups.some((g) => g.pairs.some(({ a, b }) => (a === left.id && b === right.id) || (a === right.id && b === left.id)));
     change((r) => r && { ...withGroups(r, groups), hidden: r.hidden + (!pair ? 0 : both ? 1 : -1) });
     setTaken('');
     if (both) {
-      before.current = report;
+      remember(report);
       onStep?.({ text: t('You keep both: {left} and {right}', { left: left.name, right: right.name }), undo: { decided: { kind: 'both', pairs: [keys] } } });
     }
-    return { groups, stays: left.id };
+    return { groups: seen(groups), stays: left.id };
   }
 
   // Bulk removal only of copies with their own certain pair with the suggested map that play the same: polygon types,
   // fuel, kits, spawn points, bot waypoints and colliders. A copy that adds bot waypoints (often named …_wpts) or moves a flag looks the
-  // same and must be chosen by hand.
-  const certainCopies = report ? bulkRemovals(report.groups) : [];
-  const certain = report?.groups.filter((g) => g.members.some((m) => certainCopies.includes(m))) ?? [];
-  const going = new Set(certainCopies.map((m) => m.id)), names = canDelete && bulk !== 'idle' ? normalNames(certain, going) : [];
+  // same and must be chosen by hand. With a filter for easy pairs on, the button is for those.
+  const easy = filter === 'pictures' || filter === 'name' ? filter : undefined;
+  const plan = useMemo(() => !report || !canDelete ? [] : easy ? easyRemovals(report.groups, easy, kinds) : filter ? [] : certainRemovals(report.groups), [report, canDelete, filter, kinds]);
+  const going = new Set(bulk?.plan.flatMap(({ go }) => go.map((m) => m.id)));
+  const vanilla = bulk?.plan.flatMap(({ go }) => go).filter((m) => m.isVanillaMap) ?? [];
+  const names = bulk ? normalNames(bulk.plan.map(({ group, stays }) => ({ ...group, members: group.members.map((m) => ({ ...m, suggested: m.id === stays.id })) })), going) : [];
 
-  async function deleteCertain() {
-    setBulk('running');
+  async function clear(plan: Removal[]) {
+    setBulk({ plan, running: true });
     setProblem('');
     try {
       const ids = [...going];
-      const result = await deleteMaps(ids, certain.flatMap((g) => {
-        const stays = g.members.find((m) => m.suggested)!.id;
-        return g.members.filter((m) => certainCopies.includes(m)).map((m): [string, string] => [m.id, stays]);
-      }), naming ? names : [], filesOf(certain.flatMap((g) => g.members.filter((m) => m.suggested || going.has(m.id)))));
+      const result = await deleteMaps(ids, plan.flatMap(({ stays, go }) => go.map((m): [string, string] => [m.id, stays.id])), naming ? names : [], filesOf(plan.flatMap(({ stays, go }) => [stays, ...go])));
       if (result.meta) onMetaUpdated(result.meta);
       const groups = report;
       if (result.moved > 0) onMapsRemoved?.(ids, result.failed.length > 0, result);
@@ -240,15 +266,16 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
       setNotice(t('Moved {n} files to {folder}', { n: result.moved, folder: result.backupDir ?? '' }) +
         (result.failed.length ? ' · ' + t('{n} failed', { n: result.failed.length }) : ''));
       // Which of them could not be moved is known to a new search only
-      if (result.failed.length) await search(report?.all);
+      if (result.failed.length) await search(report ?? undefined);
       else change((r) => r && withGroups(r, withNames(withoutMembers(withRecords(r.groups, result.taken), going), result.renamed)));
-      if (result.moved > 0) before.current = groups;
+      if (result.moved > 0) remember(groups);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     } finally {
-      setBulk('idle');
+      setBulk(undefined);
     }
   }
+  const pairs = useMemo(() => report && countPairs(report.groups, kinds, report.all), [report, kinds]), number = (n: number) => n.toLocaleString(locale);
   const quiet = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800';
 
   return <div className="space-y-3 text-sm text-zinc-300">
@@ -260,10 +287,12 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
           onChange={(e) => { const threshold = Number(e.target.value); setNear((now) => ({ ...now, threshold })); }} className="w-40 accent-emerald-500"/>
         <span className="w-12 font-mono text-zinc-100">{threshold} %</span>
       </label>
-      <button type="button" disabled={searching || bulk === 'running'} onClick={() => find()}
+      <button type="button" disabled={searching || bulk?.running} onClick={() => find()}
         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-40">
         {searching ? <Loader2 className="h-4 w-4 animate-spin"/> : <Search className="h-4 w-4"/>}{t('Search')}
       </button>
+      <button type="button" disabled={searching || bulk?.running} onClick={() => find({ ground: true })} className={quiet + ' disabled:opacity-40'}
+        title={t('Finds only maps whose polygons are exactly the same, whatever else differs.')}><Equal className="h-4 w-4"/>{t('Exactly the same ground')}</button>
       {searching && <button type="button" onClick={stop} className={quiet}><Square className="h-3.5 w-3.5"/>{t('Stop')}</button>}
       {searching && <span className="text-zinc-500">{t('The first search reads every map (about half a minute); later searches take seconds.')}</span>}
     </div>
@@ -278,15 +307,23 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
     }}/>}
     {report && <>
       <p className="text-zinc-400">
-        {t('From {n} % up:', { n: Math.round(report.threshold * 100) })} {tp(report.groups.length, '{n} group', '{n} groups', { n: report.groups.length.toLocaleString(locale) })} · {tp(report.extraCopies, '{n} extra copy', '{n} extra copies', { n: report.extraCopies.toLocaleString(locale) })} · {t('{maps} maps searched in {s} s', { maps: report.maps.toLocaleString(locale), s: (report.ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) })}
+        {report.ground ? t('Exactly the same ground:') : t('From {n} % up:', { n: Math.round(report.threshold * 100) })} {tp(report.groups.length, '{n} group', '{n} groups', { n: report.groups.length.toLocaleString(locale) })} · {tp(report.extraCopies, '{n} extra copy', '{n} extra copies', { n: report.extraCopies.toLocaleString(locale) })} · {t('{maps} maps searched in {s} s', { maps: report.maps.toLocaleString(locale), s: (report.ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) })}
       </p>
       {report.hidden > 0 && <p className="text-zinc-400">
         {report.all ? tp(report.hidden, 'Among them is {n} pair you keep both of.', 'Among them are {n} pairs you keep both of.')
           : tp(report.hidden, '{n} pair you keep both of is left out.', '{n} pairs you keep both of are left out.')}{' '}
-        <button type="button" disabled={searching} onClick={() => find(!report.all)} className="underline hover:text-zinc-100 disabled:opacity-40">{report.all ? t('Leave them out') : t('Show them too')}</button>
+        <button type="button" disabled={searching} onClick={() => find({ all: !report.all, ground: report.ground })} className="underline hover:text-zinc-100 disabled:opacity-40">{report.all ? t('Leave them out') : t('Show them too')}</button>
       </p>}
-      {report.groups.length > 0 && <div className="flex flex-wrap items-center gap-2">
-        {at > 0 && at < report.groups.length && <button type="button" onClick={() => setCompareAt(at)}
+      {report.groups.length > 0 && <div role="radiogroup" aria-label={t('What sets the maps apart')} className="flex flex-wrap items-center gap-1 text-xs">
+        {FILTERS().map(([kind, name, title]) => <button key={name} type="button" role="radio" aria-checked={filter === kind} title={title} disabled={bulk?.running} onClick={() => choose(kind)}
+          className={'rounded border px-2 py-1 ' + (filter === kind ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-100' : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800')}>
+          {name}{kind && <span className="ml-1.5 tabular-nums text-zinc-400">{number(pairs![kind])}</span>}</button>)}
+        {left > 0 && <span role="status" className="flex items-center gap-1.5 text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin"/>
+          {tp(left, '{n} pair is still being compared', '{n} pairs are still being compared', { n: number(left) })}</span>}
+      </div>}
+      {empty && report.groups.length > 0 && <p className="text-zinc-400">{left > 0 ? t('No such pairs so far.') : t('No such pairs.')}</p>}
+      {!empty && <div className="flex flex-wrap items-center gap-2">
+        {at > 0 && at < listed.length && <button type="button" onClick={() => setCompareAt(at)}
           className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-3 py-1.5 text-white hover:bg-cyan-600">
           <Columns2 className="h-4 w-4"/>{t('Go on from group {n}', { n: (at + 1).toLocaleString(locale) })}
         </button>}
@@ -294,23 +331,30 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
           className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 px-3 py-1.5 text-cyan-200 hover:bg-cyan-500/10">
           <Columns2 className="h-4 w-4"/>{t('Compare from the first group')}
         </button>
-        {canDelete && certainCopies.length > 0 && (bulk === 'confirm' ? <span className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-amber-100">
-          {tp(certainCopies.length, 'Keep the suggested map of each group and move {n} copy to the backup folder?',
-            'Keep the suggested map of each group and move {n} copies to the backup folder?', { n: certainCopies.length.toLocaleString(locale) })}
+        {bulk && !bulk.running ? <span className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-amber-100">
+          {easy === 'pictures' ? tp(going.size, '{n} map with the old, small pictures of the sceneries moves to the bin. The copy with the new ones stays and takes over its stars, category, favourite mark and tags.',
+            '{n} maps with the old, small pictures of the sceneries move to the bin. The copies with the new ones stay and take over their stars, categories, favourite marks and tags.', { n: number(going.size) })
+          : easy ? tp(going.size, '{n} map that differs only in its name moves to the bin. The suggested copy stays and takes over its stars, category, favourite mark and tags.',
+            '{n} maps that differ only in their names move to the bin. The suggested copies stay and take over their stars, categories, favourite marks and tags.', { n: number(going.size) })
+          : tp(going.size, 'Keep the suggested map of each group and move {n} copy to the backup folder?',
+            'Keep the suggested map of each group and move {n} copies to the backup folder?', { n: number(going.size) })}
+          {vanilla.length > 0 && <strong>{tp(vanilla.length, 'Among them is {n} map that comes with Soldat: {names}.', 'Among them are {n} maps that come with Soldat: {names}.',
+            { n: number(vanilla.length), names: vanilla.slice(0, 3).map((m) => m.name).join(', ') + (vanilla.length > 3 ? ' …' : '') })}</strong>}
           {names.length > 0 && <NormalNames names={names.map(([, name]) => name)} on={naming} onChange={setNaming}/>}
-          <button type="button" className="rounded bg-amber-500 px-2 py-0.5 font-semibold text-zinc-950" onClick={() => void deleteCertain()}>{t('Move {n} files', { n: certainCopies.length.toLocaleString(locale) })}</button>
-          <button type="button" className="px-2 py-0.5 text-zinc-300 underline" onClick={() => setBulk('idle')}>{t('Cancel')}</button>
-        </span> : <button type="button" disabled={bulk === 'running'} onClick={() => setBulk('confirm')}
+          <button type="button" className="rounded bg-amber-500 px-2 py-0.5 font-semibold text-zinc-950" onClick={() => void clear(bulk.plan)}>{t('Move {n} files', { n: number(going.size) })}</button>
+          <button type="button" className="px-2 py-0.5 text-zinc-300 underline" onClick={() => setBulk(undefined)}>{t('Cancel')}</button>
+        </span> : plan.length > 0 && <button type="button" disabled={bulk?.running} onClick={() => setBulk({ plan })}
           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-3 py-1.5 text-amber-200 hover:bg-amber-500/10 disabled:opacity-40">
-          {bulk === 'running' ? <Loader2 className="h-4 w-4 animate-spin"/> : <Trash2 className="h-4 w-4"/>}
-          {t('Delete copies in {n} certain groups', { n: certain.length.toLocaleString(locale) })}
-        </button>)}
-        {canDelete && certainCopies.length > 0 && <span className="basis-full text-xs text-zinc-500">
-          {t('Certain: 99.5 % or more against the suggested map, and they play the same: polygon types, fuel, grenades and medikits, and all spawn points, bot waypoints and colliders in the same places.')}
+          {bulk?.running ? <Loader2 className="h-4 w-4 animate-spin"/> : easy === 'pictures' ? <Sparkles className="h-4 w-4"/> : <Trash2 className="h-4 w-4"/>}
+          {easy === 'pictures' ? t('Keep the copies with the new scenery ({n})', { n: number(plan.length) }) : easy ? t('Keep the suggested copies ({n})', { n: number(plan.length) })
+            : t('Delete copies in {n} certain groups', { n: number(plan.length) })}
+        </button>}
+        {plan.length > 0 && <span className="basis-full text-xs text-zinc-500">
+          {easy ? t('Pairs you judged differently stay on the list: with other stars or categories, or with only one map excluded.') : t('Certain: 99.5 % or more against the suggested map, and they play the same: polygon types, fuel, grenades and medikits, and all spawn points, bot waypoints and colliders in the same places.')}
         </span>}
       </div>}
       <ul className="space-y-2">
-        {report.groups.slice(0, shown).map((g, i) => <li key={g.members.map((m) => m.id).join('|')} className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-2">
+        {listed.slice(0, shown).map((g, i) => <li key={g.members.map((m) => m.id).join('|')} className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-2">
           <div className="mb-1 flex items-center gap-2">
             <span className={'rounded px-1.5 py-0.5 font-mono text-xs ' + (reachesScore(g.best, CERTAIN_COPY) ? 'bg-emerald-500/15 text-emerald-300' : 'bg-cyan-500/10 text-cyan-200')}>{percent(g.best)}</span>
             <span className="text-xs text-zinc-500">{tp(g.members.length, '{n} map', '{n} maps', { n: g.members.length })}</span>
@@ -329,12 +373,12 @@ export function NearCopiesPanel({ search: { near, setNear, before, search, stop 
           </ul>
         </li>)}
       </ul>
-      {shown < report.groups.length && <button type="button" onClick={() => setNear((now) => ({ ...now, shown: now.shown + PAGE }))}
+      {shown < listed.length && <button type="button" onClick={() => setNear((now) => ({ ...now, shown: now.shown + PAGE }))}
         className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-300 hover:bg-zinc-800">
-        {t('Show more ({n} left)', { n: (report.groups.length - shown).toLocaleString(locale) })}
+        {t('Show more ({n} left)', { n: (listed.length - shown).toLocaleString(locale) })}
       </button>}
     </>}
-    {report && compareAt !== null && report.groups.length > 0 && <NearCopyCompare groups={report.groups} all={report.all} start={compareAt}
+    {report && compareAt !== null && !empty && <NearCopyCompare groups={listed} all={report.all} start={compareAt}
       canDelete={canDelete} notice={taken} undone={undone} onDelete={deleteOne} onBoth={keepBoth} onUndo={onUndo}
       onClose={(at) => { setCompareAt(null); setNear((now) => ({ ...now, at })); }}/>}
   </div>;

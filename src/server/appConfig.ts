@@ -12,6 +12,10 @@ export interface AppConfig {
   builtinPrefixOverrides: BuiltinPrefixOverrides;
   /** Lets the library rename and delete map files. Off unless turned on in Settings. */
   mapManagement: boolean;
+  /** One map goes to the bin without a question */
+  deleteAtOnce: boolean;
+  /** Files that are added or changed in the map folders while the program runs show up by themselves */
+  watchFolders: boolean;
   /** Folder of another disk for the second copy of the owner's work (ownWork.ts), empty when he named none */
   copyFolder: string;
 }
@@ -24,6 +28,8 @@ export function normalizeConfig(value: unknown): AppConfig {
     customRules: sanitizeCustomRules(parsed?.customRules),
     builtinPrefixOverrides: readBuiltinPrefixOverrides(parsed?.builtinPrefixOverrides, true),
     mapManagement: parsed?.mapManagement === true,
+    deleteAtOnce: parsed?.deleteAtOnce === true,
+    watchFolders: parsed?.watchFolders !== false,
     copyFolder: typeof parsed?.copyFolder === 'string' ? parsed.copyFolder.trim() : '',
   };
 }

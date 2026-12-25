@@ -37,7 +37,7 @@ function isSolid(rgba: Uint8ClampedArray): boolean {
 }
 
 /** The pictures the open map can use: the catalogue, the sizes of its texture and of the stamp, and what was stamped last */
-export function useEditorAssets({ docRef, snapshot, setSnapshot, layers, notify, changeable }: EditorCore, sceneryFilename: string,
+export function useEditorAssets({ docRef, snapshot, setSnapshot, layers, notify, changeable, commitMutation }: EditorCore, sceneryFilename: string,
   setPlacement: (next: SetStateAction<EditorPlacementDefaults>) => void) {
   const map = snapshot?.map ?? null;
   const assetSource = map ? mapAssetSource(map) : undefined;
@@ -118,7 +118,7 @@ export function useEditorAssets({ docRef, snapshot, setSnapshot, layers, notify,
       setSnapshot(next);
       notify('success',t('Unused scenery entries removed: {n}. Undo with Ctrl+Z.',{n:removedCount}));
     } catch {
-      notify('error',t('A placed scenery refers to an invalid image number. Repair its image assignment first.'));
+      notify('error',t('One scenery on the map has a wrong picture number. Choose its picture again first.'));
     }
   },[notify]);
 
@@ -132,10 +132,10 @@ export function useEditorAssets({ docRef, snapshot, setSnapshot, layers, notify,
       if (!chosen) return;
       const next = replacePropsScenery(st.map, chosen.props, filename);
       if (next === st.map) return;
-      setSnapshot(doc.commit({ label: 'Change scenery image', nextMap: next }));
+      if (!commitMutation('Change scenery image', next)) return;
       notify('success', tp(chosen.props.length, 'Changed the image of {count} scenery', 'Changed the image of {count} sceneries'));
     },
-    [notify, changeable]
+    [notify, changeable, commitMutation]
   );
 
   const rememberStamped = useCallback((filename: string) => setRecentSceneries(rememberRecentScenery(filename)), []);

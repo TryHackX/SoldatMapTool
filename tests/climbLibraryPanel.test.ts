@@ -30,7 +30,7 @@ test('a subset compares its saved measurements to the library, with one column f
   assert.match(subset,/90 \/ 95 \/ 100/); assert.match(subset,/16 \/ 21 \/ 26/);
   s.wholeLibrary=s.measured;
   const same=table(s);
-  assert.match(same,/Both groups have the same displayed percentiles/);
+  assert.match(same,/The values shown are the same in both groups/);
   assert.equal(same.split('90 / 95 / 100').length-1,1);
   const only=table({...s,collection:'all',holdoutFamilies:0});
   assert.doesNotMatch(only,/<select/); assert.match(only,/90 \/ 95 \/ 100/);
@@ -40,9 +40,9 @@ test('profile provenance separates family population from families contributing 
   const geometry={jumps:[],rebounds:[],pairs:54,measuredMaps:7,bounceMaps:2};
   const s={...snapshot(),collection:'source:old',collectionLabel:'Archived set',fold:'holdout' as const,holdoutFamilies:9};
   const active=renderToStaticMarkup(createElement(AppliedLibraryProfile,{profile:{...geometry,library:s}}));
-  assert.match(active,/Archived set/);assert.match(active,/Held-out families/);
-  assert.match(active,/collection: 11\./);assert.match(active,/profile: 7\./);
+  assert.match(active,/Archived set/);assert.match(active,/Map families set aside for the test/);
+  assert.match(active,/collection: 11\./);assert.match(active,/profile in use: 7\./);
   const legacy=renderToStaticMarkup(createElement(AppliedLibraryProfile,{profile:geometry}));
-  assert.match(legacy,/Families with jump pairs: 7/);assert.doesNotMatch(legacy,/Whole climb library/);
-  assert.match(renderToStaticMarkup(createElement(AppliedLibraryProfile,{})),/built-in/);
+  assert.match(legacy,/Map families with measured jumps: 7/);assert.doesNotMatch(legacy,/Whole climb library/);
+  assert.match(renderToStaticMarkup(createElement(AppliedLibraryProfile,{})),/come with the program/);
 });

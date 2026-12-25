@@ -1,19 +1,18 @@
 import type {
-  DeletedMap, DeletedMapReview, DeletedMapsReview, FirstNamesResult, IndexMetaResponse, LibraryMoveResult, LibraryRestoreResult, LibrarySwap, LibrarySwapResult, LibraryUndo, MapIndexEntry, OwnedMap, RandomName,
+  DeletedMap, DeletedMapReview, DeletedMapsReview, FirstNamesResult, FoundMap, IndexMetaResponse, LibraryMoveResult, LibraryRestoreResult, LibrarySwap, LibrarySwapResult, LibraryUndo, MapIndexEntry, MapManagement, OwnedMap,
+  PurgeResult, RandomName,
 } from '@shared/apiTypes';
 import type { CopyDecision } from '@shared/nearCopyTypes';
 import { locale } from '../i18n';
 import { jobRequest, postJob } from './jobRequest';
 
 // Renaming and deleting map files (Settings → Map management). The server refuses both while it is off.
-export async function fetchMapManagement(): Promise<boolean> {
-  return (await jobRequest<{ enabled: boolean }>('/api/library/manage')).enabled;
+export function fetchMapManagement(): Promise<MapManagement> {
+  return jobRequest('/api/library/manage');
 }
 
-export async function saveMapManagement(enabled: boolean): Promise<boolean> {
-  return (await jobRequest<{ enabled: boolean }>('/api/library/manage', {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
-  })).enabled;
+export function saveMapManagement(next: Partial<MapManagement>): Promise<MapManagement> {
+  return jobRequest('/api/library/manage', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
 }
 
 export function renameMap(mapId: string, name: string) {
@@ -41,9 +40,14 @@ export function deleteMaps(mapIds: string[], kept: Array<[deleted: string, stays
   return postJob<LibraryMoveResult & { meta: IndexMetaResponse }>('/api/library/delete', { mapIds, kept, names, files });
 }
 
-/** Notes what the owner decided about two copies, or takes it back. `keys` stand for the content of the two maps. */
-export function decideCopies(kind: CopyDecision, keys: [string, string], made: boolean) {
-  return postJob<{ ok: true }>('/api/library/near-copies/decide', { kind, keys, made });
+/** The junk key: the map is excluded from training and goes to the bin in one step. `revision` is that of the ratings on the screen. */
+export function deleteJunk(map: Pick<MapIndexEntry, 'id' | 'crc32' | 'fileSize'>, revision: number, signal?: AbortSignal) {
+  return postJob<LibraryMoveResult & { meta: IndexMetaResponse; revision: number }>('/api/library/delete', { mapIds: [map.id], files: [[map.id, fileKey(map)]], junk: { revision } }, signal);
+}
+
+/** Notes what the owner decided about pairs of copies, or takes it back. The keys stand for the content of the maps. */
+export function decideCopies(kind: CopyDecision, pairs: Array<[string, string]>, made: boolean) {
+  return postJob<{ ok: true }>('/api/library/near-copies/decide', { kind, pairs, made });
 }
 
 /** Deleted maps that can be put back, the newest first */
@@ -75,15 +79,31 @@ export function giveFirstNames(maps: Array<Pick<RandomName, 'id' | 'key'>>) {
   return postJob<FirstNamesResult>('/api/library/first-names', { maps: maps.map(({ id, key }) => [id, key]) });
 }
 
-/** The day and time of a deletion, which the server gives as in the name of the backup folder */
-export function deletedAt(deleted: string): string {
+/** When a map was deleted: the server says it as in the name of the backup folder */
+export function deletionTime(deleted: string): Date {
   const [year, month, day, hour, minute] = deleted.split(/[-_]/).map(Number);
-  return new Date(year, month - 1, day, hour, minute).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+  return new Date(year, month - 1, day, hour, minute);
+}
+export function deletedAt(deleted: string): string {
+  return deletionTime(deleted).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
 }
 
 /** `files`: deleted maps by their path in the backups. `both`: the keys of the one map and of its copy, both of which are to stay. */
 export function restoreMaps(files: string[], both?: [string, string]) {
   return postJob<LibraryRestoreResult>('/api/library/restore', { files, both });
+}
+
+/** The files of deleted maps go for good */
+export function purgeMaps(files: string[]) {
+  return postJob<PurgeResult>('/api/library/removed/purge', { files });
+}
+
+/** Maps he had renamed outside the program that have their ratings again, until he has read of it */
+export async function fetchFoundMaps(): Promise<FoundMap[]> {
+  return (await jobRequest<{ maps: FoundMap[] }>('/api/library/found-again')).maps;
+}
+export function forgetFoundMaps() {
+  return postJob<{ ok: true }>('/api/library/found-again', {});
 }
 
 export function undoRemoval(undo: LibraryUndo) {

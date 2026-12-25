@@ -16,7 +16,7 @@ interface Props {
 const date=(n:number)=>new Date(n).toLocaleString(locale,{dateStyle:'short',timeStyle:'short'});
 const labels={
   maps:'Changed maps',scenery:'Corrected scenery files',
-  quietMinutes:'Wait after last edit (min)',intervalMinutes:'Minimum interval per model (min)',
+  quietMinutes:'Wait after last edit (min)',intervalMinutes:'Shortest time between two trainings of a model (min)',
 };
 
 export function AutomaticTrainingPanel({value,queue,active,disabled,dirty,noPython,update}:Props) {
@@ -28,7 +28,7 @@ export function AutomaticTrainingPanel({value,queue,active,disabled,dirty,noPyth
       <input className="mt-1 block w-full min-w-0 rounded-md border border-zinc-700 bg-zinc-950 p-2 text-sm tabular-nums aria-invalid:border-rose-400"
         type="number" inputMode="numeric" min={min} max={max} step={1} aria-invalid={!valid}
         value={Number.isFinite(v)?v:''} onChange={e=>update({...value,[key]:e.target.valueAsNumber})}/>
-      {!valid&&<span className="text-rose-300">{t('Enter an integer from {min} to {max}.',{min,max})}</span>}
+      {!valid&&<span className="text-rose-300">{t('Enter a whole number from {min} to {max}.',{min,max})}</span>}
     </label>;
   }
   return <section className="rounded-lg border border-zinc-700 bg-zinc-950/60 p-3 text-xs leading-relaxed">
@@ -49,7 +49,7 @@ export function AutomaticTrainingPanel({value,queue,active,disabled,dirty,noPyth
               item&&<>
                 <p className="font-semibold tabular-nums text-emerald-300">{t('Pending changes · {n}',{n:item.pending.toLocaleString(locale)})}</p>
                 {item.trainedAt&&<p className="text-zinc-400">{t('Last full training · {time}',{time:date(item.trainedAt)})}</p>}
-                {item.result&&<p className="tabular-nums text-cyan-100">{item.result.own?t('Test on your labels'):t('Recognition test')} · {item.result.correct}/{item.result.total}
+                {item.result&&<p className="tabular-nums text-cyan-100">{item.result.own?t('Test on your categories'):t('Recognition test')} · {item.result.correct}/{item.result.total}
                   {item.result.matched&&' · '+changeLabel(item.result.matched)}</p>}
                 {item.failedAt&&<p className="text-amber-200">{t('Unfinished attempt · {time}. Changes retained.',{time:date(item.failedAt)})}</p>}
                 {item.failedAt&&item.failure&&<p role="alert" className="break-words text-amber-100">
@@ -58,7 +58,7 @@ export function AutomaticTrainingPanel({value,queue,active,disabled,dirty,noPyth
                   <span className="block text-zinc-500">{t('Details: data/logs/training-<date>.log')}</span>
                 </p>}
                 {active===kind?<p className="text-cyan-300">{queue?.automatic?t('Automatic training in progress'):t('Training in progress')}</p>:
-                  !dirty&&(!value.enabled||!value[kind]?<p>{t('Manual training only')}</p>:
+                  !dirty&&(!value.enabled||!value[kind]?<p>{t('Only when you start it')}</p>:
                   item.nextAt?<p className="flex items-start gap-1 text-cyan-300"><Clock3 size={14} className="mt-0.5 shrink-0"/>
                     {item.nextAt<=Date.now()?t('Queued for the next available slot'):t('Earliest start · {time}',{time:date(item.nextAt)})}</p>:
                     item.failure&&!item.trainedAt?<p className="text-zinc-400">{t('It does not start by itself again. When the cause is gone, start it with the button.')}</p>:
@@ -76,7 +76,7 @@ export function AutomaticTrainingPanel({value,queue,active,disabled,dirty,noPyth
     </div>
     {dirty&&<p className="mt-2 text-amber-200">{t('Save the new settings to update the schedule.')}</p>}
     <p className="mt-2 text-zinc-300">{t('For maps your ratings and categories count, for scenery the pictures you corrected.')}</p>
-    <p className="mt-1 text-zinc-400">{t('Each map or file counts once. Reverting a change removes it from the queue. Set a threshold to zero to train that model manually.')}</p>
-    <p className="mt-1 text-zinc-400">{t('The local server trains one model at a time. Edits made during training wait for the next run. Failed runs wait at least 30 minutes before retrying.')}</p>
+    <p className="mt-1 text-zinc-400">{t('Every map and every picture counts once. A change you take back does not count any more. With 0 the model is trained only when you start it.')}</p>
+    <p className="mt-1 text-zinc-400">{t('The program trains one model at a time. What you change during a training counts for the next one. After a failed training it waits at least 30 minutes.')}</p>
   </section>;
 }

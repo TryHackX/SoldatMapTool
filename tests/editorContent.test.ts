@@ -267,3 +267,14 @@ test('extractSelectionBundle & insertElementBundle support cross-map prefab/clip
   assert.deepEqual(inserted.nextMap.waypoints[1].connections, [3]);
   assert.deepEqual(inserted.nextMap.waypoints[2].connections, [2]);
 });
+
+test('a pasted picture goes by the name the map has for it, also when that is written with other letters', () => {
+  const target = parsePmsFull(buildSyntheticPms({ props: 1, scenery: ['Palm.PNG', 'palm.png'] }));
+  const source = parsePmsFull(buildSyntheticPms({ props: 3, scenery: ['PALM.png', 'palm.png', 'BUSH.png'] }));
+  source.props.forEach((prop, i) => { prop.style = i + 1; });
+  const { bundle, bounds } = extractSelectionBundle(source, { ...emptySelection(), props: [0, 1, 2] })!;
+  bundle.props.push({ ...bundle.props[2], sceneryName: 'bush.PNG' });
+  const { nextMap } = insertElementBundle(target, bundle, bounds, 0, 0);
+  assert.deepEqual(nextMap.scenery.map((s) => s.filename), ['Palm.PNG', 'palm.png', 'BUSH.png']);
+  assert.deepEqual(nextMap.props.slice(1).map((p) => p.style), [1, 2, 3, 3]);
+});

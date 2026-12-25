@@ -170,7 +170,7 @@ export class LanguageStore {
     const given = checkedSearch(search);
     for (const english of Object.keys(search)) {
       if (given[english] && given[english] !== this.read(this.builtInDir, id)?.search?.[english]) words[english] = given[english];
-      else delete words[english];
+      else if (given[english] || !String(search[english] ?? '').trim()) delete words[english];
     }
     this.write(id, { name: clean(name) || language.name, locale: language.locale, texts: own, search: words });
     return faults;

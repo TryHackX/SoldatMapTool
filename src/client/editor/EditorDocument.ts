@@ -6,6 +6,7 @@ import {
   createPolygonFromPoints,
   hasInwardNormals,
   ensureSceneryEntry,
+  listedSceneryName,
   rebuildPolygonGeometry,
   reindexWaypointsAfterDelete,
 } from '@shared/pmsCompiler';
@@ -25,9 +26,12 @@ import {
 } from '@shared/pmsParser';
 import { polygonSignedArea2 } from '@shared/polygonGeometry';
 import { RgbaColor } from '@shared/soldatConstants';
-import { mirrorScenery, mirroredOrigins, syncMirroredScenery } from '@shared/mirroredScenery';
+import { editBothHalves } from '@shared/bothHalves';
+import type { HalvesMirror } from '@shared/mirrorAxis';
+import {
+  addToGroup, isClosedByGroup, lockedGroupsChanged, OBJECT_LISTS, wholeGroupsAmong, withNewGroups, withoutEmptyGroups, type ObjectGroup,
+} from '@shared/objectGroups';
 import { advance as followProps } from './choiceHistory';
-import type { SymmetrySide } from '@shared/symmetrizeMap';
 import {
   EditorSelection,
   EditorVertexRef,
@@ -44,11 +48,7 @@ export interface EditorHistoryEntry {
   afterMap: PmsMapData;
   beforeSelection: EditorSelection;
   afterSelection: EditorSelection;
-  /** The step that started mirrored decorating about this axis; `before` is the axis that applied until then. */
-  startsSceneryMirror?: { axisX: number; before: number | null };
-  /** Made while mirrored decorating was on */
-  mirrored?: boolean;
-  /** Mirrored decorating rebuilt the props: for each prop of afterMap, its slot in beforeMap, or -1 for a new one. */
+  /** The edit was done on both halves: for each prop of afterMap, its slot in beforeMap, or -1 for a new one. */
   propOrigins?: number[];
 }
 
@@ -72,8 +72,10 @@ export interface EditorDocumentSnapshot {
   undoStack: EditorHistoryEntry[];
   redoStack: EditorHistoryEntry[];
   revision: number;
-  /** Mirrored decorating: a scenery edit on one half is mirrored onto the other half about x = axisX. */
-  sceneryMirror?: { axisX: number } | null;
+  /** "Edit both halves": what is edited on one half is done on the other too, mirrored about this axis. */
+  mirror: HalvesMirror | null;
+  /** The group whose objects are taken one by one; what is added joins it. Selecting something outside leaves it. */
+  openGroup: number | null;
 }
 
 /** A tunnel that is drawn or an automatic route that is chosen, but not inserted. Settings alone are no work to lose. */
@@ -90,9 +92,17 @@ export function hasUnsavedChanges({ map, savedMap, neverSaved }: Pick<EditorDocu
   return keys.some((key) => key !== 'editorSketch' && map[key] !== savedMap[key]);
 }
 
+/** What a map became when it was saved: another object with the same content */
+const savedAs = new WeakMap<PmsMapData, PmsMapData>();
+/** Whether nothing but saving lies between two maps of a document. */
+export function onlySaved(from: PmsMapData | undefined, to: PmsMapData | null | undefined): boolean {
+  while (from && from !== to) from = savedAs.get(from);
+  return !!from;
+}
+
 /** Holds more than a .pms can store, so Save writes the project file. */
 export function isEditableProject({ projectFile, map }: Pick<EditorDocumentSnapshot, 'projectFile' | 'map'>): boolean {
-  return Boolean(projectFile || map.editorTunnels?.length || hasTunnelDraft(map));
+  return Boolean(projectFile || map.editorTunnels?.length || map.editorGroups?.length || hasTunnelDraft(map));
 }
 
 // A transaction (slider, repeated key) continues the previous undo step only within this pause
@@ -108,31 +118,25 @@ export function gestureId(name: string): string {
   return `${name}_${lastGesture}`;
 }
 
-type SceneryMirror = { axisX: number } | null;
-
-// Mirrored decorating overwrites the other half, so the history switches it on only by making the step again that
-// started it, and a step made without it switches it off
-function mirrorAfterUndo(now: SceneryMirror, step: EditorHistoryEntry): SceneryMirror {
-  const start = step.startsSceneryMirror;
-  if (!start) return now;
-  return now && start.before !== null ? { axisX: start.before } : null;
-}
-
-function mirrorAfterRedo(now: SceneryMirror, step: EditorHistoryEntry): SceneryMirror {
-  if (step.startsSceneryMirror) return { axisX: step.startsSceneryMirror.axisX };
-  return step.mirrored ? now : null;
-}
-
 // `raw` only remembers the bytes of the file, and the bounds follow from the objects
-const DERIVED = new Set(['raw', 'polyBounds', 'fullBounds']);
+const DERIVED: ReadonlySet<string> = new Set(['raw', 'polyBounds', 'fullBounds']);
+const NOT_IN_FILE: ReadonlySet<string> = new Set([...DERIVED, 'group']);
+/** What changes on an object when others are edited: its place in the list and the numbers that name other places */
+const BY_OTHERS: ReadonlySet<string> = new Set([...NOT_IN_FILE, 'index', 'id', 'connections', 'style']);
 
-function sameContent(a: unknown, b: unknown): boolean {
+function sameContent(a: unknown, b: unknown, ignored = DERIVED): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameContent(item, b[i]));
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameContent(item, b[i], ignored));
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
-  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => DERIVED.has(key) || sameContent(left[key], right[key]));
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => ignored.has(key) || sameContent(left[key], right[key], ignored));
+}
+
+/** The locked groups an edit would change */
+export function lockedGroupsHit(before: PmsMapData, after: PmsMapData): ObjectGroup[] {
+  const picture = (map: PmsMapData, object: object) => ('style' in object ? map.scenery[Number(object.style) - 1]?.filename : undefined);
+  return lockedGroupsChanged(before, after, (a, b) => sameContent(a, b, BY_OTHERS) && picture(before, a) === picture(after, b));
 }
 
 export function emptySelection(): EditorSelection {
@@ -385,6 +389,7 @@ function collectTargetPolygonVertices(
     }
     if (coordKeys.size > 0) {
       for (let pi = 0; pi < map.polygons.length; pi++) {
+        if (isClosedByGroup(map, map.polygons[pi])) continue;
         const vs = map.polygons[pi].vertices;
         for (let vi = 0 as 0 | 1 | 2; vi < 3; vi = (vi + 1) as 0 | 1 | 2) {
           const key = `${Math.round(vs[vi].x * 20)},${Math.round(vs[vi].y * 20)}`;
@@ -985,6 +990,8 @@ export function extractSelectionBundle(
 ): { bundle: EditorPrefabElementBundle; bounds: PmsBounds } | null {
   const summary = computeSelectionSummary(map, sel);
   if (!summary.bounds || summary.totalObjects === 0) return null;
+  const groups = wholeGroupsAmong(map, sel), places = new Map(groups.map(({ id }, place) => [id, place]));
+  const inGroup = ({ group }: { group?: number }) => (group !== undefined && places.has(group) ? { group: places.get(group) } : {});
 
   const polygons = sel.polygons
     .map((idx) => map.polygons[idx])
@@ -999,6 +1006,7 @@ export function extractSelectionBundle(
       })),
       polyType: p.polyType,
       bounciness: p.bounciness,
+      ...inGroup(p),
     }));
 
   const props = sel.props
@@ -1019,18 +1027,19 @@ export function extractSelectionBundle(
         alpha: p.alpha,
         color: { ...p.color },
         level: p.level,
+        ...inGroup(p),
       };
     });
 
   const spawns = sel.spawns
     .map((idx) => map.spawnpoints[idx])
     .filter(Boolean)
-    .map((sp) => ({ x: sp.x, y: sp.y, team: sp.team }));
+    .map((sp) => ({ x: sp.x, y: sp.y, team: sp.team, ...inGroup(sp) }));
 
   const colliders = sel.colliders
     .map((idx) => map.colliders[idx])
     .filter(Boolean)
-    .map((col) => ({ x: col.x, y: col.y, radius: col.radius }));
+    .map((col) => ({ x: col.x, y: col.y, radius: col.radius, ...inGroup(col) }));
 
   // Links name 1-based slots (the game ignores the stored id), so only the slot numbers are translated
   const wpSlots = sel.waypoints.filter((idx) => map.waypoints[idx]);
@@ -1051,11 +1060,12 @@ export function extractSelectionBundle(
       connections: wp.connections
         .map((c) => wpIdxMap.get(c))
         .filter((rel): rel is number => rel !== undefined),
+      ...inGroup(wp),
     }));
 
   return {
     bounds: summary.bounds,
-    bundle: { polygons, props, spawns, colliders, waypoints },
+    bundle: { ...(groups.length && { groups: groups.map(({ name }) => name) }), polygons, props, spawns, colliders, waypoints },
   };
 }
 
@@ -1073,10 +1083,10 @@ export function insertElementBundle(
 
   let nextPolygons = map.polygons;
   const newPolyIndices: number[] = [];
+  bundle = { ...bundle, polygons: bundle.polygons.filter(({ vertices }) => vertices.length >= 3) };
   if (bundle.polygons.length > 0) {
     nextPolygons = [...map.polygons];
     for (const bp of bundle.polygons) {
-      if (bp.vertices.length < 3) continue;
       const base = createPolygonFromPoints(
         [
           { x: bp.vertices[0].x + dx, y: bp.vertices[0].y + dy },
@@ -1109,7 +1119,7 @@ export function insertElementBundle(
   if (bundle.props.length > 0) {
     nextProps = [...map.props];
     for (const bp of bundle.props) {
-      const ensured = ensureSceneryEntry(nextScenery, bp.sceneryName, bp.sceneryDate);
+      const ensured = ensureSceneryEntry(nextScenery, listedSceneryName(nextScenery, bp.sceneryName), bp.sceneryDate);
       nextScenery = ensured.scenery;
       const newProp: PmsProp = {
         index: nextProps.length,
@@ -1196,25 +1206,27 @@ export function insertElementBundle(
     }
   }
 
-  return {
-    nextMap: withUpdatedBounds({
-      ...map,
-      polygons: nextPolygons,
-      scenery: nextScenery,
-      props: nextProps,
-      spawnpoints: nextSpawns,
-      colliders: nextColliders,
-      waypoints: nextWaypoints,
-    }),
-    nextSelection: {
-      polygons: newPolyIndices,
-      vertices: [],
-      props: newPropIndices,
-      spawns: newSpawnIndices,
-      colliders: newColIndices,
-      waypoints: newWpIndices,
-    },
+  const nextMap = withUpdatedBounds({
+    ...map,
+    polygons: nextPolygons,
+    scenery: nextScenery,
+    props: nextProps,
+    spawnpoints: nextSpawns,
+    colliders: nextColliders,
+    waypoints: nextWaypoints,
+  });
+  const nextSelection: EditorSelection = {
+    polygons: newPolyIndices,
+    vertices: [],
+    props: newPropIndices,
+    spawns: newSpawnIndices,
+    colliders: newColIndices,
+    waypoints: newWpIndices,
   };
+  if (!bundle.groups?.length) return { nextMap, nextSelection };
+  const members = bundle.groups.map((_, place) => Object.fromEntries(OBJECT_LISTS.map(([kind]) =>
+    [kind, nextSelection[kind].filter((_, i) => bundle[kind][i].group === place)])) as unknown as EditorSelection);
+  return { nextMap: withNewGroups(nextMap, bundle.groups, members), nextSelection };
 }
 
 export function duplicateSelection(
@@ -1475,12 +1487,27 @@ function savedPropSlots(from: PmsMapData, to: PmsMapData): Map<number, number> |
   return slots.size === to.props.length ? slots : null;
 }
 
+/** Where each prop was before a step, when `ids` say where it was in the result of that step so far. */
+function sinceStart(step: EditorHistoryEntry, ids: number[]): number[] {
+  const start = followProps(step.beforeMap.props.map((_, i) => i), step);
+  return ids.map((id) => (id < 0 ? -1 : start[id] ?? -1));
+}
+
 /**
  * The open map with its history: every step keeps the whole map before and after it. The unchanged parts are shared.
  */
 export class EditorDocument {
   private nextEntryId = 1;
-  private state: EditorDocumentSnapshot;
+  private current!: EditorDocumentSnapshot;
+  private get state(): EditorDocumentSnapshot {
+    return this.current;
+  }
+  private set state(next: EditorDocumentSnapshot) {
+    const { map, selection, openGroup } = next;
+    const left = openGroup !== null && (!map.editorGroups?.some(({ id, hidden, locked }) => id === openGroup && !hidden && !locked) ||
+      OBJECT_LISTS.some(([kind, list]) => selection[kind].some((i) => map[list][i]?.group !== openGroup)));
+    this.current = left ? { ...next, openGroup: null } : next;
+  }
 
   constructor(opts: {
     map: PmsMapData;
@@ -1519,6 +1546,8 @@ export class EditorDocument {
       undoStack: [],
       redoStack: [],
       revision: 0,
+      mirror: null,
+      openGroup: null,
     };
   }
 
@@ -1539,10 +1568,9 @@ export class EditorDocument {
   }
 
   public isSceneryDirty(): boolean {
-    return (
-      this.state.map.props !== this.state.savedMap.props ||
-      this.state.map.scenery !== this.state.savedMap.scenery
-    );
+    const { map: { props, scenery }, savedMap: saved } = this.state;
+    // Joining pictures to a group leaves the scenery of the file as it is
+    return scenery !== saved.scenery || (props !== saved.props && !sameContent(props, saved.props, NOT_IN_FILE));
   }
 
   public canUndo(): boolean {
@@ -1557,43 +1585,22 @@ export class EditorDocument {
     const map=this.state.map;
     const {props,scenery,removedCount}=pruneUnusedScenery({...propsWithScenery(map),scenery:map.scenery});
     const snapshot=removedCount
-      ? this.commit({label:'Remove unused scenery entries',nextMap:{...map,props,scenery}})
+      ? this.commit({label:'Remove unused scenery entries',nextMap:{...map,props,scenery},alone:true})
       : this.state;
     return {snapshot,removedCount};
   }
 
-  /** Turns mirrored decorating on about x = axisX, or off with null. The map itself does not change. */
-  public setSceneryMirror(axisX: number | null): EditorDocumentSnapshot {
-    const next = axisX === null || !Number.isFinite(axisX) ? null : { axisX };
-    if ((this.state.sceneryMirror?.axisX ?? null) === (next?.axisX ?? null)) return this.state;
-    this.state = { ...this.state, sceneryMirror: next, revision: this.state.revision + 1 };
+  /** Turns the editing of both halves on about an axis, or off with null. The map itself does not change. */
+  public setMirror(mirror: HalvesMirror | null): EditorDocumentSnapshot {
+    this.state = { ...this.state, mirror, revision: this.state.revision + 1 };
     return this.state;
   }
 
-  /**
-   * Keeps the scenery of one half, replaces the other half's scenery with its mirror image (one undo step) and
-   * turns mirrored decorating on, so later edits of either half are mirrored as well.
-   */
-  public mirrorSceneryFrom(side: SymmetrySide, axisX: number, fits?: (next: PmsMapData) => boolean): EditorDocumentSnapshot {
-    const made = mirrorScenery(this.state.map, axisX, side);
-    if (fits && !fits(made.map)) return this.state;
-    const kept = new Map<number, number>();
-    made.from.forEach((source, k) => { if (!made.mirrored[k]) kept.set(source, k); });
-    const props = this.state.selection.props.flatMap((i) => (kept.has(i) ? [kept.get(i)!] : []));
-    // The rebuild itself replaces the other half: it must not be read as an edit of that half
-    const before = this.state.sceneryMirror?.axisX ?? null;
-    const steps = this.state.undoStack.length;
-    this.state = { ...this.state, sceneryMirror: null };
-    this.commit({
-      label: side === 'left' ? 'Mirror the scenery of the left half' : 'Mirror the scenery of the right half',
-      nextMap: made.map,
-      nextSelection: { ...this.state.selection, props },
-    });
-    const stack = this.state.undoStack;
-    if (stack.length > steps) {
-      this.state = { ...this.state, undoStack: [...stack.slice(0, -1), { ...stack[steps], startsSceneryMirror: { axisX, before } }] };
-    }
-    return this.setSceneryMirror(axisX);
+  /** Opens a group, so that a click takes one of its objects, or leaves the open one with null. */
+  public setOpenGroup(openGroup: number | null, nextSelection: EditorSelection): EditorDocumentSnapshot {
+    const { map, revision } = this.state;
+    this.state = { ...this.state, openGroup, selection: sanitizeSelectionForMap(nextSelection, map), revision: revision + 1 };
+    return this.state;
   }
 
   public setSelection(nextSelection: EditorSelection): EditorDocumentSnapshot {
@@ -1609,7 +1616,11 @@ export class EditorDocument {
   /**
    * Commits a map mutation onto the unlimited Undo stack.
    * Continuous pointer drags pass a shared `transactionId` so intermediate frames coalesce into one Undo step.
-   * `fits` is asked about the map with its mirrored scenery; when it says no, nothing changes.
+   * With "Edit both halves" on, the other half gets the same edit; `near` is the place that was edited, and `alone`
+   * belongs to an edit that takes care of both halves itself or replaces the whole map. `fromStart` belongs to a drag that
+   * computes every frame from the map it started with; a brush, a key or a slider goes on from the last one.
+   * `fits` is asked about the map with both halves; when it says no, nothing changes. `closed` tells which counterparts the
+   * edit must leave alone.
    */
   public commit(params: {
     label: string;
@@ -1617,20 +1628,51 @@ export class EditorDocument {
     nextSelection?: EditorSelection;
     transactionId?: string;
     fits?: (next: PmsMapData) => boolean;
+    closed?: Parameters<typeof editBothHalves>[4];
+    near?: { x: number; y: number };
+    alone?: boolean;
+    fromStart?: boolean;
   }): EditorDocumentSnapshot {
-    const mirror = this.state.sceneryMirror;
     const last = this.state.undoStack.at(-1);
     // A drag or slider continues the previous step only if nothing else happened in between: same transaction,
     // the map is still that step's result (no undo, redo or other edit) and the selection did not change
+    const continued = params.transactionId && last?.transactionId === params.transactionId && last.afterMap === this.state.map ? last : null;
     const top =
-      params.transactionId &&
-      last?.transactionId === params.transactionId &&
-      last.afterMap === this.state.map &&
-      last.afterMap !== this.state.savedMap &&
-      selectionsEqual(last.afterSelection, this.state.selection) &&
-      (GESTURE_TRANSACTION.test(params.transactionId) || Date.now() - last.timestamp <= TRANSACTION_MERGE_WINDOW_MS)
-        ? last
+      continued &&
+      continued.afterMap !== this.state.savedMap &&
+      selectionsEqual(continued.afterSelection, this.state.selection) &&
+      (GESTURE_TRANSACTION.test(params.transactionId!) || Date.now() - continued.timestamp <= TRANSACTION_MERGE_WINDOW_MS)
+        ? continued
         : null;
+    if (this.state.openGroup !== null && params.nextSelection) {
+      params = { ...params, nextMap: addToGroup(params.nextMap, params.nextSelection, this.state.openGroup) };
+    }
+    let origins: { base: PmsMapData; ids: number[] } | undefined;
+    if (this.state.mirror && !params.alone && params.nextMap !== this.state.map) {
+      // What is too much without its images already needs none
+      if (params.fits && params.nextMap.polygons.length > this.state.map.polygons.length && !params.fits(params.nextMap)) return this.state;
+      const base = continued && params.fromStart ? continued.beforeMap : this.state.map;
+      const both = editBothHalves(base, params.nextMap, this.state.mirror, params.near, params.closed);
+      if (both) {
+        const selection = params.nextSelection ?? this.state.selection;
+        const follow = (list: Parameters<typeof both.place>[0], indices: number[]) => indices.map((i) => both.place(list, i));
+        // Lessons follow props by slot, and the images stand between the others
+        origins = { base, ids: both.propOrigins };
+        params = {
+          ...params,
+          nextMap: both.map,
+          nextSelection: {
+            polygons: follow('polygons', selection.polygons),
+            vertices: selection.vertices.map((v) => ({ ...v, polyIndex: both.place('polygons', v.polyIndex) })),
+            props: follow('props', selection.props),
+            spawns: follow('spawnpoints', selection.spawns),
+            colliders: follow('colliders', selection.colliders),
+            waypoints: follow('waypoints', selection.waypoints),
+          },
+        };
+      }
+    }
+    params = { ...params, nextMap: withoutEmptyGroups(params.nextMap) };
     if (top && sameContent(params.nextMap, top.beforeMap)) {
       // Back where the gesture began: it leaves no step, and the next frame starts a new one
       this.state = {
@@ -1645,43 +1687,6 @@ export class EditorDocument {
     }
     // Bringing the front-most object to the front, choosing the layer it is on: nothing to undo and nothing to save
     if (sameContent(params.nextMap, this.state.map)) params = { ...params, nextMap: this.state.map };
-    let origins: { base: PmsMapData; ids: number[] } | undefined;
-    if (mirror && params.nextMap !== this.state.map && params.nextMap.props !== this.state.map.props) {
-      // A drag recomputes every frame from where it started: that map tells which half the gesture edits
-      const gestureStart = params.transactionId && last?.transactionId === params.transactionId &&
-        last.afterMap === this.state.map ? last.beforeMap : undefined;
-      const selection = params.nextSelection ?? this.state.selection;
-      const synced = syncMirroredScenery(this.state.map, params.nextMap, mirror.axisX,
-        { gestureStart, selectedProps: selection.props });
-      if (synced) {
-        // Lessons follow props by slot. The rebuild puts every original ahead of its mirror image, so a new stamp
-        // would look like an edit of an existing prop: record where each prop came from, relative to the map
-        // this edit (or the whole gesture) started from.
-        const base = gestureStart ?? this.state.map;
-        const preIds = followProps(base.props.map((_, i) => i), { label: params.label, beforeMap: base, afterMap: params.nextMap,
-          beforeSelection: this.state.selection, afterSelection: selection });
-        origins = { base, ids: mirroredOrigins(base, synced, preIds, mirror.axisX) };
-        const kept = new Map<number, number>(), copies = new Map<number, number>();
-        synced.from.forEach((source, k) => (synced.mirrored[k] ? copies : kept).set(source, k));
-        const props = new Set<number>();
-        let replaced = false;
-        for (const i of selection.props) {
-          const k = kept.get(i);
-          if (k === undefined) replaced = true;
-          else props.add(k);
-        }
-        // Props selected on the other half were replaced by mirrors: select the mirrors of the selected props
-        if (replaced) for (const i of selection.props) {
-          const k = copies.get(i);
-          if (k !== undefined) props.add(k);
-        }
-        params = {
-          ...params,
-          nextMap: synced.map,
-          nextSelection: { ...selection, props: [...props].sort((a, b) => a - b) },
-        };
-      }
-    }
     if (params.nextMap === this.state.map) {
       // Nothing changed in the map (e.g. a click that snapped back to the same spot): no history entry
       if (!params.nextSelection || selectionsEqual(params.nextSelection, this.state.selection)) {
@@ -1703,7 +1708,7 @@ export class EditorDocument {
         timestamp: Date.now(),
         afterMap: params.nextMap,
         afterSelection,
-        propOrigins: origins?.base === top.beforeMap ? origins.ids : undefined,
+        propOrigins: origins && (origins.base === top.beforeMap ? origins.ids : sinceStart(top, origins.ids)),
       };
       const nextUndo = [...this.state.undoStack];
       nextUndo[nextUndo.length - 1] = updatedTop;
@@ -1728,7 +1733,6 @@ export class EditorDocument {
       beforeSelection: cloneSelection(this.state.selection),
       afterSelection,
       ...(origins?.base === this.state.map ? { propOrigins: origins.ids } : {}),
-      ...(mirror ? { mirrored: true } : {}),
     };
 
     this.state = {
@@ -1761,7 +1765,6 @@ export class EditorDocument {
       undoStack: nextUndo,
       redoStack: [...this.state.redoStack, popped],
       revision: this.state.revision + 1,
-      sceneryMirror: mirrorAfterUndo(this.state.sceneryMirror ?? null, popped),
     };
     return this.state;
   }
@@ -1777,7 +1780,6 @@ export class EditorDocument {
       undoStack: [...this.state.undoStack, popped],
       redoStack: nextRedo,
       revision: this.state.revision + 1,
-      sceneryMirror: mirrorAfterRedo(this.state.sceneryMirror ?? null, popped),
     };
     return this.state;
   }
@@ -1798,10 +1800,6 @@ export class EditorDocument {
 
     const nextUndo = timeline.slice(0, clamped);
     const nextRedo = timeline.slice(clamped).reverse();
-    const current = this.state.undoStack.length;
-    const mirror = clamped < current
-      ? timeline.slice(clamped, current).reduceRight(mirrorAfterUndo, this.state.sceneryMirror ?? null)
-      : timeline.slice(current, clamped).reduce(mirrorAfterRedo, this.state.sceneryMirror ?? null);
 
     this.state = {
       ...this.state,
@@ -1810,7 +1808,6 @@ export class EditorDocument {
       undoStack: nextUndo,
       redoStack: nextRedo,
       revision: this.state.revision + 1,
-      sceneryMirror: mirror,
     };
     return this.state;
   }
@@ -1825,6 +1822,7 @@ export class EditorDocument {
     const source = savedFromMap ?? this.state.map;
     // A game export is independent of the editable file and its recovery baseline.
     if (format === 'pms' && isEditableProject({ projectFile: this.state.projectFile, map: source })) return this.state;
+    if (source !== savedMap) savedAs.set(source, savedMap);
 
     const fileIdentity = format === 'project' ? {
       projectFile: true, currentBaseName: savedBaseName,

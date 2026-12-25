@@ -1,11 +1,11 @@
 /** The server side of the Map AI: keeps the Python worker that draws maps, turns what it draws into
- * PMS files, keeps the last drawings (keptDrawings.ts) and answers the New map dialog.
+ * PMS files, keeps the last drawings (keptDrawings.ts), draws for the gallery (drawingGallery.ts) and answers the New map dialog.
  *
  * The worker loads three networks onto the graphics card on its first request and is shut down
  * after a few idle minutes, so the card is free again for the game. While a trainer holds the
  * training lock no map is drawn, and while a map is drawn the server holds that lock itself, so no
  * trainer starts: both would fight for the same memory. */
-import { Router, json } from 'express';
+import { Router, json, type Response } from 'express';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,25 +15,34 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { parsePmsFull, serializePms, type PmsMapData } from '../shared/pmsParser';
 import { assembleMap, type DrawnGlobals, type DrawnMap } from '../shared/mapgen/assemble';
 import {
-  defaultMapAiFileName, MAP_AI_LAYOUT_CELLS, MAP_AI_MODES, mapAiFineness, mapAiSizeFits, validMapAiDetail, validMapAiRequest,
-  type MapAiAssembled, type MapAiDetail, type MapAiDrawings, type MapAiMap, type MapAiModelInfo, type MapAiProgress, type MapAiRequest,
+  defaultMapAiFileName, MAP_AI_LAYOUT_CELLS, MAP_AI_MODES, mapAiFineness, mapAiSizeFits, validDecorateRequest, validMapAiDetail, validMapAiRequest, validRedrawRequest,
+  type Decorated, type DecorateRequest, type Redrawn, type RedrawRequest,
+  type MapAiAssembled, type MapAiChecked, type MapAiDetail, type MapAiDrawings, type MapAiMap, type MapAiModelInfo, type MapAiProgress, type MapAiRequest,
   type MapAiResult, type MapAiSource, type MapAiSourceFacts, type MapAiStatus,
 } from '../shared/mapgen/api';
 import { DRAWN_PLANE_COUNT } from '../shared/mapgen/datasetPlanes';
+import { placeDecoration, sceneryRoom, type DrawnDecoration } from '../shared/mapgen/decorate';
+import { cutDrawing } from '../shared/mapgen/redraw';
+import { drawingChecked } from '../shared/mapgen/drawingCheck';
 import { mapObjects } from '../shared/mapgen/raster';
 import { sendError } from './apiErrors';
 import { loadable } from './climbCollections';
 import { t } from './i18n';
+import { GaveWay, type DrawingGallery } from './drawingGallery';
+import { DrawingChecks, type lookOver } from './drawingCheck';
+import { drawPicture } from './drawingPicture';
+import { DrawnGrounds } from './drawnGrounds';
+import type { GroundLight } from './groundLight';
 import type { KeptDrawings } from './keptDrawings';
 import type { SoldatMapScanner } from './soldatScanner';
-import { acquireTrainingLock, trainingLocked } from './trainingCheckpoint';
+import { acquireTrainingLock, lendTrainingLock, trainingLocked } from './trainingCheckpoint';
 import { endChild, PYTHON } from './platform';
 import type { PythonCheck } from './pythonCheck';
 import { MANIFEST, manifestOf, REQUIRED } from '../../scripts/ai/mapgen/publish';
 import { artworkStem, barredArtwork } from './sceneryLabels';
 import { modeReader } from './trainingModes';
 import { labelledLibrary, type LabelledLibrary } from './trainingStore';
-import { pictureOpacity, writeExample, type Opacity } from './mapAiExample';
+import { pictureOpacity, writeExample, writeMapToDecorate, writePartToRedraw, type Opacity } from './mapAiExample';
 import { checkDonorFile, chooseLayouts, requestDonors } from './mapAiLayout';
 import type { MapIndexEntry } from '../shared/apiTypes';
 
@@ -81,8 +90,8 @@ export function readMapAiModel(models:string):MapAiModelInfo|undefined {
   const info=manifestOf(models);
   if(!info)return;
   // The file also keeps the digests and the full training reports. Status polls do not need them.
-  const {created,modes,maps,rated,hardware,hours,pictures,textures,scores,compared}=info;
-  return {created,modes,maps,rated,hardware,hours,pictures,textures,scores,compared};
+  const {created,modes,maps,rated,hardware,hours,pictures,textures,scores,tested,curves,compared,lessons,tried}=info;
+  return {created,modes,maps,rated,hardware,hours,pictures,textures,scores,tested,curves,compared,lessons,tried};
 }
 export function mapAiInstalled(models:string) {
   // The objects network is optional: without it maps come without scenery. The description is
@@ -97,21 +106,39 @@ const release=new Set<()=>void>();
  * progress ends with an error. */
 export function releaseMapAiWorkers() { for(const stop of release)stop(); }
 
+/** What the worker answers at the end of a request. */
+interface WorkerAnswer { maps?:unknown[]; decoration?:DrawnDecoration }
 interface Waiting {
-  resolve:(maps:unknown[])=>void; reject:(error:Error)=>void; progress:MapAiProgress;
+  resolve:(answer:WorkerAnswer)=>void; reject:(error:Error)=>void; progress:MapAiProgress;
   /** Called whenever the worker reports on this request. */
   alive?:()=>void;
   /** The worker that draws for this request, once it is known. */
   worker?:ChildProcessWithoutNullStreams;
 }
+/** One map as the worker returns it: its planes are a file. */
+type DrawnItem=Omit<DrawnMap,'planes'>&{planes:string;seed:number;index:number;nearest?:number;layout?:string};
 
-export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,kept:KeptDrawings,python?:PythonCheck) {
+export interface MapAiParts {
+  python?:PythonCheck;
+  gallery?:DrawingGallery;
+  light?:GroundLight;
+  /** Whether a training of this server runs. It takes the lock only some seconds after its start. */
+  training?:()=>boolean;
+  /** Looks a drawing over (drawingCheck.ts). */
+  look?:typeof lookOver;
+}
+
+export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,kept:KeptDrawings,{python,gallery,light,training,look}:MapAiParts={}) {
   const router=Router(),models=path.join(dir,'mapgen');
   let child:ChildProcessWithoutNullStreams|undefined;
   let ready:Promise<ChildProcessWithoutNullStreams>|undefined;
   /** The training lock, held for the length of one drawing. */
   let drawing:ReturnType<typeof acquireTrainingLock>|undefined;
+  /** Set while a map is drawn for the gallery: its request, and the end of it. */
+  let turn:{id:string;over:Promise<void>}|undefined;
   let device='';
+  /** The model the worker has read */
+  let loaded:string|undefined;
   let idle:ReturnType<typeof setTimeout>|undefined;
   let failed=false;
   /** Workers that were told to stop and may not have left yet. */
@@ -144,8 +171,21 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
     if(worker)abandon(worker);
   }
   release.add(()=>stop());
+  /** Another model was put in, also from a terminal, which does not tell the server. Its extra lessons stand in the description too. */
+  const modelStamp=()=>{
+    const stat=fs.statSync(path.join(models,'model.json'),{throwIfNoEntry:false});
+    return stat&&[stat.mtimeMs,stat.ctimeMs,stat.size].join('|');
+  };
   function start() {
-    if(child&&ready)return ready;
+    const stamp=modelStamp();
+    if(child&&ready){
+      if(stamp===loaded)return ready;
+      // The one that holds the old networks goes by itself; the request that waits here belongs to the new one.
+      const old=child;
+      child=undefined;
+      stop(old);
+    }
+    loaded=stamp;
     let wanted='auto';
     try { if(JSON.parse(fs.readFileSync(path.join(dir,'settings.json'),'utf8')).device==='cpu')wanted='cpu'; } catch { /* Auto */ }
     const worker=spawn(PYTHON,['-B','-u',script,models],
@@ -180,7 +220,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
         entry.alive?.();
         if(Array.isArray(message.progress)){
           entry.progress={stage:String(message.stage??''),done:Number(message.progress[0])||0,total:Number(message.progress[1])||1};
-        }else if(Array.isArray(message.maps)){waiting.delete(message.id as string);entry.resolve(message.maps);}
+        }else if(Array.isArray(message.maps)||message.decoration){waiting.delete(message.id as string);entry.resolve(message as WorkerAnswer);}
         else if(message.error){waiting.delete(message.id as string);entry.reject(Error(String(message.error)));}
       });
     });
@@ -224,9 +264,18 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
     return !!hit&&path.parse(hit.diskName).name.toLowerCase()===path.parse(name).name.toLowerCase();
   }
 
+  /** How bright the map of a drawing should be. One that has the colours of another map keeps them. */
+  const lightFor=async (request:MapAiRequest,drawn:Pick<DrawnMap,'globals'>)=>request.like||request.plan?.style?undefined:light?.of(request.mode,drawn.globals?.texture);
   /** The map of a drawing, with the pictures that are on this computer and not barred now. */
-  const assembled=(drawn:DrawnMap,detail:MapAiDetail|undefined,barred:ReadonlySet<string>)=>assembleMap(drawn,
-    {...mapAiFineness(detail),pictureSize,hasTexture,barred:file=>barred.has(artworkStem(file))});
+  const assembled=async (request:MapAiRequest,drawn:DrawnMap,detail:MapAiDetail|undefined,barred:ReadonlySet<string>)=>assembleMap(drawn,
+    {...mapAiFineness(detail),pictureSize,hasTexture,barred:file=>barred.has(artworkStem(file)),light:await lightFor(request,drawn)});
+  const grounds=new DrawnGrounds(dir);
+  /** The file of a map that was made of a drawing. */
+  const fileOf=(map:PmsMapData)=>{ const bytes=serializePms(map);grounds.note(bytes);return Buffer.from(bytes).toString('base64'); };
+  /** Where a drawing lies: among the last ones or in the gallery. */
+  const placeOf=(id:string)=>gallery?.has(id)?{open:(id:string)=>gallery.drawings.open(id),about:(id:string)=>gallery.drawings.about(id),change:gallery.patch.bind(gallery),shelf:gallery.shelf,
+    picture:(id:string)=>gallery.drawings.picture(id)}:{open:(id:string)=>kept.open(id),about:(id:string)=>kept.about(id),change:kept.change.bind(kept),shelf:kept,picture:(id:string)=>kept.picture(id)};
+  const checks=new DrawingChecks(()=>{ try { return !!training?.()||trainingLocked(dir); } catch { return false; } },look);
 
   /** Why no new map can follow this one. */
   function problemWith(entry:MapIndexEntry,{excluded}:Pick<LabelledLibrary,'excluded'>,near:boolean):string|undefined {
@@ -235,10 +284,10 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
     if(!mapAiSizeFits(entry.polyWidth,entry.polyHeight,near))return t('This map is too large for the Map AI.');
   }
   /** The map a request names, and what to call it. */
-  function sourceMap(source:MapAiSource,near=false) {
+  async function sourceMap(source:MapAiSource,near=false) {
     if(source.drawing!==undefined){
-      const {drawing,drawn}=kept.open(source.drawing);
-      return {name:defaultMapAiFileName(drawing.request.mode,drawing.seed),map:assembled(drawn,'normal',barredArtwork(dir)).map};
+      const {drawing,drawn}=placeOf(source.drawing).open(source.drawing);
+      return {name:defaultMapAiFileName(drawing.request.mode,drawing.seed),map:(await assembled(drawing.request,drawn,'normal',barredArtwork(dir))).map};
     }
     const file=scanner.getMapFilePath(source.mapId),entry=scanner.getMapEntry(source.mapId);
     if(!file||!entry)throw Object.assign(Error(t('The example map is no longer in the library.')),{status:404});
@@ -294,104 +343,45 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
     idle=setTimeout(()=>{ if(!waiting.size)stop(); },IDLE_MS);
     idle.unref();
   };
-  router.post('/generate',json({limit:'8kb'}),async (req,res)=>{
-    const request:unknown=req.body;
-    if(!validMapAiRequest(request)){res.status(400).json({error:t('Invalid Map AI request.')});return;}
-    const now=status();
-    if(now.state==='no-model'){res.status(503).json({error:t('The Map AI is not trained yet. Train it under Settings → AI training.')});return;}
-    if(now.state==='training'){res.status(409).json({error:t('A training run is using the graphics card. Try again when it has finished.')});return;}
-    if(waiting.size||drawing){res.status(429).json({error:t('The Map AI is still drawing the previous map.')});return;}
-    // No trainer may start while this map is drawn. One that started a moment ago wins.
-    try { drawing=acquireTrainingLock(dir); }
-    catch { res.status(409).json({error:t('A training run is using the graphics card. Try again when it has finished.')});return; }
-    const started=Date.now();
+  /** Does `work` for a request whose place in `waiting` is taken, under the training lock that `drawing` holds. It gets a
+   * folder of its own and `ask`, which gives the worker a command and answers what came of it. `parts`: maps to draw. */
+  async function withWorker<T>(id:string,entry:Waiting,work:(folder:string,ask:(command:object,parts?:number)=>Promise<WorkerAnswer>)=>Promise<T>):Promise<T> {
+    const lock=drawing;
     let folder:string|undefined;
-    let answered=false;
-    const entry:Waiting={resolve:()=>undefined,reject:()=>undefined,progress:{stage:'starting',done:0,total:3}};
-    // The worker cannot be interrupted in the middle of a drawing. When the dialog gives up, it is
-    // stopped, and the next request starts a fresh one in a few seconds.
-    res.on('close',()=>{ if(!answered&&waiting.get(request.requestId)===entry)stop(entry.worker); });
-    // Reserve the slot before the first await, so two requests cannot both pass the check above.
-    waiting.set(request.requestId,entry);
     try {
       // A folder of its own, so that the clean-up of an earlier request with the same id cannot touch it.
       fs.mkdirSync(runtime,{recursive:true});
-      const scratch=folder=fs.mkdtempSync(path.join(runtime,request.requestId+'-'));
+      // Only one map is drawn at a time: whatever lies here was left behind when the program was ended.
+      for(const old of fs.readdirSync(runtime))fs.rm(path.join(runtime,old),{recursive:true,force:true},()=>undefined);
+      folder=fs.mkdtempSync(path.join(runtime,id+'-'));
       clearTimeout(idle);
       // Measured anew by every training of the scenery or of the Map AI.
       opacity=undefined;
-      const count=request.count??1;
-      const example=request.like&&sourceMap(request.like,true).map;
-      const like=example&&{...planesOf(example,scratch,'example'),strength:request.like!.strength};
-      // The colours of the ground go with the texture they lie on, and both with the sky.
-      let looks=example&&looksOf(example);
-      const starsOf=new Map<string,number>();
-      let layout:unknown[]|undefined;
-      if(request.plan&&!like){
-        // Every variant keeps the layout of the one map that was named.
-        const {name,map}=sourceMap(request.plan);
-        if(request.plan.style)looks=looksOf(map);
-        layout=Array(count).fill({...planesOf(map,scratch,'layout'),name,coarse:coarseOf(request),style:!!request.plan.style});
-      }
-      // A size in units and an example both say what the map is to be like: no layout map then.
-      else if(!like&&request.layout!=='free'&&!Array.isArray(request.size))layout=layouts(request,scratch,starsOf);
-      const worker=await start();
-      // The dialog may have given up while the worker was starting.
-      if(waiting.get(request.requestId)!==entry)throw Error('The request was cancelled');
-      entry.worker=worker;
-      const drawn=await new Promise<unknown[]>((resolve,reject)=>{
-        // Two limits: the whole request by the number of variants, and silence. The worker reports
-        // at every step of a variant, so a worker that hangs is noticed without waiting for the first.
-        const late=()=>{reject(Error('The Map AI took too long'));stop(worker);};
-        const whole=setTimeout(late,VARIANT_MS*count);
-        let quiet=setTimeout(late,VARIANT_MS);
-        const done=()=>{clearTimeout(whole);clearTimeout(quiet);};
-        entry.alive=()=>{clearTimeout(quiet);quiet=setTimeout(late,VARIANT_MS);};
-        entry.resolve=maps=>{done();resolve(maps);};
-        entry.reject=error=>{done();reject(error);};
-        worker.stdin.write(JSON.stringify({cmd:'generate',id:request.requestId,out:scratch,mode:request.mode,seed:request.seed,
-          count,taste:request.taste==='any'?0:3,size:request.size??'auto',symmetric:request.symmetric??'auto',
-          guidance:request.guidance??3,scenery:request.scenery??'auto',like,layout})+'\n');
-      });
-      const maps:MapAiMap[]=[];
-      // Read for every request: the owner may have reviewed a picture a minute ago.
-      const barred=barredArtwork(dir),seconds=Math.round((Date.now()-started)/100)/10,at=new Date().toISOString();
-      for(const raw of drawn){
-        const item=raw as Omit<DrawnMap,'planes'>&{planes:string;seed:number;index:number;nearest?:number;layout?:string};
-        if(item.globals)item.globals={...item.globals,...looks};
-        const bytes=fs.readFileSync(item.planes);
-        if(bytes.length!==DRAWN_PLANE_COUNT*item.width*item.height)throw Error('The Map AI returned incomplete planes');
-        const {map,report}=assembled({...item,planes:new Uint8Array(bytes)},request.detail,barred);
-        // A drawing without any ground is no map: the game would not load it.
-        if(!report.polygons){console.warn('[map-ai] seed',item.seed,'drew no ground and is left out');continue;}
-        // The worker gives every variant its own seed: asking for that seed alone draws the same map.
-        const about={seed:item.seed,
-          ...(typeof item.nearest==='number'?{nearest:item.nearest}:{}),
-          // The worker says which layout map it really followed.
-          ...(typeof item.layout==='string'&&item.layout?{layoutOf:item.layout,
-            ...(starsOf.has(item.layout)?{layoutStars:starsOf.get(item.layout)}:{})}:{})};
-        const id=request.requestId+'-'+item.index,{planes:_file,...lists}=item;
-        const stays=await kept.keep({id,at,request,detail:request.detail??'normal',seconds,device,...about},lists,bytes).then(()=>true,(error:Error)=>{
-          console.warn('[map-ai] The drawing could not be kept:',error.message);
-          return false;
+      return await work(folder,async (command,parts=1)=>{
+        // The dialog may have given up, or a training taken the lock, while the command was put together.
+        const wanted=()=>{ if(waiting.get(id)!==entry)throw Error('The request was cancelled'); };
+        wanted();
+        const worker=await start();
+        wanted();
+        entry.worker=worker;
+        return new Promise<WorkerAnswer>((resolve,reject)=>{
+          // Two limits: the whole request by the number of variants, and silence. The worker reports
+          // at every step of a variant, so a worker that hangs is noticed without waiting for the first.
+          const late=()=>{reject(Error('The Map AI took too long'));stop(worker);};
+          const whole=setTimeout(late,VARIANT_MS*parts);
+          let quiet=setTimeout(late,VARIANT_MS);
+          const done=()=>{clearTimeout(whole);clearTimeout(quiet);};
+          entry.alive=()=>{clearTimeout(quiet);quiet=setTimeout(late,VARIANT_MS);};
+          entry.resolve=answer=>{done();resolve(answer);};
+          entry.reject=error=>{done();reject(error);};
+          worker.stdin.write(JSON.stringify({...command,id})+'\n');
         });
-        maps.push({...(stays?{id}:{}),pmsBase64:Buffer.from(serializePms(map)).toString('base64'),report,...about});
-      }
-      if(!maps.length)throw Object.assign(Error(t('The Map AI drew no ground this time. Try another seed.')),{status:422});
-      const result:MapAiResult={maps,seconds,device};
-      answered=true;
-      res.set('Cache-Control','no-store').json(result);
-    } catch(error) {
-      answered=true;
-      if(res.destroyed||res.writableEnded)return;
-      const known=error as Error&{status?:number};
-      console.warn('[map-ai]',known.message);
-      res.status(known.status??500).json({error:known.status?known.message:t('The Map AI could not draw this map. Details are in the server log.')});
+      });
     } finally {
-      if(waiting.get(request.requestId)===entry)waiting.delete(request.requestId);
+      if(waiting.get(id)===entry)waiting.delete(id);
       // A worker that was stopped in the middle of a drawing still holds the graphics card until it
       // has left. The lock is kept that long, so that no trainer and no new worker starts beside it.
-      const lock=drawing,worker=entry.worker;
+      const worker=entry.worker;
       const free=()=>{
         try { lock?.close(); } catch { /* The lock goes with the connection either way. */ }
         if(drawing===lock)drawing=undefined;
@@ -407,26 +397,238 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
       });
       idleSoon();
     }
+  }
+  /** Draws the maps of a request and gives every one to `made`. Answers what that made of them, without the drawings that
+   * are no maps. */
+  const draw=<T>(request:MapAiRequest,entry:Waiting,
+    made:(item:DrawnItem,about:Pick<MapAiMap,'seed'|'nearest'|'layoutOf'|'layoutStars'>&Pick<MapAiResult,'seconds'>)=>Promise<T|undefined>)=>
+    withWorker(request.requestId,entry,async (scratch,ask)=>{
+      const started=Date.now(),count=request.count??1;
+      const example=request.like&&(await sourceMap(request.like,true)).map;
+      const like=example&&{...planesOf(example,scratch,'example'),strength:request.like!.strength};
+      // The colours of the ground go with the texture they lie on, and both with the sky.
+      let looks=example&&looksOf(example);
+      const starsOf=new Map<string,number>();
+      let layout:unknown[]|undefined;
+      if(request.plan&&!like){
+        // Every variant keeps the layout of the one map that was named.
+        const {name,map}=await sourceMap(request.plan);
+        if(request.plan.style)looks=looksOf(map);
+        layout=Array(count).fill({...planesOf(map,scratch,'layout'),name,coarse:coarseOf(request),style:!!request.plan.style});
+      }
+      // A size in units and an example both say what the map is to be like: no layout map then.
+      else if(!like&&request.layout!=='free'&&!Array.isArray(request.size))layout=layouts(request,scratch,starsOf);
+      // The first drawing of a mode has all its rated maps measured. That is done while the graphics card works.
+      if(!like&&!request.plan?.style)void light?.of(request.mode,null);
+      const {maps:drawn=[]}=await ask({cmd:'generate',out:scratch,mode:request.mode,seed:request.seed,
+        count,taste:request.taste==='any'?0:3,size:request.size??'auto',symmetric:request.symmetric??'auto',
+        guidance:request.guidance??3,scenery:request.scenery??'auto',like,layout},count);
+      const maps:T[]=[],seconds=Math.round((Date.now()-started)/100)/10;
+      for(const raw of drawn){
+        const item=raw as DrawnItem;
+        if(item.globals)item.globals={...item.globals,...looks};
+        // The worker gives every variant its own seed: asking for that seed alone draws the same map.
+        const one=await made(item,{seed:item.seed,seconds,
+          ...(typeof item.nearest==='number'?{nearest:item.nearest}:{}),
+          // The worker says which layout map it really followed.
+          ...(typeof item.layout==='string'&&item.layout?{layoutOf:item.layout,
+            ...(starsOf.has(item.layout)?{layoutStars:starsOf.get(item.layout)}:{})}:{})});
+        // A drawing without any ground is no map: the game would not load it.
+        if(one)maps.push(one);
+        else console.warn('[map-ai] seed',item.seed,'drew no ground and is left out');
+      }
+      if(!maps.length)throw Object.assign(Error(t('The Map AI drew no ground this time. Try another seed.')),{status:422});
+      return {maps,seconds};
+    });
+  const planesIn=(item:Pick<DrawnItem,'planes'|'width'|'height'>)=>{
+    const bytes=fs.readFileSync(item.planes);
+    if(bytes.length!==DRAWN_PLANE_COUNT*item.width*item.height)throw Error('The Map AI returned incomplete planes');
+    return bytes;
+  };
+
+  /** Answers the request `id` of a window with what `work` makes under the training lock. */
+  async function serve(res:Response,id:string,work:(entry:Waiting)=>Promise<object>,failed=t('The Map AI could not draw this map. Details are in the server log.')) {
+    const now=status();
+    if(now.state==='no-model'){res.status(503).json({error:t('The Map AI is not trained yet. Train it under Settings → AI training.')});return;}
+    if(now.state==='training'){res.status(409).json({error:t('A training run is using the graphics card. Try again when it has finished.')});return;}
+    if([...waiting.keys()].some(id=>id!==turn?.id)||drawing&&!turn){res.status(429).json({error:t('The Map AI is still drawing the previous map.')});return;}
+    let answered=false;
+    const entry:Waiting={resolve:()=>undefined,reject:()=>undefined,progress:{stage:turn?'waiting for a drawing of the gallery':'starting',done:0,total:3}};
+    // The worker cannot be interrupted in the middle of a drawing. When the dialog gives up, it is
+    // stopped, and the next request starts a fresh one in a few seconds.
+    res.on('close',()=>{
+      if(answered||waiting.get(id)!==entry)return;
+      if(turn)waiting.delete(id);else stop(entry.worker);
+    });
+    // Reserve the slot before the first await, so two requests cannot both pass the check above. The gallery goes on
+    // after this one, and a map it is drawing now is finished first.
+    waiting.set(id,entry);
+    await turn?.over;
+    if(res.destroyed)return;
+    // No trainer may start while this map is drawn. One that started a moment ago wins.
+    try { if(waiting.get(id)!==entry||training?.())throw Error('A training starts');drawing=acquireTrainingLock(dir); }
+    catch {
+      waiting.delete(id);
+      res.status(409).json({error:t('A training run is using the graphics card. Try again when it has finished.')});
+      return;
+    }
+    try {
+      const result=await work(entry);
+      answered=true;
+      res.set('Cache-Control','no-store').json(result);
+    } catch(error) {
+      answered=true;
+      if(res.destroyed||res.writableEnded)return;
+      const known=error as Error&{status?:number};
+      console.warn('[map-ai]',known.message);
+      res.status(known.status??500).json({error:known.status?known.message:failed});
+    }
+  }
+  router.post('/generate',json({limit:'8kb'}),async (req,res)=>{
+    const request:unknown=req.body;
+    if(!validMapAiRequest(request)){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+    await serve(res,request.requestId,async entry=>{
+      // Read for every request: the owner may have reviewed a picture a minute ago.
+      const barred=barredArtwork(dir),at=new Date().toISOString();
+      const {maps,seconds}=await draw<MapAiMap>(request,entry,async (item,{seconds,...about})=>{
+        const bytes=planesIn(item),{map,report}=await assembled(request,{...item,planes:new Uint8Array(bytes)},request.detail,barred);
+        if(!report.polygons)return;
+        const id=request.requestId+'-'+item.index,{planes:_file,...lists}=item;
+        const stays=await kept.keep({id,at,request,detail:request.detail??'normal',seconds,device,...about},lists,bytes).then(()=>true,(error:Error)=>{
+          console.warn('[map-ai] The drawing could not be kept:',error.message);
+          return false;
+        });
+        return {...(stays?{id}:{}),pmsBase64:fileOf(map),report,...about};
+      });
+      return {maps,seconds,device} satisfies MapAiResult;
+    });
   });
+  router.post('/decorate',json({limit:'20mb'}),async (req,res)=>{
+    const request:unknown=req.body;
+    let map:PmsMapData|undefined;
+    try { if(validDecorateRequest(request))map=parsePmsFull(Buffer.from(request.pmsBase64,'base64')); } catch { /* No map: said below. */ }
+    if(!map){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+    const {requestId,mode,seed,amount,mirror}=request as DecorateRequest;
+    await serve(res,requestId,entry=>withWorker(requestId,entry,async (folder,ask)=>{
+      const started=Date.now(),item=writeMapToDecorate(map,opacity??=pictureOpacity(dir),path.join(folder,'map.planes'));
+      if(!item)throw Object.assign(Error(t('This map is too large for the Map AI.')),{status:422});
+      const {decoration}=await ask({cmd:'decorate',mode,seed,amount,room:sceneryRoom(map),map:item}).catch((error:Error)=>{
+        // A model without the third network, or with one from before it knew where a piece stands (worker.py).
+        if(error.message==='This Map AI cannot decorate a map')
+          throw Object.assign(Error(t('The installed Map AI has not learned to place scenery. Train it again under Settings → AI training.')),{status:503});
+        throw error;
+      }),barred=barredArtwork(dir);
+      const {bundle,owners}=placeDecoration(map,item,decoration!,{pictureSize,barred:file=>barred.has(artworkStem(file)),mirror});
+      return {bundle,owners,seconds:Math.round((Date.now()-started)/100)/10,device} satisfies Decorated;
+    }),t('The Map AI could not decorate this map. Details are in the server log.'));
+  });
+  router.post('/redraw',json({limit:'20mb'}),async (req,res)=>{
+    const request:unknown=req.body;
+    let map:PmsMapData|undefined;
+    try { if(validRedrawRequest(request))map=parsePmsFull(Buffer.from(request.pmsBase64,'base64')); } catch { /* No map: said below. */ }
+    if(!map){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+    const {requestId,mode,seed,keep,part:points,stay,pmsBase64}=request as RedrawRequest;
+    // A file knows no groups. What stays goes into one that is locked.
+    for(const thing of [...stay.props.map(i=>map.props[i]),...stay.spawns.map(i=>map.spawnpoints[i])])if(thing)thing.group=1;
+    await serve(res,requestId,entry=>withWorker(requestId,entry,async (folder,ask)=>{
+      const started=Date.now(),written=writePartToRedraw(map,points.map(([x,y])=>({x,y})),opacity??=pictureOpacity(dir),path.join(folder,'map.planes'),{groups:[1],levels:[],teams:[],colliders:false});
+      if(!written)throw Object.assign(Error(t('This map is too large for the Map AI.')),{status:422});
+      const {maps:[drawn]=[]}=await ask({cmd:'redraw',out:folder,mode,seed,keep,...written.request}).catch((error:Error)=>{
+        if(error.message==='This Map AI cannot draw a part of a map')
+          throw Object.assign(Error(t('The installed Map AI has not learned to place scenery. Train it again under Settings → AI training.')),{status:503});
+        throw error;
+      });
+      const {props,colliders,spawns,...item}=drawn as DrawnItem,{frame,part}=written,barred=barredArtwork(dir),files=[...new Set(props.map(p=>p.file))];
+      const {window,planes}=cutDrawing(planesIn({...item,...frame}),frame,part);
+      return {seed:item.seed,frame,window,planes:Buffer.from(planes.buffer).toString('base64'),props,colliders,spawns,
+        sizes:Object.fromEntries(files.flatMap(file=>{const size=pictureSize(file);return size?[[file,size]]:[];})),barred:files.filter(file=>barred.has(artworkStem(file))),
+        seconds:Math.round((Date.now()-started)/100)/10,device,...(grounds.has(Buffer.from(pmsBase64,'base64'))?{drawing:true as const}:{})} satisfies Redrawn;
+    }),t('The Map AI could not draw this part. Details are in the server log.'));
+  });
+  router.post('/redraw/taken',json({limit:'20mb'}),(req,res)=>{
+    try { grounds.note(Buffer.from(String(req.body?.pmsBase64??''),'base64'));res.sendStatus(204); }
+    catch(error) { sendError(res,error); }
+  });
+
+  /** Draws one map for the gallery. A training of this server that wants to start gets the graphics card at once. */
+  async function drawForGallery(gallery:DrawingGallery,request:MapAiRequest) {
+    const entry:Waiting={resolve:()=>undefined,reject:()=>undefined,progress:{stage:'starting',done:0,total:3}};
+    const lock=drawing=acquireTrainingLock(dir);
+    waiting.set(request.requestId,entry);
+    let gone=false;
+    const kept=lendTrainingLock(dir,()=>{
+      gone=true;
+      waiting.delete(request.requestId);
+      const worker=entry.worker??child;
+      entry.reject(new GaveWay());
+      stop(worker);
+      endChild(worker);
+      try { lock.close(); } catch { /* It is free already. */ }
+      if(drawing===lock)drawing=undefined;
+    });
+    let over=()=>{};
+    turn={id:request.requestId,over:new Promise(done=>{over=done;})};
+    try {
+      await draw(request,entry,async (item,{seconds,...about})=>{
+        const bytes=planesIn(item),barred=barredArtwork(dir),light=await lightFor(request,item),detail=request.detail??'normal',{planes,...lists}=item;
+        const files:Parameters<typeof drawPicture>[0]['files']={};
+        const add=(category:'scenery-gfx'|'textures',name:string)=>{
+          const hit=scanner.getResolver().findBestRenderFile(category,name);
+          if(hit)files[(category+'/'+name).toLowerCase()]={fullPath:hit.fullPath,diskName:hit.diskName};
+        };
+        for(const {file} of item.props)add('scenery-gfx',file);
+        for(const name of [item.globals?.texture,'default.bmp'])if(name)add('textures',name);
+        const picture=await drawPicture({drawn:{...lists,planes},detail,barred:[...barred],light:light&&{least:light.least,textures:light.textures},files});
+        if(!picture.polygons)return;
+        if(gone)throw new GaveWay();
+        await gallery.keep({id:request.requestId+'-0',at:new Date().toISOString(),request,detail,seconds,device,...about,
+          model:readMapAiModel(models)?.created},lists,bytes,picture.jpeg?Buffer.from(picture.jpeg,'base64'):undefined);
+        return true;
+      });
+    } catch(error) { throw gone?new GaveWay():error; }
+    finally {
+      kept();
+      turn=undefined;
+      over();
+    }
+  }
+  if(gallery){
+    router.use('/gallery',gallery.router());
+    gallery.begin({
+      holds:()=>!scanner.isIndexReady()||waiting.size||drawing?'busy':!mapAiInstalled(models)?'model':training?.()||trainingLocked(dir)?'training':python?.missing?'python':undefined,
+      draw:request=>drawForGallery(gallery,request),
+      progress:id=>waiting.get(id)?.progress,
+      model:()=>readMapAiModel(models),
+      check:({id,detail})=>void checks.of(gallery.shelf,id,detail,false),
+      release:()=>{ if(!waiting.size&&!drawing)stop(); },
+    });
+  }
 
   // The kept drawings need neither the worker nor the graphics card: all of this also works during a training.
   router.get('/drawings',(_req,res)=>{res.set('Cache-Control','no-store').json({drawings:kept.list()} satisfies MapAiDrawings);});
-  router.post('/drawings/:id/map',json({limit:'1kb'}),(req,res)=>{
+  router.post('/drawings/:id/map',json({limit:'1kb'}),async (req,res)=>{
     try {
       const wanted:unknown=req.body?.detail;
-      if(wanted!==undefined&&!validMapAiDetail(wanted)){res.status(400).json({error:t('Invalid Map AI request.')});return;}
-      const {drawing,drawn}=kept.open(req.params.id),detail=wanted??drawing.detail;
-      const {map,report}=assembled(drawn,detail,barredArtwork(dir));
-      if(detail!==drawing.detail)kept.change(drawing.id,{detail});
-      res.set('Cache-Control','no-store').json({pmsBase64:Buffer.from(serializePms(map)).toString('base64'),report,detail} satisfies MapAiAssembled);
+      if(wanted!==undefined&&!validMapAiDetail(wanted)){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
+      const place=placeOf(req.params.id),{drawing,drawn}=place.open(req.params.id),detail=wanted??drawing.detail;
+      const {map,report}=await assembled(drawing.request,drawn,detail,barredArtwork(dir));
+      if(detail!==drawing.detail)place.change(drawing.id,{detail});
+      res.set('Cache-Control','no-store').json({pmsBase64:fileOf(map),report,detail} satisfies MapAiAssembled);
+    } catch(error) { sendError(res,error); }
+  });
+  router.post('/drawings/:id/check',async (req,res)=>{
+    try {
+      const {id}=req.params,place=placeOf(id),{request,detail}=place.about(id);
+      const checked=drawingChecked(request.mode)?await checks.of(place.shelf,id,detail,true):undefined;
+      res.set('Cache-Control','no-store').json((checked??null) satisfies MapAiChecked);
     } catch(error) { sendError(res,error); }
   });
   router.post('/drawings/:id/opened',(req,res)=>{
-    try { kept.change(req.params.id,{opened:true});res.sendStatus(204); }
+    try { placeOf(req.params.id).change(req.params.id,{opened:true});res.sendStatus(204); }
     catch(error) { sendError(res,error); }
   });
   router.get('/drawings/:id/picture',(req,res)=>{
-    const picture=kept.picture(req.params.id);
+    const picture=placeOf(req.params.id).picture(req.params.id);
     if(picture)res.set('Cache-Control','no-store').type('jpeg').send(picture);
     else res.sendStatus(404);
   });
@@ -440,7 +642,7 @@ export function mapAiRouter(dir:string,scanner:SoldatMapScanner,runtime:string,k
   });
   router.post('/sources',json({limit:'32kb'}),(req,res)=>{
     const ids:unknown=req.body?.ids;
-    if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string')){res.status(400).json({error:t('Invalid Map AI request.')});return;}
+    if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string')){res.status(400).json({error:t('The Map AI cannot do this: the settings are not valid.')});return;}
     try {
       const entries=ids.flatMap(id=>scanner.getMapEntry(id)??[]),library=labelledLibrary(dir,entries),modeOf=modeReader(dir);
       const sources:MapAiSourceFacts[]=entries.map(entry=>{

@@ -158,7 +158,7 @@ export async function type(element: Element, value: string) {
   });
 }
 
-type Answer = unknown | Response | ((body: unknown, url: URL) => unknown);
+type Answer = unknown | Response | ((body: unknown, url: URL, signal?: AbortSignal | null) => unknown);
 
 /**
  * Answers the requests of a component. Keys are 'GET /api/x' or '/api/x' without the query; the calls are returned, so
@@ -175,7 +175,7 @@ export function serve(routes: Record<string, Answer>) {
     const key = [`${method} ${url.pathname}`, url.pathname].find(name => name in routes);
     if (!key) throw new Error(`Nobody answers ${method} ${url.pathname}`);
     const answer = routes[key];
-    const value = typeof answer === 'function' ? await (answer as (body: unknown, url: URL) => unknown)(body, url) : answer;
+    const value = typeof answer === 'function' ? await (answer as (body: unknown, url: URL, signal?: AbortSignal | null) => unknown)(body, url, init.signal) : answer;
     return value instanceof Response ? value : Response.json(value);
   }) as typeof fetch;
   return { calls, restore: () => { globalThis.fetch = before; } };

@@ -49,8 +49,8 @@ test('a failure of the system or a mistake in the program is logged and never a 
 });
 
 test('a wrong request keeps its status; only an error without one leaves a trace', async (t) => {
-  const plain = await answer(t, failing(new Error('Enter a preset name.')), 400);
-  assert.deepEqual([plain.status, plain.error, plain.logged.length], [400, 'Enter a preset name.', 1]);
+  const plain = await answer(t, failing(new Error('Enter a name for the options.')), 400);
+  assert.deepEqual([plain.status, plain.error, plain.logged.length], [400, 'Enter a name for the options.', 1]);
   for (const [err, status] of [[new WorkshopError('exists', 409), 409], [new LibraryError('none'), 400], [new ZipSafetyError('unsafe'), 400]] as const) {
     assert.deepEqual(await answer(t, failing(err)), { status, error: err.message, logged: [] });
   }

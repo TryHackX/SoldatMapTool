@@ -21,6 +21,7 @@ import { NearCopyStore } from '../../../src/server/nearCopies';
 import { modeReader, sourceSuggestion } from '../../../src/server/trainingModes';
 import { normalizeConfig } from '../../../src/server/appConfig';
 import { trainingLibrary } from '../../../src/server/trainingStore';
+import { CopyDecisions } from '../../../src/server/copyDecisions';
 import { lockForTraining } from '../pipeline';
 import { pictureOpacity } from '../../../src/server/mapAiExample';
 import { barredArtwork } from '../../../src/server/sceneryLabels';
@@ -87,7 +88,7 @@ export async function libraryJobs(home=path.resolve('data/generator')) {
     cache,path.join(cache,'thumbnails'),config.builtinPrefixOverrides);
   await scanner.scanAsync(true);
   const entries=scanner.getAllEntries().map(e=>({...e,...users.get(e.id)}));
-  const {labels:manual,keys,excluded}=trainingLibrary(home,entries);
+  const {labels:manual,keys,excluded,drawn}=trainingLibrary(home,entries);
   const usable=(entry:MapIndexEntry)=>!excluded(entry)&&loadable(entry);
   const families=groupFamilies(entries,await similarMaps(entries,usable,cache));
   const modeOf=modeReader(home);
@@ -97,15 +98,16 @@ export async function libraryJobs(home=path.resolve('data/generator')) {
     notes.push('The deleted maps cannot be read, so copies of excluded ones among them are not named: '+error.message);
     return [];
   });
-  const copies=copiesOfExcluded(entries,manual,excluded,removed);
+  const kept=new CopyDecisions(path.resolve('data/copy-decisions.json')).made('trains');
+  const copies=copiesOfExcluded(entries,manual,excluded,removed,{like:()=>[],kept:()=>kept});
   if(copies.length)notes.push(copies.length+' maps without stars or category have the ground of a map you excluded and are learned from. "Rate and sort" lists them under "Copies of excluded maps": '+
-    copies.map(entry=>entry.baseName).join(', '));
+    copies.map(({map})=>map.baseName).join(', '));
   let recognised=0;
   const jobs:ExportJob[]=[];
   const skipped:Record<string,number>={};
   const skip=(reason:string)=>{skipped[reason]=(skipped[reason]??0)+1;};
   families.forEach((family,index)=>{
-    for(const entry of family.entries)if(!usable(entry))skip(excluded(entry)?'excluded by the owner':'not loadable by the game');
+    for(const entry of family.entries)if(!usable(entry))skip(drawn(entry)?'drawn by the Map AI':excluded(entry)?'excluded by the owner':'not loadable by the game');
     const members=family.entries.filter(usable);
     // His stars are for the ground: a copy he did not rate weighs as much as the one he did.
     const stars=new Map<string|undefined,number>();
@@ -171,9 +173,11 @@ export async function exportDataset(options:ExportOptions&{library:Pick<Awaited<
         current=cursor<jobs.length?cursor++:-1;
         worker.postMessage(current>=0?jobs[current]:null);
       };
-      worker.on('error',reject).on('messageerror',reject);
+      // A worker that is done ends by itself. Node sometimes crashes as a whole when a thread is ended from outside.
+      worker.on('error',reject).on('messageerror',reject)
+        .on('exit',()=>{if(current<0)resolve();else reject(Error('A thread of the export ended before its work was done'));});
       worker.on('message',(message:null|{record:MapRecord}|{name:string;skipped:string})=>{
-        if(message===null){resolve();return;}
+        if(message===null)return;
         done++;
         if('skipped' in message){skipped[message.skipped]=(skipped[message.skipped]??0)+1;}
         else{

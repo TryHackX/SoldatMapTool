@@ -288,7 +288,7 @@ test('computeWorldAlignedUv, welded shared-vertex translation, and shared-edge s
 });
 
 test('prepareMapForSave keeps sectors for colour-only edits and rebuilds stale normals of moved polygons', () => {
-  const map = parsePmsFull(buildSyntheticPms({}));
+  const map = parsePmsFull(serializePms(prepareMapForSave(parsePmsFull(buildSyntheticPms({})))));
   const original = map.polygons[0];
   assert.ok(original.raw, 'parsed polygons keep their file record');
 

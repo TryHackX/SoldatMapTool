@@ -54,6 +54,7 @@ export interface OptimizeBatchSummary {
   failed: number;
   propsBefore: number;
   propsAfter: number;
+  madeSolid: number;      // maps that had no collision grid
   pngBytes: number;
   archiveFiles: number;   // own copies written by archive runs (sceneries, textures, edges)
   archiveMissing: number; // referenced files that were not found, so those references stay shared
@@ -93,6 +94,7 @@ export async function runOptimizeBatch(
     failed: 0,
     propsBefore: 0,
     propsAfter: 0,
+    madeSolid: 0,
     pngBytes: 0,
     archiveFiles: 0,
     archiveMissing: 0,
@@ -131,7 +133,7 @@ export async function runOptimizeBatch(
       // Baking already baked layers again only blurs them (archives included)
       if (plan.mergedFrom) {
         summary.skippedDerived++;
-        record({ status: 'skipped_derived', detail: t('Already an optimization result') });
+        record({ status: 'skipped_derived', detail: t('Already is a result of merging') });
         continue;
       }
       // An archive still copies the files of a map without anything to merge
@@ -145,7 +147,7 @@ export async function runOptimizeBatch(
       const owner = claimedNames.get(derivedKey);
       if (owner) {
         summary.failed++;
-        record({ status: 'failed', detail: t('Same output name as {name} — skipped', { name: owner }) });
+        record({ status: 'failed', detail: t('Left out: it would get the same name as {name}', { name: owner }) });
         continue;
       }
       claimedNames.set(derivedKey, c.baseName);
@@ -160,7 +162,7 @@ export async function runOptimizeBatch(
           policy = 'own';
         } else {
           summary.skippedExisting++;
-          record({ status: 'skipped_exists', derivedBaseName: plan.derivedBaseName, detail: t('The output file already exists') });
+          record({ status: 'skipped_exists', derivedBaseName: plan.derivedBaseName, detail: t('The file is already there') });
           continue;
         }
       }
@@ -179,6 +181,7 @@ export async function runOptimizeBatch(
       summary.done++;
       summary.propsBefore += result.propsBefore;
       summary.propsAfter += result.propsAfter;
+      summary.madeSolid += Number(result.madeSolid);
       summary.pngBytes += result.totalPngBytes;
       if (result.archive) {
         const tex = result.archive.texture ? (result.archive.textureEdge ? 2 : 1) : 0;

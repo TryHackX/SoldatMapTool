@@ -260,6 +260,25 @@ test('a cancelled run does not start again by itself, and another tab of the pan
   assert.equal(started.length, runs);
 });
 
+test('a tunnel in a locked group is not rebuilt, and its section edit waits', async t => {
+  const { editor, press, route, draw } = await tunnelTool(t);
+  await route();
+  await press('Insert tunnel');
+  const { map } = editor;
+  await editor.act(() => { editor.now.commitMutation('Group', { ...map, polygons: map.polygons.map(poly => ({ ...poly, group: 1 })), editorGroups: [{ id: 1, name: 'Cave', locked: true }] }); });
+  await editor.act(() => editor.now.tunnelWorkspace.setSection(1, { widthOffset: 6 }));
+  await draw();
+  const before = editor.map;
+  await press('Rebuild this section');
+  assert.equal(editor.map, before);
+  assert.equal(editor.said.at(-1), 'Unlock the group first: Cave.');
+  await editor.act(() => editor.now.groups.close(1, { locked: false }));
+  await draw();
+  await press('Rebuild this section');
+  assert.notEqual(editor.map.polygons, before.polygons);
+  assert.ok(editor.map.polygons.every(({ group }) => group === 1));
+});
+
 test('a section edit is compared with the run before it, and applying it keeps the result', async t => {
   let ticks = 625;
   const started = workers(t, () => [passed(ticks)]);

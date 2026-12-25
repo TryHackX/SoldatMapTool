@@ -46,7 +46,7 @@ export function createPolygonGestures(context: GestureContext) {
       inform(t('Check the outline for crossings or collinear points.'));
       return;
     }
-    if (insert(polygons, 'Create triangulated shape')) setDraft([]);
+    if (insert(polygons, 'Create a shape of triangles')) setDraft([]);
   }
 
   function begin(tool: EditorToolId, pointer: Pointer, snapped: Point, draft: Point[], locked: boolean) {
@@ -128,7 +128,7 @@ export function createPolygonGestures(context: GestureContext) {
     const polygons = laserStroke(drag.points, context.placement, texture);
     const course = context.placement.strokeMode === 'course';
     if (polygons.length) insert(polygons, course ? 'Draw platform route' : 'Draw laser polygons');
-    else inform(course ? t('Route too short or longer than the 5000 polygon budget.') : t('Stroke too short or outline invalid.'));
+    else inform(course ? t('Route too short or longer than the 5000 polygon budget.') : t('The stroke is too short, or its outline crosses itself.'));
   }
 
   return { begin, move, end, finishOutline };

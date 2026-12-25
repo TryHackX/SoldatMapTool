@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { shownStars, type MapEstimates, type QualityHint, type TrainingMap, type TrainingPage } from '@shared/trainingLabels';
+import { MODE_NAMES, shownStars, type MapEstimates, type QualityHint, type TrainingMap, type TrainingPage } from '@shared/trainingLabels';
 import { locale, t, tp } from '../i18n';
 import { jobRequest } from '../utils/jobRequest';
-import { modes } from '../utils/modeNames';
 
 const number=(stars:number)=>shownStars(stars).toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1});
 
@@ -14,7 +13,7 @@ export function QualityBadge({hint,rated,narrow}:{hint?:QualityHint;rated:boolea
   if(!hint)return null;
   const step=hint.was===undefined?0:shownStars(hint.stars)-shownStars(hint.was);
   const title=[narrow&&hint.tentative&&t('Tentative'),rated&&t('What the AI would give this map if it did not know your stars for it.'),
-    t('AI prediction · {mode} · {n} rated families. Only your stars are saved.',{mode:t(modes[hint.mode]),n:hint.inMode}),
+    t('AI prediction · {mode} · {n} rated families. Only your stars are saved.',{mode:t(MODE_NAMES[hint.mode]),n:hint.inMode}),
     step!==0&&t('When you opened this window it was {was} ★, now it is {now} ★, because of the stars you gave since.',{was:number(hint.was!),now:number(hint.stars)}),
   ].filter(Boolean).join('\n');
   return <span className={(narrow?'text-[10px] whitespace-nowrap':'text-[11px]')+' tabular-nums '+(hint.tentative?'text-zinc-400':'text-cyan-200')} title={title}>

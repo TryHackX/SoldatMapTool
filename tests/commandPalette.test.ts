@@ -35,13 +35,13 @@ function library(open: boolean, ticked = 0, managing = true) {
   const say = (name: string) => (...args: unknown[]) => { did.push([name, ...args.map((arg) => (typeof arg === 'object' ? JSON.stringify(arg) : String(arg)))].join(' ')); };
   const filters = new Proxy({ active: [], selectedSourceIds: [] } as Record<string, unknown>, { get: (known, name: string) => known[name] ?? say(name) });
   const app = new Proxy({ meta: { modeGroups: [{ id: 'ctf', name: 'CTF', prefixes: [{ prefix: 'ctf_', count: 1 }] }], sources: [], userTags: [{ tag: 'cup', count: 2 }] }, busy: false,
-    map: open ? { id: 'a', favorite: false } : null, versions: open ? [{ id: 'a_f', baseName: 'a_f' }] : [], ticked, managing, filters, viewMode: 'list' } as Record<string, unknown>,
+    map: open ? { id: 'a', favorite: false } : null, versions: open ? [{ id: 'a_f', baseName: 'a_f' }] : [], ticked, managing, filters, viewMode: 'list', views: [{ id: 'v', name: 'To rate' }] } as Record<string, unknown>,
   { get: (known, name: string) => (name in known ? known[name] : say(name)) });
   return { did, commands: libraryCommands(app as unknown as Parameters<typeof libraryCommands>[0]) };
 }
 
 test('every command has a name of its own, runs, and says why when it cannot', () => {
-  const { commands, did } = library(true, 2), program = programCommands({ onSettings: (part) => did.push('settings ' + part), onNewMap() {}, onOpenProject() {} });
+  const { commands, did } = library(true, 2), program = programCommands({ onSettings: (part) => did.push('settings ' + part), onNewMap() {}, onGallery() {}, onOpenProject() {}, onAddMaps: () => did.push('add maps') });
   const all = [...program, ...commands];
   assert.equal(new Set(ids(all)).size, all.length);
   assert.deepEqual(all.filter(({ label }) => !label.trim()), []);
@@ -49,6 +49,7 @@ test('every command has a name of its own, runs, and says why when it cannot', (
   assert.equal(run('trash bring'), 'onCleanUp deleted');
   assert.equal(run('thumbnails'), 'onViewMode grid');
   assert.equal(run('problems'), 'settings problems');
+  assert.equal(run('unpack'), 'add maps');
   assert.equal(run('ctf_'), 'clearCategories; toggleCategory group ctf true');
   assert.equal(run('compare with a_f'), 'onCompareWith a_f');
   assert.equal(run('wall protection'), 'onWorkshop {"tab":"walls"}');

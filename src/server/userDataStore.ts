@@ -1,18 +1,24 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { MapUserData, MapUserDataPatch } from '../shared/apiTypes';
+import { cleanView, viewName, type SavedView } from '../shared/savedViews';
+import { t } from './i18n';
 import { readJsonStoreFile } from './jsonStoreFile';
-import { writeFileAtomic } from './safeFileWriter';
+import { writeFileAtomic, WorkshopError } from './safeFileWriter';
 
 const MAX_TAGS_PER_MAP = 20;
 const MAX_TAG_LENGTH = 32;
+const MAX_VIEWS = 100;
 
 /**
- * Favourites and user tags per map id, kept in `data/user-data.json` (survives browser data clearing and
+ * Favourites and user tags per map id and the saved views of the library, kept in `data/user-data.json` (survives browser data clearing and
  * index rebuilds). Every change is written atomically right away: the file is small and changes are rare.
  */
 export class UserDataStore {
   private entries = new Map<string, MapUserData>();
+  /** Filters, order and search text of the library under names of the owner */
+  public views: readonly SavedView[] = [];
 
   constructor(private readonly filePath: string) {
     this.load();
@@ -21,12 +27,37 @@ export class UserDataStore {
   /** Reads the file, at the start and after another one was put in its place */
   public load(): void {
     this.entries = new Map();
-    const raw = readJsonStoreFile(this.filePath) as { maps?: Record<string, unknown> } | null;
+    const raw = readJsonStoreFile(this.filePath) as { maps?: Record<string, unknown>; views?: unknown } | null;
     const maps = raw && typeof raw.maps === 'object' && raw.maps ? raw.maps : {};
     for (const [mapId, value] of Object.entries(maps)) {
       const clean = normalizeUserData(value as MapUserDataPatch);
       if (clean) this.entries.set(mapId, clean);
     }
+    this.views = (Array.isArray(raw?.views) ? raw.views : []).flatMap((view) => cleanView(view, view?.id) ?? []);
+  }
+
+  /** Keeps the view; one of the same name is replaced */
+  public saveView(value: Record<string, unknown>): void {
+    const same = this.views.find((view) => sameName(view.name, value.name)), view = cleanView(value, same?.id ?? randomUUID());
+    if (!view) throw new WorkshopError(t('Give the view a name.'), 400);
+    if (!same && this.views.length >= MAX_VIEWS) throw new WorkshopError(t('There are {n} saved views already. Remove one first.', { n: MAX_VIEWS }), 400);
+    this.keepViews(same ? this.views.map((one) => (one === same ? view : one)) : [...this.views, view]);
+  }
+
+  public renameView(id: string, next: unknown): void {
+    const name = viewName(next);
+    if (!name) throw new WorkshopError(t('Give the view a name.'), 400);
+    if (this.views.some((view) => view.id !== id && sameName(view.name, name))) throw new WorkshopError(t('Another view has this name.'), 409);
+    this.keepViews(this.views.map((view) => (view.id === id ? { ...view, name } : view)));
+  }
+
+  public removeView(id: string): void {
+    this.keepViews(this.views.filter((view) => view.id !== id));
+  }
+
+  private keepViews(views: readonly SavedView[]): void {
+    this.save(this.entries, views);
+    this.views = views;
   }
 
   public get(mapId: string): MapUserData | undefined {
@@ -75,12 +106,14 @@ export class UserDataStore {
     return Array.from(this.entries.entries());
   }
 
-  private save(entries: Map<string, MapUserData>): void {
+  private save(entries: Map<string, MapUserData>, views = this.views): void {
     const maps = Object.fromEntries(entries);
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    writeFileAtomic(this.filePath, Buffer.from(JSON.stringify({ version: 1, maps }, null, 1)));
+    writeFileAtomic(this.filePath, Buffer.from(JSON.stringify({ version: 1, maps, ...(views.length && { views }) }, null, 1)));
   }
 }
+
+const sameName = (a: string, b: unknown): boolean => a.toLowerCase() === viewName(b).toLowerCase();
 
 /** Trims tags, collapses spaces, drops duplicates (case-insensitive) and empty entries */
 export function normalizeTags(tags: unknown): string[] {

@@ -380,8 +380,8 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
       previewPms,
       tp(
         fixesMap.size,
-        'Live 1.7.1 fix preview ({n} scenery fixed → {name}.pms)',
-        'Live 1.7.1 fix preview ({n} sceneries fixed → {name}.pms)',
+        'Preview of the 1.7.1 repair ({n} scenery repaired → {name}.pms)',
+        'Preview of the 1.7.1 repair ({n} sceneries repaired → {name}.pms)',
         { name: derivedFixName }
       )
     );
@@ -505,7 +505,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
     if (!optPreview || !currentMapEntry) return;
     const f = optPreview.fidelity;
     const quality = previewQuality(optPreview);
-    const banner = t('Optimize result preview ({name}.pms, {ss}×, not saved)', { name: derivedOptName, ss: quality });
+    const banner = t('Preview of the merged map ({name}.pms, {ss}×, not saved)', { name: derivedOptName, ss: quality });
     onApplyLivePreviewMap(
       optPreview.previewMap,
       f
@@ -629,7 +629,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
         </span>
         <span className="block text-[11px] text-zinc-400 leading-relaxed">
           {tr(
-            'Merging a map with stretched sceneries would bake the error into the PNG layers. The recommended fixes are applied in memory (no intermediate file) and the result is named {name}.',
+            'Merging a map with stretched sceneries would keep the error in the PNG layers for good. The program repairs the sizes first, without a file in between, and calls the result {name}.',
             { name: <code>_f_o</code> }
           )}
           {fixFirst && optPlan && optPlan.mapId === currentMapEntry?.id && (
@@ -659,7 +659,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
         className="bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-amber-500"
         title={t('Maximum filename length before .pms')}
       >
-        <option value={16}>{t('16 characters (legacy compatibility)')}</option>
+        <option value={16}>{t('16 characters (for older tools)')}</option>
         <option value={20}>{t('20 characters')}</option>
         <option value={24}>{t('24 characters')}</option>
         <option value={32}>{t('32 characters')}</option>
@@ -691,7 +691,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
   return (
     <div
       {...backdropProps}
-      aria-label={t('PMS Map Workshop')}
+      aria-label={t('Map workshop')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className={'bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl w-full flex flex-col overflow-hidden '+(tab==='walls'?'max-w-[1720px] max-h-[96dvh]':'max-w-5xl max-h-[92vh]')}>
@@ -703,7 +703,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-zinc-100">
-                {t('PMS Map Workshop')}
+                {t('Map workshop')}
               </h2>
               <p className="text-[11px] text-zinc-400">
                 {t('Scenery repair, optimization and wall protection')}
@@ -777,7 +777,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   name: currentMapEntry?.baseName || '—',
                   derived: derivedFixName,
                 })}
-                batch={t('Batch Scan & Fix ({count} — {source})', { count: batchMapsLabel, source: batchSourceLabel })}/>
+                batch={t('Find and fix: {count} ({source})', { count: batchMapsLabel, source: batchSourceLabel })}/>
             </div>
 
             {/* Destination Selector: locked while a target check or a save is running */}
@@ -856,7 +856,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   onChange={(e) => setFixRemoveUnused(e.target.checked)}
                   className="rounded border-zinc-700 bg-zinc-900 text-amber-500"
                 />
-                {t('Also remove dead (unused) scenery entries from the .pms header')}
+                {t('Also remove unused scenery entries from the .pms file')}
               </label>
               </fieldset>
               {nameLength}
@@ -871,11 +871,11 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       {tr('Scenery check of map {name}', {
                         name: <code className="text-amber-300">{currentMapEntry?.baseName}</code>,
                       })}
-                      {loadingAnalysis ? ` • ${t('analyzing...')}` : ''}
+                      {loadingAnalysis ? ` • ${t('analysing...')}` : ''}
                     </span>
                     {analysis && (
                       <span className="text-[11px] text-zinc-400">
-                        {tr('Sceneries to fix: {selected} / {total} active • Dead entries: {dead}', {
+                        {tr('Sceneries to repair: {selected} of {total} in use • Unused entries: {dead}', {
                           selected: <strong className="text-amber-300 font-mono">{selectedPropFixCount}</strong>,
                           total: analysis.totalActiveProps,
                           dead: (
@@ -891,12 +891,12 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   <div className="flex-1 overflow-y-auto divide-y divide-zinc-900">
                     {!currentMapEntry ? (
                       <div className="p-8 text-center text-zinc-500">
-                        {t('Select a map in the browser to analyze its sceneries.')}
+                        {t('Choose a map on the list to check its sceneries.')}
                       </div>
                     ) : !analysis || !analysisMatchesMap || loadingAnalysis ? (
                       <div className="p-8 text-center text-zinc-500">
                         {fixError && !loadingAnalysis
-                          ? t('Could not analyze this map (details below).')
+                          ? t('Could not analyse this map (details below).')
                           : t('Checking scenery sizes against the Soldat 1.6 table and the files on disk...')}
                       </div>
                     ) : analysis.issues.length === 0 ? (
@@ -906,7 +906,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                           {t('All sceneries on this map already have correct 1.7.1 sizes!')}
                         </div>
                         <div className="text-[11px] text-zinc-500">
-                          {t('No stretched Power-of-Two textures or wrong 4.5× HD scaling found.')}
+                          {t('No scenery is stretched or enlarged 4.5×.')}
                         </div>
                       </div>
                     ) : (
@@ -938,11 +938,11 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                                         : 'bg-zinc-800 text-zinc-400 border-zinc-700'
                                     }`}
                                   >
-                                    {issue.recommended ? t('Definite 1.7.1 error') : t('Optional difference')}
+                                    {issue.recommended ? t('Certain 1.7.1 error') : t('Optional difference')}
                                   </span>
                                   {issue.isVanilla && (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-300 border border-sky-500/25">
-                                      {t('Vanilla (Soldat)')}
+                                      {t('From the game (Soldat)')}
                                     </span>
                                   )}
                                 </div>
@@ -997,7 +997,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
                       <div className="min-w-0">
                         <div className="font-semibold text-emerald-200">
-                          {tr('Saved the fixed map: {file} (sceneries fixed: {fixed}, dead entries removed: {removed})', {
+                          {tr('Saved the repaired map: {file} (sceneries repaired: {fixed}, unused entries removed: {removed})', {
                             file: <code>{fixSingleResult.outputFileName}</code>,
                             fixed: fixSingleResult.fixedPropCount,
                             removed: fixSingleResult.removedUnusedSceneryCount,
@@ -1009,6 +1009,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                         {fixSingleResult.removedLostPropCount > 0 && <div>{tp(fixSingleResult.removedLostPropCount,
                           '{n} object without a picture was left out. The game never drew it.',
                           '{n} objects without a picture were left out. The game never drew them.')}</div>}
+                        {fixSingleResult.madeSolid && <div>{t('Nothing was solid: players fell through the whole map. The copy has solid ground.')}</div>}
                         {fixSingleResult.records && (
                           <div className={fixSingleResult.records.error ? 'text-amber-200' : undefined}>{carriedText(fixSingleResult.records)}</div>
                         )}
@@ -1052,7 +1053,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-amber-200 border border-amber-500/30 font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
                     <Eye className="w-4 h-4 text-amber-400" />
-                    {t('Live fix preview in the map view (not saved)')}
+                    {t('Preview of the repair in the map view (not saved)')}
                   </button>
 
                   <button
@@ -1080,7 +1081,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 <div className="flex items-center justify-between bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-2.5">
                   <div>
                     <div className="font-semibold text-zinc-200">
-                      {t('Automatic scanner for broken 1.7.1 sceneries in the collection ({count} — {source})', {
+                      {t('Find maps with wrong 1.7.1 scenery sizes ({count} — {source})', {
                         count: batchMapsLabel,
                         source: batchSourceLabel,
                       })}
@@ -1101,7 +1102,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-amber-300 border border-amber-500/30 font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <Search className="w-4 h-4" />
-                    {t('Scan maps for 1.7.1 errors')}
+                    {t('Look for maps with 1.7.1 errors')}
                   </button>
                 </div>
 
@@ -1147,9 +1148,9 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   {batchItems === null ? (
                     <div className="p-8 text-center text-zinc-500">
                       {sizeScan
-                        ? t('The map list or the settings have changed since the last scan. Scan again.')
+                        ? t('The map list or the settings have changed since the last search. Search again.')
                         : t('Click “{button}” to find every map with stretched sceneries. The whole library takes about half a minute.', {
-                            button: t('Scan maps for 1.7.1 errors'),
+                            button: t('Look for maps with 1.7.1 errors'),
                           })}
                     </div>
                   ) : batchItems.length === 0 ? (
@@ -1229,7 +1230,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                                         className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30"
                                         title={t('Once the names are shortened, both maps would produce the same _f file — change the name length limit')}
                                       >
-                                        {t('Same output name as {name}', { name: batchTaken.get(item.mapId)! })}
+                                        {t('Same name as the result of {name}', { name: batchTaken.get(item.mapId)! })}
                                       </span>
                                     )}
                                   </div>
@@ -1267,6 +1268,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       { props: sizeRepair.totalFixedProps }
                     )}
                   >
+                    {sizeRepair.madeSolid > 0 && <div className="text-[11px] text-zinc-300">{madeSolidText(sizeRepair.madeSolid)}</div>}
                     {(sizeRepair.cancelled || sizeRepair.stoppedEarly) && (
                       <div className="text-amber-200">
                         {sizeRepair.stoppedEarly
@@ -1324,7 +1326,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       onChange={(e) => setFixOverwriteExisting(e.target.checked)}
                       className="rounded border-zinc-700 bg-zinc-900 text-amber-500"
                     />
-                    {t('Replace earlier results that nobody has changed since (the previous version goes to a backup). Files that Studio did not create are never overwritten.')}
+                    {t('Replace earlier results that nobody has changed since (the previous version goes to a backup). Files this program did not make are never replaced.')}
                   </label>
                   <button
                     type="button"
@@ -1347,11 +1349,11 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
             <fieldset disabled={busy} className="min-w-0 space-y-3.5">
               <div role="radiogroup" className="space-y-2">
                 <ModeCard checked={!archiveMode} onChoose={() => setArchiveMode(false)} title={tr('Merge the layers ({o})', { o: <code>_o</code> })}>
-                    {t('Merges dozens or hundreds of overlapping bricks, shadows, walls and bushes on the same layer into single, perfectly aligned PNG sheets — completely removing alpha flickering and taking load off the game engine.')}
+                    {t('Merges dozens or hundreds of overlapping bricks, shadows, walls and bushes of one layer into single PNG pictures that fit exactly. The flickering of transparent pictures is gone, and the game has less to draw.')}
                 </ModeCard>
                 {/* The map keeps working when shared files are replaced by other packs or a game update */}
                 <ModeCard checked={archiveMode} onChoose={() => setArchiveMode(true)} title={tr('Archive the map ({a}): its own copy of every file it uses', { a: <code>_a</code> })}>
-                    {t('Merges the layers like Optimize, default sceneries included, then gives every scenery that stays a single prop and the polygon texture a copy named after the map. Another pack or a game update can no longer replace them. Unused entries are removed.')}
+                    {t('Merges the layers, also with sceneries of the game. Every scenery that stays separate and the texture of the polygons then get a copy named after the map. Another pack or a game update can no longer replace them. Unused entries are removed.')}
                     {archiveMode && (
                       <span className="text-sky-300">
                         {' '}
@@ -1391,7 +1393,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 {optPlan && (
                   <div className="text-[10px] text-zinc-500 mt-1">
                     {t(
-                      'Layer size: up to {mp} MPx (~{mb} MB VRAM, empty areas are cropped). At 1080p the game shows about 2.25 px per world unit: 1× is clearly blurry, 2× a little soft, 3× sharp; 4× keeps the most detail of HD sceneries and pays off from 1440p up.',
+                      'Layer size: up to {mp} MPx (~{mb} MB of memory on the graphics card, empty areas are cut off). At 1080p the game shows about 2.25 px per map unit: 1× is clearly blurry, 2× a little soft, 3× sharp; 4× keeps the most detail of HD sceneries and pays off from 1440p up.',
                       {
                         mp: optPlan.estimatedMegapixelsBySupersample[supersample - 1].toFixed(1),
                         mb: Math.round(optPlan.estimatedMegapixelsBySupersample[supersample - 1] * 4),
@@ -1416,7 +1418,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
                 >
                   <option value="soldat_maps">
-                    {t('Straight into Soldat (maps/ + scenery-gfx/ — ready for preview and an MPA pack!)')}
+                    {t('Straight into Soldat (maps/ + scenery-gfx/, ready to look at and to pack)')}
                   </option>
                   <option value="exports_optimized">
                     {archiveMode
@@ -1438,7 +1440,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        const p = await pickSystemFolder(t('Choose a folder for the optimized _o map'));
+                        const p = await pickSystemFolder(t('Choose a folder for the merged _o map'));
                         if (p) setOptCustomFolder(p);
                       }}
                       className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
@@ -1453,7 +1455,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 {!(wrongSizes > 0 || fixFirst) && fixFirstOption}
                 <div className="bg-zinc-950/80 border border-zinc-800 rounded-lg p-3 space-y-2">
                   <div className="font-semibold text-zinc-200">
-                    {tr('Layers to merge (like the manual optimization in {map})', { map: <code>deagle5</code> })}
+                    {tr('Layers to merge (as was done by hand in {map})', { map: <code>deagle5</code> })}
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 pt-1">
@@ -1486,13 +1488,13 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     onChange={(e) => setMaxTilePx(Number(e.target.value) as 2048 | 4096)}
                     className="w-full bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
                   >
-                    <option value={2048}>{t('2048 × 2048 px (100% GPU compatibility)')}</option>
+                    <option value={2048}>{t('2048 × 2048 px (works on every graphics card)')}</option>
                     <option value={4096}>{t('4096 × 4096 px (fewer files, more texture memory)')}</option>
                   </select>
                 </div>
                 <div className="bg-zinc-950/70 border border-zinc-800 rounded-lg p-3 space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    {t("Author's Intent Protection (Z-Order Safe)")}
+                    {t("The drawing order stays as it is")}
                   </div>
 
                   <label className="flex items-start gap-2 opacity-90">
@@ -1523,7 +1525,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     />
                     <div className="flex-1">
                       <div className="text-zinc-200 flex items-center justify-between gap-2">
-                        <span>{tr('Keep huge backgrounds / fog (e.g. {file}) without baking', { file: <code>fade.png</code> })}</span>
+                        <span>{tr('Keep huge backgrounds and fog (e.g. {file}) separate', { file: <code>fade.png</code> })}</span>
                         {preserveGiantProps && (
                           <input
                             type="number"
@@ -1538,7 +1540,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                         )}
                       </div>
                       <div className="text-[10px] text-zinc-500">
-                        {t('Prevents giant empty sky textures from being generated outside the play area')}
+                        {t('Keeps huge empty pictures of the sky outside the play area from being made')}
                       </div>
                     </div>
                   </label>
@@ -1584,7 +1586,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     />
                     <div>
                       <div className="text-zinc-200">
-                        {tr('Clear old, replaced scenery entries from the {pms} header', { pms: <code>.pms</code> })}
+                        {tr('Remove old, replaced scenery entries from the {pms} file', { pms: <code>.pms</code> })}
                       </div>
                     </div>
                   </label>
@@ -1599,7 +1601,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
               <ScopeSwitch value={optScope} chosen="text-emerald-300 border-emerald-500/30" locked={optBatchRunning || optimizing || previewing}
                 onChange={setOptScope}
                 single={t('Current map ({name})', { name: currentMapEntry?.baseName || '—' })}
-                batch={t('Batch ({count} — {source})', { count: batchMapsLabel, source: batchSourceLabel })}/>
+                batch={t('{count} ({source})', { count: batchMapsLabel, source: batchSourceLabel })}/>
 
               {optScope === 'batch' ? (
                 <OptimizeBatchPanel
@@ -1673,17 +1675,17 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 <div className="flex-1 overflow-y-auto divide-y divide-zinc-900 p-2 space-y-1">
                   {!currentMapEntry ? (
                     <div className="p-6 text-center text-zinc-500">
-                      {t('Select a map in the browser to compute the scenery merging plan.')}
+                      {t('Choose a map on the list to see how its sceneries can be merged.')}
                     </div>
                   ) : !optPlan ? (
                     <div className="p-6 text-center text-zinc-500">
                       {optError && !loadingOptPlan
                         ? t('Could not compute the plan for this map (details below).')
-                        : t('Computing layer groups and tile bounds...')}
+                        : t('Planning the layers and tiles...')}
                     </div>
                   ) : optPlan.groups.length === 0 ? (
                     <div className="p-6 text-center text-zinc-500">
-                      {t('No multi-scenery groups to merge with the current settings.')}
+                      {t('With these settings there is nothing to merge.')}
                     </div>
                   ) : (
                     optPlan.groups.map((grp) => {
@@ -1722,7 +1724,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   {optPlan && optPlan.preservedSample.length > 0 && (
                     <div className="pt-2 px-2">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                        {t('Kept separate without baking ({count}):', { count: optPlan.preservedPropsCount })}
+                        {t('Kept separate ({count}):', { count: optPlan.preservedPropsCount })}
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {optPlan.preservedSample.slice(0, 16).map((pr) => (
@@ -1737,13 +1739,13 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                               : pr.reason === 'missing_image'
                               ? t('Missing image')
                               : pr.reason === 'giant_skybox'
-                              ? t('Background/Fog')
+                              ? t('Background or fog')
                               : pr.reason === 'single_isolated'
                               ? t('Isolated')
                               : pr.reason === 'zero_size'
                               ? t('Size 0')
                               : pr.reason === 'off_map'
-                              ? t('Off map')
+                              ? t('Outside the map')
                               : t('Layer off')}
                             )
                           </span>
@@ -1819,11 +1821,11 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   {(optResult.generatedPngFiles.length > 0 || optResult.removedOrphanPngs > 0) && (
                     <div className="text-[11px] text-zinc-400">
                       {optResult.generatedPngFiles.length > 0 &&
-                        t('Quality: {ss}× • compositing: {mode}', {
+                        t('Quality: {ss}× • calculation: {mode}', {
                           ss: optResult.quality,
                           mode: optResult.floatPrecision
-                            ? t('floating point (full alpha precision)')
-                            : t('8-bit (GPU without float)'),
+                            ? t('exact, with every step of transparency')
+                            : t('8-bit (this graphics card cannot do better)'),
                         })}
                       {optResult.removedOrphanPngs > 0 &&
                         `${optResult.generatedPngFiles.length > 0 ? ' • ' : ''}${tp(
@@ -1836,7 +1838,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                   {optResult.limitWarnings.length > 0 && (
                     <div className="text-[11px] text-amber-300 flex items-center gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      {t('The map still exceeds Soldat limits: {list}', {
+                      {t('The map is still over the limits of the game: {list}', {
                         list: optResult.limitWarnings.map(limitWarningText).join(', '),
                       })}
                     </div>
@@ -1862,6 +1864,7 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                       )}
                     </div>
                   )}
+                  {optResult.madeSolid && <div>{t('Nothing was solid: players fell through the whole map. The copy has solid ground.')}</div>}
                   {optResult.records && (
                     <div className={optResult.records.error ? 'text-amber-200' : undefined}>{carriedText(optResult.records)}</div>
                   )}
@@ -1919,11 +1922,11 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                     optPlan.groups.length === 0
                   }
                   onClick={handleBuildPreview}
-                  title={t('Bakes the layers in memory, compares them with the original at 1080p screen scale and lets you view the result — nothing is saved')}
+                  title={t('Merges the layers only as a test, compares them with the original as a 1080p screen shows it and lets you see the result. Nothing is saved')}
                   className="px-4 py-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-emerald-200 border border-emerald-500/30 font-semibold flex items-center gap-2 cursor-pointer"
                 >
                   <Eye className="w-4 h-4 text-emerald-400" />
-                  {previewing ? t('Building the preview...') : t('Preview and fidelity report (not saved)')}
+                  {previewing ? t('Building the preview...') : t('Preview and comparison with the original (not saved)')}
                 </button>
                 <button
                   type="button"
@@ -1941,12 +1944,12 @@ export const MapWorkshopModal: React.FC<MapWorkshopModalProps> = ({
                 >
                   <Layers className="w-4 h-4" />
                   {optimizing
-                    ? t('Merging layers on the GPU...')
+                    ? t('Merging layers...')
                     : previewIsCurrent
                     ? t('Save this result as {name}.pms', { name: derivedOptName })
                     : archiveMode
                     ? t('Archive and save {name}.pms', { name: derivedOptName })
-                    : t('Optimize sceneries and save {name}.pms', { name: derivedOptName })}
+                    : t('Merge sceneries and save {name}.pms', { name: derivedOptName })}
                 </button>
               </div>
               </>
@@ -1998,10 +2001,10 @@ const OptimizeBatchPanel: React.FC<{
   const headline = !summary
     ? ''
     : summary.cancelled
-    ? t('Batch cancelled')
+    ? t('Cancelled')
     : summary.stoppedEarly
-    ? t('Batch stopped after 5 errors in a row')
-    : t('Batch finished');
+    ? t('Stopped after 5 errors in a row')
+    : t('Finished');
   const formattedCount = batchCount.toLocaleString(locale);
 
   return (
@@ -2009,13 +2012,13 @@ const OptimizeBatchPanel: React.FC<{
       <div className="bg-zinc-950/80 border border-zinc-800 rounded-lg p-3 space-y-1.5 text-[11px] text-zinc-400 leading-relaxed">
         <div className="font-semibold text-zinc-200 text-xs flex items-center gap-1.5">
           <Layers className="w-4 h-4 text-emerald-400" />
-          {t('Batch optimization: {count} ({source})', {
+          {t('Merging many maps: {count} ({source})', {
             count: tp(batchCount, '{n} map', '{n} maps', { n: formattedCount }),
             source: batchSourceLabel,
           })}
         </div>
         <p>
-          {t('Maps are merged on the GPU one after another, using the settings from the left column.')}{' '}
+          {t('Maps are merged one after another, with the settings of the left column.')}{' '}
           {supersampleChoice === 'auto'
             ? t('Auto quality is chosen separately for each map (the sharpest that fits the memory limit).')
             : t('Fixed {ss}× quality for all maps.', { ss: supersampleChoice })}
@@ -2023,20 +2026,20 @@ const OptimizeBatchPanel: React.FC<{
         <p>
           {archive
             ? tr(
-                'Skipped: maps that already are an {o} or {a} result and maps whose output file already exists. Saving to: {dest}.',
+                'Left out: maps that already are an {o} or {a} result and maps whose file is already there. Saving to: {dest}.',
                 { o: <code>_o</code>, a: <code>_a</code>, dest: <span className="text-zinc-300">{destinationLabel}</span> }
               )
             : tr(
-                'Skipped: maps with no sceneries to merge, maps that already are an {o} result and maps whose output file already exists. Saving to: {dest}.',
+                'Left out: maps with no sceneries to merge, maps that already are an {o} result and maps whose file is already there. Saving to: {dest}.',
                 { o: <code>_o</code>, dest: <span className="text-zinc-300">{destinationLabel}</span> }
               )}
         </p>
         {archive && (
           <p className="text-sky-300">
-            {t('Archive: every map gets its own copies of its sceneries and texture. Then build a pack from the *_a maps in the Map Pack Builder.')}
+            {t('Archive: every map gets its own copies of its sceneries and texture. Then build a pack from the *_a maps in the map pack builder.')}
           </p>
         )}
-        <p>{t('The fidelity report is not computed for every map — check the preview on one map before a large batch.')}</p>
+        <p>{t('Not every map is compared with its original. Look at the preview of one map before you merge many.')}</p>
       </div>
 
       <label className="flex items-start gap-2 text-zinc-300 cursor-pointer">
@@ -2048,7 +2051,7 @@ const OptimizeBatchPanel: React.FC<{
           className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
         />
         <span>
-          {t('Replace earlier, unchanged Studio results for the same maps (the previous version goes to a backup). Files that Studio did not create are never overwritten.')}
+          {t('Replace earlier results of this program for the same maps when nobody has changed them (the previous version goes to a backup). Files it did not make are never replaced.')}
         </span>
       </label>
 
@@ -2088,7 +2091,7 @@ const OptimizeBatchPanel: React.FC<{
                   status: headline,
                   done: summary.done,
                 })
-              : tp(summary.total, '{status}: optimized {done} of {n} map', '{status}: optimized {done} of {n} maps', {
+              : tp(summary.total, '{status}: merged {done} of {n} map', '{status}: merged {done} of {n} maps', {
                   status: headline,
                   done: summary.done,
                 })}
@@ -2102,6 +2105,7 @@ const OptimizeBatchPanel: React.FC<{
               })}
             </div>
           )}
+          {summary.madeSolid > 0 && <div className="text-[11px] text-zinc-300">{madeSolidText(summary.madeSolid)}</div>}
           {summary.archiveFiles > 0 && (
             <div className="text-[11px] text-sky-200">
               {t('Own copies: {files} • not found: {missing}', {
@@ -2177,11 +2181,11 @@ const OptimizeBatchPanel: React.FC<{
           <Layers className="w-4 h-4" />
           {running
             ? archive
-              ? t('Archiving maps on the GPU...')
-              : t('Optimizing maps on the GPU...')
+              ? t('Archiving maps...')
+              : t('Merging the layers of the maps...')
             : archive
             ? tp(batchCount, 'Archive {n} map → *_a.pms', 'Archive {n} maps → *_a.pms', { n: formattedCount })
-            : tp(batchCount, 'Optimize {n} map → *_o.pms', 'Optimize {n} maps → *_o.pms', { n: formattedCount })}
+            : tp(batchCount, 'Merge {n} map → *_o.pms', 'Merge {n} maps → *_o.pms', { n: formattedCount })}
         </button>
       </div>
     </div>
@@ -2197,7 +2201,7 @@ function rateFidelity(f: FidelityReport): { label: string; cls: string } {
     return { label: t('Low — the layers are clearly softer than the original'), cls: 'text-red-200 border-red-500/40 bg-red-950/40' };
   }
   if (sharp < 94 && f.meanAbsDiff <= 3) {
-    return { label: t('Good — colors match, but the layers are slightly softer than the original'), cls: 'text-amber-200 border-amber-500/40 bg-amber-950/30' };
+    return { label: t('Good — colours match, but the layers are slightly softer than the original'), cls: 'text-amber-200 border-amber-500/40 bg-amber-950/30' };
   }
   if (f.meanAbsDiff <= 1.5 && f.pctPixelsOver8 <= 3) {
     return { label: t('Very high — the result is practically indistinguishable from the original'), cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-950/40' };
@@ -2207,6 +2211,9 @@ function rateFidelity(f: FidelityReport): { label: string; cls: string } {
   }
   return { label: t('Low — visible differences; raise the layer quality'), cls: 'text-red-200 border-red-500/40 bg-red-950/40' };
 }
+
+const madeSolidText = (count: number) => tp(count, 'Nothing was solid on {n} map, players fell through it. The copy has solid ground.',
+  'Nothing was solid on {n} maps, players fell through them. The copies have solid ground.');
 
 // The server joins each exceeded limit as "<label>: <value> > <limit>"; the label is translated here
 function limitWarningText(warning: string): string {
@@ -2245,7 +2252,7 @@ const FidelityCard: React.FC<{
       {f && rating ? (
         <>
           <div className="text-[11px]">
-            {tr('Match with the original (rendered at 1080p screen scale): {rating}', {
+            {tr('Match with the original (as a 1080p screen shows it): {rating}', {
               rating: <strong>{rating.label}</strong>,
             })}
           </div>
@@ -2273,7 +2280,7 @@ const FidelityCard: React.FC<{
       )}
       {stale && (
         <div className="text-[11px] text-amber-300">
-          {t('The settings changed after the preview was made — saving will bake the layers again with the new settings.')}
+          {t('The settings changed after the preview was made. Saving merges the layers again with the new settings.')}
         </div>
       )}
     </div>
@@ -2365,7 +2372,7 @@ const OverwriteConfirmPanel: React.FC<{
         onClick={onConfirm}
         className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white font-semibold cursor-pointer"
       >
-        {t('Overwrite file')}
+        {t('Replace the file')}
       </button>
     </div>
   </div>

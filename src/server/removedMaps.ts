@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MapIndexEntry } from '../shared/apiTypes';
 import { isCopy, playLabels, type NearCopyCandidate } from '../shared/nearCopyTypes';
-import { CacheFile } from './cacheFile';
 import { pauses } from './copySignature';
 import { compareMaps, copiesInLibrary, otherPictures, type NearCopyStore } from './nearCopies';
+import { PairCache } from './pairCache';
 import type { SoldatMapScanner } from './soldatScanner';
 
 /** A deleted map as the search needs it: `file` is its file in the backups, `place` where it came from */
@@ -19,7 +19,7 @@ export interface CopyLeft extends Difference { id: string }
 /** Pairs that look alike this much have their polygons compared; pairs with the same ground in any case */
 const LOOKS_ALIKE = 0.85;
 /** Raise it when compareMaps or otherPictures judge differently: what is stored was judged by the version before. */
-const VERSION = 1;
+const VERSION = 2;
 
 interface Search {
   of: string;
@@ -35,13 +35,12 @@ interface Search {
 }
 
 export class RemovedReview {
-  private readonly cache: CacheFile;
+  private readonly cache: PairCache<Difference>;
   private last?: Search;
   private found: Search['copies'];
 
   constructor(private readonly scanner: SoldatMapScanner, private readonly store: NearCopyStore, cacheDir: string) {
-    this.cache = new CacheFile(path.join(cacheDir, 'deleted-maps.sqlite'), (db) => db.exec(`CREATE TABLE IF NOT EXISTS pair (
-      pair TEXT PRIMARY KEY, version INTEGER NOT NULL, pictures TEXT NOT NULL, info TEXT NOT NULL) STRICT`));
+    this.cache = new PairCache(path.join(cacheDir, 'deleted-maps.sqlite'), VERSION);
   }
 
   public close(): void {
@@ -94,7 +93,7 @@ export class RemovedReview {
       for (const id of ids) {
         const entry = scanner.getMapEntry(id);
         if (!entry) continue;
-        const pair = map.key + '|' + (entry.crc32 >>> 0).toString(16) + '/' + entry.fileSize, known = this.known(pair);
+        const pair = map.key + '|' + (entry.crc32 >>> 0).toString(16) + '/' + entry.fileSize, known = this.cache.known(pair);
         let difference = known?.pictures === pictures ? known.info : undefined;
         if (!difference) try {
           own ??= { bytes: await fs.promises.readFile(map.file), entry: scanner.describeAt(map.place, map.file) };
@@ -112,9 +111,12 @@ export class RemovedReview {
       }
       if (left.length) copies.set(map.id, left.sort((a, b) => a.play.length - b.play.length || b.score - a.score));
       search.done++;
-      if (found.length >= 100) found = this.remember(found, pictures);
+      if (found.length >= 100) {
+        this.cache.remember(found, pictures);
+        found = [];
+      }
     }
-    this.remember(found, pictures);
+    this.cache.remember(found, pictures);
     // The owner has deleted the copy that had stayed as well: then he does not want this map
     const alone = deleted.filter(({ id, bulk }) => bulk && !copies.has(id)), byHand = new Map(deleted.filter(({ bulk }) => !bulk).map((map) => [map.id, map]));
     const grounds = new Set([...byHand.values()].map(({ ground }) => ground)), deletedToo = await copiesInLibrary(store, alone, [...byHand.values()], LOOKS_ALIKE, signal);
@@ -123,20 +125,5 @@ export class RemovedReview {
       catch { return false; }
     })).map(({ id }) => id));
     search.copies = this.found = copies;
-  }
-
-  private known(pair: string): { pictures: string; info: Difference } | undefined {
-    const row = this.cache.use((db) => db.prepare('SELECT pictures, info FROM pair WHERE pair = ? AND version = ?').get(pair, VERSION)) as { pictures: string; info: string } | undefined;
-    return row && { pictures: row.pictures, info: JSON.parse(row.info) as Difference };
-  }
-
-  private remember(found: Array<[string, Difference]>, pictures: string): [] {
-    if (found.length) this.cache.use((db) => {
-      db.exec('BEGIN');
-      const write = db.prepare('INSERT OR REPLACE INTO pair (pair, version, pictures, info) VALUES (?, ?, ?, ?)');
-      for (const [pair, info] of found) write.run(pair, VERSION, pictures, JSON.stringify(info));
-      db.exec('COMMIT');
-    });
-    return [];
   }
 }

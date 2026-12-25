@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Ban, ChevronLeft, ChevronRight, Maximize, Minimize, Shuffle, SkipForward, X } from 'lucide-react';
+import { Ban, ChevronLeft, ChevronRight, Maximize, Minimize, Shuffle, SkipForward, Trash2, X } from 'lucide-react';
 import type { PmsMapData } from '@shared/pmsParser';
 import type { TrainingMap, TrainingPage } from '@shared/trainingLabels';
 import { MapStage } from './MapStage';
 import { t, tText } from '../i18n';
 import { STAGE_OVERLAYS } from '../renderer/types';
 import { fetchAndParseMap } from '../utils/mapCache';
+import { wordOfKey } from '../utils/ownWords';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { AllObjectsButton, LayerChip, overlayCounts, OverlayLayerChips, SceneryMotionChip, toggledObjects } from './OverlayLayerChips';
 import { LearnedLine, type LastRated } from './QualityBadge';
@@ -21,7 +22,7 @@ export interface PreviewOrder {
   seed?:string;hideRated:boolean;shuffle:()=>void;plain:()=>void;hide:(on:boolean)=>void;
 }
 
-export function TrainingPreview({map,page,save,locked,saving,frozen,close,navigate,notice,skip,aside,back,forward,visiting=false,last,open,reload,discard,undo,queue,jumpTo,inList,order}:{
+export function TrainingPreview({map,page,save,locked,saving,frozen,close,navigate,notice,skip,aside,back,forward,visiting=false,last,open,reload,discard,undo,queue,jumpTo,inList,order,junk,keepCopy,onUndo,picture}:{
   /** locked: saving or reloading, so a step to a map the page does not know yet waits. frozen: an error or outside change, so everything waits. */
   map:TrainingMap;page:TrainingPage;save:Save;locked:boolean;saving:boolean;frozen:boolean;close:()=>void;navigate:(map:TrainingMap)=>void;notice:string;
   jumpTo:(position:number)=>void;inList?:boolean;reload?:()=>void;undo?:ReactNode;queue?:'mode'|'stars';order?:PreviewOrder;
@@ -32,6 +33,14 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
   /** The map was fetched back or opened from the line under the stars: it stands on no place of the list or queue. */
   visiting?:boolean;
   last?:LastRated;open:(map:TrainingMap)=>void;
+  /** Excludes the map and moves it to the bin, and then calls `gone`. It may ask first or refuse. */
+  junk:(map:TrainingMap,gone:()=>void)=>void;
+  /** Leaves the copy of an excluded map in the training */
+  keepCopy:(map:TrainingMap)=>void;
+  /** Opened from the sheet of pictures: the place there and the picture after it. Space goes back to the sheet. */
+  picture?:{place:string;following?:string};
+  /** Takes the last edit back */
+  onUndo:()=>void;
   /** Gives up edits that could not be sent because the page keeps failing, so the preview can close. */
   discard?:()=>void;
 }) {
@@ -94,7 +103,7 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
   const position=walk?walk.position:page.offset+index,total=walk?walk.total:page.total;
   const hasPrevious=walk?!behind&&!!walk.previous:position>0,hasNext=walk?!behind&&!!walk.next:position+1<total;
   // The next map is read as soon as this one is in the picture
-  const following=visiting?undefined:queue?line?.following:walk?hasNext&&walk.next?.id:page.items[index+1]?.id;
+  const following=visiting?picture?.following:queue?line?.following:walk?hasNext&&walk.next?.id:page.items[index+1]?.id;
   useEffect(()=>{
     if(following&&!blocked)fetchAndParseMap(following).catch(()=>{ /* It is read again, with a message, when its turn comes. */ });
   },[following,blocked]);
@@ -143,6 +152,16 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
   function excludeMap(){
     if(!blocked&&exclude&&!excluded)assign(exclude.id);
   }
+  function junkMap(){
+    if(blocked||leaving())return;
+    // The next map at once when the page knows it. Otherwise it comes with the page that no longer has this one.
+    const next=queue?undefined:walk?hasNext&&walk.next:page.items[index+1];
+    junk(map,()=>{
+      if(visiting)return;
+      if(next)navigate(next);
+      else ahead.current={id:map.id,steps:0};
+    });
+  }
   const fullTitle=t(full?'Leave full screen':'Full screen');
   return <div {...backdrop} aria-label={t('Map preview in the ratings window')}
     className={'fixed inset-0 z-[90] flex items-center justify-center bg-black/85 '+(full?'':'p-2 sm:p-5')}
@@ -152,27 +171,27 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
       if(e.detail>0&&e.target instanceof Element&&e.target.closest('button'))root.current?.focus({preventScroll:true});
     }}
     onKeyDown={e=>{
-      // Digits by physical key, so Shift+4 still reads as 4 on any layout.
-      const digit=/^(?:Digit|Numpad)([0-5])$/.exec(e.nativeEvent.code)?.[1];
-      if(e.defaultPrevented||e.nativeEvent.isComposing||e.altKey||e.ctrlKey||e.metaKey||(e.shiftKey&&digit===undefined&&e.key!=='Enter')||
+      const word=wordOfKey(e.nativeEvent);
+      if(e.defaultPrevented||e.nativeEvent.isComposing||e.altKey||e.ctrlKey||e.metaKey||(e.shiftKey&&!word&&e.key!=='Enter')||
         (e.target instanceof Element&&e.target.closest('select,textarea,input:not([type="checkbox"]),[contenteditable="true"]')))return;
       const k=e.key.toLowerCase();
       if(e.repeat)return;
       if(k==='f'){e.preventDefault();toggleFull();return;}
+      if(k==='backspace'){e.preventDefault();onUndo();return;}
+      if(k===' '&&picture&&e.target===e.currentTarget){e.preventDefault();close();return;}
       // After a waiting step they are meant for a map that is not on the screen yet
       if(!blocked&&!leaving()){
-        if(k==='x'){e.preventDefault();excludeMap();return;}
+        if(word==='exclude'){e.preventDefault();excludeMap();return;}
+        if(k==='delete'){e.preventDefault();junkMap();return;}
         // On a button Enter presses the button
         if(k==='enter'&&e.target===e.currentTarget){
           const choice=choices.find(({shift})=>shift===e.shiftKey);
           if(choice){e.preventDefault();assign(choice.category.id);}
           return;
         }
-        if(digit!==undefined){
-          // 1–5 rate whole stars, Shift takes off half a star and 0 clears the rating.
-          const value=Number(digit)-(e.shiftKey&&digit!=='0'?.5:0);
+        if(word){
           e.preventDefault();
-          rateMap(map,value,save,confirm);
+          rateMap(map,word.rating,save,confirm);
           return;
         }
       }
@@ -193,11 +212,12 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
         {visiting||queue ? <>
           <button type="button" className={button} aria-label={t('Back to the map before')} title={t('Back to the map before')+' (←)'} disabled={frozen||!back}
             onClick={()=>move(-1)}><ChevronLeft size={17}/></button>
+          {picture&&<span className="tabular-nums">{picture.place}</span>}
           {!visiting&&<span className="text-zinc-400 tabular-nums">{t('Remaining · {n}',{n:line?.available??0})}</span>}
           <button type="button" className={button} aria-label={t(visiting?'Next map':'Put this map at the end')} disabled={frozen}
             title={visiting?t('Next map')+' (→)':t('Put this map at the end of the queue. Nothing is saved.')+' (→)'} onClick={()=>move(1)}><ChevronRight size={17}/></button>
           {skip&&<button type="button" className={button} disabled={frozen} onClick={skipMap} aria-keyshortcuts="S"
-            title={t(inList?'Skip this map in the current list':'Skip until the next map training run. No label will be saved.')}>
+            title={t(inList?'Skip this map in the current list':'Skip until the next training of the maps. Nothing is saved.')}>
             <SkipForward size={15}/>{t('Skip map')} <kbd className="hidden text-zinc-400 sm:inline">S</kbd>
           </button>}
         </> : <>
@@ -245,13 +265,13 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
         {reload&&<button type="button" className={button} onClick={reload}>{t('Reload')}</button>}
       </div>
       <fieldset disabled={blocked} className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-700 pt-2 transition-opacity disabled:opacity-50 disabled:delay-500">
-        {map.previous && <div className="basis-full text-amber-200">{t('This file changed. Check the current map before reusing its previous labels.')}
+        {map.previous && <div className="basis-full text-amber-200">{t('This file changed. Look at the map before you use its earlier rating and category again.')}
           <button type="button" className={button+' ml-2'} onClick={()=>save({kind:'assign',target:[map],...map.previous})}>
-            {t('Reapply')} · {previous&&name(previous)} {map.previous.rating?formatStars(map.previous.rating):null}
+            {t('Use it again')} · {previous&&name(previous)} {map.previous.rating?formatStars(map.previous.rating):null}
           </button>
         </div>}
         <BarredCopy map={map} save={save}/>
-        <ExcludedCopy map={map} categories={page.categories} save={save}/>
+        <ExcludedCopy map={map} categories={page.categories} save={save} keep={keepCopy}/>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="font-medium text-zinc-200">{t('Map rating')} <kbd className="text-[11px] text-zinc-400" title={t('Shift with a digit takes off half a star')}>1–5 · ⇧ −½</kbd></span>
           <SourceRating key={key} map={map} save={save} large confirm={confirm}/>
@@ -262,8 +282,12 @@ export function TrainingPreview({map,page,save,locked,saving,frozen,close,naviga
             }}/>{t('A star also confirms the AI mode')}</label>}
           {confirm&&<span className="text-cyan-200">{t('Also saves {mode}',{mode:name(confirm)})}</span>}
         </div>
-        {exclude&&!excluded&&<button type="button" className={button+' ml-auto border-rose-400/25 text-rose-200 hover:bg-rose-400/10'}
-          aria-keyshortcuts="X" onClick={excludeMap}><Ban size={15}/>{t('Exclude from training')} <kbd className="rounded border border-rose-400/30 px-1">X</kbd></button>}
+        <span className="ml-auto flex flex-wrap items-center gap-1.5">
+          {exclude&&!excluded&&<button type="button" className={button+' border-rose-400/25 text-rose-200 hover:bg-rose-400/10'}
+            aria-keyshortcuts="X" onClick={excludeMap}><Ban size={15}/>{t('Exclude from training')} <kbd className="rounded border border-rose-400/30 px-1">X</kbd></button>}
+          <button type="button" className={button+' border-rose-400/25 text-rose-200 hover:bg-rose-400/10'} aria-keyshortcuts="Delete" onClick={junkMap}
+            title={t('Excludes the map from training and moves it to the bin, both in one step. Undo brings both back.')}><Trash2 size={15}/>{t('Junk')} <kbd className="rounded border border-rose-400/30 px-1">Del</kbd></button>
+        </span>
         <CategoryButtons key={key+'/'+(map.categoryId??0)} map={map} categories={page.categories} assign={assign}/>
       </fieldset>
       <LearnedLine last={last} shown={map.id} moved={page.moved} open={open}/>

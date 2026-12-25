@@ -207,7 +207,7 @@ export async function pickPathDialog(kind: 'folder' | 'file', text: string): Pro
   } catch (err) {
     if (err instanceof DialogUnavailableError) {
       throw new DialogUnavailableError(
-        t('The picker dialog needs zenity or kdialog (e.g. sudo apt install zenity) — you can also type the path manually.')
+        t('Choosing in a window needs zenity or kdialog (e.g. sudo apt install zenity). You can also type the path.')
       );
     }
     throw err;

@@ -59,6 +59,7 @@ test('the picture shows who gets where, up to his feet and his head', () => {
   const fromRight = drawReach({ map: rooms(), from: { x: 200, y: -20 } });
   assert.deepEqual([at(fromRight, 300, -4), fromRight.teams.length, fromRight.teams[0].everybody], [BOTH, 1, true]);
   assert.ok(fromRight.left > 0);
+  assert.deepEqual(reachHints(fromRight, rooms().spawnpoints), [], 'one point says nothing about the flags of the map');
   // A wall for Alpha only: from the same point the teams get to different places
   assert.deepEqual(drawReach({ map: rooms({ wallType: 11 }), from: { x: 200, y: -20 } }).teams.map(team => team.everybody), [false, false]);
 });
@@ -68,6 +69,7 @@ test('a flag out of reach is said only where the search can be trusted', () => {
   const hints = reachHints(closed, spawnpoints);
   assert.deepEqual(hints.map(hint => [hint.severity, hint.message, hint.focusPoint?.x]),
     [['hint', 'Alpha cannot reach the flag of Bravo', 350], ['hint', 'Bravo cannot reach the flag of Alpha', -350]]);
+  assert.deepEqual(reachHints(closed, spawnpoints, true).map(hint => hint.message), ['Alpha cannot reach the flag of Bravo'], 'Bravo takes no flag there');
   assert.deepEqual(reachHints({ ...closed, complete: false }, spawnpoints), []);
   assert.deepEqual(reachHints(null, spawnpoints), []);
   assert.deepEqual([canRuleOut({ startJetGame: 60 }, 'ctf'), canRuleOut({ startJetGame: 60 }, 'climb'), canRuleOut({ startJetGame: 0 }, 'ctf'), canRuleOut({ startJetGame: 0 }, 'trenchwars')],
@@ -138,6 +140,17 @@ test('the open checks ask for the search too, and the colours of the view stay a
   await editor.act(() => editor.now.setRightTab('validation'));
   await settle(REACH_DELAY + 250);
   assert.deepEqual([work.asked.length, editor.now.reach.overlay, reachHints(editor.now.reach.picture, editor.map.spawnpoints).length], [1, null, 2]);
+  await editor.act(() => editor.now.reach.toggle());
+  assert.deepEqual([editor.now.reach.pending, !!editor.now.reach.overlay], [false, true], 'the view shows the answer that is there');
+
+  // Without jets the search rules nothing out, so the checks do not ask; the view still does
+  await editor.act(() => editor.now.reach.toggle());
+  await editor.act(() => editor.now.updateHeader({ startJet: 0 }));
+  await settle(REACH_DELAY + 250);
+  assert.deepEqual([editor.map.startJetGame, work.asked.length, editor.now.reach.pending], [0, 1, false]);
+  await editor.act(() => editor.now.reach.toggle());
+  await settle(REACH_DELAY + 250);
+  assert.equal(work.asked.length, 2);
 });
 
 test('the legend names the colours, the flags out of reach and what it cannot know', async () => {

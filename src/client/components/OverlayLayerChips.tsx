@@ -135,7 +135,7 @@ export function OverlayLayerChips({ layers, onToggle, counts, short }: {
       active={layers.showWireframe}
       onClick={() => onToggle('showWireframe')}
       label={t('Wireframe')}
-      title={t('Triangle mesh (wireframe)')}
+      title={t('Wireframe: the triangles of the polygons')}
     />}
     <OutlineChip active={layers.showOutline} onClick={() => onToggle('showOutline')} />
     <LayerChip
@@ -257,7 +257,7 @@ export function AllObjectsButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       data-layer-chip=""
       className="ml-0.5 px-2 py-1 rounded text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
-      title={t('Toggle all objects (flags + spawn points + bonuses + colliders)')}
+      title={t('Show or hide all objects (flags, spawn points, bonuses, colliders)')}
     >
       {t('All objects')}
     </button>

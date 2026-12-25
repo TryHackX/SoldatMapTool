@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PmsBounds, PmsMapData } from '@shared/pmsParser';
+import type { Point } from '@shared/polygonGeometry';
 import { SoldatWebGLRenderer } from '../../renderer/SoldatWebGLRenderer';
 import { DEFAULT_RENDER_LAYERS } from '../../renderer/types';
 import { t } from '../../i18n';
@@ -60,7 +61,12 @@ function smallCopy(canvas:HTMLCanvasElement):string|undefined {
 
 /** One generated map as the game draws it, fitted into its box. `onPicture` gets a small still picture of it;
  * while the textures load it is not the `finished` one. */
-export function MapAiPreview({map,label,onPicture}:{map:PmsMapData;label:string;onPicture?:(url:string,finished:boolean)=>void}) {
+export function MapAiPreview({map,label,spawnpoints=map.spawnpoints,places,onPicture}:{map:PmsMapData;label:string;
+  /** Where the starts and flags stand, when that is not as in the map. */
+  spawnpoints?:PmsMapData['spawnpoints'];
+  /** Places to look at, each in a ring. */
+  places?:readonly Point[];
+  onPicture?:(url:string,finished:boolean)=>void}) {
   const box=useRef<HTMLDivElement>(null);
   const gl=useRef<HTMLCanvasElement>(null);
   const flat=useRef<HTMLCanvasElement>(null);
@@ -140,12 +146,13 @@ export function MapAiPreview({map,label,onPicture}:{map:PmsMapData;label:string;
     {state!=='ready'&&<canvas ref={flat} width={pixels?.width??300} height={pixels?.height??150} className="absolute inset-0 h-full w-full"/>}
     {view&&<svg role="img" aria-label={label} viewBox={`${view.left} ${view.top} ${view.width} ${view.height}`} preserveAspectRatio="none"
       className="pointer-events-none absolute inset-0 h-full w-full">
-      {map.spawnpoints.map((s,i)=>s.active&&(s.team<=6||s.team===14)&&<g key={i} transform={`translate(${s.x} ${s.y}) scale(${unit})`}
+      {spawnpoints.map((s,i)=>s.active&&(s.team<=6||s.team===14)&&<g key={i} transform={`translate(${s.x} ${s.y}) scale(${unit})`}
         fill={s.team===14?'#facc15':s.team===0?'#fafafa':s.team===2||s.team===6?'#60a5fa':'#fb7185'} stroke="#09090b" strokeWidth="1">
         {s.team===5||s.team===6||s.team===14?<path d="M0,0 V-16 H11 V-8 H2 V0Z"/>:<circle r="3"/>}
       </g>)}
+      {places?.map(({x,y},i)=><circle key={i} data-place="" cx={x} cy={y} r={16*unit} fill="none" stroke="#fbbf24" strokeWidth={3*unit}/>)}
     </svg>}
     {state==='busy'&&<span className="absolute right-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-zinc-300">{t('Loading textures…')}</span>}
-    {state==='error'&&<span className="absolute right-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-amber-300">{t('Geometry preview · textures unavailable')}</span>}
+    {state==='error'&&<span className="absolute right-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-amber-300">{t('Only the shapes · the textures could not be loaded')}</span>}
   </div>;
 }

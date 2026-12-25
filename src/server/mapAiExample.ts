@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { PmsMapData } from '../shared/pmsParser';
 import { datasetPlanes } from '../shared/mapgen/datasetPlanes';
-import { rasterFrame } from '../shared/mapgen/raster';
+import { mapObjects, rasterFrame, type RasterFrame } from '../shared/mapgen/raster';
+import { drawnAgain, partOutline, type PartLocks } from '../shared/mapgen/redraw';
 
 /** Share of each scenery picture that is not transparent, by lower-case file name. */
 export type Opacity=Record<string,number>;
@@ -21,12 +22,31 @@ export function pictureOpacity(dir:string):Opacity {
 }
 export const opacityOf=(opacity:Opacity)=>(file:string)=>opacity[file.toLowerCase()]??.6;
 
+/** The map as the worker decorates it (worker.py, decorate): written like an example, with what the objects network
+ * writes once about a whole map. */
+export function writeMapToDecorate(map:PmsMapData,opacity:Opacity,target:string) {
+  const example=writeExample(map,opacity,target);
+  if(!example)return;
+  const {uvOffset:[uvOffsetX,uvOffsetY],...item}=example;
+  return {...item,globals:{...mapObjects(map).globals,uvOffsetX,uvOffsetY}};
+}
+
+/** A part of a map as the worker draws it anew (worker.py, redraw), `points`: its outline. With `frame` and `part` for `redrawPart`. */
+export function writePartToRedraw(map:PmsMapData,points:readonly {x:number;y:number}[],opacity:Opacity,target:string,locks?:PartLocks) {
+  const item=writeMapToDecorate(map,opacity,target);
+  if(!item)return;
+  const {left,top,width,height}=item,frame:RasterFrame={left,top,width,height},part=partOutline(points,frame);
+  const {props,spawns}=drawnAgain(map,part,locks);
+  return {frame,part,request:{part:part.map(({x,y})=>[x,y]),wanted:props.length,
+    map:{...item,inside:spawns.map(i=>map.spawnpoints[i]).map(({team,x,y})=>[team,x,y]),props:mapObjects(map).props.map(({file,colour})=>({file,colour}))}}};
+}
+
 /** Write the planes of a map to `target` and describe them as the worker expects it. Undefined when
  * the map is too large for the networks. */
 export function writeExample(map:PmsMapData,opacity:Opacity,target:string) {
   const frame=rasterFrame(map.polyBounds),made=frame&&datasetPlanes(map,frame,opacityOf(opacity));
   if(!frame||!made)return;
   fs.writeFileSync(target,made.planes);
-  return {planes:target,left:frame.left,top:frame.top,width:frame.width,height:frame.height,
+  return {planes:target,left:frame.left,top:frame.top,width:frame.width,height:frame.height,uvOffset:made.uvOffset,
     spawns:map.spawnpoints.filter(s=>s.active).map(s=>[s.team,s.x,s.y])};
 }

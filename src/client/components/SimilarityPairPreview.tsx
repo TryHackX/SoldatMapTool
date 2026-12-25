@@ -22,7 +22,7 @@ function MapPreview({ id, name, crc, hasThumb, onOpenMap }: { id: string; name: 
   return <figure className="min-w-0 space-y-1.5">
     <figcaption className="flex flex-wrap items-center gap-1.5 text-zinc-100">
       <button type="button" className="break-all text-left font-semibold text-emerald-200 hover:underline"
-        title={t('Open in map browser')} onClick={() => onOpenMap(id)}>{name}</button>
+        title={t('Open in the map list')} onClick={() => onOpenMap(id)}>{name}</button>
       {isDraftName(name) && <DraftMark/>}
     </figcaption>
     <div className="grid aspect-video place-items-center overflow-hidden rounded bg-zinc-950 text-xs text-zinc-500">
@@ -61,7 +61,7 @@ export function SimilarityPairPreview({ pair, labels, onOpenMap, onCompare }: {
       {([{ name: assets.left, owner:pair.leftName, id:pair.leftId }, { name:assets.right, owner:pair.rightName, id:pair.rightId }]).map((side, i) =>
         <div className="min-w-0 space-y-2" key={i}>
           <SceneryImage name={side.name} mapId={side.id} large/>
-          <button type="button" title={t('Open in map browser')} className="break-all text-left text-emerald-200 hover:underline"
+          <button type="button" title={t('Open in the map list')} className="break-all text-left text-emerald-200 hover:underline"
             onClick={() => onOpenMap(side.id)}>{t('Source map: {name}', { name: side.owner })}</button>
           {isDraftName(side.owner) && <DraftMark/>}
         </div>)}

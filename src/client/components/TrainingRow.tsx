@@ -1,10 +1,10 @@
 import { ExternalLink } from 'lucide-react';
-import type { TrainingCategory, TrainingMap } from '@shared/trainingLabels';
+import { MODE_NAMES, type TrainingCategory, type TrainingMap } from '@shared/trainingLabels';
 import { t, tText } from '../i18n';
-import { BarredCopy, ExcludedCopy, modes, SourceRating, Thumbnail, TrainingChoice, type Save } from './TrainingMapReview';
+import { BarredCopy, ExcludedCopy, SourceRating, Thumbnail, TrainingChoice, type Save } from './TrainingMapReview';
 
 /** One map of the ratings window. Its picture and its name open the large preview; only the arrow leaves for the library. */
-export function TrainingRow({ map, current, named, categories, ticked, tickable, onTick, open, leave, save }: {
+export function TrainingRow({ map, current, named, categories, ticked, tickable, onTick, open, leave, save, keepCopy }: {
   map: TrainingMap;
   /** The map open in the library */
   current: boolean;
@@ -17,6 +17,7 @@ export function TrainingRow({ map, current, named, categories, ticked, tickable,
   open: () => void;
   leave: () => void;
   save: Save;
+  keepCopy: (map: TrainingMap) => void;
 }) {
   return <div data-list-row={named ? map.id : undefined} className={'flex flex-wrap items-center gap-2 px-3 py-2 ' + (ticked ? 'bg-cyan-950/40' : 'hover:bg-zinc-800/60')}>
     <input type="checkbox" aria-label={t('Select {name}', { name: map.baseName })} className="accent-cyan-400" checked={ticked} disabled={!tickable} onChange={e => onTick(e.target.checked)}/>
@@ -32,7 +33,7 @@ export function TrainingRow({ map, current, named, categories, ticked, tickable,
         {tText(map.sourceLabel)} · {map.noPrefix ? t('No prefix') : t('Original group · {group}', { group: tText(map.modeGroupName) })}
       </span>
       <span className="block truncate text-[11px] text-zinc-300">
-        {t('Automatic · {mode}', { mode: t(modes[map.suggestion ?? 'other']) })}
+        {t('Automatic · {mode}', { mode: t(MODE_NAMES[map.suggestion ?? 'other']) })}
         {!map.suggestion && !map.categoryId && <span className="ml-1 text-amber-300"> · {t('Needs review')}</span>}
         {current && <span className="ml-1 text-cyan-200"> · {t('Current map')}</span>}
       </span>
@@ -41,6 +42,6 @@ export function TrainingRow({ map, current, named, categories, ticked, tickable,
     <TrainingChoice key={map.id + '/' + map.categoryId} map={map} categories={categories} assign={categoryId => save({ kind: 'assign', target: [map], categoryId })}/>
     <SourceRating map={map} save={save}/>
     <BarredCopy map={map} save={save}/>
-    <ExcludedCopy map={map} categories={categories} save={save}/>
+    <ExcludedCopy map={map} categories={categories} save={save} keep={keepCopy}/>
   </div>;
 }

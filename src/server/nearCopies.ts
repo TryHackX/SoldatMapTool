@@ -9,6 +9,7 @@ import { compareSprite, oversized, spriteSignature } from './mapVisualSignature'
 
 import type { ResolvedAssetInfo } from '../shared/apiTypes';
 import { mapChanges, pairSceneryFiles, sceneryBaseName, type RecordChanges } from '../shared/mapChanges';
+import { mapFaults } from '../shared/mapFaults';
 import { mapMove, type MapMove } from '../shared/mapMove';
 import { keepOrder, reachesScore } from '../shared/nearCopyTypes';
 import { POLY_TYPES, STEPS_NAMES, WEATHER_NAMES } from '../shared/soldatConstants';
@@ -38,6 +39,12 @@ export class NearCopyStore {
 
   close() {
     this.cache.close();
+  }
+
+  /** For maps that were looked at outside the library and do not come back */
+  forget(files: readonly string[]) {
+    const drop = this.cache.db.prepare('DELETE FROM signature WHERE path_key = ?');
+    for (const file of files) drop.run(file.toLowerCase());
   }
 
   async signatures(candidates: NearCopyCandidate[], reading: Reading = {}): Promise<Array<MapSignature | null>> {
@@ -113,16 +120,37 @@ export interface NearCopySearch {
   both?: (a: string, b: string) => boolean;
   all?: boolean;
   signal?: AbortSignal;
+  /** The ground of each candidate (MapIndexEntry.ground): then only maps with exactly the same polygons belong together */
+  grounds?: ReadonlyArray<string | undefined>;
+}
+
+/** All pairs of maps with the same ground, by their places in the list */
+function groundPairs(grounds: ReadonlyArray<string | undefined>): Array<{ a: number; b: number }> {
+  const same = new Map<string, number[]>();
+  grounds.forEach((ground, i) => { if (ground) same.set(ground, [...same.get(ground) ?? [], i]); });
+  return [...same.values()].flatMap((maps) => maps.flatMap((a, at) => maps.slice(at + 1).map((b) => ({ a, b }))));
+}
+
+/** So many groups the search by ground finds, without reading a map */
+export function countGroundGroups(maps: ReadonlyArray<{ ground?: string; key: string }>, both: (a: string, b: string) => boolean): number {
+  const pairs = groundPairs(maps.map(({ ground }) => ground)).filter(({ a, b }) => !both(maps[a].key, maps[b].key));
+  return groupPairs(maps.length, pairs.map((pair) => ({ ...pair, score: 1 }))).length;
 }
 
 /** Groups of maps that are copies or close variants of each other, the most certain groups first */
-export async function findNearCopies(store: NearCopyStore, candidates: NearCopyCandidate[], threshold: number, { both, all = false, signal }: NearCopySearch = {}): Promise<NearCopyReport> {
-  const started = Date.now();
+export async function findNearCopies(store: NearCopyStore, candidates: NearCopyCandidate[], threshold: number, { both, all = false, signal, grounds }: NearCopySearch = {}): Promise<NearCopyReport> {
+  const started = Date.now(), searched = candidates.length;
+  const twins = grounds && groundPairs(grounds), used = twins && [...new Set(twins.flatMap(({ a, b }) => [a, b]))];
+  if (used) candidates = used.map((i) => candidates[i]);
   const read = await store.signatures(candidates, { signal });
   const index = read.flatMap((s, i) => (s ? [i] : []));
   const signatures = index.map((i) => read[i]!), map = (i: number) => candidates[index[i]];
   const keepsBoth = (a: NearCopyCandidate, b: NearCopyCandidate) => !!both && !!a.key && !!b.key && both(a.key, b.key);
-  const found = await findSimilarPairs(signatures, threshold, { signal }), open = found.filter((p) => !keepsBoth(map(p.a), map(p.b)));
+  const place = new Map(used?.map((i, at) => [i, index.indexOf(at)]));
+  const found = twins ? twins.flatMap(({ a, b }) => {
+    const [i, j] = [place.get(a)!, place.get(b)!];
+    return i < 0 || j < 0 ? [] : [{ a: i, b: j, score: mapSimilarity(signatures[i], signatures[j]).score }];
+  }) : await findSimilarPairs(signatures, threshold, { signal }), open = found.filter((p) => !keepsBoth(map(p.a), map(p.b)));
   const pairs = all ? found : open, together = groupPairs(signatures.length, pairs);
   const groupOf = new Map(together.flatMap((group, at) => group.map((i): [number, number] => [i, at]))), pairsOf = together.map((): NearCopyPair[] => []);
   for (const { a, b, score } of pairs) pairsOf[groupOf.get(a)!].push({ a: map(a).id, b: map(b).id, score });
@@ -135,7 +163,7 @@ export async function findNearCopies(store: NearCopyStore, candidates: NearCopyC
     return { members, pairs: own, best: own[0]?.score ?? 0, ...(decided.length && { both: decided }) };
   }).sort((x, y) => y.best - x.best || y.members.length - x.members.length);
   return {
-    threshold, maps: signatures.length, groups, hidden: found.length - open.length, ...(all && { all }),
+    threshold, ...(grounds && { ground: true }), maps: grounds ? searched : signatures.length, groups, hidden: found.length - open.length, ...(all && { all }),
     extraCopies: groups.reduce((sum, g) => sum + g.members.length - 1, 0), ms: Date.now() - started,
   };
 }
@@ -180,8 +208,8 @@ export async function nearestCopies(store: NearCopyStore, outside: NearCopyCandi
 const VERSION_OF_A_MAP = 0.8;
 
 /** The copies and versions of a map of the library, the most similar first; none for a map without ground */
-export async function copiesOfMap(store: NearCopyStore, map: NearCopyCandidate, library: NearCopyCandidate[]): Promise<Array<{ copy: NearCopyCandidate; score: number }>> {
-  const like = await mapsLike(store, map, library.filter((copy) => copy.id !== map.id), VERSION_OF_A_MAP, () => false);
+export async function copiesOfMap(store: NearCopyStore, map: NearCopyCandidate, library: NearCopyCandidate[], threshold = VERSION_OF_A_MAP): Promise<Array<{ copy: NearCopyCandidate; score: number }>> {
+  const like = await mapsLike(store, map, library.filter((copy) => copy.id !== map.id), threshold, () => false);
   return like?.own.polygons ? like.found.filter(({ signature }) => signature.polygons > 0).map(({ copy, score }) => ({ copy, score })) : [];
 }
 
@@ -311,8 +339,11 @@ export function compareMaps(bytesA: Uint8Array, bytesB: Uint8Array): PairCompari
   }
   const bounce = [...found.polygons.same, ...found.polygons.changed].filter(([i, j]) => a.polygons[i].polyType === 18 &&
     b.polygons[j].polyType === 18 && Math.abs(a.polygons[i].bounciness - b.polygons[j].bounciness) > 0.01).length;
+  const { walls: passedA = 0, gaps: gapsA = 0 } = mapFaults(a) ?? {}, { walls: passedB = 0, gaps: gapsB = 0 } = mapFaults(b) ?? {};
+  if (passedA !== passedB) differences.push({ message: '{label}: {left} → {right}', params: { label: 'Walls players walk through', left: passedA, right: passedB } });
+  if (gapsA !== gapsB) differences.push({ message: '{label}: {left} → {right}', params: { label: 'Gaps inside walls', left: gapsA, right: gapsB } });
   if (bounce) differences.push({ message: '{label}: {count} of {total} changed', params: { label: 'Bounce', count: bounce, total: a.polygons.filter((p) => p.polyType === 18).length } });
-  tell('Scenery placements', a.props, b.props, found.scenery, true);
+  tell('Sceneries placed', a.props, b.props, found.scenery, true);
   tell('Spawn points', a.spawnpoints, b.spawnpoints, found.spawns);
   tell('Colliders', a.colliders, b.colliders, found.colliders);
   tell('Waypoints', a.waypoints, b.waypoints, found.waypoints);
@@ -341,21 +372,39 @@ const NEWER_DRAWING = 2;
  * not tell: archives give their files new names, and the game shows a PNG in the place of a BMP. So both are looked at.
  */
 export async function otherPictures(left: readonly ResolvedAssetInfo[], right: readonly ResolvedAssetInfo[]): Promise<OtherPicture[]> {
+  return (await comparePictures(left, right)).found;
+}
+
+type Drawing = Pick<ResolvedAssetInfo, 'referencedName' | 'pngOverrideFullPath' | 'diskFullPath'>;
+const sameName = (left: Drawing, right: Drawing) => sceneryBaseName(left.referencedName) === sceneryBaseName(right.referencedName);
+
+/** Whether two files show the same. If not: whether they show the same thing, and which of the two is the newer drawing of it.
+ * Undefined when nobody can say it, because a file is missing or cannot be looked at. */
+export async function comparePicture(left?: Drawing, right?: Drawing): Promise<{ same: boolean; sameThing: boolean; newer?: 'left' | 'right' } | undefined> {
+  const paths = [left, right].map((one) => one?.pngOverrideFullPath || one?.diskFullPath || undefined), same = { same: true, sameThing: true };
+  if (!left || !right || !paths[0] || !paths[1]) return paths[0] === paths[1] && (!left || !right || sameName(left, right)) ? same : undefined;
+  if (paths[0] === paths[1]) return same;
+  const [a, b] = await Promise.all([spriteSignature(paths[0]), spriteSignature(paths[1])]);
+  // Of a picture too large to be looked at only the size is known
+  const [sizeA, sizeB] = [a ?? await oversized(paths[0]), b ?? await oversized(paths[1])];
+  if (!sizeA || !sizeB) return undefined;
+  const alike = a && b ? compareSprite(a, b) : undefined, times = (sizeA.width * sizeA.height) / (sizeB.width * sizeB.height);
+  const newer = times >= NEWER_DRAWING ? 'left' : times <= 1 / NEWER_DRAWING ? 'right' : undefined, named = sameName(left, right);
+  if (alike === undefined && (!newer || !named)) return undefined;
+  if (!newer && alike! >= SAME_PICTURE) return same;
+  const sameThing = named || alike! >= OTHER_THING;
+  return { same: false, sameThing, ...(sameThing && newer && { newer }) };
+}
+
+/** The same, and whether there is a picture of which nobody can say it */
+export async function comparePictures(left: readonly ResolvedAssetInfo[], right: readonly ResolvedAssetInfo[]): Promise<{ found: OtherPicture[]; unknown: boolean }> {
   const names = (assets: readonly ResolvedAssetInfo[]) => assets.map((asset) => asset.referencedName);
   const files = pairSceneryFiles(names(left), names(right)), found: OtherPicture[] = [];
+  let unknown = false;
   for (const [i, asset] of left.entries()) {
-    const other = right[files[i]], paths = [asset, other].map((one) => one?.usedCount && (one.pngOverrideFullPath || one.diskFullPath));
-    if (!paths[0] || !paths[1] || paths[0] === paths[1]) continue;
-    const [a, b] = await Promise.all([spriteSignature(paths[0]), spriteSignature(paths[1])]);
-    // Of a picture too large to be looked at only the size is known
-    const [sizeA, sizeB] = [a ?? await oversized(paths[0]), b ?? await oversized(paths[1])];
-    if (!sizeA || !sizeB) continue;
-    const sameName = sceneryBaseName(asset.referencedName) === sceneryBaseName(other.referencedName);
-    const alike = a && b ? compareSprite(a, b) : undefined, times = (sizeA.width * sizeA.height) / (sizeB.width * sizeB.height);
-    const newer = times >= NEWER_DRAWING ? 'left' : times <= 1 / NEWER_DRAWING ? 'right' : undefined;
-    if (alike === undefined ? !newer || !sameName : !newer && alike >= SAME_PICTURE) continue;
-    const sameThing = sameName || alike! >= OTHER_THING;
-    found.push({ left: asset.referencedName, right: other.referencedName, ...(sameThing && newer && { newer }) });
+    const other = right[files[i]], [seen, seenToo] = [asset, other].map((one) => one?.usedCount ? one : undefined), difference = await comparePicture(seen, seenToo);
+    if (!difference) unknown = true;
+    else if (!difference.same) found.push({ left: asset.referencedName, right: other.referencedName, ...(difference.newer && { newer: difference.newer }) });
   }
-  return found;
+  return { found, unknown };
 }

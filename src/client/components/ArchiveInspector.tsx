@@ -109,7 +109,7 @@ export const ArchiveInspector: React.FC<{
           disabled={!archiveInputPath.trim() || analysing || extracting}
           className="px-4 py-2 rounded-md bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-xs font-semibold text-white cursor-pointer"
         >
-          {analysing ? t('Analyzing...') : t('Analyze')}
+          {analysing ? t('Analysing...') : t('Analyse')}
         </button>
       </div>
 
@@ -123,7 +123,7 @@ export const ArchiveInspector: React.FC<{
         <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-lg p-3 flex items-center justify-between gap-3 text-xs text-emerald-200">
           <div className="min-w-0 space-y-1 break-words">
             <p>
-              {tr('Extracted and added to the map browser: {path}', {
+              {tr('Extracted and added to the library: {path}', {
                 path: <code className="font-mono">{extracted.outputPath}</code>,
               })}
             </p>
@@ -170,7 +170,7 @@ export const ArchiveInspector: React.FC<{
               className="px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-semibold text-white flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <FolderInput className="w-4 h-4" />
-              {extracting ? t('Extracting...') : t('Extract and add to the browser')}
+              {extracting ? t('Extracting...') : t('Extract and add to the library')}
             </button>
           </div>
 

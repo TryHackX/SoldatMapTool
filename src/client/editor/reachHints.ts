@@ -4,9 +4,9 @@ import type { LessonMode } from './choiceHistory';
 import type { EditorValidationIssueUI } from './components/EditorRightDock';
 import type { ReachPicture } from './reachPicture';
 
-const teamName = (team: number) => (team === 1 || team === 5 ? t('Alpha') : t('Bravo'));
+export const teamName = (team: number) => (team === 1 || team === 5 ? t('Alpha') : t('Bravo'));
 
-function missingFlag(team: number, everybody: boolean, flag: number): string {
+export function missingFlag(team: number, everybody: boolean, flag: number): string {
   if (everybody) return flag === 14 ? t('Nobody can reach the yellow flag') : t('Nobody can reach the flag of {owner}', { owner: teamName(flag) });
   if (flag === 14) return t('{team} cannot reach the yellow flag', { team: teamName(team) });
   if (flag === team + 4) return t('{team} cannot reach its own flag', { team: teamName(team) });
@@ -20,10 +20,10 @@ function missingFlag(team: number, everybody: boolean, flag: number): string {
  */
 export const canRuleOut = (map: Pick<PmsMapData, 'startJetGame'>, mode: LessonMode) => mode !== 'climb' && (map.startJetGame > 0 || mode === 'trenchwars');
 
-/** The flags out of reach as hints for the checks */
-export function reachHints(picture: ReachPicture | null, spawnpoints: readonly PmsSpawnpoint[]): EditorValidationIssueUI[] {
+/** The flags out of reach as hints. In `infiltration` only Alpha takes a flag, so nothing is said of Bravo. */
+export function reachHints(picture: ReachPicture | null, spawnpoints: readonly PmsSpawnpoint[], infiltration = false): EditorValidationIssueUI[] {
   if (!picture?.complete) return [];
-  return picture.teams.flatMap(({ team, everybody, missedFlags }) => missedFlags.map((flag) => {
+  return picture.teams.filter(({ team }) => !infiltration || team === 1).flatMap(({ team, everybody, missedFlags }) => missedFlags.map((flag) => {
     const at = spawnpoints.find((s) => s.active && s.team === flag);
     return {
       id: `reach_${team}_${flag}`, severity: 'hint' as const, message: missingFlag(team, everybody, flag),

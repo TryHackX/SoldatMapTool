@@ -1,6 +1,6 @@
 import { render, serve, settle } from './dom';
 import type { TestContext } from 'node:test';
-import { act, createElement } from 'react';
+import { act, createElement, type ReactNode } from 'react';
 import { DEFAULT_RENDER_LAYERS, type RenderLayerVisibility } from '../src/client/renderer/types';
 import { useEditorController } from '../src/client/editor/useEditorController';
 import { emptySelection } from '../src/client/editor/EditorDocument';
@@ -29,7 +29,9 @@ export const FREE: Partial<EditorSnapSettings> = { snapToGrid: false, snapToVert
 export const LAYERS: RenderLayerVisibility = { ...DEFAULT_RENDER_LAYERS, showColliders: true, showSpawns: true, showFlags: true, showBonuses: true, showWaypoints: true };
 
 /** The editor on a map, used through the pointer handlers the map view calls and the keys of the page. */
-export async function openEditor(t: TestContext, map: PmsMapData, zoom = 1, snap: Partial<EditorSnapSettings> = FREE) {
+/** `panel` stands beside it on the page. */
+export async function openEditor(t: TestContext, map: PmsMapData, zoom = 1, snap: Partial<EditorSnapSettings> = FREE,
+  panel: (editor: ReturnType<typeof useEditorController>) => ReactNode = () => null) {
   const server = serve({ '/api/editor/assets': { sceneries: [], textures: [], prefabs: [] } });
   t.after(server.restore);
   let editor!: ReturnType<typeof useEditorController>;
@@ -37,7 +39,7 @@ export async function openEditor(t: TestContext, map: PmsMapData, zoom = 1, snap
   let draw!: () => Promise<void>;
   const Host = () => {
     editor = useEditorController({ layers, onChangeLayers: next => { layers = next; }, onMetaUpdated: () => {} });
-    return null;
+    return editor.snapshot ? panel(editor) : null;
   };
   const page = await render(createElement(Host));
   draw = () => page.rerender(createElement(Host));

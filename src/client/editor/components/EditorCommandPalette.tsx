@@ -102,52 +102,52 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
       },
       {
         id: 'act_image_trace',
-        label: t('Image → Polygons Vectorizer & Blueprint Underlay'),
-        category: t('Transform & Geometry'),
+        label: t('Image to polygons'),
+        category: t('Moving, turning and shapes'),
         run: onOpenImageTrace,
       },
       {
         id: 'act_grass_crust',
-        label: t('Generate Grass Surface Crust on Top Edges'),
-        category: t('Transform & Geometry'),
+        label: t('Add a top layer to the upper edges'),
+        category: t('Moving, turning and shapes'),
         run: onApplyGrassCrust,
       },
       {
         id: 'act_relief_shade',
-        label: t('Auto-Shade 3D Sun Relief on Polygons'),
-        category: t('Transform & Geometry'),
+        label: t('3D shading of polygons'),
+        category: t('Moving, turning and shapes'),
         run: onApplyReliefShading,
       },
       {
         id: 'act_subdivide',
-        label: t('Subdivide Selected Polygons (1 → 4)'),
-        category: t('Transform & Geometry'),
+        label: t('Divide the selected polygons (1 → 4)'),
+        category: t('Moving, turning and shapes'),
         needs: 'polygons',
         run: onSubdividePolygons,
       },
       {
         id: 'act_proc_island',
-        label: t('Generate Procedural Floating Island / Rock'),
-        category: t('Transform & Geometry'),
+        label: t('Make an island or a rock'),
+        category: t('Moving, turning and shapes'),
         run: onGenerateIsland,
       },
       {
         id: 'act_symmetry',
-        label: t('Horizontal Symmetry & Mirror'),
-        category: t('Transform & Geometry'),
+        label: t('Mirror and symmetry'),
+        category: t('Moving, turning and shapes'),
         run: onOpenSymmetry,
       },
       {
         id: 'act_world_uv',
-        label: t('World-align UVs'),
-        category: t('Transform & Geometry'),
+        label: t('Align the texture to the map'),
+        category: t('Moving, turning and shapes'),
         needs: 'polygons',
         run: onWorldAlignUvs,
       },
       {
         id: 'act_flip_winding',
         label: t('Make polygons clockwise'),
-        category: t('Transform & Geometry'),
+        category: t('Moving, turning and shapes'),
         run: onFlipWinding,
       },
       {
@@ -189,7 +189,7 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
       },
       {
         id: 'act_toggle_grid_snap',
-        label: t('Toggle Grid Snap'),
+        label: t('Snap to the grid, on or off'),
         category: t('Snapping'),
         shortcut: 'G',
         run: () => onChangeSnap({ ...snap, snapToGrid: !snap.snapToGrid }),
@@ -202,25 +202,25 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
       })),
       {
         id: 'view_wireframe',
-        label: t('Toggle Polygon Wireframe'),
+        label: t('Show or hide the wireframe'),
         category: t('Layers'),
         run: () => onChangeLayers({ ...layers, showWireframe: !layers.showWireframe }),
       },
       {
         id: 'view_outline',
-        label: t('Toggle Terrain Outline'),
+        label: t('Show or hide the terrain outline'),
         category: t('Layers'),
         run: () => onChangeLayers({ ...layers, showOutline: !layers.showOutline }),
       },
       {
         id: 'view_polytypes',
-        label: t('Toggle Polygon Physics Overlay'),
+        label: t('Show or hide polygon types'),
         category: t('Layers'),
         run: () => onChangeLayers({ ...layers, showPolyTypes: !layers.showPolyTypes }),
       },
       {
         id: 'view_waypoints',
-        label: t('Toggle Bot Waypoints Overlay'),
+        label: t('Show or hide bot paths'),
         category: t('Layers'),
         run: () => onChangeLayers({ ...layers, showWaypoints: !layers.showWaypoints }),
       },
@@ -233,13 +233,13 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
         },
         {
           id: 'panel_validation',
-        label: t('Open live map validation report'),
+        label: t('Open the check of the map'),
         category: t('Panels'),
         run: () => onSelectRightTab('validation'),
       },
       {
         id: 'panel_history',
-        label: t('Open Undo / Redo History timeline'),
+        label: t('Open the history of changes'),
         category: t('Panels'),
         run: () => onSelectRightTab('history'),
       },
@@ -273,5 +273,5 @@ export const EditorCommandPalette: React.FC<EditorCommandPaletteProps> = ({
   ]);
 
   const commands = useMemo(() => actions.map(({ needs, ...action }) => ({ ...action, missing: missingFor(needs, selection) })), [actions, selection]);
-  return <CommandPalette open={open} onClose={onClose} commands={commands} placeholder={t('Type a command, tool, or shortcut...')} />;
+  return <CommandPalette open={open} onClose={onClose} commands={commands} placeholder={t('Type a command, a tool or a shortcut...')} />;
 };

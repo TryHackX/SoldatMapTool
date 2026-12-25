@@ -1,8 +1,8 @@
 import {
-  computePolygonNormals,
   createPolygonFromPoints,
   earClipTriangulate,
   polygonSignedArea2,
+  rebuildPolygonGeometry,
 } from './pmsCompiler';
 import { PmsMapData, PmsPolygon, PmsVertex } from './pmsParser';
 import type { Point } from './polygonGeometry';
@@ -346,23 +346,6 @@ export function subdividePolygons(
     },
   });
 
-  const makeSub = (
-    verts: [PmsVertex, PmsVertex, PmsVertex],
-    polyType: number,
-    bounciness: number
-  ): PmsPolygon => {
-    const ordered: [PmsVertex, PmsVertex, PmsVertex] =
-      polygonSignedArea2(verts[0], verts[1], verts[2]) >= 0
-        ? verts
-        : [verts[0], verts[2], verts[1]];
-    const { normals, bounciness: b } = computePolygonNormals({
-      vertices: ordered,
-      polyType,
-      bounciness,
-    });
-    return { vertices: ordered, normals, polyType, bounciness: b };
-  };
-
   const nextPolygons: PmsPolygon[] = [];
   const newIndices: number[] = [];
 
@@ -382,9 +365,9 @@ export function subdividePolygons(
       [m20, m12, v2],
       [m01, m12, m20],
     ];
-    for (const s of subs) {
+    for (const vertices of subs) {
       newIndices.push(nextPolygons.length);
-      nextPolygons.push(makeSub(s, poly.polyType, poly.bounciness));
+      nextPolygons.push(rebuildPolygonGeometry({ ...poly, vertices, raw: undefined }));
     }
   }
 

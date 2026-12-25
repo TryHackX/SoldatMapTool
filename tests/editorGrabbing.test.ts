@@ -422,6 +422,21 @@ test('when one corner has met, the others that all but fit are closed too, and n
   assert.deepEqual(xs(kept.map, 2), [[100, 0], [200, 0], [100, 1.5]], 'a corner shared already is not taken twice');
 });
 
+test('corners of the moved piece that lie on each other but for a hair go to the same place', async t => {
+  // The two moved triangles share a corner that was rounded differently in each: 300 and 300.3
+  const standing = triangle([0, 0], [100, 0], [0, 100]);
+  const editor = await openEditor(t, mapOf({ polygons: [standing, triangle([300, 0], [400, 0], [400, 100]), triangle([300.3, 0.2], [400, 100], [300, 101])] }), 1, { ...FREE, ...SNAP });
+  await editor.select({ polygons: [1, 2] });
+  await editor.drag([390, 10], [191, 10]);
+  assert.deepEqual([xs(editor.map, 1)[0], xs(editor.map, 2)[0]], [[100, 0], [100, 0]], 'no seam opens between them');
+
+  // The same distance inside one polygon stays, or the polygon would be flat
+  const thin = await openEditor(t, mapOf({ polygons: [standing, triangle([300, 0], [400, 0], [300, 0.4])] }), 1, { ...FREE, ...SNAP });
+  await thin.select({ polygons: [1] });
+  await thin.drag([380, 0.05], [181, 0.05]);
+  assert.deepEqual(xs(thin.map, 1), [[100, 0], [200, 0], [100, 0.4]].map(([x, y]) => [x, y]));
+});
+
 test('a broken corner far outside does not stop the search for corners that meet', async t => {
   const editor = await openEditor(t, mapOf({ polygons: [triangle([0, 0], [1e20, 0], [0, 1e20]), triangle([300, 0], [400, 0], [300, 100])] }), 1, { ...FREE, ...SNAP });
   await editor.select({ polygons: [1] });

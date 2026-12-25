@@ -6,7 +6,7 @@ import { t, tp, tText } from '../i18n';
 import { formatBytes } from '../utils/mapCache';
 import { useMapThumbnail } from '../utils/useMapThumbnail';
 import { QualityBadge } from './QualityBadge';
-import { StarsShown } from './StarPicker';
+import { StarPicker } from './StarPicker';
 
 export const LIST_ROW_HEIGHT = 46;
 export const GRID_ROW_HEIGHT = 172;
@@ -19,6 +19,8 @@ interface MapRowProps {
   estimate?: QualityHint;
   onSelect: (index: number, map: MapCompactEntry) => void;
   onTick: (index: number, map: MapCompactEntry, shiftKey: boolean) => void;
+  /** A click on the stars. It does not open the map. */
+  onRate: (map: MapCompactEntry, rating: number) => void;
   /** The right button on the row */
   onMenu: (index: number, map: MapCompactEntry, at: { x: number; y: number }) => void;
 }
@@ -56,17 +58,20 @@ function FoundIn({ map }: { map: MapCompactEntry }) {
 }
 
 /** The AI's estimate above the owner's stars, as in the ratings window */
-function Ratings({ map, estimate, className }: { map: MapCompactEntry; estimate?: QualityHint; className: string }) {
+function Ratings({ map, estimate, onRate, className }: Pick<MapRowProps, 'map' | 'estimate' | 'onRate'> & { className: string }) {
   return (
-    <span className={className}>
-      <span className="min-h-3.5 leading-3.5"><QualityBadge hint={estimate} rated={!!map.rating} narrow /></span>
-      <StarsShown value={map.rating} size={10} />
+    <span className={className} onClick={(e) => e.stopPropagation()}>
+      <span className="min-h-3.5 leading-3.5">
+        {map.excluded ? <span className="text-[10px] text-rose-300" title={t('Excluded from training')}>{t('excluded')}</span>
+          : <QualityBadge hint={estimate} rated={!!map.rating} narrow />}
+      </span>
+      <StarPicker value={map.rating ?? 0} size={12} tight label={t('Rating of {name}', { name: map.baseName })} onPick={(rating) => onRate(map, rating)} />
     </span>
   );
 }
 
 export const MapListRow = memo(function MapListRow(props: MapRowProps) {
-  const { map, index, isActive, ticked, estimate, onSelect, onTick } = props;
+  const { map, index, isActive, ticked, estimate, onSelect, onTick, onRate } = props;
   return (
     <div
       onClick={() => onSelect(index, map)}
@@ -93,14 +98,14 @@ export const MapListRow = memo(function MapListRow(props: MapRowProps) {
           <div className="flex items-center gap-1.5">
             <span className="font-mono text-xs font-medium truncate" title={map.baseName}>{map.baseName}</span>
             {map.missingAssetsCount > 0 && (
-              <span title={t('Missing assets: {n}', { n: map.missingAssetsCount })} className="shrink-0">
+              <span title={t('Missing files: {n}', { n: map.missingAssetsCount })} className="shrink-0">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
               </span>
             )}
             {map.duplicateCount > 1 && (
               <span
-                title={tp(map.duplicateCount, 'Found {n} copy with matching map and artwork content',
-                  'Found {n} copies with matching map and artwork content')}
+                title={tp(map.duplicateCount, 'The library has {n} exact copy of this map',
+                  'The library has {n} exact copies of this map')}
                 className="text-orange-400 shrink-0"
               >
                 <Copy className="w-3 h-3" />
@@ -110,7 +115,7 @@ export const MapListRow = memo(function MapListRow(props: MapRowProps) {
               <span
                 title={
                   map.limitViolationCount > 0
-                    ? t("The map exceeds Soldat engine limits (e.g. > 500 sceneries) and won't load in game")
+                    ? t("The map is over the limits of the game (e.g. more than 500 sceneries), so Soldat won't load it")
                     : t('The PMS file is partially damaged')
                 }
                 className="text-red-400 shrink-0"
@@ -122,7 +127,7 @@ export const MapListRow = memo(function MapListRow(props: MapRowProps) {
           <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap text-[10px] text-zinc-500 font-mono">
             {map.foundIn ? <FoundIn map={map} /> : <>
               {map.isVanillaMap ? (
-                <span className="text-sky-300">{t('Vanilla')}</span>
+                <span className="text-sky-300">{t('From the game')}</span>
               ) : map.customAssetsCount > 0 ? (
                 <span title={t('Custom files to pack: {n}', { n: map.customAssetsCount })} className="text-emerald-300">+{map.customAssetsCount}</span>
               ) : null}
@@ -135,13 +140,13 @@ export const MapListRow = memo(function MapListRow(props: MapRowProps) {
           </div>
         </div>
       </div>
-      <Ratings map={map} estimate={estimate} className="flex shrink-0 flex-col items-end" />
+      <Ratings map={map} estimate={estimate} onRate={onRate} className="flex shrink-0 flex-col items-end" />
     </div>
   );
 });
 
 export const MapGridCard = memo(function MapGridCard(props: MapRowProps) {
-  const { map, index, isActive, ticked, estimate, onSelect, onTick } = props;
+  const { map, index, isActive, ticked, estimate, onSelect, onTick, onRate } = props;
   const { url: thumbUrl, failed: thumbFailed } = useMapThumbnail(map.id, map.crc32, map.hasThumbnail);
 
   return (
@@ -165,7 +170,7 @@ export const MapGridCard = memo(function MapGridCard(props: MapRowProps) {
           <img src={thumbUrl} alt={map.baseName} className="w-full h-full object-cover" decoding="async" />
         ) : (
           <span className="text-[10px] font-mono text-white/60 bg-black/40 px-2 py-0.5 rounded">
-            {thumbFailed ? t('No preview') : t('GPU rendering...')}
+            {thumbFailed ? t('No preview') : t('Drawing...')}
           </span>
         )}
 
@@ -180,7 +185,7 @@ export const MapGridCard = memo(function MapGridCard(props: MapRowProps) {
 
         {map.missingAssetsCount > 0 && (
           <span
-            title={t('Missing graphics files: {n}', { n: map.missingAssetsCount })}
+            title={t('Missing pictures: {n}', { n: map.missingAssetsCount })}
             className="absolute top-1.5 left-1.5 bg-amber-500/90 text-zinc-950 px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5"
           >
             <AlertTriangle className="w-3 h-3" />
@@ -199,11 +204,11 @@ export const MapGridCard = memo(function MapGridCard(props: MapRowProps) {
           <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: map.badgeColor }} />
           <span className="font-mono text-xs font-medium text-zinc-100 truncate" title={map.baseName}>{map.baseName}</span>
         </div>
-        <Ratings map={map} estimate={estimate} className="flex flex-wrap items-center justify-between" />
+        <Ratings map={map} estimate={estimate} onRate={onRate} className="flex flex-wrap items-center justify-between" />
         <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-400">
           {map.foundIn ? <FoundIn map={map} /> : <>
             {map.isVanillaMap ? (
-              <span className="text-sky-400">{t('Vanilla')}</span>
+              <span className="text-sky-400">{t('From the game')}</span>
             ) : (
               <span className="truncate text-emerald-400">{t('Custom ({n})', { n: map.customAssetsCount })}</span>
             )}

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowRight, ChartNoAxesCombined, X } from 'lucide-react';
 import { headline, type LearningKind, type LearningScore, type MatchedScore, type TrainingHistory, type TrainingResult } from '@shared/trainingResults';
 import { locale,t } from '../i18n';
-import { EXTRA_NAMES, extraMode } from '@shared/trainingLabels';
+import { MODE_NAMES, type TrainingMode } from '@shared/trainingLabels';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { sceneryLabel } from './sceneryTerms';
 import { acknowledge, changeLabel, kindLabel, learningSections, type ResultKind } from './LearningTools';
@@ -13,9 +13,9 @@ const percent=(n:number,total:number)=>(n/total).toLocaleString(locale,{style:'p
 const shade=(s:MatchedScore)=>s.fixed>s.lost?'text-emerald-300':s.fixed<s.lost?'text-amber-300':'text-zinc-300';
 function category(kind:LearningKind,name:string) {
   if(kind==='scenery')return sceneryLabel(name);
-  if(extraMode(name))return t(EXTRA_NAMES[name]);
-  return new Map([['ctf','CTF'],['symmetric','DM'],['climb','Climb'],['rscs','RSCS'],
-    ['trenchwars','TW'],['other',t('Other')],['exclude',t('Excluded')]]).get(name)??name;
+  if(name==='exclude')return t('Excluded');
+  const mode=MODE_NAMES[name as TrainingMode];
+  return mode?t(mode):name;
 }
 
 function Comparison({score}:{score:MatchedScore}){
@@ -36,7 +36,7 @@ function Comparison({score}:{score:MatchedScore}){
 
 function Scores({score,kind}:{score:LearningScore;kind:LearningKind}){
   const [all,setAll]=useState(false);
-  if(!score.total)return <p className="text-zinc-400">{t('No independent examples in this run.')}</p>;
+  if(!score.total)return <p className="text-zinc-400">{t('This training has no examples set aside for the test.')}</p>;
   const labels=score.classes;
   const name=(key:string)=>category(kind,key);
   const items=all?labels:labels.slice(0,6);
@@ -67,7 +67,7 @@ function Scores({score,kind}:{score:LearningScore;kind:LearningKind}){
         {all?t('Show less'):t('All categories · {n}',{n:labels.length})}</button>}
     </div>
     {!!score.confusions.length&&<div className="space-y-1 border-t border-zinc-700/70 pt-3">
-      <h4 className="mb-1.5 font-semibold text-zinc-300">{t('Frequent mistakes · reference → AI answer')}</h4>
+      <h4 className="mb-1.5 font-semibold text-zinc-300">{t('Frequent mistakes · right category → answer of the AI')}</h4>
       {score.confusions.map(({actual,predicted,count})=><div key={actual+'/'+predicted} className="flex items-center gap-2 text-zinc-300">
         <span>{name(actual)}</span><ArrowRight size={13} className="shrink-0 text-zinc-500"/>
         <span className="text-amber-200">{name(predicted)}</span><span className="ml-auto tabular-nums">× {count}</span>
@@ -78,38 +78,38 @@ function Scores({score,kind}:{score:LearningScore;kind:LearningKind}){
 
 function Report({kind,item}:{kind:LearningKind;item:TrainingResult}){
   const {weak,owner}=item,score=headline(item);
-  const review=kind==='maps'?t('Visual review · CTF and Climb'):t('Artwork content recognition');
+  const review=kind==='maps'?t('Visual review · CTF and Climb'):t('Recognising what pictures show');
   const others=[...(score===item.score?[]:[{title:review,score:item.score,
     note:kind==='maps'?t('Always the same files, reviewed once. They are few, so one answer changes the result a lot.'):t('Also the pictures you have not reviewed yourself.')}]),
-    ...(weak?[{title:t('Source labels · mostly automatic'),note:t('Agreement with source labels is approximate. Their rules can misclassify maps.'),score:weak}]:[])];
+    ...(weak?[{title:t('Categories from before · mostly automatic'),note:t('This is the agreement with the categories the maps had before. The rules that gave them can be wrong.'),score:weak}]:[])];
   return <div className="space-y-4">
     <section className="space-y-2 rounded-lg border border-cyan-900 bg-cyan-950/25 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-semibold text-cyan-100">{score===owner?t('Test on your labels'):review}</h3>
+          <h3 className="font-semibold text-cyan-100">{score===owner?t('Test on your categories'):review}</h3>
           {!!score.total&&<p className="text-zinc-300">{t('Correct · {correct} of {total}',{correct:score.correct,total:score.total})}</p>}
         </div>
         {!!score.total&&<strong className="text-2xl tabular-nums text-cyan-200">{percent(score.correct,score.total)}</strong>}
       </div>
       {!score.matched&&!!score.total&&<p className="text-zinc-400">{item.previousTime?
-        t('No shared test examples with the same labels.'):t('Baseline for the next run of this test.')}</p>}
+        t('There are no common examples with the same categories.'):t('This is the first measurement. After the next training you see how the result changed.')}</p>}
       {item.previousTime&&score.matched&&<p className="text-zinc-400">
-        {t('Compared with {date}. Only shared examples with unchanged labels count.',{date:date(item.previousTime)})}
+        {t('Compared with {date}. Only examples count that are in both and kept their category.',{date:date(item.previousTime)})}
       </p>}
-      {score===owner&&<p className="text-zinc-400">{t('Only your labels held out for testing are counted here. Samples may also appear in other tests.')}</p>}
+      {score===owner&&<p className="text-zinc-400">{t('Only categories you gave and that were set aside for the test count here. The same examples can also be in the other tests.')}</p>}
     </section>
     <Scores score={score} kind={kind}/>
     <div className="border-t border-zinc-700 pt-3 leading-relaxed">
       <h3 className="font-semibold text-white">{t('What went into this training run')}</h3>
       <p className="text-zinc-300">{kind==='maps'?t('Usable maps · {n}',{n:item.used.toLocaleString(locale)}):
-        t('Artwork analysed · {n}',{n:item.used.toLocaleString(locale)})}
+        t('Pictures analysed · {n}',{n:item.used.toLocaleString(locale)})}
         {' · '}{t('Changed reviews · {n}',{n:item.changes})}</p>
       {!!item.topics.length&&<p>{t('Categories in edited files')} · {item.topics.slice(0,6).map(x=>category(kind,x.label)+' × '+x.count).join(' · ')}</p>}
       {kind==='scenery'&&<p className="text-zinc-300">{t('Similar graphics using your examples · {n}',{n:item.transfers??0})}</p>}
       <p className="mt-1 text-zinc-400">{kind==='maps'?
-        t('Test maps come from separate families. Copies and mirrored terrain are omitted. The final model then trains on the full library.'):
-        t('Each test graphic is predicted without training on its group of copies and mirrors. This checks the content suggestion only.')}</p>
-      {score.total<30&&score.total>0&&<p className="text-amber-200">{t('Small sample. A few answers can change the score considerably.')}</p>}
+        t('Whole map families are set aside for the test, without copies and mirrored terrain. After the test the model learns from the whole library.'):
+        t('Every picture of the test is guessed without having learned from it, its copies or its mirror images. Only the guess of what it shows is tested.')}</p>
+      {score.total<30&&score.total>0&&<p className="text-amber-200">{t('There are few examples. Some single answers can change the result a lot.')}</p>}
     </div>
     <div className="space-y-2">
       {others.map(({title,note,score:s})=>!!s.total&&<details key={title} className="rounded-md border border-zinc-700 p-3">
@@ -117,7 +117,7 @@ function Report({kind,item}:{kind:LearningKind;item:TrainingResult}){
         <p className="mb-3 mt-2 text-zinc-400">{note}</p>
         <Scores score={s} kind={kind}/>
       </details>)}
-      {!owner&&<p className="text-zinc-400">{t('No independent test on your own labels yet.')}</p>}
+      {!owner&&<p className="text-zinc-400">{t('There is no separate test on your own categories yet.')}</p>}
     </div>
   </div>;
 }

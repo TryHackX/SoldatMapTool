@@ -3,16 +3,19 @@ import { memoIgnoringCallbacks } from '../editor/memoIgnoringCallbacks';
 import type {
   MapQueryRequest,
   ModeGroupCountItem,
+  OwnWordFilter,
   SourceCountItem,
   StatusFilterMode,
   UnavailableSource,
   UserTagCount,
 } from '@shared/apiTypes';
-import { AlertTriangle, Ban, Bot, ChevronDown, ChevronRight, CircleDot, CloudRain, Copy, HardDrive, Search, Star, Tag, Tags } from 'lucide-react';
+import { AlertTriangle, Ban, Bot, ChevronDown, ChevronRight, CircleDot, CloudRain, Copy, HardDrive, Search, Star, Tag, Tags, UserCheck } from 'lucide-react';
+import { OWN_WORDS } from '@shared/savedViews';
 import { locale, t, tName, tr } from '../i18n';
-import { prefixName, statusName, WEATHERS, type ExtraFilterState, type SidebarView } from '../utils/useLibraryFilters';
+import { ownWordName, prefixName, statusName, WEATHERS, type ExtraFilterState, type SidebarView } from '../utils/useLibraryFilters';
 import { AiCategoryList } from './AiCategoryList';
 import { MenuItem } from './Menu';
+import { SavedViews, type SavedViewsProps } from './SavedViews';
 import { SidebarRow } from './SidebarRow';
 
 const RATINGS = [0, 1, 2, 3, 3.5, 4, 4.5];
@@ -20,7 +23,7 @@ const HEADING = 'text-[10px] font-semibold uppercase tracking-wider text-zinc-50
 /** Longer built-in names are cut off beside their number: the row shows the short one and the tooltip the whole one */
 const LONGEST_NAME = 22;
 
-interface PrefixSidebarProps {
+interface PrefixSidebarProps extends SavedViewsProps {
   totalMaps: number;
   customMapsCount: number;
   vanillaMapsCount: number;
@@ -61,6 +64,9 @@ interface PrefixSidebarProps {
   onToggleAiCategory: (id: string, multi: boolean) => void;
   aiMinStars: number;
   onChangeAiMinStars: (value: number) => void;
+  /** Maps he has rated, has excluded, or neither */
+  ownWord?: OwnWordFilter;
+  onChangeOwnWord: (word?: OwnWordFilter) => void;
   aiRefreshKey: unknown;
 
   view: SidebarView;
@@ -122,9 +128,12 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
   onToggleAiCategory,
   aiMinStars,
   onChangeAiMinStars,
+  ownWord,
+  onChangeOwnWord,
   aiRefreshKey,
   view: { tab: navTab, groups: expandedGroups, search: prefixQuery, problems: problemsOpen, moreFilters: filtersOpen },
   onChangeView,
+  ...savedViews
 }: PrefixSidebarProps) {
 
   // Names are matched as displayed (in the active language)
@@ -174,12 +183,21 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
 
         <label className="flex items-center gap-2 text-xs text-zinc-300" title={t("Your rating counts. Where you gave none, the AI's estimate does.")}>
           <Star className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-          <span className="shrink-0">{t('Rating')}</span>
+          <span className="shrink-0">{t('Stars')}</span>
           <select value={aiMinStars} onChange={(e) => onChangeAiMinStars(Number(e.target.value))}
             className={`min-w-0 flex-1 rounded border bg-zinc-950 px-1.5 py-0.5 text-zinc-200 focus:outline-none focus:border-emerald-500/60 ${aiMinStars > 0 ? 'border-emerald-500/40' : 'border-zinc-800'}`}>
             {(RATINGS.includes(aiMinStars) ? RATINGS : [...RATINGS, aiMinStars].sort()).map((n) => (
               <option key={n} value={n}>{n === 0 ? t('Any') : t('At least {n} ★', { n: n.toLocaleString(locale) })}</option>
             ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs text-zinc-300" title={t('Unrated are the maps without your stars that you have not excluded either.')}>
+          <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+          <span className="shrink-0">{t('Your rating')}</span>
+          <select aria-label={t('Your rating')} value={ownWord ?? ''} onChange={(e) => onChangeOwnWord(OWN_WORDS.find((word) => word === e.target.value))}
+            className={`min-w-0 flex-1 rounded border bg-zinc-950 px-1.5 py-0.5 text-zinc-200 focus:outline-none focus:border-emerald-500/60 ${ownWord ? 'border-emerald-500/40' : 'border-zinc-800'}`}>
+            <option value="">{t('All maps')}</option>
+            {OWN_WORDS.map((word) => <option key={word} value={word}>{ownWordName(word)}</option>)}
           </select>
         </label>
 
@@ -238,6 +256,7 @@ export const PrefixSidebar = memoIgnoringCallbacks(function PrefixSidebar({
             {t('Map folder {name} cannot be read, so its maps are not in the list.', { name: tName(source.label) })}
           </p>
         ))}
+        <SavedViews {...savedViews} />
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col p-2.5 border-b border-zinc-800/80">

@@ -21,10 +21,11 @@ export interface RatingFilters {
   disagreement: boolean;
   stale: boolean;
   excludedCopies: boolean;
+  mistakes: boolean;
 }
 export const NO_FILTERS: RatingFilters = {
   scope: 'results', search: '', show: '', category: '', order: '', labels: '', stars: '', mode: '', aiMode: '', suggested: '', candidates: '',
-  noPrefix: false, needsReview: false, uncertain: false, disagreement: false, stale: false, excludedCopies: false,
+  noPrefix: false, needsReview: false, uncertain: false, disagreement: false, stale: false, excludedCopies: false, mistakes: false,
 };
 const keys = Object.keys(NO_FILTERS) as (keyof RatingFilters)[];
 /** The filters behind "More filters" */
@@ -50,6 +51,7 @@ function facts(filters: RatingFilters, key: keyof RatingFilters, excludes: (cate
     case 'uncertain': return { category: false, excluded: false };
     case 'candidates': return { category: false, excluded: false, fresh: true };
     case 'excludedCopies': return { category: false, stars: false, excluded: false, fresh: true };
+    case 'mistakes': return { category: true, excluded: false, fresh: true };
     case 'stale': return { category: false, stars: false, excluded: false, fresh: false };
     default: return {};
   }

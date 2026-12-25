@@ -1,7 +1,7 @@
 import { polygonFaults } from '@shared/mapValidator';
 import type { PmsMapData, PmsPolygon } from '@shared/pmsParser';
-import { polygonSignedArea2 } from '@shared/polygonGeometry';
-import { removeSceneryStyles } from '@shared/sceneryDependencies';
+import { pointInTriInclusive, polygonSignedArea2 } from '@shared/polygonGeometry';
+import { propsWithScenery, removeSceneryStyles } from '@shared/sceneryDependencies';
 import { smoothEdges, type SmoothEdge } from '@shared/smoothEdges';
 import { TriangleGrid } from '@shared/triangleGrid';
 import { deleteSelection, emptySelection, repairPolygonNormals } from './EditorDocument';
@@ -30,13 +30,19 @@ function widthOf({ vertices: [a, b, c] }: PmsPolygon): number {
 /** Tells whether opaque ground lies over the whole soft line of a side. The triangles that may go are no ground. */
 function hiddenEdges(polygons: ReadonlyArray<PmsPolygon>, going: ReadonlySet<number>) {
   const ground = new TriangleGrid(polygons, polygons.flatMap((p, i) => (p.polyType !== 24 && p.polyType !== 25 && !going.has(i) && opaque(p) ? [i] : [])));
+  // The next point mostly lies on the same triangle as the one before
+  let last = -1;
+  const covered = (x: number, y: number) => {
+    if (last < 0 || !pointInTriInclusive(x, y, ...polygons[last].vertices)) last = ground.findContaining(x, y);
+    return last >= 0;
+  };
   return ({ a, b }: SmoothEdge): boolean => {
     const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
     if (length < 0.001) return true;
     const steps = Math.min(1000, Math.ceil(length));
-    for (let i = 0; i <= steps; i++) {
-      for (let side = -EDGE_REACH; side <= EDGE_REACH; side++) {
-        if (ground.findContaining(a.x + (dx * i) / steps - (dy / length) * side, a.y + (dy * i) / steps + (dx / length) * side) < 0) return false;
+    for (let side = -EDGE_REACH; side <= EDGE_REACH; side++) {
+      for (let i = 0; i <= steps; i++) {
+        if (!covered(a.x + (dx * i) / steps - (dy / length) * side, a.y + (dy * i) / steps + (dx / length) * side)) return false;
       }
     }
     return true;
@@ -47,6 +53,10 @@ function hiddenEdges(polygons: ReadonlyArray<PmsPolygon>, going: ReadonlySet<num
 function removable(polygons: PmsPolygon[], map: PmsMapData, rows: number[], solidTexture: boolean): Set<number> {
   const gone = new Set(rows);
   if (!gone.size) return gone;
+  // The game fits the colours of the sky to the outermost corner of the map
+  const farthest = (i: number) => Math.max(...polygons[i].vertices.flatMap(v => [Math.abs(v.x), Math.abs(v.y)]));
+  const outermost = polygons.reduce((most, _, i) => (gone.has(i) ? most : Math.max(most, farthest(i))), 0);
+  for (const i of rows) if (farthest(i) > outermost) gone.delete(i);
   const hidden = solidTexture ? hiddenEdges(polygons, new Set(rows)) : () => false;
   const lines = (kept: number[]) => {
     const byPlace = new Map<string, SmoothEdge[]>();
@@ -92,7 +102,9 @@ export function safeRepairs(map: PmsMapData, missing: (file: string) => boolean,
   const gone = [...removable(polygons, map, [...empty, ...copies], solidTexture)];
   let repaired = gone.length ? deleteSelection(nextMap, { ...emptySelection(), polygons: gone }) : nextMap;
   const used = new Set(map.props.map(prop => prop.style));
-  const unused = new Set(map.scenery.flatMap((entry, i) => (!used.has(i + 1) && missing(entry.filename) ? [i + 1] : [])));
+  // With a placed scenery of a wrong picture number the list cannot be put in order
+  const listInOrder = !propsWithScenery(map).lostCount;
+  const unused = new Set(map.scenery.flatMap((entry, i) => (listInOrder && !used.has(i + 1) && missing(entry.filename) ? [i + 1] : [])));
   if (unused.size) repaired = { ...repaired, ...removeSceneryStyles(repaired, unused) };
   const emptyGone = gone.filter(i => empty.has(i)).length;
   return { map: repaired, normals: fixed, empty: emptyGone, copies: gone.length - emptyGone, scenery: unused.size };

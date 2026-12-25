@@ -118,7 +118,7 @@ export class SoldatMapEditorService {
       const root = this.scanner.getResolver().getRoot();
       if (!root || !fs.existsSync(root)) {
         throw new WorkshopError(
-          t('The Soldat game folder is not configured — choose Exports or a custom folder.'),
+          t('The Soldat game folder is not set. Choose the exports folder or one of your own.'),
           400
         );
       }
@@ -177,12 +177,12 @@ export class SoldatMapEditorService {
     sanitizeMapBaseName(baseName, exists);
 
     if (!req.pmsBase64 || typeof req.pmsBase64 !== 'string') {
-      throw new WorkshopError(t('Missing PMS map payload.'), 400);
+      throw new WorkshopError(t('There is no map to save.'), 400);
     }
 
     const bytes = Buffer.from(req.pmsBase64, 'base64');
     if (bytes.byteLength < 100) {
-      throw new WorkshopError(t('Invalid or empty PMS map data.'), 400);
+      throw new WorkshopError(t('The map file is empty or damaged.'), 400);
     }
 
     let parsed;
@@ -191,7 +191,7 @@ export class SoldatMapEditorService {
       if (parsed.parseWarnings.length) throw new Error(parsed.parseWarnings.join(' · '));
     } catch (err) {
       throw new WorkshopError(
-        t('Refusing to save invalid PMS binary: {error}', {
+        t('Not saved: the map file would be damaged. {error}', {
           error: tText(err instanceof Error ? err.message : String(err)),
         }),
         400
@@ -201,7 +201,7 @@ export class SoldatMapEditorService {
     const violations = checkSoldatMapLimits(mapLimitCounts(parsed));
     if (violations.length > 0) {
       throw new WorkshopError(
-        t('Cannot save map because it exceeds Soldat engine limits ({limits}).', {
+        t('The map cannot be saved, because it is over the limits of the game ({limits}).', {
           limits: violations.map((v) => `${t(v.label)}: ${v.value} > ${v.limit}`).join(', '),
         }),
         400
@@ -220,12 +220,12 @@ export class SoldatMapEditorService {
       return problems;
     })();
     if (gameplay.length) {
-      throw new WorkshopError(t('Refusing to save invalid PMS binary: {error}', { error: gameplay.join(' · ') }), 400);
+      throw new WorkshopError(t('Not saved: the map file would be damaged. {error}', { error: gameplay.join(' · ') }), 400);
     }
 
     if (exists && !req.confirmOverwrite) {
       throw new WorkshopError(
-        t('File {file} already exists in the target folder. Confirm the overwrite to continue.', {
+        t('File {file} is already in that folder. Confirm that it may be replaced.', {
           file: fileName,
         }),
         409
@@ -291,11 +291,11 @@ export class SoldatMapEditorService {
   // Earlier saves of a map (data/editor-versions/) and discarded drafts
   // ---------------------------------------------------------------------------
 
-  private keepVersion(file: string, next: Uint8Array): void {
+  private keepVersion(file: string, next: Uint8Array, needed?: string): void {
     const stat = fs.statSync(file, { throwIfNoEntry: false });
     if (!stat) return;
     const before = fs.readFileSync(file);
-    if (Buffer.compare(before, next) !== 0) this.versions.keep(file, before, stat.mtimeMs);
+    if (Buffer.compare(before, next) !== 0) this.versions.keep(file, before, stat.mtimeMs, needed);
   }
 
   /**
@@ -326,8 +326,9 @@ export class SoldatMapEditorService {
   public async putBackVersion(id: string, documentId?: string): Promise<EditorSaveResponse> {
     const { file, bytes } = this.versions.open(id), sourceMapId = this.scanner.mapIdAt(file);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    this.keepVersion(file, bytes);
+    this.keepVersion(file, bytes, id);
     const records = this.writeMap(file, bytes, { sourceMapId, documentId }, false);
+    this.versions.trim(file);
     if (sourceMapId !== undefined) await this.scanner.scanAsync(true);
     return {
       baseName: path.basename(file, '.pms'),
@@ -399,7 +400,7 @@ export class SoldatMapEditorService {
     }
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
     const metadata = readStudioProjectData(raw);
-    if (!metadata) throw new WorkshopError(t('The tunnel editing data in this project is invalid.'), 400);
+    if (!metadata) throw new WorkshopError(t('The tunnel stored in this project is damaged.'), 400);
     return {
       ...metadata,
       draftId: String(raw.draftId),
@@ -421,17 +422,17 @@ export class SoldatMapEditorService {
 
   public saveDraft(
     draftId: string,
-    body: { sourceMapId?: string | null; openedMapId?: unknown; sourceBaseName?: string | null; mapAiMode?: unknown; drawing?: unknown; baseName: string; pmsBase64: string; tunnels?: unknown; sketch?: unknown; projectFile?: boolean; assetMapId?: unknown }
+    body: { sourceMapId?: string | null; openedMapId?: unknown; sourceBaseName?: string | null; mapAiMode?: unknown; drawing?: unknown; baseName: string; pmsBase64: string; tunnels?: unknown; sketch?: unknown; groups?: unknown; projectFile?: boolean; assetMapId?: unknown }
   ): EditorDraftSummary {
     const id = sanitizeSafeToken(draftId);
     const bytes = Buffer.from(String(body.pmsBase64 || ''), 'base64');
     if (bytes.byteLength < 88) {
-      throw new WorkshopError(t('Invalid or empty PMS map data.'), 400);
+      throw new WorkshopError(t('The map file is empty or damaged.'), 400);
     }
     const parsed = parsePmsFull(bytes);
 
     const metadata = readStudioProjectData(body);
-    if (!metadata) throw new WorkshopError(t('The tunnel editing data in this project is invalid.'), 400);
+    if (!metadata) throw new WorkshopError(t('The tunnel stored in this project is damaged.'), 400);
     fs.mkdirSync(this.draftsDir, { recursive: true });
     const summary: EditorDraftSummary = {
       draftId: id,

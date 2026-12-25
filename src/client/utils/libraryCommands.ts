@@ -1,5 +1,6 @@
 import type { IndexMetaResponse, MapCompactEntry, MapIndexEntry, MapSortField, StatusFilterMode } from '@shared/apiTypes';
 import { MOST_SELECTED } from '@shared/nearCopyTypes';
+import { OWN_WORDS, type SavedView } from '@shared/savedViews';
 import { TRAINING_MODES } from '@shared/trainingLabels';
 import type { LibraryToolsTab } from '../components/LibraryToolsModal';
 import type { WorkshopTab } from '../components/MapWorkshopModal';
@@ -10,20 +11,24 @@ import type { PaletteCommand } from './commandSearch';
 import { plain } from './commandSearch';
 import { jobRequest } from './jobRequest';
 import { aiCategoryName } from './modeNames';
-import { statusName, WEATHERS, type useLibraryFilters } from './useLibraryFilters';
+import { ownWordName, statusName, WEATHERS, type useLibraryFilters } from './useLibraryFilters';
 
 /** What the program does whether a map is edited or not */
-export function programCommands({ onSettings, onRestart, onNewMap, onOpenProject }: {
+export function programCommands({ onSettings, onRestart, onNewMap, onGallery, onOpenProject, onAddMaps }: {
   onSettings: (part?: SettingsPart) => void;
   /** Only when the program can start itself again */
   onRestart?: () => void;
   onNewMap: () => void;
+  onGallery: () => void;
   onOpenProject: () => void;
+  onAddMaps: () => void;
 }): PaletteCommand[] {
   const program = t('Program'), settings = t('Settings');
   return [
     { id: 'new', label: t('New map and Map AI'), category: program, words: t('draw, generate, create, empty map, artificial intelligence'), run: onNewMap },
+    { id: 'gallery', label: t('Gallery of drawings'), category: program, words: t('draw many, overnight, queue, stars, Map AI'), run: onGallery },
     { id: 'project', label: t('Open project file'), category: program, words: t('load, saved work'), run: onOpenProject },
+    { id: 'add-maps', label: t('Add maps from a ZIP, RAR or 7z'), category: program, words: t('download, pack, archive, import, new maps, unpack'), run: onAddMaps },
     { id: 'settings', label: settings, category: program, words: t('options, preferences'), run: () => onSettings() },
     { id: 'settings-problems', label: t('Problems'), category: settings, words: t('errors, messages, log, what works, Python, graphics card, help'), run: () => onSettings('problems') },
     { id: 'settings-sources', label: t('Extra map archives and collections (.pms)'), category: settings, words: t('folder, add maps, source, download, zip'), run: () => onSettings('sources') },
@@ -57,6 +62,8 @@ interface LibraryCommands {
   onEdit: () => void;
   onRename: () => void;
   onDelete: () => void;
+  /** Not given while there is nothing to undo */
+  onUndo?: () => void;
   onFavorite: () => void;
   onShowFile: () => void;
   onDrawOnPlan: () => void;
@@ -64,6 +71,9 @@ interface LibraryCommands {
   onCompareTicked: () => void;
   onDeleteTicked: () => void;
   onPack: () => void;
+  /** So many maps the list shows, and a pack of them */
+  shown: number;
+  onPackShown: () => void;
   onServer: () => void;
   onServerTicked: () => void;
   onTickAll: () => void;
@@ -71,6 +81,8 @@ interface LibraryCommands {
   onTogglePanel: (panel: 'sidebar' | 'inspector') => void;
   onViewMode: (mode: 'list' | 'grid') => void;
   onSort: (field: MapSortField) => void;
+  views: SavedView[];
+  onShowView: (view: SavedView) => void;
 }
 
 /** Everything the library can do, under the names its buttons and lists have */
@@ -94,13 +106,15 @@ export function libraryCommands(app: LibraryCommands): PaletteCommand[] {
     { id: 'prefixes', label: t('Manage prefixes'), category: look, words: t('beginnings of names, modes, rules, series'), run: app.onPrefixes },
     { id: 'view-list', label: t('Show as a list'), category: look, words: t('rows, view'), run: () => app.onViewMode('list') },
     { id: 'view-grid', label: t('Show as pictures'), category: look, words: t('thumbnails, tiles, view'), run: () => app.onViewMode('grid') },
-    { id: 'panel-sidebar', label: t('Toggle the categories panel'), category: look, words: t('left, hide, show, sidebar'), run: () => app.onTogglePanel('sidebar') },
-    { id: 'panel-inspector', label: t('Toggle the details panel'), category: look, words: t('right, hide, show, information'), run: () => app.onTogglePanel('inspector') },
+    { id: 'panel-sidebar', label: t('Show or hide the categories panel'), category: look, words: t('left, hide, show, sidebar'), run: () => app.onTogglePanel('sidebar') },
+    { id: 'panel-inspector', label: t('Show or hide the details panel'), category: look, words: t('right, hide, show, information'), run: () => app.onTogglePanel('inspector') },
 
     { id: 'map-edit', label: t('Edit map'), category: one, words: t('editor, change, polygons'), missing: noMap, run: app.onEdit },
     { id: 'map-rename', label: t('Rename'), category: one, shortcut: 'F2', words: t('name, call'), missing: files ?? noMap, run: app.onRename },
     { id: 'map-delete', label: t('Delete'), category: one, shortcut: 'Del', words: t('trash, bin, remove, throw away'), missing: files ?? noMap, run: app.onDelete },
-    { id: 'map-favorite', label: map?.favorite ? t('Remove from favorites') : t('Add to favorites'), category: one, words: t('star, mark, like'), missing: noMap, run: app.onFavorite },
+    { id: 'undo-files', label: t('Undo the last deletion'), category: look, shortcut: 'Backspace', words: t('bring back, restore, deleted by mistake'),
+      missing: app.onUndo ? null : t('Nothing was deleted since the program was opened'), run: () => app.onUndo?.() },
+    { id: 'map-favorite', label: map?.favorite ? t('Remove from favourites') : t('Add to favourites'), category: one, words: t('star, mark, like'), missing: noMap, run: app.onFavorite },
     { id: 'map-folder', label: t('Show the map file in its folder'), category: one, words: t('open, file, disk, explorer'), missing: noMap, run: app.onShowFile },
     { id: 'map-plan', label: t('Draw on the plan of this map'), category: one, words: t('Map AI, similar, generate'), missing: noMap, run: app.onDrawOnPlan },
     { id: 'map-screenshot', label: t('Screenshot'), category: one, words: t('picture, photo, save, png'), missing: noMap, run: () => app.onScreenshot('single') },
@@ -123,13 +137,15 @@ export function libraryCommands(app: LibraryCommands): PaletteCommand[] {
     { id: 'ticked-screenshots', label: t('Make screenshots'), category: many, words: t('pictures, many, batch'), missing: noTicks, run: () => app.onScreenshot('batch') },
     { id: 'ticked-sheet', label: t('One picture with all of them'), category: many, words: t('overview, sheet, collage'), missing: noTicks, run: () => app.onScreenshot('sheet') },
     { id: 'ticked-repair', label: t('Repair and optimize'), category: many, words: t('workshop, fix, broken'), missing: noTicks, run: () => app.onWorkshop({ forList: true }) },
+    { id: 'shown-pack', label: t('Pack these maps'), category: show, words: t('pack of the filter, zip, share, all shown maps'), missing: app.shown ? null : t('The list shows no map'), run: app.onPackShown },
     { id: 'ticked-pack', label: t('Build a map pack'), category: many, words: t('smap, zip, share, server'), run: app.onPack },
     { id: 'ticked-server', label: t('Make ready for a server'), category: many, words: t('smap, zip, share, server'), missing: noTicks, run: app.onServerTicked },
 
     tidy('near', t('Near copies'), t('duplicates, twins, the same map')),
     tidy('duplicates', t('Verified duplicates'), t('exact copies, twice')),
     tidy('unused', t('Unused sceneries'), t('pictures nobody uses, space on the disk')),
-    tidy('deleted', t('Deleted maps'), t('trash, bring back, restore, undo')),
+    tidy('deleted', t('Bin'), t('trash, deleted maps, bring back, restore, undo')),
+    tidy('faults', t('Faults in maps'), t('check, broken, repair, fall through, collision, holes in walls, bots')),
     tidy('names', t('Names with a random ending'), t('rename, letters, numbers')),
     tidy('pictures', t('Similar pictures'), t('scenery, copies of pictures')),
     tidy('case', t('Letter case (Linux)'), t('capital letters, server')),
@@ -142,6 +158,8 @@ export function libraryCommands(app: LibraryCommands): PaletteCommand[] {
     ...[...TRAINING_MODES, 'uncertain', 'unknown'].map((id): PaletteCommand => ({ id: 'ai-' + id, label: t('AI: {category}', { category: aiCategoryName(id) }), category: show,
       run: () => { filters.clearCategories(); filters.toggleCategory('ai', id, true); } })),
     ...[3, 4, 5].map((n): PaletteCommand => ({ id: 'stars-' + n, label: t('At least {n} ★', { n: n.toLocaleString(locale) }), category: show, words: t('stars, rating, best'), run: () => filters.setAiMinStars(n) })),
+    ...OWN_WORDS.map((word): PaletteCommand => ({ id: 'word-' + word, label: ownWordName(word), category: show, words: t('stars, rating, my ratings'), run: () => filters.setOwnWord(word) })),
+    ...app.views.map((view): PaletteCommand => ({ id: 'view-' + view.id, label: view.name, category: t('Saved views'), words: t('stars, rating, my ratings'), run: () => app.onShowView(view) })),
     ...(meta && meta.sources.length > 1 ? meta.sources : []).map((source): PaletteCommand => ({ id: 'source-' + source.id, label: tName(source.label), category: show, words: t('source, folder'),
       run: () => { if (!filters.selectedSourceIds.includes(source.id)) filters.toggleSource(source.id); } })),
     ...(meta?.userTags ?? []).map(({ tag }): PaletteCommand => ({ id: 'tag-' + tag, label: '#' + tag, category: show, words: t('your tag'), run: () => filters.searchTag(tag) })),

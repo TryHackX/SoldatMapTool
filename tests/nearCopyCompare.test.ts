@@ -258,8 +258,8 @@ test('in the list of differences the left map stands before the arrow', () => {
 
 test('a pair plays differently when a listed difference changes the game, not when the map was only moved', () => {
   const line = (label: string): MapDifference => ({ message: '{label}: {left} → {right}', params: { label, left: 5, right: 8 } });
-  for (const label of ['Jet fuel', 'Grenades', 'Medikits', 'Spawn points', 'Colliders', 'Waypoints']) assert.ok(changesPlay(line(label)), label);
-  for (const label of ['Map description', 'Texture', 'Top background colour', 'Weather', 'Steps', 'Map size', 'Polygons', 'Scenery placements'])
+  for (const label of ['Jet fuel', 'Grenades', 'Medikits', 'Walls players walk through', 'Spawn points', 'Colliders', 'Waypoints']) assert.ok(changesPlay(line(label)), label);
+  for (const label of ['Map description', 'Texture', 'Top background colour', 'Weather', 'Steps', 'Map size', 'Polygons', 'Gaps inside walls', 'Sceneries placed'])
     assert.ok(!changesPlay(line(label)), label);
   for (const message of ['Whole map moved by {dx}, {dy} px', 'Part of the map moved by {dx}, {dy} px'])
     assert.ok(!changesPlay({ message, params: { dx: 3, dy: 0 } }), message);
@@ -578,7 +578,7 @@ test('the button for the changes stands over the list for every pair', () => {
     start: 0, canDelete: false, onDelete: async () => undefined, onBoth: async () => undefined, onClose() {},
   }));
   // In the row over the list, which is there for every pair: before the comparison comes back and when nothing differs
-  assert.match(html, /<p[^>]*>On the left → On the right<\/p><div[^>]*aria-label="Changes marked on the maps">.*?>Show changes<.*?<\/div><\/div><\/div><span[^>]*>Comparing…</);
+  assert.match(html, /<p[^>]*>On the left → On the right<\/p><div[^>]*aria-label="Places that differ".*?<\/div><div[^>]*aria-label="Changes marked on the maps">.*?>Show changes<.*?<\/div><\/div><\/div><span[^>]*>Comparing…</);
 });
 
 const selectedMap = (id: string): NearCopyMember => ({
@@ -620,11 +620,11 @@ test('the window of the selected maps has the whole selection on both sides and 
   // No button and no key keeps or deletes a map: the word stands only in the note that says so
   assert.doesNotMatch(html, /Keep left|Keep right|Suggested|Map management/);
   assert.equal(html.match(/delete/gi)?.length, 1);
-  assert.match(html, />↑ ↓ go through the pairs[^<]*Nothing is deleted here\.</);
+  assert.match(html, />↑ ↓ go through the pairs[^<]*Nothing is deleted here\. Hold V: /);
   // Two maps: their names, without a choice that could only swap them
   const two = show({ members: ['a', 'b'].map(selectedMap) });
   assert.doesNotMatch(two, /<select|like no other|Could not read/);
-  assert.match(two, />The older map is on the left\. Nothing is deleted here\.</);
+  assert.match(two, />The older map is on the left\. Nothing is deleted here\. Hold V: /);
   // Before the answer of the server there is a way out
   assert.match(renderToStaticMarkup(createElement(SelectedMapsCompare, { ids: ['a', 'b'], onClose() {} })), /role="status">Comparing…<.*>Close<\/button>/);
 });

@@ -248,3 +248,16 @@ test('the cleanup also drops an object that points at no entry of the scenery li
     assert.equal(removedCount, 1);
     assert.deepEqual(snapshot.map.props.map(prop => [prop.index, prop.style]), [[0, 1]]);
 });
+
+test('a ragged picture whose outlines touch themselves is traced without a long wait', () => {
+    let seed = 3;
+    const size = 96, rgba = new Uint8ClampedArray(size * size * 4);
+    for (let i = 3; i < rgba.length; i += 4) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rgba[i] = seed / 0x7fffffff < 0.6 ? 255 : 0;
+    }
+    const start = performance.now();
+    const { polygons } = traceImageToPolygons(rgba, size, size, { simplifyEpsilonPx: 1.6, smoothPasses: 1, minIslandPixels: 12, worldScale: 4 });
+    assert.ok(polygons.length > 1000);
+    assert.ok(performance.now() - start < 4000, 'about 0.2 s, and 10 s while the outlines swap the same sides again and again');
+});

@@ -55,12 +55,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <div className="flex items-center gap-2.5 text-red-400">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               <h3 className="font-bold text-sm">
-                {outdated ? t('The program was updated') : this.props.fallbackTitle || t('This view failed to render')}
+                {outdated ? t('The program was updated') : this.props.fallbackTitle || t('This part of the window could not be shown')}
               </h3>
             </div>
             {outdated ? <p className="text-xs text-zinc-300">{t('This page is older than the program now. Load it again.')}</p> : (
               <p className="text-xs text-zinc-300 font-mono bg-zinc-950 border border-zinc-800 rounded p-2.5 break-words">
-                {this.state.errorMessage || t('Unknown UI error')}
+                {this.state.errorMessage || t('Unknown error')}
               </p>
             )}
             <div className="flex flex-wrap justify-end gap-2">

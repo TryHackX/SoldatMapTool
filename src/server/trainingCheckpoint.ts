@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { RatingCount } from '../shared/trainingLabels';
 import { writeFileAtomic } from './safeFileWriter';
@@ -125,10 +125,26 @@ export function readTrainingFailure(dir:string,kind:FailureKind,trainedAt=0):Tra
   } catch { /* No note, or an unreadable one. */ }
 }
 
+/** Locks that this server holds for a drawing of the gallery. Whoever wants the lock gets it at once: the drawing is
+ * broken off and made again later. */
+const lent=new Map<string,()=>void>();
+/** Answers a function for the moment when the drawing is done. */
+export function lendTrainingLock(dir:string,giveBack:()=>void) {
+  const key=resolve(dir);
+  lent.set(key,giveBack);
+  return ()=>{ if(lent.get(key)===giveBack)lent.delete(key); };
+}
+export function takeBackLock(dir:string) {
+  const giveBack=lent.get(resolve(dir));
+  lent.delete(resolve(dir));
+  giveBack?.();
+}
+
 /** Take the training mutex for a CLI trainer. The administration panel probes the same file for a
  * few milliseconds, so wait briefly instead of failing on that probe. A real trainer still fails
  * after the timeout. Close the returned handle to release the lock. */
 export function acquireTrainingLock(dir:string) {
+  takeBackLock(dir);
   const db=new DatabaseSync(join(dir,'training.sqlite'));
   try {
     db.exec('PRAGMA busy_timeout=3000');
@@ -141,7 +157,7 @@ export function acquireTrainingLock(dir:string) {
  * releases the real lock. A lost race after this probe is handled by the CLI. */
 export function trainingLocked(dir:string) {
   const file=join(dir,'training.sqlite');
-  if(!existsSync(file))return false;
+  if(!existsSync(file)||lent.has(resolve(dir)))return false;
   const db=new DatabaseSync(file);
   try {
     db.exec('BEGIN EXCLUSIVE');

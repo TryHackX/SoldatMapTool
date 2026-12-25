@@ -37,8 +37,8 @@ interface EditorTopBarProps {
   hasProjectFile: boolean; // written once in this session: Save project writes there again without the window
   onOpenSave: () => void;
   onOpenSymmetry: () => void;
-  /** Mirrored decorating is on: scenery edits are mirrored onto the other half */
-  sceneryMirrorOn?: boolean;
+  /** What is edited on one half is done on the other too */
+  bothHalvesOn?: boolean;
   onOpenValidation: () => void;
   onOpenCommandPalette: () => void;
   onExitEditor: (force: boolean) => void;
@@ -67,7 +67,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
   hasProjectFile,
   onOpenSave,
   onOpenSymmetry,
-  sceneryMirrorOn,
+  bothHalvesOn,
   onOpenValidation,
   onOpenCommandPalette,
   onExitEditor,
@@ -80,7 +80,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
   autosaveFailed,
 }) => {
   const editableProject = isEditableProject(snapshot);
-  const projectHint = t('Save the map, tunnel path and settings in a project file (.smaproj)');
+  const projectHint = t('Save the map with its groups, tunnel path and settings in a project file (.smaproj)');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const discardBackdrop = useModalDismiss(confirmDiscardOpen, () => setConfirmDiscardOpen(false));
 
@@ -100,7 +100,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
           <button
             type="button"
             onClick={handleBackClick}
-            title={t('Exit Map Editor and return to Map Browser')}
+            title={t('Leave the editor and go back to the map list')}
             className="px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" />
@@ -152,7 +152,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
               title={hasProjectFile ? t('Save again to {name}.smaproj', { name: snapshot.currentBaseName }) : projectHint}>{t('Save project')}</MenuItem>}
             {hasProjectFile && <MenuItem icon={<FolderDown className="w-3.5 h-3.5 text-zinc-400" />} onSelect={() => onSaveProject(true)}>{t('Save project as…')}</MenuItem>}
             <MenuItem icon={<Save className="w-3.5 h-3.5 text-zinc-400" />} keys="Ctrl+Shift+S" onSelect={onOpenSave}>
-              {editableProject ? t('Export map for Soldat (.pms)') : t('Save .pms as…')}
+              {editableProject ? t('Export the map for Soldat (.pms)') : t('Save .pms as…')}
             </MenuItem>
           </MenuButton>
           {editableProject ? (
@@ -196,17 +196,17 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
           <button
             type="button"
             onClick={onOpenSymmetry}
-            title={sceneryMirrorOn
-              ? t('Mirrored decorating is on: scenery edits on one half are mirrored onto the other. Click to turn it off or change the half.')
-              : t('Symmetry & Mirror tool (mirror selection or whole map with team swap)')}
-            className={sceneryMirrorOn
+            title={bothHalvesOn
+              ? t('Both halves are edited: what you do on one half happens on the other too. Click to turn it off or to change the axis.')
+              : t('Mirror and symmetry (the selection or the whole map, also with the teams swapped)')}
+            className={bothHalvesOn
               ? 'px-2.5 py-1.5 rounded-md bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/60 text-xs font-semibold text-fuchsia-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap'
               : 'px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer'}
           >
-            <FlipHorizontal2 className={'w-3.5 h-3.5 ' + (sceneryMirrorOn ? 'text-fuchsia-300' : 'text-cyan-400')} />
-            {sceneryMirrorOn
-              ? <span>{t('Mirrored decorating')}</span>
-              : <span className="hidden 2xl:inline">{t('Mirror / Symmetry')}</span>}
+            <FlipHorizontal2 className={'w-3.5 h-3.5 ' + (bothHalvesOn ? 'text-fuchsia-300' : 'text-cyan-400')} />
+            {bothHalvesOn
+              ? <span>{t('Both halves')}</span>
+              : <span className="hidden 2xl:inline">{t('Mirror and symmetry')}</span>}
           </button>
 
           <button
@@ -225,7 +225,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            title={`${t('Command Palette')} (Ctrl+K)`}
+            title={`${t('Command palette')} (Ctrl+K)`}
             className="px-2.5 py-1.5 rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
           >
             <Command className="w-3.5 h-3.5 text-zinc-400" />
@@ -238,7 +238,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
           <button
             type="button"
             onClick={onOpenValidation}
-            title={validationPending ? t('Checking the map…') : t('Open live map validation report')}
+            title={validationPending ? t('Checking the map…') : t('Open the check of the map')}
             className={`px-2.5 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
               validationErrors > 0
                 ? 'bg-red-500/15 hover:bg-red-500/25 border-red-500/40 text-red-200'
@@ -284,7 +284,7 @@ export const EditorTopBar: React.FC<EditorTopBarProps> = ({
                 <h3 className="text-sm font-bold text-zinc-100">{t('Unsaved changes in map')}</h3>
                 <p className="text-xs text-zinc-400 mt-1">
                   {t(
-                    'Do you want to save your map before returning to the browser, or discard unsaved changes?'
+                    'Do you want to save your map before you go back to the map list, or discard the changes?'
                   )}{' '}
                   {t('Discarded changes wait a week in the window for a new map, under "Discarded maps".')}
                 </p>

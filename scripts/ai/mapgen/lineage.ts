@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { DATASET_VERSION } from './export-dataset';
-import { LINEAGE_FILE } from './publish';
+import { learnedKeys, LINEAGE_FILE } from './publish';
 
 export interface Lineage {
   version:1;
@@ -23,6 +23,8 @@ export interface Lineage {
   /** Keys of every map the installed map network and objects network learned from, over all the
    * runs that trained them on. */
   networks:string[];
+  /** Keys that only the extra lessons in a mode learned from. They go with the lessons. */
+  lessons?:Record<string,string[]>;
   /** Keys that were held out when the model was published. */
   held:string[];
   /** Mean and spread of every latent channel and the latent of empty sky: the scale of the latents. */
@@ -63,7 +65,7 @@ export function readLineage(install:string):Lineage|undefined {
  * has never seen keep the side today's library gives them. Returns the jobs and how many of them
  * changed sides. */
 export function keepSplit<T extends {key:string;kin:number;holdout:boolean}>(jobs:readonly T[],lineage:Lineage):{jobs:T[];moved:number} {
-  const learned=new Set([...lineage.encoder,...lineage.networks]),held=new Set(lineage.held);
+  const learned=learnedKeys(lineage),held=new Set(lineage.held);
   // Per family the strongest tie of its members: 2 learned from, 1 held out, 0 unknown.
   const tie=new Map<number,number>();
   for(const job of jobs){

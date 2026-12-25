@@ -1,5 +1,68 @@
 # Changelog
 
+## 2.27.0 — 2026-12-25
+
+Two helpers of the Map AI in the editor, a gallery that draws over night, and many shorter ways through a large library. The first start looks
+once through the maps you deleted, in the background.
+
+### Map AI
+- **Gallery: many AI maps** in the New map window: order up to 200 maps and leave the computer. They are drawn one after another, also after a
+  restart, and make way for a training. Look them through as a sheet of pictures with stars, bin, large view, save to the library and **More like
+  this**; a table shows which modes, layout maps and settings came out best.
+- Every new map for Capture the Flag, Counter-Strike, Infiltration and Trenchwars is walked through by a simulated soldier: the window says whether
+  all flags can be reached and marks the place where not. The gallery can show only the good ones.
+- AI maps, except climbs, come with simple paths for bots, so that bots move when you try a map alone.
+- After a training the installed model and the new one draw the same maps side by side, and you choose which one stays. The other one is kept and
+  can be put back.
+- The training page says whether a longer training, more maps or a larger network would help, with the scores of every game mode. A single mode can
+  get about 20 minutes of extra lessons, which are kept only when they test better on maps the network never learned from.
+- Maps that come out much darker than the ones you rated highly get lighter colours, so that a dark texture no longer makes a nearly black map.
+- No training learns from AI maps you saved to the library until you change their ground yourself.
+- Scenery on large pictures no longer brings an invisible bullet stopper as wide as a house. A training no longer crashes now and then right after it
+  has read the maps.
+
+### Editor
+- **Decorate the map** in the Scenery assistant: the Map AI proposes scenery, colliders and kits for your terrain. Untick a picture or click single
+  things away, and take the rest in one step. It does well on natural ground and little on Counter-Strike maps and climbs.
+- **Draw a part again**: put a frame or a freehand outline around a part of the map, and the Map AI draws three proposals that go on from the ground
+  around it. Nothing changes until you take one.
+- **Edit both halves** of a symmetric map at once: terrain, colours, textures, scenery, starts, flags, kits, colliders and bot paths appear mirrored on
+  the other half, with the teams swapped, and one Ctrl+Z takes back both. The axis can be upright, level or a turn by 180°.
+- **Groups with a name**: Ctrl+G makes one thing of a tree with its bushes or of a whole base, to move, hide and lock together. A double click goes
+  inside, Esc comes out, Ctrl+Shift+G takes it apart. Groups live in the project file.
+- **Lay paths for bots** makes a rough start on any map, to be improved by hand.
+- The checks say when nothing on a map is solid in the game, and saving repairs it.
+- Putting an earlier save back can no longer lose that save, and what you had not saved waits under **Discarded maps**. Earlier saves stay with their own
+  map when a copy takes its name.
+- Pasting, prefabs and the scenery stamp no longer list a picture twice when only the letter case of its name differs. Pictures with ragged edges
+  become polygons in a fraction of a second.
+
+### Ratings
+- **Rate right in the library**: 1–5, 0 and X judge the open map on any list, and the stars of a row take a click. Backspace takes back step after step,
+  up to 1,000 of them.
+- **Sheet of pictures** in the ratings window: about 24 maps at once, to be rated, excluded or thrown out with a key or a click. Space shows one large.
+- **To look through**: lists that are always up to date, with CTF maps that look like climbs, maps with the same ground, copies of maps you excluded and
+  the maps where the AI was wrong.
+- **Saved views** keep filters, order and search under a name.
+
+### Library
+- **Bin**: every map you deleted, with picture, date, stars and category, can be found by name and put back. Nothing goes for good without your click. Del in
+  the ratings preview means junk: the map is excluded and lies in the bin, and one undo brings it back. Deleting can also work without a question.
+- **Near copies** are sorted by what differs: only the scenery pictures, only the name, the way they play, or one of them rated. The easy ones are settled with one
+  button and one undo. In the comparison, V held down swaps the two maps, so that differences blink, and C goes to the next change.
+- **Add maps**: drop a ZIP, RAR or 7z on the window and see only the maps you do not have. Nothing in the game folder is replaced, and a pack can be taken back for
+  30 days.
+- Maps and sceneries copied into the game folder or your map folders show up by themselves. Settings has a switch for it.
+- **Faults in maps** under Clean-up finds walls players walk through, holes inside thick walls, dead bot links and lost scenery. A repair writes a copy and
+  shows it beside your map, which is replaced only when you say so.
+- A pack of everything the filters show is one click beside the number of results. Every scenery picture says how many maps use it and leads to them.
+- A map renamed outside the program finds its stars, category and tags again.
+
+### Smaller things
+- The program opens at once also after the computer was switched on, and reads the map folders meanwhile.
+- **Make ready for a server** and the repairs of the Workshop give a map ground that players do not fall through, when it had none.
+- The English interface uses the words of a map maker instead of those of a programmer, and every thing has the same name in all windows.
+
 ## 2.26.0 — 2026-12-25
 
 Everything since 2.8.4; the versions between were never published.

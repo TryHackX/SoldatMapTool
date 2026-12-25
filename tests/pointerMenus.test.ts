@@ -72,13 +72,46 @@ test('a list at the pointer is walked with the keys, also into the list beside a
   assert.deepEqual([open, behind], [false, ['Delete']]);
 });
 
+test('a list begins at the choice that holds or at the top, not at a switch that is on', async () => {
+  const entry = (name: string, more: object = {}) => createElement(MenuItem, { key: name, onSelect: () => {}, children: name, ...more });
+  const list = (...children: ReturnType<typeof entry>[]) => render(createElement(PointerMenu, { x: 10, y: 10, name: 'Map', onClose: () => {}, children }));
+  const page = await list(entry('Paste'), entry('Side panels', { checked: true }));
+  assert.equal(focus(), 'Paste');
+  await page.close();
+  await list(entry('Ice', { checked: false, radio: true }), entry('Lava', { checked: true, radio: true }));
+  assert.equal(focus(), 'Lava');
+});
+
+test('a list beside an entry finds room in the window again when its entries come later', async t => {
+  const before = globalThis.ResizeObserver, grew: Array<() => void> = [];
+  globalThis.ResizeObserver = class { constructor(seen: () => void) { grew.push(seen); } observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  t.after(() => { globalThis.ResizeObserver = before; });
+  await render(createElement(PointerMenu, { x: 10, y: 10, name: 'Map', onClose: () => {},
+    children: createElement(SubMenu, { label: 'Copies', children: createElement('p', null, 'Looking…') }) }));
+  get('menuitem', 'Copies').getBoundingClientRect = () => ({ top: window.innerHeight - 40, left: 10, right: 200 }) as DOMRect;
+  await click(get('menuitem', 'Copies'));
+  const list = document.querySelector<HTMLElement>('[role=menu][aria-label=Copies]')!;
+  Object.defineProperty(list, 'offsetHeight', { value: 300 });
+  await act(() => grew.forEach(seen => seen()));
+  assert.equal(list.style.top, window.innerHeight - 308 + 'px');
+});
+
+test('left and right on an entry without a list of its own leave the selected object where it is', async t => {
+  const { editor, rightClick, draw } = await openMenu(t, mapOf({ props: [picture(500, 100, 100, 100)] })), { x } = editor.map.props[0];
+  await rightClick(500, 100);
+  get('menuitem', /^Duplicate/).focus();
+  for (const key of ['ArrowRight', 'ArrowLeft']) await press(key);
+  await draw();
+  assert.deepEqual([editor.map.props[0].x, editor.steps, focus()], [x, 0, 'DuplicateCtrl+D']);
+});
+
 test('the right button selects what lies under it and changes it at the pointer, each time as one step', async t => {
   const { editor, rightClick, choose, draw } = await openMenu(t, mapOf({
     polygons: [triangle([0, 0], [200, 0], [0, 200]), triangle([0, 0], [150, 0], [0, 150])], props: [picture(500, 100, 100, 100), picture(700, 100, 100, 100)], spawnpoints: [spawn(900, 100, 1)],
   }));
   assert.equal(await rightClick(30, 30), true);
   assert.deepEqual(editor.selection.polygons, [1], 'the one in front');
-  assert.deepEqual(names(), ['Polygon type', 'Order', 'DuplicateCtrl+D', 'DeleteDel', 'Select similar objectsCtrl+Shift+A', 'Lock: Polygons']);
+  assert.deepEqual(names(), ['Polygon type', 'Order', 'DuplicateCtrl+D', 'DeleteDel', 'Select similar objectsCtrl+Shift+A', 'Lock: Polygons', 'Draw a part again']);
   await choose('Polygon type', 'Deadly');
   assert.deepEqual([editor.map.polygons.map(p => p.polyType), editor.steps, names()], [[0, 5], 1, []]);
   await rightClick(30, 30);
@@ -170,7 +203,7 @@ test('the maps with a picture are listed from its list and can be shown in the m
   await settle(20);
   const window = get('dialog', 'Maps with this picture');
   assert.match(window.textContent!, /plank\.png.*ctf_a.*ctf_b.*and 3 more.*5 maps/);
-  assert.equal((server.calls[0].body as { searchQuery: string }).searchQuery, 'uses:"plank.png"');
+  assert.equal((server.calls.find(({ path }) => path === '/api/maps/query')!.body as { searchQuery: string }).searchQuery, 'uses:"plank.png"');
   await click(get('button', 'Show them in the map list'));
   assert.deepEqual([shown, all('dialog').length], [['uses:"plank.png"'], 0]);
 });
@@ -208,7 +241,7 @@ test('a map of the list has its actions and its copies at the pointer', async t 
 test('a category has the filter and the selection of its maps at the pointer', async () => {
   const done: unknown[] = [];
   const group = (id: string): ModeGroupCountItem => ({ id, name: id, shortName: id, badgeColor: '#fff', count: 3, prefixes: [], isCustom: true } as unknown as ModeGroupCountItem);
-  const props = { modeGroups: [group('Climb'), group('CTF')], sources: [], unavailableSources: [], userTags: [], selectedPrefixes: [], selectedSourceIds: [], aiCategories: [], aiMinStars: 0,
+  const props = { modeGroups: [group('Climb'), group('CTF')], sources: [], unavailableSources: [], userTags: [], views: [], selectedPrefixes: [], selectedSourceIds: [], aiCategories: [], aiMinStars: 0,
     statusFilter: 'all', extraFilters: { weather: 'any' }, view: { tab: 'modes', groups: [], search: '', problems: false, moreFilters: false },
     onToggleModeGroup: (id: string, multi: boolean) => done.push([id, multi]), onSelectMaps: (query: unknown) => done.push(query), onOpenPrefixStudio: () => done.push('prefixes'),
     totalMaps: 6, customMapsCount: 6, vanillaMapsCount: 0, brokenMapsCount: 0, duplicateMapsCount: 0, incompatibleMapsCount: 0, caseMismatchMapsCount: 0, favoriteMapsCount: 0, selectedCount: 0 };

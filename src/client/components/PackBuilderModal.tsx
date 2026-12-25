@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PackBuildOptions,
   PackPreset,
@@ -32,6 +32,8 @@ interface PackBuilderModalProps {
   open: boolean;
   onClose: () => void;
   packMapIds: string[];
+  /** The name of a pack made from the filters of the list */
+  suggestedName?: string;
   getMapLabelById: (id: string) => string;
   onRemoveMapFromPack: (id: string) => void;
   onClearPack: () => void;
@@ -41,20 +43,36 @@ interface PackBuilderModalProps {
 }
 
 const MAX_RENDERED_CART_ITEMS = 250;
+const USUAL_NAME = 'Soldat_MapPack';
+/** From this many maps on the size is said before the pack is built */
+const LARGE_PACK = 500;
 
 export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
   open,
   onClose,
   packMapIds,
+  suggestedName,
   getMapLabelById,
   onRemoveMapFromPack,
   onClearPack,
   shownCount,
   onAddAllShown,
 }) => {
-  const [packName, setPackName] = useState('Soldat_MapPack');
+  const [packName, setPackName] = useState(USUAL_NAME);
   // Follows the name when its field loses focus: the preview needs it only for the names of the generated lists
   const [previewName, setPreviewName] = useState(packName);
+  // A name of a filter goes with its maps, a name he typed stays
+  const suggested = useRef<string>(undefined);
+  useEffect(() => {
+    if (!open || suggestedName === suggested.current) return;
+    if (suggestedName || packName === suggested.current) {
+      setPackName(suggestedName ?? USUAL_NAME);
+      setPreviewName(suggestedName ?? USUAL_NAME);
+    }
+    suggested.current = suggestedName;
+  }, [open, suggestedName]);
+  /** The size of a large pack is on the screen, and it waits for his yes */
+  const [asking, setAsking] = useState(false);
   const [outputFormat, setOutputFormat] = useState<'zip' | 'smap' | 'folder'>('zip');
   const [splitBy, setSplitBy] = useState<'none' | 'mode' | 'prefix'>('none');
   const [excludeVanillaAssets, setExcludeVanillaAssets] = useState(true);
@@ -126,6 +144,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
   useEffect(() => {
     setExistingFile(null);
     setBuildError(null);
+    setAsking(false);
   }, [contents, packName, customOutputFolder]);
 
   useEffect(() => {
@@ -214,6 +233,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
     f.archivePath.toLowerCase().includes(fileTreeFilter.trim().toLowerCase())
   );
 
+  const large = packMapIds.length > LARGE_PACK;
   const visibleCartIds = packMapIds.slice(0, MAX_RENDERED_CART_ITEMS);
   const hiddenCartCount = Math.max(0, packMapIds.length - visibleCartIds.length);
 
@@ -222,6 +242,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
     setBuildError(null);
     setBuildResult(null);
     setExistingFile(null);
+    setAsking(false);
     try {
       const res = await fetch('/api/packs/build', {
         method: 'POST',
@@ -235,7 +256,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
       }
       if (!res.ok || !data.outputPath) {
         // 423: another program holds the file, which passes once that program lets go
-        setBuildError({ text: data.error || t('Failed to build the pack.'), retry: res.status === 423 ? { replaceFile } : undefined });
+        setBuildError({ text: data.error || t('Could not build the pack.'), retry: res.status === 423 ? { replaceFile } : undefined });
         return;
       }
       setBuildResult(data);
@@ -249,7 +270,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
   return (
     <div
       {...backdropProps}
-      aria-label={t('Map Pack Builder')}
+      aria-label={t('Map pack builder')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl w-full max-w-5xl h-[86vh] flex flex-col overflow-hidden">
@@ -257,12 +278,12 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
         <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between bg-zinc-950/60">
           <div className="flex items-center gap-2">
             <Package className="w-5 h-5 text-violet-400" />
-            <h2 className="text-base font-bold text-zinc-100">{t('Map Pack Builder')}</h2>
+            <h2 className="text-base font-bold text-zinc-100">{t('Map pack builder')}</h2>
           </div>
 
           <button
             onClick={onClose}
-            aria-label={t('Close the Pack Builder')}
+            aria-label={t('Close the map pack builder')}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -342,7 +363,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">
-                  {t('Output format')}
+                  {t('File format')}
                 </label>
                 <div className="grid grid-cols-3 gap-1.5 text-xs">
                   {[
@@ -372,14 +393,14 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
               <div className="px-3 pb-3 space-y-3">
                 <div className="bg-zinc-950/60 border border-zinc-800 rounded-lg p-2.5 space-y-1.5 text-xs">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-zinc-400 shrink-0">{t('Preset:')}</span>
+                    <span className="text-zinc-400 shrink-0">{t('Saved options:')}</span>
                     <select
                       value={selectedPresetName}
                       onChange={(e) => applyPreset(e.target.value)}
-                      aria-label={t('Choose a saved preset of pack options')}
+                      aria-label={t('Choose saved options for the pack')}
                       className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-zinc-200 focus:outline-none focus:border-violet-500"
                     >
-                      <option value="">{presets.length ? t('— choose saved options —') : t('— no saved presets —')}</option>
+                      <option value="">{presets.length ? t('— choose saved options —') : t('— no saved options —')}</option>
                       {presets.map((p) => (
                         <option key={p.name} value={p.name}>
                           {p.name}
@@ -390,8 +411,8 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
                       type="button"
                       disabled={!selectedPresetName}
                       onClick={() => presetRequest('DELETE', selectedPresetName)}
-                      title={t('Delete the selected preset')}
-                      aria-label={t('Delete the selected preset')}
+                      title={t('Delete the chosen options')}
+                      aria-label={t('Delete the chosen options')}
                       className="p-1.5 rounded bg-zinc-800 hover:bg-red-500/25 text-zinc-400 hover:text-red-300 disabled:opacity-30 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -405,8 +426,8 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && newPresetName.trim()) presetRequest('POST', newPresetName);
                       }}
-                      placeholder={t('New preset name (e.g. CTF server)')}
-                      aria-label={t('New preset name')}
+                      placeholder={t('Name of the options (e.g. CTF server)')}
+                      aria-label={t('Name of the new options')}
                       className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-zinc-200 focus:outline-none focus:border-violet-500"
                     />
                     <button
@@ -446,7 +467,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-zinc-300 mb-1">
-                    {tr('Output folder (default: {path})', {
+                    {tr('Folder to save in (normally {path})', {
                       path: <code className="text-zinc-400">exports/packs</code>,
                     })}
                   </label>
@@ -473,7 +494,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
 
                 <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-lg p-3 space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    {t('Dependency Packing Options')}
+                    {t('What goes into the pack')}
                   </div>
 
                   <PackOptionCheckbox
@@ -486,7 +507,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
                     checked={excludeUnusedScenery}
                     onChange={setExcludeUnusedScenery}
                     label={t('Remove unused scenery entries from packed maps')}
-                    hint={t('Rewrites the scenery table in the packed PMS and skips the unused graphics.')}
+                    hint={t('The maps in the pack get a shorter scenery list, and unused pictures stay out.')}
                   />
                   <PackOptionCheckbox
                     checked={fixLinuxCase}
@@ -499,7 +520,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
                   <PackOptionCheckbox
                     checked={includePngOverrides}
                     onChange={setIncludePngOverrides}
-                    label={t('Include HD equivalents (.png override)')}
+                    label={t('Include HD versions (.png)')}
                   />
                   <PackOptionCheckbox
                     checked={includeEdgeTextures}
@@ -517,13 +538,13 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
                     checked={generateReadmeManifest}
                     onChange={setGenerateReadmeManifest}
                     disabled={outputFormat === 'smap'}
-                    label={t('Include a README_PACK.txt report listing the maps')}
+                    label={t('Include README_PACK.txt with a list of the maps')}
                   />
                   <PackOptionCheckbox
                     checked={generateCrcManifest}
                     onChange={setGenerateCrcManifest}
                     disabled={outputFormat === 'smap'}
-                    label={t('Include a manifest of map CRC32 checksums (maps_crc32_<name>.txt)')}
+                    label={t('Include a list of the checksums of the maps (maps_crc32_<name>.txt)')}
                     hint={outputFormat === 'smap' ? t('A .smap file holds only the map and its graphics.') : undefined}
                   />
                 </div>
@@ -562,7 +583,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
                 value={formatBytes(preview?.totalUncompressedBytes ?? 0)}
               />
               <MetricBox
-                label={t('Skipped vanilla/dead')}
+                label={t('Files left out')}
                 value={(
                   (preview?.skippedVanillaCount ?? 0) +
                   (preview?.skippedUnusedSceneryCount ?? 0)
@@ -712,7 +733,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
                   <button type="button" onClick={() => setExistingFile(null)}
                     className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer">{t('Cancel')}</button>
                   <button type="button" onClick={() => void handleBuildPack(existingFile)}
-                    className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white font-semibold cursor-pointer">{t('Overwrite file')}</button>
+                    className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white font-semibold cursor-pointer">{t('Replace the file')}</button>
                 </div>
               </div>
             )}
@@ -720,7 +741,7 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
             {buildResult && buildResult.warnings && buildResult.warnings.length > 0 && (
               <div className="bg-amber-950/50 border border-amber-600/40 rounded-lg p-2.5 max-h-24 overflow-y-auto text-[10px] font-mono text-amber-200/90">
                 <div className="text-xs font-semibold font-sans text-amber-300 mb-1">
-                  {t('Pack build notes ({count}):', { count: buildResult.warnings.length })}
+                  {t('Notes on the pack ({count}):', { count: buildResult.warnings.length })}
                 </div>
                 {buildResult.warnings.map((w, i) => (
                   <div key={i}>• {w}</div>
@@ -772,22 +793,39 @@ export const PackBuilderModal: React.FC<PackBuilderModalProps> = ({
               </div>
             )}
 
+            {asking && preview && (
+              <div className="bg-violet-950/35 border border-violet-500/35 rounded-lg p-3 space-y-2 text-xs text-violet-100">
+                <div>{t('This is a large pack: {maps} with {files}, {size} before packing. Building it can take several minutes.', {
+                  maps: tp(packMapIds.length, '{n} map', '{n} maps', { n: packMapIds.length.toLocaleString(locale) }),
+                  files: tp(preview.totalFilesCount, '{n} file', '{n} files', { n: preview.totalFilesCount.toLocaleString(locale) }), size: formatBytes(preview.totalUncompressedBytes),
+                })}</div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setAsking(false)}
+                    className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer">{t('Cancel')}</button>
+                  <button type="button" onClick={() => void handleBuildPack()}
+                    className="px-3 py-1.5 rounded bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer">{t('Build it')}</button>
+                </div>
+              </div>
+            )}
+
             {/* Build Action Footer */}
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => void handleBuildPack()}
-                disabled={building || packMapIds.length === 0}
+                onClick={() => { if (large && preview) setAsking(true); else void handleBuildPack(); }}
+                disabled={building || asking || packMapIds.length === 0 || (large && loadingPreview)}
                 className="px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-violet-950/50 transition-all cursor-pointer"
               >
                 <Archive className="w-4 h-4" />
                 {building
                   ? t('Building the pack...')
+                  : large && loadingPreview
+                  ? t('Counting the size…')
                   : splitBy !== 'none' && outputFormat === 'zip'
-                  ? tp(packMapIds.length, 'Build Separate Packs ({n} map)', 'Build Separate Packs ({n} maps)', {
+                  ? tp(packMapIds.length, 'Build separate packs ({n} map)', 'Build separate packs ({n} maps)', {
                       n: packMapIds.length.toLocaleString(locale),
                     })
-                  : tp(packMapIds.length, 'Build Pack ({n} map)', 'Build Pack ({n} maps)', {
+                  : tp(packMapIds.length, 'Build the pack ({n} map)', 'Build the pack ({n} maps)', {
                       n: packMapIds.length.toLocaleString(locale),
                     })}
               </button>

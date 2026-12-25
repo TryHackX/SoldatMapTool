@@ -13,8 +13,9 @@ import {writeArchiveGameZip} from '../src/server/archiveGameZip';
 import {createWriteStream} from 'node:fs';
 import {readMissingArtworkText} from '../src/server/missingArtwork';
 import { sample } from './fixtures/maps';
+import { mapContentKey } from '../src/server/leftOutMaps';
 import { compileMapSectors } from '../src/shared/pmsCompiler';
-import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
+import { isBottomless, parsePmsFull, parsePmsSummary, patchPmsSectorLists, serializePms } from '../src/shared/pmsParser';
 import { AssetBindings, inspectArchiveImage, PortableNames } from '../src/server/archiveBindings';
 import { skippedInstalledMaps } from '../src/server/archiveInstalledMaps';
 
@@ -266,6 +267,31 @@ test('only proven broken collision grids are rebuilt from the current polygons, 
     assert.deepEqual(await fs.readFile(path.join(out, 'maps', unchanged.output!)), custom);
     assert.deepEqual(await fs.readFile(path.join(src, 'p/maps/broken.pms')), broken);
 });
+test('a map saved without its collision grid gets one in the copy, and the report says so', async (t) => {
+    const { src, work, out, put } = await fixture(t);
+    const solid = sample([], [], 'ground.png'), map = parsePmsFull(solid);
+    const hollow = Buffer.from(patchPmsSectorLists(solid, map, map.sectorsPolys!.map(() => new Uint16Array())));
+    assert.deepEqual([isBottomless(map), isBottomless(parsePmsFull(hollow))], [false, true]);
+    await put('p/maps/solid.pms', solid);
+    await put('p/maps/hollow.pms', hollow);
+    await put('p/textures/ground.png', await image(23));
+    const plan = await analyzeCleanArchive(src, work), row = (name: string) => plan.maps.find(({ source }) => source.endsWith(name))!;
+    assert.deepEqual([row('/solid.pms').madeSolid, row('/solid.pms').repairs, row('/solid.pms').outputSha256], [undefined, undefined, row('/solid.pms').sha256]);
+    assert.equal(row('/hollow.pms').madeSolid, true);
+    assert.match(row('/hollow.pms').repairs!.join(), /The copy has solid ground/);
+    await exportCleanArchive(plan, out);
+    const written = parsePmsFull(await fs.readFile(path.join(out, 'maps', row('/hollow.pms').output!)));
+    assert.equal(isBottomless(written), false);
+    assert.deepEqual(written.polygons.map(({ vertices }) => vertices), map.polygons.map(({ vertices }) => vertices));
+    assert.deepEqual(await fs.readFile(path.join(out, 'maps', row('/solid.pms').output!)), solid);
+
+    // One he deleted is known without its grid
+    const { crc32: _, ...summary } = parsePmsSummary(hollow, { inspectSectorReferences: true });
+    const content = mapContentKey(hollow, { ...summary, crc32: 0 }), left = await analyzeCleanArchive(src, work + '-left',
+      { leaveOut: { files: new Map(), contents: new Map([[content, 'removed']]), excluded: new Map() } });
+    assert.equal(left.maps.find(({ source }) => source.endsWith('/hollow.pms'))!.leftOut, 'removed');
+});
+
 test('inactive-by-engine styles can be disabled; ambiguous assets, malformed maps and unknown versions stay in review', async (t) => {
     const { src, work, out, put } = await fixture(t), soil = await image(5);
     await put('one/scenery-gfx/Palm.png', await image(9));

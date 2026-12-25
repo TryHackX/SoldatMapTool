@@ -28,6 +28,8 @@ export interface EditorKeyState {
   prefab: boolean;
   /** A picture lies over the map and waits to become polygons */
   picture?: boolean;
+  /** "Draw a part again" is open: what is shown may be a proposal and not the map */
+  part?: boolean;
   selected: boolean;
   gridSize: number;
 }
@@ -36,12 +38,15 @@ export type EditorKeyAction =
   | {
       do:
         | 'ignore' | 'pan' | 'palette' | 'save' | 'save-as' | 'panels' | 'shortcuts' | 'grid' | 'frame-map' | 'frame-selection'
-        | 'undo' | 'redo' | 'copy' | 'paste' | 'duplicate' | 'delete' | 'select-all' | 'select-similar' | 'invert' | 'clear-selection'
+        | 'undo' | 'redo' | 'copy' | 'paste' | 'duplicate' | 'delete' | 'group' | 'ungroup' | 'select-all' | 'select-similar' | 'invert' | 'clear-selection'
         | 'cancel-drag' | 'cancel-tunnel' | 'remove-point' | 'close-outline' | 'drop-outline' | 'drop-prefab' | 'insert-picture' | 'drop-picture'
+        | 'part-go' | 'part-leave' | 'part-freehand'
         | 'respawn' | 'leave-playtest';
     }
   | { do: 'walk'; part: keyof SoldierPlaytestInput }
   | { do: 'tool'; tool: EditorToolId }
+  /** Shows a proposal by its number, 0 the map as it is */
+  | { do: 'part-look'; at: number }
   | { do: 'order'; direction: PropDrawOrderDirection }
   | { do: 'nudge'; dx: number; dy: number }
   | { do: 'brush-radius' | 'light-radius'; by: number }
@@ -52,13 +57,16 @@ type Did = EditorKeyAction['do'];
 
 /** They change the map or a tool, so they rest while the soldier runs */
 const EDITS = new Set<Did>([
-  'delete', 'order', 'nudge', 'scale', 'turn', 'scale-stamp', 'turn-stamp', 'brush-radius', 'light-radius', 'remove-point', 'close-outline',
+  'delete', 'group', 'ungroup', 'order', 'nudge', 'scale', 'turn', 'scale-stamp', 'turn-stamp', 'brush-radius', 'light-radius', 'remove-point', 'close-outline',
 ]);
 /**
  * All that works while the mouse button is held. A drag rebuilds the map from the copy taken when it started: any other
  * edit made during it would vanish or come back with the next movement.
  */
 const BESIDE_DRAG = new Set<Did>(['cancel-drag', 'pan', 'save', 'save-as', 'panels', 'grid', 'frame-map', 'frame-selection']);
+
+/** All that works while "Draw a part again" is open */
+const BESIDE_PART = new Set<Did>(['part-look', 'part-go', 'part-leave', 'part-freehand', 'cancel-drag', 'pan', 'palette', 'save', 'save-as', 'panels', 'shortcuts', 'grid', 'frame-map', 'undo', 'redo']);
 
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const WALK: Record<string, keyof SoldierPlaytestInput> = {
@@ -114,6 +122,7 @@ function actionOf(e: EditorKey, state: EditorKeyState): EditorKeyAction | null {
   if (e.mod) {
     if (e.shift && key === 'z') return { do: 'redo' };
     if (e.shift && key === 'a') return { do: 'select-similar' };
+    if (key === 'g') return { do: e.shift ? 'ungroup' : 'group' };
     if (key in CTRL) return { do: CTRL[key] } as EditorKeyAction;
   } else {
     if (key === 'home') return { do: 'frame-map' };
@@ -124,6 +133,11 @@ function actionOf(e: EditorKey, state: EditorKeyState): EditorKeyAction | null {
     if (key === 'pagedown') return { do: 'order', direction: e.shift ? 'back' : 'backward' };
   }
 
+  if (state.part) {
+    if (key === 'enter' || key === 'escape') return { do: key === 'enter' ? 'part-go' : 'part-leave' };
+    if (plain && /^\d$/.test(key)) return { do: 'part-look', at: Number(key) };
+    if (plain && key === state.toolKeys.lasso.toLowerCase()) return { do: 'part-freehand' };
+  }
   if (state.picture && ['enter', 'escape', 'delete', 'backspace'].includes(key)) return { do: key === 'enter' ? 'insert-picture' : 'drop-picture' };
   if (key === 'backspace' && state.outline) return { do: 'remove-point' };
   if (key === 'delete' || key === 'backspace') return { do: 'delete' };
@@ -165,6 +179,6 @@ export function resolveEditorKey(e: EditorKey, state: EditorKeyState): EditorKey
   if (state.drag && (e.key === 'Escape' || (e.key === 'Backspace' && state.drag === 'shape_drag'))) return { do: 'cancel-drag' };
   const action = actionOf(e, state);
   if (!action) return null;
-  const rests = state.drag ? !BESIDE_DRAG.has(action.do) : state.tool === 'playtest' && EDITS.has(action.do);
+  const rests = state.drag ? !BESIDE_DRAG.has(action.do) : state.part ? !BESIDE_PART.has(action.do) : state.tool === 'playtest' && EDITS.has(action.do);
   return rests ? { do: 'ignore' } : action;
 }

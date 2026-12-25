@@ -1,6 +1,6 @@
 import type { PmsPolygon } from '../pmsParser';
 import type { MapRaster } from './raster';
-import { trace } from './contours';
+import { trace, type Region } from './contours';
 import { mesh, triangulate } from './mesh';
 import type { TextureShift } from './textureLayout';
 
@@ -11,9 +11,15 @@ export interface VectoriseOptions {
   shift?:TextureShift;
   /** Few polygons, for a map that is worked on by hand. */
   byHand?:boolean;
+  /** What is made of the outlines before they are filled, for a drawing that has to fit into something (redraw.ts). */
+  outlines?:(regions:Region[])=>Region[];
 }
 export interface VectoriseReport {
-  polygons:number; regions:number; tolerance:number; steiner:number; dropped:number;
+  polygons:number; regions:number; tolerance:number; steiner:number;
+  /** Polygons left out: slivers nobody sees and, when even the coarsest outlines are too many, whole regions. */
+  dropped:number;
+  /** Those of whole regions among them. Absent when everything fits. */
+  unfit?:number;
   /** Regions of fewer pixels than this were joined to what surrounds them. */
   specks:number;
   /** Share of the outline length that shows the steps of the pixels, because the smooth outline
@@ -43,7 +49,7 @@ export function vectorisePlanes(raster:MapRaster,options:VectoriseOptions={}):{p
   let {tolerance,specks}=fineness;
   let graph=trace(raster,specks);
   for(;;){
-    const outlines=graph.simplify(tolerance),patches=outlines.regions.map(triangulate);
+    const outlines=graph.simplify(tolerance),patches=(options.outlines?.(outlines.regions)??outlines.regions).map(triangulate);
     const count=patches.reduce((sum,p)=>sum+p.faces.length,0);
     if(count>.8*budget){
       if(specks<specksAt(tolerance)){
@@ -56,13 +62,13 @@ export function vectorisePlanes(raster:MapRaster,options:VectoriseOptions={}):{p
     }
     // When even the coarsest outlines cannot fit, preserve whole islands where possible.
     if(count>budget)patches.sort((a,b)=>b.area-a.area);
-    let remaining=budget,dropped=outlines.dropped;
+    let remaining=budget,unfit=0;
     const kept=patches.filter(p=>{
-      if(p.faces.length>remaining){dropped+=p.faces.length;return false;}
+      if(p.faces.length>remaining){unfit+=p.faces.length;return false;}
       remaining-=p.faces.length;return true;
     });
     const result=mesh(kept,raster,graph.ids,budget,options.shift,fineness.visible);
     return {polygons:result.polygons,report:{polygons:result.polygons.length,regions:kept.length,
-      tolerance,steiner:result.steiner,dropped:dropped+result.dropped,specks,steps:Math.round(outlines.steps*1000)/1000}};
+      tolerance,steiner:result.steiner,dropped:outlines.dropped+unfit+result.dropped,...(unfit?{unfit}:{}),specks,steps:Math.round(outlines.steps*1000)/1000}};
   }
 }

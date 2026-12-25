@@ -862,6 +862,22 @@ class VisiblePropsTest(unittest.TestCase):
         empty = net.generate(memory, mask, vocab=v, forced=dict(spawn=objects.SPAWNS_END, asset=v.palette_end, slot=0))
         self.assertEqual(empty[-2:], [v.token('colour', objects.COLOURS), v.token('slot', objects.MAX_PALETTE)])
         self.assertFalse(objects.detokenise(v, empty, 0, 0)['props'])
+        # A picture used only in the open air is not listed where the open air is no place for it.
+        nowhere = places.clone()
+        nowhere[2] = False
+        tokens = net.generate(memory, mask, vocab=v, places=nowhere, max_tokens=110,
+                              forced=dict(spawn=objects.SPAWNS_END, asset=0, colour=0, slot=0))
+        self.assertFalse(objects.detokenise(v, tokens, 0, 0)['props'])
+        # The list keeps pace: the third prop and any later one lie right of the first 128 units, and it ends after the sixth.
+        tokens = net.generate(memory, mask, vocab=v, places=places, pace=[2] * (objects.ORIGIN + 2) + [6] * (objects.CELLS - objects.ORIGIN - 2),
+                              forced=dict(spawn=objects.SPAWNS_END, asset=0, colour=0, slot=0, xc=objects.ORIGIN + 1))
+        written = objects.detokenise(v, tokens, 0, 0)['props']
+        self.assertEqual([p['at'][0] >= 128 for p in written], [False] * 2 + [True] * 4)
+        # The palette is not closed before it has the least number of pictures, when there are so many.
+        for least, listed in ((0, 0), (1, 1), (2, 1)):
+            tokens = net.generate(memory, mask, vocab=v, places=places, max_tokens=110, pictures=least,
+                                  forced=dict(spawn=objects.SPAWNS_END, asset=v.palette_end, colour=0, slot=0))
+            self.assertEqual(sum(v.offset['asset'] <= t < v.offset['asset'] + len(v.assets) for t in tokens), listed)
         batch = torch.tensor([objects.tokenise(v, dict(record(), props=[measured(0)]), 0.).tolist()])
         loss, parts = net.loss(batch, memory, mask)
         self.assertTrue(torch.isfinite(loss) and 'collider' in parts and 'tint' in parts)
@@ -1211,6 +1227,146 @@ class WorkerTest(unittest.TestCase):
         Models.styles = None
         self.assertEqual(worker.choose(Models, 'ctf', 'auto', 0, 0, np.random.default_rng(1))[2:], (None, None))
 
+    def redrawn(self, worker, models, vocab, raw, folder):
+        """A part of a finished map is drawn anew: the list outside it stays, and what is written lies in the part."""
+        path = os.path.join(folder, 'part.planes')
+        raw.tofile(path)
+        inside, outside = [[1, -20., 44.], [7, 0., 44.]], [[1, -120., 44.], [5, 9000., 40.]]
+        mine = dict(planes=path, left=-160, top=-96, width=96, height=64, spawns=outside + inside, inside=inside,
+                    globals=record()['globals'], props=[dict(file=name, colour=[255, 255, 255]) for name in vocab.assets[:2] + ['unknown.png']])
+        part = [[-64., -80.], [64., -80.], [64., 140.], [-64., 140.]]
+        request = dict(id='part', out=folder, mode='ctf', seed=3, count=2, wanted=4, steps=8, part=part, map=mine)
+        written, sampled = [], models.objects.generate
+        models.objects.generate = lambda *args, **how: written.append((how, sampled(*args, **how))) or written[-1][1]
+        try:
+            two = worker.redraw(models, request)
+            alone = worker.redraw(models, dict(request, seed=4, count=1, id='alone'))[0]
+            worker.redraw(models, dict(request, map=dict(mine, props=[]), count=1, id='bare'))
+            bare = written[-1][0]
+            full = raw.copy()
+            full[0] = 1
+            full.tofile(path)
+            solid = worker.redraw(models, dict(request, count=1, id='solid', part=[[-8., -80.], [8., -80.], [8., -70.]]))[0]
+        finally:
+            del models.objects.generate
+        # Each drawing is the one its seed makes alone, and the planes cover the whole frame.
+        with open(two[1]['planes'], 'rb') as a, open(alone['planes'], 'rb') as b:
+            first, second = a.read(), b.read()
+        self.assertEqual((len(first), first == second, two[1]['props']), (24 * 64 * 96, True, alone['props']))
+        how, tokens = written[0]
+        own = objects.tokenise(vocab, dict(mine, props=[], colliders=[]), 0.).tolist()
+        end = own.index(vocab.token('spawn', objects.SPAWNS_END))
+        count = 1 + objects.GLOBAL_FIELDS.index('count')
+        self.assertEqual(tokens[count], vocab.token('count', objects.count_bin(4)))
+        # Spawn points: the same kinds in the same order, those outside at their own places.
+        same = [a == b for a, b in zip(tokens[count + 1:end], own[count + 1:end])]
+        kinds = len(objects.SPAWN_FIELDS)
+        self.assertTrue(all(same[::kinds]))
+        self.assertEqual(sum(all(same[i:i + kinds]) for i in range(0, len(same), kinds)) >= 2, True)
+        self.assertEqual([team for team, _, _ in two[0]['spawns']], [1, 7])
+        for _, x, y in two[0]['spawns']:
+            self.assertTrue(-64 <= x <= 64 and -80 <= y <= 140, (x, y))
+        # Pictures and tints are those of the map, places lie in the part.
+        palette = tokens[end + 1:tokens.index(vocab.token('asset', vocab.palette_end))]
+        self.assertEqual(palette, [vocab.token('asset', 0), vocab.token('asset', 1)])
+        self.assertLessEqual(len(two[0]['props']), 4)
+        self.assertTrue(how['places'].any())
+        self.assertFalse(how['places'][:, :, :24].any() or how['places'][:, :, 56:].any())
+        self.assertEqual((bare['props'], bare['places']), (False, None))
+        # A part without any air: nothing can stand there.
+        self.assertEqual(solid['spawns'][0][0], 1)
+
+        # The sampler: outside the part the map itself, inside it something else.
+        canvas = (16, 16)
+        known, free = torch.randn((1, flow.LATENT, *canvas)), torch.zeros((1, 1, *canvas))
+        free[..., 4:9, 6:11] = 1
+        free[..., 4, 6:11] = .5
+        z = flow.sample(models.flow, canvas, torch.tensor([[12, 12]]), torch.zeros(1, dtype=torch.long), torch.zeros(1, dtype=torch.long),
+                        torch.zeros(1, dtype=torch.long), steps=8, guidance=1., generator=torch.Generator().manual_seed(5), known=known, free=free)
+        off = (z - known).abs().amax(1)[0]
+        self.assertLess(off[free[0, 0] == 0].max().item(), 1e-5)
+        self.assertGreater(off[free[0, 0] == 1].min().item(), .05)
+
+    def test_how_deep_a_place_lies_in_a_part(self):
+        import worker
+        part = [(0., 0.), (32., 0.), (32., 16.), (0., 32.)]
+        depth = worker.depth_in(part, -8, -8, 8, 6, 6, 'cpu')
+        self.assertEqual((depth > 0).int().tolist(), [[0] * 6, [0, 1, 1, 1, 1, 0], [0, 1, 1, 1, 1, 0], [0, 1, 1, 1, 0, 0], [0, 1, 0, 0, 0, 0], [0] * 6])
+        self.assertEqual([round(v, 3) for v in depth[1].tolist()], [-4., 4., 4., 4., 4., -4.])
+        self.assertEqual(round(depth[0, 0].item(), 3), -5.657)
+
+    def decorated(self, worker, models, vocab, raw, folder):
+        """Scenery for a finished map: its planes are only read, and its own beginning of the list is kept."""
+        path = os.path.join(folder, 'mine.planes')
+        raw = raw.copy()
+        raw[9:12] = 0
+        written = []
+        sampled = models.objects.generate
+
+        def run(mode='ctf', planes=raw, spawns=(), **more):
+            planes.tofile(path)
+            mine = dict(planes=path, left=-160, top=-96, width=96, height=64, spawns=[[1, -120., 44.], [5, 9000., 40.], *spawns],
+                        globals=record()['globals'])
+            models.objects.generate = lambda *args, **how: written.append((how, sampled(*args, **how))) or written[-1][1]
+            try:
+                made = worker.decorate(models, dict(dict(mode=mode, seed=5), map=mine, **more))
+            finally:
+                del models.objects.generate
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), planes.tobytes())
+            return made, written[-1][1], mine
+
+        count = lambda tokens: tokens[1 + objects.GLOBAL_FIELDS.index('count')] - vocab.offset['count']
+        made, tokens, mine = run()
+        again = run()
+        self.assertEqual((made, tokens), again[:2])
+        self.assertEqual(len(made['props']), 1)
+        # The list begins as the one of the map itself does, spawn points outside the frame included, but for the amount.
+        own = objects.tokenise(vocab, dict(mine, props=[], colliders=[]), 0.).tolist()
+        end = own.index(vocab.token('spawn', objects.SPAWNS_END))
+        at = 1 + objects.GLOBAL_FIELDS.index('count')
+        self.assertEqual(tokens[:at] + tokens[at + 1:end], own[:at] + own[at + 1:end])
+        # 384 units of floor: 7 pieces in Capture the Flag, more in RSCS and with "much", fewer where the game has room for few.
+        self.assertEqual(count(tokens), objects.count_bin(384 / 1000 * 19))
+        self.assertGreater(count(run(mode='rscs', amount='much')[1]), count(tokens))
+        self.assertEqual(count(run(room=5)[1]), 1)
+        pace = written[-1][0]['pace']
+        self.assertEqual((len(pace), pace[-1], sorted(pace)), (objects.CELLS, 5, pace))
+        self.assertEqual(run(room=0)[0]['props'], [])
+        # Kits of the kinds the map has none of, on every quarter of the floors where one can stand, and nobody's start or flag.
+        room = worker.standing_room(torch.from_numpy(raw[0]))
+        for spawns, teams in (((), {7, 8}), ([[7, 0., 44.]], {8}), ([[7, 0., 44.], [8, 20., 44.]], set())):
+            kits = run(spawns=spawns)[0]['kits']
+            self.assertEqual({team for team, _, _ in kits}, teams)
+            for team in teams:
+                self.assertEqual({int((x + 160) // 96) for t, x, _ in kits if t == team}, {0, 1, 2, 3})
+            for team, x, y in kits:
+                self.assertTrue(bool(room[data.MARKER_OF_TEAM[team], int((y + 96) // 4), int((x + 160) // 4)]))
+        # Only where the maps of the mode have them, and no more than they have.
+        models.markers, models.most = dict(ctf=[1.] * 6 + [.6, .4] + [1.] * 2), dict(ctf=[2] * 10)
+        try:
+            kits = run()[0]['kits']
+        finally:
+            models.markers = models.most = None
+        self.assertEqual([team for team, _, _ in kits], [7, 7])
+        # Scenery the map has keeps its place, and the floor under it does not count. A backdrop does not stand in the way.
+        half, behind = raw.copy(), raw.copy()
+        half[10, 30:44, :60] = 200
+        behind[9] = 200
+        places = lambda planes: run(planes=planes)[0] and written[-1][0]['places']
+        self.assertFalse(bool(places(half)[:, 22:52, :68].any()))
+        self.assertTrue(bool(places(half)[0, 40, 68:].all()))
+        self.assertEqual(count(written[-1][1]), objects.count_bin((96 - 68) * 4 / 1000 * 19))
+        self.assertTrue(torch.equal(places(behind), places(raw)))
+        # Something hangs under a platform, but nothing under the map itself.
+        thin = raw.copy()
+        thin[0, 48:] = thin[0, :, 88:] = 0
+        self.assertFalse(bool(places(thin)[1].any()))
+        thin[0, 58:, 50:] = 1
+        self.assertEqual([bool(places(thin)[1, 48, x]) for x in (20, 80)], [False, True])
+        half[10, 30:44] = 200
+        self.assertEqual(run(planes=half)[0]['props'], [])
+
     def test_a_whole_request_goes_through_all_three_networks(self):
         import tempfile
         import worker
@@ -1297,6 +1453,17 @@ class WorkerTest(unittest.TestCase):
                 self.assertEqual(a.read(), b.read())
             self.assertEqual(alone['spawns'], maps[1]['spawns'])
             self.assertEqual(alone['props'], maps[1]['props'])
+            # After extra lessons in a mode the maps of that mode, and no others, are drawn with their weights.
+            torch.save(dict(model={k: (v + .05 * torch.randn_like(v)).half() for k, v in net.state_dict().items()}), os.path.join(folder, 'flow-ctf.pt'))
+            with open(os.path.join(folder, 'model.json'), 'w', encoding='utf-8') as f:
+                json.dump(dict(lessons=dict(ctf=dict(maps=25))), f)
+            taught = worker.Models(folder, 'cpu')
+
+            def planes_of(models, mode):
+                with open(worker.generate(models, dict(request, seed=4, count=1, id='mode', mode=mode))[0]['planes'], 'rb') as f:
+                    return f.read()
+            for mode in ('climb', 'ctf', 'climb'):
+                self.assertEqual(planes_of(taught, mode) == planes_of(models, mode), mode != 'ctf', mode)
             # Without scenery it is the map the seed draws with as much scenery as the network
             # likes, less the scenery: texture, sky and spawn points are the same.
             free = worker.generate(models, dict(request, seed=4, count=1, scenery='auto', id='free'))[0]
@@ -1349,6 +1516,8 @@ class WorkerTest(unittest.TestCase):
             refused = worker.generate(models, dict(request, seed=11, count=1, id='wide', layout=[dict(
                 plan, planes=long, left=0, top=0, width=8 * cells, height=64, spawns=[])]))[0]
             self.assertNotIn('layout', refused)
+            self.decorated(worker, models, vocab, raw, folder)
+            self.redrawn(worker, models, vocab, raw, folder)
             # The sampler itself: the broad average of the drawing is the layout's until the last stretch.
             canvas = (16, 16)
             guide = torch.randn((1, flow.LATENT, *canvas))

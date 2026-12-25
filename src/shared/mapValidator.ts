@@ -8,12 +8,14 @@ import {
   mapLimitCounts,
   computePropAabb,
   fitsPascalShortString,
+  isBottomless,
   isDamagedSection,
   isPropRenderable,
   PmsBounds,
   PmsMapData,
   PmsPolygon,
   PmsVertex,
+  sectorTablePolygons,
   sectorTableUsable,
   unusableRawRecords,
 } from './pmsParser';
@@ -103,6 +105,10 @@ function isOneWayPolygon(poly: Pick<PmsPolygon, 'normals'>): boolean {
   return (Math.abs(a.x) > 1e-6 || Math.abs(a.y) > 1e-6) && same(a, b) && same(a, c);
 }
 
+/** The game tests points against the stored normals, and either winding works if they point inward. All three pointing one way is
+ * the classic one-way wall or booster: deliberate, so no fault. */
+export const facesOutward = (poly: Pick<PmsPolygon, 'vertices' | 'normals'>): boolean => !hasInwardNormals(poly) && !isOneWayPolygon(poly);
+
 /** Whether a picture a map names is among the files (lower case): tree.bmp and tree.png stand for each other in the game */
 export function isKnownFile(known: ReadonlySet<string>, name: string): boolean {
   const lower = name.trim().toLowerCase();
@@ -124,10 +130,8 @@ export function polygonFaults(polygons: ReadonlyArray<PmsPolygon>) {
       degenerate.push(i);
       return;
     }
-    // The game tests points against the stored normals (either winding works if they point inward)
     if (poly.polyType !== 3 && poly.polyType !== 24 && poly.polyType !== 25 && !hasInwardNormals(poly)) {
-      // All three normals pointing one way is the classic one-way wall or booster: deliberate, so no repair
-      (isOneWayPolygon(poly) ? oneWayWalls : outwardNormals).push(i);
+      (facesOutward(poly) ? outwardNormals : oneWayWalls).push(i);
     }
 
     // A true duplicate repeats the same corners with the same type, normals, colours and texture coordinates;
@@ -236,7 +240,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_polygon',
       severity: 'error',
-      messageKey: 'Polygon #{num} has an invalid corner or collision edge in the opened file. Move or delete it before saving.',
+      messageKey: 'Polygon #{num} has a faulty corner or collision edge in the opened file. Move or delete it before saving.',
       messageParams: { num: raw.polygons[0] + 1, count: raw.polygons.length },
       selection: { ...emptyTarget(), polygons: raw.polygons },
     });
@@ -245,7 +249,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_collider',
       severity: 'error',
-      messageKey: 'Collider #{num} has an invalid position or size in the opened file. Move or delete it before saving.',
+      messageKey: 'Collider #{num} has a faulty place or size in the opened file. Move or delete it before saving.',
       messageParams: { num: raw.colliders[0] + 1, count: raw.colliders.length },
       selection: { ...emptyTarget(), colliders: raw.colliders },
     });
@@ -254,7 +258,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_prop_transform',
       severity: 'error',
-      messageKey: 'Scenery #{num} has an invalid position, rotation or scale in the opened file. Move or delete it before saving.',
+      messageKey: 'Scenery #{num} has a faulty place, turn or scale in the opened file. Move or delete it before saving.',
       messageParams: { num: raw.props[0] + 1, count: raw.props.length },
       selection: { ...emptyTarget(), props: raw.props },
     });
@@ -263,7 +267,7 @@ export function pmsWriteIssues(map: PmsMapData): MapValidationIssue[] {
     issues.push({
       id: 'raw_waypoint_count',
       severity: 'error',
-      messageKey: 'Bot waypoint #{num} declares an invalid number of links in the opened file. Change its links or delete it before saving.',
+      messageKey: 'Bot waypoint #{num} has a wrong number of links in the opened file. Change its links or delete it before saving.',
       messageParams: { num: raw.waypointCounts[0] + 1, count: raw.waypointCounts.length },
       selection: { ...emptyTarget(), waypoints: raw.waypointCounts },
     });
@@ -312,7 +316,7 @@ export function validateMapDocument(
     issues.push({
       id: `limit_${v.key}`,
       severity: 'error',
-      messageKey: 'Engine limit exceeded — {label}: {value} / {limit}',
+      messageKey: 'Over the limit of the game — {label}: {value} / {limit}',
       messageParams: { label: v.label, value: v.value, limit: v.limit },
     });
   }
@@ -322,6 +326,13 @@ export function validateMapDocument(
       id: 'sector_refs',
       severity: 'warning',
       messageKey: 'The collision grid of this map is damaged. Saving rebuilds it.',
+    });
+  // The ground drawn since the map was opened gets its cells with the save, so only that of the file counts
+  } else if (isBottomless({ polygons: sectorTablePolygons(map.sectorsPolys) ?? [], sectorsPolys: map.sectorsPolys })) {
+    issues.push({
+      id: 'bottomless',
+      severity: 'warning',
+      messageKey: 'Nothing on this map is solid in the game: it was saved without its collision grid, and players fall through. Saving makes the grid.',
     });
   }
 
@@ -353,8 +364,8 @@ export function validateMapDocument(
         severity: 'warning',
         messageKey:
           outwardNormals.length === 1
-            ? 'Polygon #{num} has collision normals pointing outward: players pass through it in the game. "Fix" recomputes them.'
-            : '{count} polygons have collision normals pointing outward: players pass through them in the game. "Fix" recomputes them.',
+            ? 'The collision edges of polygon #{num} point outward: players pass through it in the game. "Fix" works them out again.'
+            : 'The collision edges of {count} polygons point outward: players pass through them in the game. "Fix" works them out again.',
         messageParams: { num: outwardNormals[0] + 1, count: outwardNormals.length },
         fix: { kind: 'repair_normals', polygons: outwardNormals },
       })
@@ -367,8 +378,8 @@ export function validateMapDocument(
         severity: 'hint',
         messageKey:
           oneWayWalls.length === 1
-            ? 'Polygon #{num} is a one-way wall: all its collision normals point the same way, so players cross it in one direction.'
-            : '{count} polygons are one-way walls: all their collision normals point the same way, so players cross them in one direction.',
+            ? 'Polygon #{num} is a one-way wall: all its edges stop players from the same side, so they can pass in one direction.'
+            : '{count} polygons are one-way walls: all edges of such a polygon stop players from the same side, so they can pass in one direction.',
         messageParams: { num: oneWayWalls[0] + 1, count: oneWayWalls.length },
       })
     );
@@ -380,8 +391,8 @@ export function validateMapDocument(
         severity: 'hint',
         messageKey:
           degenerate.length === 1
-            ? 'Polygon #{num} has almost no area (invisible, no collision).'
-            : '{count} polygons have almost no area (invisible, no collision).',
+            ? 'Polygon #{num} has almost no area. It is invisible and stops nobody.'
+            : '{count} polygons have almost no area. They are invisible and stop nobody.',
         messageParams: { num: degenerate[0] + 1, count: degenerate.length },
         fix: { kind: 'delete_polygons', polygons: degenerate },
       })
@@ -408,8 +419,8 @@ export function validateMapDocument(
         severity: 'hint',
         messageKey:
           giant.length === 1
-            ? 'Polygon #{num} covers a very large area of collision sectors; splitting it can make collisions cheaper.'
-            : '{count} polygons cover very large areas of collision sectors; splitting them can make collisions cheaper.',
+            ? 'Polygon #{num} is very large. Splitting it can make the game run more smoothly.'
+            : '{count} polygons are very large. Splitting them can make the game run more smoothly.',
         messageParams: { num: giant[0] + 1, count: giant.length },
       })
     );
@@ -447,7 +458,7 @@ export function validateMapDocument(
       issues.push({
         id: `missing_scenery_${propIndices[0]}`,
         severity: 'warning',
-        messageKey: 'Missing scenery "{name}" (used by {count} props).',
+        messageKey: 'Missing scenery "{name}" (objects: {count}).',
         messageParams: { name, count: propIndices.length },
         selection: { ...emptyTarget(), props: propIndices },
         focusBounds: {
@@ -705,7 +716,7 @@ function findNarrowGaps(map: PmsMapData): MapValidationIssue[] {
           id: `narrow_passage_${p1}_${p2}_${out.length}`,
           severity: 'hint',
           messageKey:
-            'Narrow {gap} u passage between polygons #{p1} & #{p2} blocks soldier collision ({req} u needed).',
+            'The passage between polygons #{p1} and #{p2} is {gap} u wide. A soldier needs {req} u and does not fit through.',
           messageParams: { gap: gap.toFixed(1), p1: p1 + 1, p2: p2 + 1, req: minClearance },
           selection: { ...emptyTarget(), polygons: [p1, p2] },
           focusBounds: boundsAroundPoint(gapMidX, gapMidY, 90),

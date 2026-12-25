@@ -73,7 +73,7 @@ test('reports invalid counts on active reachable rows, accepts 0 and 20 and igno
   }
   const result = checkArchiveGameplay(bytes, summary);
   assert.equal(result.issues.length, 1);
-  assert.match(result.issues[0], /expected 0\.\.20, 2 records.*#1=-1, #2=2147483419/);
+  assert.match(result.issues[0], /\(2, 0 to 20 are possible\).*#1=-1, #2=2147483419/);
   assert.deepEqual(result.invalidWaypointTargets, []);
 });
 
@@ -85,7 +85,7 @@ test('only renderable scenery with non-finite transforms needs review, including
   const original = Buffer.from(bytes);
   const result = checkArchiveGameplay(bytes, summary);
   assert.equal(result.issues.length, 1);
-  assert.match(result.issues[0], /Non-finite active scenery transforms \(5 placements\).*#1 x=-Infinity/);
+  assert.match(result.issues[0], /Sceneries with a faulty place, turn or scale \(5\).*#1 x=-Infinity/);
   assert.deepEqual(bytes, original);
 });
 
@@ -116,8 +116,8 @@ test('archive export repairs a waypoint before pruning scenery shifts its byte o
   const ready = plan.maps.find(m => m.status === 'ready')!;
   assert.equal(ready.removedScenery, 1);
   assert.match(ready.repairs!.join(' '), /waypoint targets.*1/i);
-  assert.ok(plan.maps.some(m => m.issues.some(i => i.includes('waypoint connection counts'))));
-  assert.ok(plan.maps.some(m => m.issues.some(i => i.includes('Non-finite active scenery'))));
+  assert.ok(plan.maps.some(m => m.issues.some(i => i.includes('Bot waypoints with a wrong number of links'))));
+  assert.ok(plan.maps.some(m => m.issues.some(i => i.includes('Sceneries with a faulty place'))));
   const out = path.join(temp, 'output');
   await exportCleanArchive(plan, out);
   const written = await fs.readFile(path.join(out, 'maps', ready.output!));

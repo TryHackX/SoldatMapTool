@@ -6,6 +6,8 @@ export interface EditorToast {
   id: number;
   kind: 'success' | 'error' | 'info';
   message: string;
+  /** Something to do about it */
+  action?: { label: string; run: () => void };
 }
 
 const STYLE: Record<EditorToast['kind'], string> = {
@@ -32,6 +34,9 @@ export const EditorToasts: React.FC<{ toasts: EditorToast[]; onDismiss: (id: num
           >
             <Icon className="w-4 h-4 shrink-0 mt-px" />
             <span className="leading-snug">{toast.message}</span>
+            {toast.action && (
+              <button type="button" onClick={() => { toast.action!.run(); onDismiss(toast.id); }} className="shrink-0 font-semibold underline cursor-pointer">{toast.action.label}</button>
+            )}
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}

@@ -6,8 +6,8 @@ import {
   polygonSignedArea2,
   segmentsIntersect,
 } from './pmsCompiler';
-import { pointInRing, simplifyPolylineRdp, type Point } from './polygonGeometry';
-import { PmsPolygon, PmsVertex } from './pmsParser';
+import { simplifyPolylineRdp, type Point } from './polygonGeometry';
+import { SOLDAT_MAP_LIMITS, type PmsPolygon, type PmsVertex } from './pmsParser';
 import { RgbaColor } from './soldatConstants';
 
 /**
@@ -78,6 +78,8 @@ function smoothClosedContour(ring: ReadonlyArray<Point>, passes: number): Point[
 
 /** Above this many points the search for crossings would stall the live preview. */
 const MAX_UNTANGLED = 1000;
+/** An outline that touches itself can swap the same sides for ever. */
+const MAX_UNTANGLE_ROUNDS = 40;
 
 /**
  * Untangles minor self-crossings in freehand loops via 2-opt segment uncrossing.
@@ -91,18 +93,26 @@ function untangleClosedContour(ring: ReadonlyArray<Point>): Point[] {
   const shrink = (p: Point, q: Point) => ({ x: p.x + (q.x - p.x) * 1e-4, y: p.y + (q.y - p.y) * 1e-4 });
   let maxSwaps = n * 2;
   let changed = true;
-  while (changed && maxSwaps > 0) {
+  for (let round = 0; changed && maxSwaps > 0 && round < MAX_UNTANGLE_ROUNDS; round++) {
     changed = false;
     for (let i = 0; i < n; i++) {
+      // Of the side at i only its end can change while the others are looked through
+      const a1 = pts[i];
+      let a2 = pts[i + 1], left = 0, right = 0, top = 0, bottom = 0;
+      const measure = () => {
+        a2 = pts[i + 1];
+        [left, right, top, bottom] = [Math.min(a1.x, a2.x), Math.max(a1.x, a2.x), Math.min(a1.y, a2.y), Math.max(a1.y, a2.y)];
+      };
+      if (i + 2 < n) measure();
       for (let j = i + 2; j < n && maxSwaps > 0; j++) {
-        const jNext = (j + 1) % n;
+        const jNext = j + 1 < n ? j + 1 : 0;
         if (i === jNext) continue;
-        const a1 = pts[i], a2 = pts[i + 1], b1 = pts[j], b2 = pts[jNext];
-        if (Math.max(a1.x, a2.x) < Math.min(b1.x, b2.x) || Math.max(b1.x, b2.x) < Math.min(a1.x, a2.x) ||
-          Math.max(a1.y, a2.y) < Math.min(b1.y, b2.y) || Math.max(b1.y, b2.y) < Math.min(a1.y, a2.y)) continue;
+        const b1 = pts[j], b2 = pts[jNext];
+        if ((b1.x < left && b2.x < left) || (b1.x > right && b2.x > right) || (b1.y < top && b2.y < top) || (b1.y > bottom && b2.y > bottom)) continue;
         const sA1 = shrink(a1, a2), sA2 = shrink(a2, a1), sB1 = shrink(b1, b2), sB2 = shrink(b2, b1);
         if (!segmentsIntersect(sA1.x, sA1.y, sA2.x, sA2.y, sB1.x, sB1.y, sB2.x, sB2.y)) continue;
         for (let l = i + 1, r = j; l < r; l++, r--) [pts[l], pts[r]] = [pts[r], pts[l]];
+        measure();
         changed = true;
         maxSwaps--;
       }
@@ -241,6 +251,8 @@ export interface ImageTraceResult {
   islandCount: number;
   /** Shapes in the picture, also those above `maxIslands` */
   islandsFound: number;
+  /** Nothing was made, because the openings alone take more polygons than a map can have */
+  tooMany?: true;
 }
 
 /** The longest side of a picture the tracer is meant for; the window scales larger ones down to it. */
@@ -274,66 +286,97 @@ function ringArea2(ring: ReadonlyArray<Point>): number {
   return sum;
 }
 
-/** Whether a ring lies in another one it does not cross. The corners may touch, so the middles of its sides are asked. */
-function ringInside(inner: ReadonlyArray<Point>, ring: ReadonlyArray<Point>): boolean {
-  const middles = inner.filter((a, k) => {
-    const b = inner[(k + 1) % inner.length], x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
-    return pointInRing(x, y, ring);
-  });
-  return middles.length * 2 > inner.length;
-}
+/** An outline with its sides by the rows of pixels they pass, so that only those near a place are asked */
+class TracedRing {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  private rows?: Map<number, number[]>;
 
-/** True when two outlines really cross; touching in a point is allowed. */
-function ringsCross(a: ReadonlyArray<Point>, b: ReadonlyArray<Point>): boolean {
-  for (let i = 0; i < a.length; i++) {
-    const p = a[i], q = a[(i + 1) % a.length];
-    const left = Math.min(p.x, q.x), right = Math.max(p.x, q.x), top = Math.min(p.y, q.y), bottom = Math.max(p.y, q.y);
-    for (let j = 0; j < b.length; j++) {
-      const r = b[j], s = b[(j + 1) % b.length];
-      if ((r.x < left && s.x < left) || (r.x > right && s.x > right) || (r.y < top && s.y < top) || (r.y > bottom && s.y > bottom)) continue;
-      if (polygonSignedArea2(p, q, r) * polygonSignedArea2(p, q, s) < 0 && polygonSignedArea2(r, s, p) * polygonSignedArea2(r, s, q) < 0) return true;
+  constructor(readonly points: ReadonlyArray<Point>) {
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const { x, y } of points) {
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
     }
+    [this.left, this.right, this.top, this.bottom] = [left, right, top, bottom];
   }
-  return false;
+
+  /** The sides that pass a row, each by the number of its first corner */
+  private sides(row: number): readonly number[] {
+    if (!this.rows) {
+      this.rows = new Map();
+      for (let i = 0, n = this.points.length; i < n; i++) {
+        const a = this.points[i].y, b = this.points[(i + 1) % n].y;
+        for (let at = Math.floor(Math.min(a, b)); at <= Math.max(a, b); at++) {
+          const there = this.rows.get(at);
+          if (there) there.push(i);
+          else this.rows.set(at, [i]);
+        }
+      }
+    }
+    return this.rows.get(row) ?? [];
+  }
+
+  private apart(other: TracedRing): boolean {
+    return other.right < this.left || other.left > this.right || other.bottom < this.top || other.top > this.bottom;
+  }
+
+  /** Whether it lies in another one it does not cross. The corners may touch, so the middles of its sides are asked. */
+  inside(ring: TracedRing): boolean {
+    if (this.apart(ring)) return false;
+    const { points } = this, n = ring.points.length;
+    let within = 0;
+    points.forEach((a, k) => {
+      const b = points[(k + 1) % points.length], x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+      let odd = false;
+      for (const i of ring.sides(Math.floor(y))) {
+        const p = ring.points[i], q = ring.points[(i + 1) % n];
+        if ((q.y > y) !== (p.y > y) && x < ((p.x - q.x) * (y - q.y)) / (p.y - q.y) + q.x) odd = !odd;
+      }
+      if (odd) within++;
+    });
+    return within * 2 > points.length;
+  }
+
+  /** True when two outlines really cross; touching in a point is allowed. */
+  crosses(ring: TracedRing): boolean {
+    if (this.apart(ring)) return false;
+    const { points } = this, n = ring.points.length;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i], q = points[(i + 1) % points.length];
+      const left = Math.min(p.x, q.x), right = Math.max(p.x, q.x), top = Math.min(p.y, q.y), bottom = Math.max(p.y, q.y);
+      if (right < ring.left || left > ring.right) continue;
+      for (let row = Math.floor(top); row <= bottom; row++) for (const j of ring.sides(row)) {
+        const r = ring.points[j], s = ring.points[(j + 1) % n];
+        if ((r.x < left && s.x < left) || (r.x > right && s.x > right) || (r.y < top && s.y < top) || (r.y > bottom && s.y > bottom)) continue;
+        if (polygonSignedArea2(p, q, r) * polygonSignedArea2(p, q, s) < 0 && polygonSignedArea2(r, s, p) * polygonSignedArea2(r, s, q) < 0) return true;
+      }
+    }
+    return false;
+  }
 }
 
 /** The outer line of a shape and its holes, both simplified. A hole that would then cross another line is left out. */
 function simplifyShape(outerRaw: Point[], holesRaw: Point[][], epsilon: number, smoothPasses: number) {
-  const outline = (ring: Point[]) => smoothWithoutCrossings(simplifyClosedContourRdp(ring, epsilon), smoothPasses);
-  const outer = outline(outerRaw), holes: Point[][] = [];
+  const outline = (ring: Point[]) => new TracedRing(smoothWithoutCrossings(simplifyClosedContourRdp(ring, epsilon), smoothPasses));
+  const outer = outline(outerRaw), holes: TracedRing[] = [];
   let lost = 0;
   for (const raw of holesRaw) {
     const hole = outline(raw);
-    const fits = !ringsCross(outer, hole) && ringInside(hole, outer) &&
-      holes.every((other) => !ringsCross(other, hole) && !ringInside(hole, other));
-    if (fits) holes.push(hole);
+    if (!hole.crosses(outer) && hole.inside(outer) && holes.every((other) => !hole.crosses(other) && !hole.inside(other))) holes.push(hole);
     else lost -= ringArea2(raw);
   }
-  return { outer, holes, lost };
+  return { outer: outer.points, holes: holes.map(({ points }) => points), lost };
 }
 
-/**
- * Vectorizes an RGBA bitmap buffer into clockwise Soldat `.pms` polygons.
- * Uses connected-component filtering + exact directed grid-edge contour chaining + RDP simplification + earcut with holes.
- */
-export function traceImageToPolygons(
-  rgba: Uint8Array | Uint8ClampedArray,
-  imgWidth: number,
-  imgHeight: number,
-  options?: ImageTraceOptions
-): ImageTraceResult {
-  if (imgWidth <= 0 || imgHeight <= 0 || rgba.length < imgWidth * imgHeight * 4) {
-    return { polygons: [], islandCount: 0, islandsFound: 0 };
-  }
-
-  const mode = options?.mode ?? 'alpha';
-  const threshold = Math.max(1, Math.min(254, options?.threshold ?? 128));
-  const gw = imgWidth;
-  const gh = imgHeight;
-
-  // 1. Build binary foreground mask
-  const mask = new Uint8Array(gw * gh);
-  const isPixelSolid = (px: number, py: number): boolean => {
+/** Whether a pixel belongs to a shape */
+function solidPixels(rgba: Uint8Array | Uint8ClampedArray, imgWidth: number, options: ImageTraceOptions): (px: number, py: number) => boolean {
+  const mode = options.mode ?? 'alpha', threshold = Math.max(1, Math.min(254, options.threshold ?? 128));
+  return (px, py) => {
     const idx = (py * imgWidth + px) * 4;
     const r = rgba[idx];
     const g = rgba[idx + 1];
@@ -347,7 +390,15 @@ export function traceImageToPolygons(
     const lum = luminance(r, g, b);
     return mode === 'luminance_dark' ? lum <= threshold : lum >= threshold;
   };
+}
 
+/** A shape as the pixels draw it. The size of a hole is twice its area. */
+interface PixelShape { pixels: number; outer: Point[]; holes: Array<{ ring: Point[]; size: number }> }
+
+/** The largest shapes of a picture with their holes, the largest first, and how many shapes there are. */
+function findShapes(isPixelSolid: (px: number, py: number) => boolean, gw: number, gh: number, options: ImageTraceOptions): { shapes: PixelShape[]; found: number } {
+  // 1. Build binary foreground mask
+  const mask = new Uint8Array(gw * gh);
   for (let y = 0; y < gh; y++) {
     for (let x = 0; x < gw; x++) {
       if (isPixelSolid(x, y)) mask[y * gw + x] = 1;
@@ -357,7 +408,7 @@ export function traceImageToPolygons(
   // 2. 4-connected BFS to extract clean foreground islands sorted by pixel area
   const visited = new Uint8Array(gw * gh);
   const islands: number[][] = [];
-  const minIslandPixels = Math.max(1, options?.minIslandPixels ?? 6);
+  const minIslandPixels = Math.max(1, options.minIslandPixels ?? 6);
   const queue = new Int32Array(gw * gh);
 
   for (let start = 0; start < gw * gh; start++) {
@@ -409,59 +460,9 @@ export function traceImageToPolygons(
   }
 
   islands.sort((a, b) => b.length - a.length);
-  const keptIslands = islands.slice(0, Math.max(1, options?.maxIslands ?? 24));
+  const keptIslands = islands.slice(0, Math.max(1, options.maxIslands ?? 24));
 
-  const worldScale = options?.worldScale && options.worldScale > 0 ? options.worldScale : 2;
-  const centerX = options?.centerX ?? 0;
-  const centerY = options?.centerY ?? 0;
-  const simplifyEps = Math.max(0.4, options?.simplifyEpsilonPx ?? 1.5);
-  const smoothPasses = options?.smoothPasses ?? 0;
-  const sampleColors = options?.sampleImageColors !== false;
-  const flatColor = options?.flatColor ?? { r: 255, g: 255, b: 255, a: 255 };
-  const tw = options?.texWidth ?? 128;
-  const th = options?.texHeight ?? 128;
-
-  const gridToWorld = (gx: number, gy: number): Point => ({
-    x: centerX + (gx - imgWidth * 0.5) * worldScale,
-    y: centerY + (gy - imgHeight * 0.5) * worldScale,
-  });
-
-  const sampleColorAtWorld = (wx: number, wy: number): RgbaColor => {
-    const px = Math.max(
-      0,
-      Math.min(imgWidth - 1, Math.round((wx - centerX) / worldScale + imgWidth * 0.5))
-    );
-    const py = Math.max(
-      0,
-      Math.min(imgHeight - 1, Math.round((wy - centerY) / worldScale + imgHeight * 0.5))
-    );
-    // Search tiny 3x3 neighborhood so boundary vertices sample interior foreground color instead of transparent edge
-    let bestIdx = (py * imgWidth + px) * 4;
-    for (let dy = 0; dy <= 2; dy = dy === 0 ? 1 : dy === 1 ? -1 : 3) {
-      for (let dx = 0; dx <= 2; dx = dx === 0 ? 1 : dx === 1 ? -1 : 3) {
-        const sx = Math.max(0, Math.min(imgWidth - 1, px + dx));
-        const sy = Math.max(0, Math.min(imgHeight - 1, py + dy));
-        if (isPixelSolid(sx, sy)) {
-          bestIdx = (sy * imgWidth + sx) * 4;
-          return {
-            r: rgba[bestIdx],
-            g: rgba[bestIdx + 1],
-            b: rgba[bestIdx + 2],
-            a: Math.max(64, rgba[bestIdx + 3]),
-          };
-        }
-      }
-    }
-    return {
-      r: rgba[bestIdx],
-      g: rgba[bestIdx + 1],
-      b: rgba[bestIdx + 2],
-      a: 255,
-    };
-  };
-
-  const polygons: PmsPolygon[] = [];
-  let islandCount = 0;
+  const shapes: PixelShape[] = [];
   const islandStamp = new Int32Array(gw * gh);
   let stampToken = 1;
 
@@ -523,18 +524,100 @@ export function traceImageToPolygons(
     const cornersOnly = (loop: Point[]) => loop.filter((curr, i) =>
       Math.abs(polygonSignedArea2(loop[(i + loop.length - 1) % loop.length], curr, loop[(i + 1) % loop.length])) > 1e-5);
     const bySize = loops.map((loop) => ({ loop, area2: ringArea2(loop) })).sort((a, b) => a.area2 - b.area2);
-    const outerLoop = cornersOnly(bySize[bySize.length - 1].loop);
-    const holeLoops = bySize.filter(({ area2 }) => -area2 >= minIslandPixels * 2).map(({ loop }) => cornersOnly(loop));
+    shapes.push({
+      pixels: cells.length, outer: cornersOnly(bySize[bySize.length - 1].loop),
+      holes: bySize.filter(({ area2 }) => -area2 >= minIslandPixels * 2).map(({ loop, area2 }) => ({ ring: cornersOnly(loop), size: -area2 })),
+    });
+  }
+  return { shapes, found: islands.length };
+}
 
-    // On a thin ring both lines can move across each other. Finer lines keep a hole that matters.
-    let shape = simplifyShape(outerLoop, holeLoops, simplifyEps, smoothPasses);
-    for (let eps = simplifyEps / 2; eps >= 0.2 && shape.lost > cells.length * 0.1; eps /= 2) {
-      shape = simplifyShape(outerLoop, holeLoops, eps, smoothPasses);
+/** The shapes and holes of at least so many pixels */
+const largeShapes = (shapes: PixelShape[], minIslandPixels: number): PixelShape[] =>
+  shapes.filter(({ pixels }) => pixels >= minIslandPixels).map((shape) => ({ ...shape, holes: shape.holes.filter(({ size }) => size >= minIslandPixels * 2) }));
+
+/** So many polygons the shapes take however coarse they are: a hole has three corners at least, and two sides lead to it */
+const fewestPolygons = (shapes: PixelShape[]) => shapes.reduce((sum, { holes }) => sum + 1 + 5 * holes.length, 0);
+
+/** Fills shapes with clockwise triangles; nothing when they are more than `most`. */
+function fillShapes(
+  shapes: PixelShape[],
+  isPixelSolid: (px: number, py: number) => boolean,
+  rgba: Uint8Array | Uint8ClampedArray,
+  imgWidth: number,
+  imgHeight: number,
+  options: ImageTraceOptions,
+  most = Infinity
+): PmsPolygon[] | undefined {
+  const worldScale = options.worldScale && options.worldScale > 0 ? options.worldScale : 2;
+  const centerX = options.centerX ?? 0;
+  const centerY = options.centerY ?? 0;
+  const simplifyEps = Math.max(0.4, options.simplifyEpsilonPx ?? 1.5);
+  const smoothPasses = options.smoothPasses ?? 0;
+  const sampleColors = options.sampleImageColors !== false;
+  const flatColor = options.flatColor ?? { r: 255, g: 255, b: 255, a: 255 };
+  const tw = options.texWidth ?? 128;
+  const th = options.texHeight ?? 128;
+
+  const gridToWorld = (gx: number, gy: number): Point => ({
+    x: centerX + (gx - imgWidth * 0.5) * worldScale,
+    y: centerY + (gy - imgHeight * 0.5) * worldScale,
+  });
+
+  const sampleColorAtWorld = (wx: number, wy: number): RgbaColor => {
+    const px = Math.max(
+      0,
+      Math.min(imgWidth - 1, Math.round((wx - centerX) / worldScale + imgWidth * 0.5))
+    );
+    const py = Math.max(
+      0,
+      Math.min(imgHeight - 1, Math.round((wy - centerY) / worldScale + imgHeight * 0.5))
+    );
+    // Search tiny 3x3 neighborhood so boundary vertices sample interior foreground color instead of transparent edge
+    let bestIdx = (py * imgWidth + px) * 4;
+    for (let dy = 0; dy <= 2; dy = dy === 0 ? 1 : dy === 1 ? -1 : 3) {
+      for (let dx = 0; dx <= 2; dx = dx === 0 ? 1 : dx === 1 ? -1 : 3) {
+        const sx = Math.max(0, Math.min(imgWidth - 1, px + dx));
+        const sy = Math.max(0, Math.min(imgHeight - 1, py + dy));
+        if (isPixelSolid(sx, sy)) {
+          bestIdx = (sy * imgWidth + sx) * 4;
+          return {
+            r: rgba[bestIdx],
+            g: rgba[bestIdx + 1],
+            b: rgba[bestIdx + 2],
+            a: Math.max(64, rgba[bestIdx + 3]),
+          };
+        }
+      }
     }
+    return {
+      r: rgba[bestIdx],
+      g: rgba[bestIdx + 1],
+      b: rgba[bestIdx + 2],
+      a: 255,
+    };
+  };
+
+  const outlines: Array<ReturnType<typeof simplifyShape>> = [];
+  let triangles = 0;
+  for (const { pixels, outer, holes } of shapes) {
+    const rings = holes.map(({ ring }) => ring);
+    // On a thin ring both lines can move across each other. Finer lines keep a hole that matters.
+    let shape = simplifyShape(outer, rings, simplifyEps, smoothPasses);
+    for (let eps = simplifyEps / 2; eps >= 0.2 && shape.lost > pixels * 0.1; eps /= 2) {
+      shape = simplifyShape(outer, rings, eps, smoothPasses);
+    }
+    // Every corner makes a triangle, and every hole two more
+    triangles += shape.outer.length - 2 + shape.holes.reduce((sum, hole) => sum + hole.length + 2, 0);
+    if (triangles > most) return undefined;
+    outlines.push(shape);
+  }
+
+  const polygons: PmsPolygon[] = [];
+  for (const shape of outlines) {
     const points = [shape.outer, ...shape.holes].flat().map((p) => gridToWorld(p.x, p.y));
     const holeStarts: number[] = [];
     for (let at = shape.outer.length, h = 0; h < shape.holes.length; at += shape.holes[h++].length) holeStarts.push(at);
-    islandCount++;
 
     const ids = earcut(points.flatMap((p) => [p.x, p.y]), holeStarts);
     const tris: [Point, Point, Point][] = [];
@@ -544,7 +627,7 @@ export function traceImageToPolygons(
       if (polygons.length >= 4800) break; // Stay safely under Soldat's 5000 polygon limit!
 
       const basePoly = createPolygonFromPoints(tri, {
-        polyType: options?.polyType ?? 0,
+        polyType: options.polyType ?? 0,
         color: flatColor,
         texWidth: tw,
         texHeight: th,
@@ -567,11 +650,20 @@ export function traceImageToPolygons(
     }
   }
 
-  return {
-    polygons,
-    islandCount,
-    islandsFound: islands.length,
-  };
+  return polygons;
+}
+
+/**
+ * Vectorizes an RGBA bitmap buffer into clockwise Soldat `.pms` polygons.
+ * Uses connected-component filtering + exact directed grid-edge contour chaining + RDP simplification + earcut with holes.
+ */
+export function traceImageToPolygons(
+  rgba: Uint8Array | Uint8ClampedArray,
+  imgWidth: number,
+  imgHeight: number,
+  options: ImageTraceOptions = {}
+): ImageTraceResult {
+  return traceWithin(rgba, imgWidth, imgHeight, options, Infinity);
 }
 
 /** The coarsest outline tried, in pixels of the picture; beyond it a letter is no letter any more */
@@ -588,16 +680,22 @@ export function traceWithin(
   options: ImageTraceOptions,
   most: number
 ): ImageTraceResult {
+  if (imgWidth <= 0 || imgHeight <= 0 || rgba.length < imgWidth * imgHeight * 4) {
+    return { polygons: [], islandCount: 0, islandsFound: 0 };
+  }
   let simplifyEpsilonPx = options.simplifyEpsilonPx ?? 1.5, minIslandPixels = options.minIslandPixels ?? 6, smoothPasses = options.smoothPasses ?? 0;
-  let islandsFound: number | undefined;
+  const isPixelSolid = solidPixels(rgba, imgWidth, options), { shapes, found } = findShapes(isPixelSolid, imgWidth, imgHeight, options);
+  if (fewestPolygons(shapes) > SOLDAT_MAP_LIMITS.maxPolys) return { polygons: [], islandCount: 0, islandsFound: found, tooMany: true };
   for (;;) {
-    const result = traceImageToPolygons(rgba, imgWidth, imgHeight, { ...options, simplifyEpsilonPx, minIslandPixels, smoothPasses });
-    result.islandsFound = islandsFound ??= result.islandsFound;
-    if (result.polygons.length <= most) return result;
+    const large = largeShapes(shapes, minIslandPixels), coarser = simplifyEpsilonPx < COARSEST_PX, fewer = minIslandPixels < imgWidth * imgHeight * 0.05;
+    const last = !smoothPasses && !coarser && !fewer;
+    if (last || fewestPolygons(large) <= most) {
+      const polygons = fillShapes(large, isPixelSolid, rgba, imgWidth, imgHeight, { ...options, simplifyEpsilonPx, smoothPasses }, last ? Infinity : most);
+      if (polygons) return { polygons, islandCount: large.length, islandsFound: found };
+    }
     // Rounded corners cost twice the points and show less than the outline itself
     if (smoothPasses > 0) smoothPasses--;
-    else if (simplifyEpsilonPx < COARSEST_PX) simplifyEpsilonPx *= 1.3;
-    else if (minIslandPixels < imgWidth * imgHeight * 0.05) minIslandPixels *= 2;
-    else return result;
+    else if (coarser) simplifyEpsilonPx *= 1.3;
+    else minIslandPixels *= 2;
   }
 }

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MapIndexEntry } from '../shared/apiTypes';
 import type { MissingSceneryReport, MissingSceneryRequest, MissingSceneryRow } from '../shared/missingScenery';
+import { withMissingGrid } from '../shared/mapFaults';
 import { checkSoldatMapLimits, makeDerivedMapName, parsePmsFull, parsePmsSummary, patchPmsPropsAndScenery } from '../shared/pmsParser';
 import { removeSceneryStyles } from '../shared/sceneryDependencies';
 import { SoldatAssetResolver } from './assetResolver';
@@ -32,9 +33,9 @@ function outputNames(scanner: SoldatMapScanner, maxLength: number) {
 function inspect(entry: MapIndexEntry, resolver: SoldatAssetResolver, filename: string) {
   const bytes = fs.readFileSync(entry.fullPath);
   const map = parsePmsSummary(bytes, { inspectSectorReferences: true });
-  if (map.version !== 11) throw Error(t('Unsupported PMS version {version}. This repair requires version 11.', { version: map.version }));
+  if (map.version !== 11) throw Error(t('This repair works only for PMS version 11, and this map has version {version}.', { version: map.version }));
   if (map.parseWarnings.length || map.invalidActivePropStyles || map.invalidSectorReferences) {
-    throw Error(t('Check incomplete records, scenery indices and collision sectors before export.'));
+    throw Error(t('Look at incomplete parts, scenery numbers and collision sectors before saving.'));
   }
   const root = resolver.packageRootForMap(entry.fullPath, entry.sourceId);
   const texture = resolver.resolveMapAsset('textures', map.texture, map.polygonCount, root);
@@ -55,17 +56,19 @@ function inspect(entry: MapIndexEntry, resolver: SoldatAssetResolver, filename: 
   if (!removed.size && !missingTexture) return null;
 
   let output: Uint8Array | undefined;
-  let removedProps = 0;
+  let removedProps = 0, madeSolid = false;
   if (removed.size) {
     const { props, scenery } = removeSceneryStyles(parsePmsFull(bytes), removed);
     removedProps = map.propCount - props.length;
     output = patchPmsPropsAndScenery(bytes, props, scenery);
+    const withGrid = withMissingGrid(output);
+    if (withGrid) [output, madeSolid] = [withGrid, true];
     const verify = parsePmsSummary(output, { inspectSectorReferences: true });
     if (verify.invalidActivePropStyles || verify.invalidSectorReferences || verify.parseWarnings.length ||
         verify.propCount !== props.length || verify.scenery.length !== scenery.length ||
         verify.scenery.some((def, i) => def.filename !== scenery[i].filename || def.usedCount !== scenery[i].usedCount) ||
         checkSoldatMapLimits({ ...verify, sceneryCount: verify.scenery.length }).length) {
-      throw Error(t('The copy failed PMS validation or exceeds a Soldat limit.'));
+      throw Error(t('The copy would be damaged or over a limit of the game.'));
     }
   }
   const missing = [...files.values()];
@@ -74,7 +77,7 @@ function inspect(entry: MapIndexEntry, resolver: SoldatAssetResolver, filename: 
     .update(JSON.stringify([entry.id, entry.fullPath, filename, missing, missingTexture])).digest('hex');
   const row: MissingSceneryRow = {
     id: entry.id, source: entry.sourceLabel, name: entry.fileName, filename: output ? filename : null,
-    missing, activeProps, removedProps, remainingActiveProps: map.activePropCount - activeProps, missingTexture, review,
+    missing, activeProps, removedProps, remainingActiveProps: map.activePropCount - activeProps, missingTexture, madeSolid, review,
   };
   return { row, output };
 }
@@ -91,7 +94,7 @@ export async function reviewMissingScenery(
     throw Error(t('Choose a map list and a valid filename length.'));
   }
   if (exportRoot && (request.confirm !== true || request.maps.some(item => typeof item.review !== 'string' || !/^[a-f0-9]{64}$/.test(item.review)))) {
-    throw Error(t('Review and confirm the missing scenery before exporting.'));
+    throw Error(t('Look at the missing scenery and confirm it before saving the copies.'));
   }
   const resolver = new SoldatAssetResolver(scanner.getSoldatPath(), scanner.getExtraSources(), 'dependency-check');
   const names = outputNames(scanner, request.maxLength);
@@ -107,7 +110,7 @@ export async function reviewMissingScenery(
       const result = inspect(entry, resolver, filename);
       if (exportRoot) {
         if (!result?.output || result.row.review !== review) {
-          throw Error(t('The map or missing files changed. Scan again before exporting.'));
+          throw Error(t('The map or its missing files changed. Check it again before saving.'));
         }
         if (!report.folder) {
           fs.mkdirSync(exportRoot, { recursive: true });

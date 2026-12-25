@@ -31,7 +31,9 @@ export function RecordShown({record:{rating,category,excluded}={},size,always}:{
 
 /** Five stars in half steps: the left half of a star sets n − 0.5, the right half sets n. For the keyboard they are one stop:
  * left and right go from value to value, Enter gives the stars. */
-export function StarPicker({value,size,label,onPick}:{value:number;size:number;label:string;onPick:(n:number)=>void}) {
+export function StarPicker({value,size,label,onPick,tight}:{value:number;size:number;label:string;onPick:(n:number)=>void;
+  /** Close together, for the rows of the library */
+  tight?:boolean}) {
   const [hover,setHover]=useState(0);
   const [focused,setFocused]=useState(0);
   const shown=hover||value,stop=focused||value||.5;
@@ -44,9 +46,9 @@ export function StarPicker({value,size,label,onPick}:{value:number;size:number;l
   // Pointing at the stars says what he gave, and what a click there gives instead
   const says=(n:number)=>!value?t('Rate {n} out of 5',{n:starNumber(n)}):t('Your rating: {n} ★',{n:starNumber(value)})+(n===value?'':' · '+t('a click here gives {n} ★',{n:starNumber(n)}));
   return <div role="group" aria-label={label} className="flex items-center" onMouseLeave={()=>setHover(0)} onKeyDown={walk}>
-    {starValues.map(n=><span key={n} className="relative inline-flex p-1">
+    {starValues.map(n=><span key={n} className={'relative inline-flex '+(tight?'px-px py-0.5':'p-1')}>
       <Star size={size} aria-hidden className={shown>=n-.5?'text-amber-300':'text-zinc-500'}/>
-      {shown>=n-.5&&<span aria-hidden className="pointer-events-none absolute left-1 top-1 overflow-hidden text-amber-300"
+      {shown>=n-.5&&<span aria-hidden className={'pointer-events-none absolute overflow-hidden text-amber-300 '+(tight?'left-px top-0.5':'left-1 top-1')}
         style={{width:shown>=n?size:size/2,height:size}}><Star size={size} fill="currentColor"/></span>}
       {[n-.5,n].map((v,i)=><button key={v} type="button" title={says(v)}
         aria-label={t('Rate {n} out of 5',{n:starNumber(v)})} aria-pressed={value===v} tabIndex={v===stop?0:-1}

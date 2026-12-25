@@ -24,7 +24,7 @@ const features = [
   ['ramps', 'Takeoff ramps'], ['spikes', 'Floor spikes'], ['lowCeilings', 'Low ceilings'],
   ['drops', 'Drop-offs'], ['ice', 'Ice sections'], ['deadlyWalls', 'Deadly walls'], ['floatingHazards', 'Suspended hazards'],
 ] as const;
-const surfaces = [['deadly', 'Deadly terrain'], ['hurt', 'Hurting terrain'], ['bounce', 'Bounce surfaces']] as const;
+const surfaces = [['deadly', 'Deadly terrain'], ['hurt', 'Terrain that hurts'], ['bounce', 'Bounce surfaces']] as const;
 
 export const MAX_SEED = 2147483647;
 export const randomSeed = () => Math.floor(Math.random() * MAX_SEED);

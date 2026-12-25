@@ -4,12 +4,12 @@ import { Check, ChevronRight } from 'lucide-react';
 
 const CloseMenu = createContext<(refocus: boolean) => void>(() => {});
 
-const LIST = 'fixed z-[80] min-w-48 max-w-80 max-h-[calc(100vh-1rem)] overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-900 py-1 text-xs shadow-2xl select-none focus:outline-none';
+const LIST = 'fixed z-[170] min-w-48 max-w-80 max-h-[calc(100vh-1rem)] overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-900 py-1 text-xs shadow-2xl select-none focus:outline-none';
 
 /** The entries of this list, without those of the lists that open beside it */
 const entriesOf = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>('[role^=menuitem]:not(:disabled)')].filter((item) => item.closest('[role=menu]') === list);
 const focusFirst = (list: HTMLElement) =>
-  (list.querySelector<HTMLElement>('[aria-checked="true"]') ?? list.querySelector<HTMLElement>('[role^=menuitem]:not(:disabled)') ?? list).focus({ preventScroll: true });
+  (list.querySelector<HTMLElement>('[role=menuitemradio][aria-checked="true"]') ?? list.querySelector<HTMLElement>('[role^=menuitem]:not(:disabled)') ?? list).focus({ preventScroll: true });
 
 /** Puts the list there, or as near as the window has room for it */
 function placeList(list: HTMLElement, left: number, top: number) {
@@ -64,6 +64,8 @@ function MenuList({ name, place, opener, onClose, children }: {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Tab') onClose(true);
     else if (e.key === 'Escape') { e.preventDefault(); onClose(true); }
+    // They belong to the lists beside an entry: on one without a list they must not move what is selected behind it
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault();
     else if (!walkEntries(e, list.current!) && e.key !== 'Enter' && e.key !== ' ') {
       // The key of a tool or a command does its own work, and the list is no longer needed
       if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) onClose(false);
@@ -140,11 +142,19 @@ export function SubMenu({ icon, label, children }: { icon?: ReactNode; label: st
   const byKey = useRef(false), leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(leaving.current), []);
   useLayoutEffect(() => {
-    if (!open || !list.current || !entry.current) return;
-    const from = entry.current.getBoundingClientRect(), { offsetWidth } = list.current;
-    placeList(list.current, from.right + offsetWidth > window.innerWidth ? from.left - offsetWidth : from.right, from.top - 5);
-    if (byKey.current) focusFirst(list.current);
+    const box = list.current;
+    if (!open || !box || !entry.current) return;
+    const place = () => {
+      const from = entry.current!.getBoundingClientRect(), { offsetWidth } = box;
+      placeList(box, from.right + offsetWidth > window.innerWidth ? from.left - offsetWidth : from.right, from.top - 5);
+    };
+    place();
+    if (byKey.current) focusFirst(box);
     byKey.current = false;
+    // Entries that are looked up come later, and the longer list must not end below the window
+    const grown = new ResizeObserver(place);
+    grown.observe(box);
+    return () => grown.disconnect();
   }, [open]);
   const enter = () => {
     byKey.current = true;

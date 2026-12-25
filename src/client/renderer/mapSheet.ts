@@ -69,7 +69,7 @@ export async function drawMapSheet(
         picture.height = sheet.h;
         const loaded = await renderer.loadMap(map);
         if (loaded) renderer.render(wholeMap(map, sheet.w / sheet.h), DEFAULT_RENDER_LAYERS);
-        if (!loaded || renderer.isContextLost()) throw new Error(t('Could not load the map onto the GPU (WebGL2 context lost).'));
+        if (!loaded || renderer.isContextLost()) throw new Error(t('Could not load the map onto the graphics card. Try again.'));
         ctx.drawImage(picture, x, y);
       } catch (err) {
         console.warn(`Could not draw map ${baseName} for the sheet:`, err);

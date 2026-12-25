@@ -8,8 +8,8 @@ import type {useStopRepairs} from '../useStopRepairs';
 const number=new Intl.NumberFormat(locale,{maximumFractionDigits:2});
 const button='rounded-md border border-amber-700/80 px-2 py-1.5 text-amber-200 hover:bg-amber-950 disabled:opacity-50';
 const failure={
-  manual:'Manually edited terrain',clearance:'Too little clearance',neighbour:'Would cut into another passage',
-  unchanged:'Same geometry',invalid:'Invalid geometry',
+  manual:'Terrain changed by hand',clearance:'Too little clearance',neighbour:'Would cut into another passage',
+  unchanged:'Same geometry',invalid:'Faulty shapes',
 };
 
 interface Props {
@@ -37,7 +37,7 @@ export function ClimbStopRepairPanel({repairs,previewed,onPreview,onShowPolygon}
       {spring && ' · '+t('Bouncy ground')}</p>
     {phase==='idle' ? <button className={button} type="button" onClick={start}>{t('Test targeted repairs from start')}</button> :
       <div className="space-y-2">
-        <p role="status" className="text-zinc-400">{t(phase==='working'?'Checking repairs from spawn…':phase==='error'?'Movement simulation unavailable.':'Full runs finished.')}</p>
+        <p role="status" className="text-zinc-400">{t(phase==='working'?'Checking repairs from spawn…':phase==='error'?'The movement of the soldier could not be tried.':'Full runs finished.')}</p>
         {reports.map(r=><div key={r.kind} className="flex items-center justify-between gap-1 border-t border-zinc-700/70 pt-1">
           <div><span className="font-medium">{t(REPAIR_TITLES[r.kind])}</span>
             <p className={'text-[11px] '+(r.trial?.reached?'text-emerald-300':'text-zinc-400')}>

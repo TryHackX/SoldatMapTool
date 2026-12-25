@@ -1,3 +1,4 @@
+import { polygonSignedArea2 } from './polygonGeometry';
 import { RgbaColor } from './soldatConstants';
 
 export interface PmsBounds {
@@ -31,6 +32,7 @@ export interface PmsPolygon {
   polyType: number;
   bounciness: number;
   raw?: Uint8Array; // Original 121-byte record (full parser only): re-saved verbatim while unchanged
+  group?: number; // Editor only, here and below: the id of its group in `editorGroups` (objectGroups.ts)
 }
 
 export interface PmsProp {
@@ -48,6 +50,7 @@ export interface PmsProp {
   color: RgbaColor;
   level: number; // 0 = Back, 1 = Middle, 2 = Front
   raw?: Uint8Array; // Original 44-byte record (full parser only): re-saved verbatim while the fields are unchanged
+  group?: number;
 }
 
 export interface PmsSceneryDef {
@@ -65,6 +68,7 @@ export interface PmsCollider {
   y: number;
   radius: number; // Stored in PMS as diameter (editor radius = radius / 2, bullet radius = radius / 1.7)
   raw?: Uint8Array; // Original 16-byte record (full parser only)
+  group?: number;
 }
 
 export interface PmsSpawnpoint {
@@ -74,6 +78,7 @@ export interface PmsSpawnpoint {
   y: number;
   team: number;
   raw?: Uint8Array; // Original 16-byte record (full parser only)
+  group?: number;
 }
 
 export interface PmsWaypoint {
@@ -93,12 +98,14 @@ export interface PmsWaypoint {
   c3?: number;
   connections: number[];
   raw?: Uint8Array; // Original 112-byte record (full parser only)
+  group?: number;
 }
 
 export interface PmsMapData {
   // Editor project data travels in .smaproj and recovery drafts. The PMS codec only writes game records.
   editorTunnels?: import('./tunnelProject').TunnelProject[];
   editorSketch?: import('./tunnelSketch').TunnelSketch;
+  editorGroups?: import('./objectGroups').ObjectGroup[];
   version: number;
   mapName: string;
   texture: string;
@@ -183,7 +190,7 @@ export function checkSoldatMapLimits(counts: MapLimitCounts): MapLimitViolation[
   // English labels; the UI and the server translate them
   push('maxPolys', counts.polygonCount, 'Polygons');
   push('maxSectorsNum', counts.sectorsNum, 'Sector grid');
-  push('maxProps', counts.propCount, 'Sceneries (props)');
+  push('maxProps', counts.propCount, 'Sceneries placed');
   push('maxScenery', counts.sceneryCount, 'Scenery entries');
   push('maxColliders', counts.colliderCount, 'Colliders');
   push('maxSpawnpoints', counts.spawnCount, 'Spawn points');
@@ -673,11 +680,24 @@ export function unusableRawRecords(map: Pick<PmsMapData, 'polygons' | 'colliders
   return { polygons, colliders, props, waypointCounts };
 }
 
+/** Types that stop nobody: "doesn't collide" and the two of the background */
+const PASSABLE_TYPES = new Set([3, 24, 25]);
+/** Whether a polygon can stop anybody by its type and size */
+export const isGround = ({ polyType, vertices }: Pick<PmsPolygon, 'polyType' | 'vertices'>): boolean => !PASSABLE_TYPES.has(polyType) &&
+  Math.abs(polygonSignedArea2(...vertices)) >= 2 && vertices.every(({ x, y }) => Math.abs(x) < 1e6 && Math.abs(y) < 1e6);
+
+type SectorTable = Pick<PmsMapData, 'polygons' | 'sectorsDivision' | 'sectorsNum' | 'sectorsPolys'>;
+
+/** True for a map that has ground of which its sector table names none: an editor saved it without compiling it, and players fall
+ * through the whole map. */
+export const isBottomless = ({ polygons, sectorsPolys }: { polygons: ReadonlyArray<PmsPolygon>; sectorsPolys?: Uint16Array[] }): boolean =>
+  polygons.some(isGround) && !!sectorsPolys?.every((cell) => cell.every((ref) => !polygons[ref - 1] || !isGround(polygons[ref - 1])));
+
 /**
  * True when the game can use the sector table: it divides positions by the cell size, holds at most 25 cells to each
  * side and indexes polygons directly with the entries (1-based).
  */
-export function sectorTableUsable(map: Pick<PmsMapData, 'polygons' | 'sectorsDivision' | 'sectorsNum' | 'sectorsPolys'>): boolean {
+export function sectorTableUsable(map: SectorTable): boolean {
   const { sectorsDivision, sectorsNum, sectorsPolys } = map;
   if (!(sectorsDivision >= 1 && sectorsNum >= 1 && sectorsNum <= SOLDAT_MAP_LIMITS.maxSectorsNum)) return false;
   if (sectorsPolys?.length !== (2 * sectorsNum + 1) ** 2) return false;
@@ -1495,7 +1515,7 @@ export function patchPmsPropsAndScenery(
   br.skip(4 + 39 + 25 + 4 + 4 + 4 + 4 + 4);
   const polyCount = br.readInt32();
   if (polyCount < 0 || polyCount > 100000) {
-    throw new Error(`Invalid polygon count while patching PMS: ${polyCount}`);
+    throw new Error(`Invalid polygon count: ${polyCount}`);
   }
   br.skip(polyCount * 121);
 
@@ -1503,7 +1523,7 @@ export function patchPmsPropsAndScenery(
   br.skip(4); // sectorsDivision
   const sectorsNum = br.readInt32();
   if (sectorsNum < 0 || sectorsNum > 200) {
-    throw new Error(`Invalid sectorsNum while patching PMS: ${sectorsNum}`);
+    throw new Error(`Invalid sectorsNum: ${sectorsNum}`);
   }
   const totalSectors = (2 * sectorsNum + 1) * (2 * sectorsNum + 1);
   for (let i = 0; i < totalSectors; i++) {
@@ -1515,13 +1535,13 @@ export function patchPmsPropsAndScenery(
 
   const origPropCount = br.readInt32();
   if (origPropCount < 0 || origPropCount > 50000) {
-    throw new Error(`Invalid prop count while patching PMS: ${origPropCount}`);
+    throw new Error(`Invalid prop count: ${origPropCount}`);
   }
   br.skip(origPropCount * 44);
 
   const origSceneryCount = br.readInt32();
   if (origSceneryCount < 0 || origSceneryCount > 50000) {
-    throw new Error(`Invalid scenery count while patching PMS: ${origSceneryCount}`);
+    throw new Error(`Invalid scenery count: ${origSceneryCount}`);
   }
   br.skip(origSceneryCount * 55);
 

@@ -28,16 +28,16 @@ export function checkWallSettings(s: WallSettings) {
       (s.scope!==undefined && s.scope!=='all' && s.scope!=='painted') || !Array.isArray(s.strokes) ||
       s.strokes.length > 256 || s.strokes.some(b => !b || !['include','exclude','guide'].includes(b.mode) ||
       !finite(b.radius,4,512) || !Array.isArray(b.points) || !b.points.length || !b.points.every(validPoint)) ||
-      s.strokes.reduce((sum,b) => sum+b.points.length,0)>16000) throw Error('Invalid wall mask or settings');
+      s.strokes.reduce((sum,b) => sum+b.points.length,0)>16000) throw Error('The mask is not valid or too complicated. Take back the last strokes.');
 }
 
 export function wallSourceProblem(map:PmsMapData) {
   if (map.version!==11 || map.parseWarnings.length || map.sectorsDivision<1 || map.sectorsNum<1 ||
     map.sectorsNum>25 || map.sectorsPolys?.length!==(map.sectorsNum*2+1)**2 ||
     map.sectorsPolys.some(list=>list.some(id=>id<1 || id>map.polygons.length)))
-    return 'Requires a complete version 11 PMS with collision sectors.';
+    return 'This needs a complete map in PMS version 11 with collision sectors.';
   if (checkSoldatMapLimits(mapLimitCounts(map)).length)
-    return 'Source exceeds Soldat map limits.';
+    return 'The map is over the limits of the game already.';
 }
 
 function clip(subject: C.Paths, operation: C.ClipType, clips: C.Paths = []) {
@@ -258,7 +258,7 @@ export function planWallProtection(map: Terrain, options: WallSettings): WallPla
     const playerWall = p.polyType===0 || p.polyType===4;
     const solid = playerWall && hasInwardNormals(p);
     if (!playerWall && p.polyType!==5 && p.polyType!==6) continue;
-    if (!p.vertices.every(validPoint)) throw Error('Invalid wall coordinates');
+    if (!p.vertices.every(validPoint)) throw Error('The map has walls at places the game cannot use.');
     const tri = p.vertices.map(scaled);
     const area = C.Clipper.Area(tri);
     if (!area || (solid && area < 0)) continue;
@@ -349,7 +349,7 @@ export function wallsFit(map: Pick<PmsMapData,'polygons'>, addition: readonly Pm
 
 export function insertWallProtection(map: PmsMapData, {polygons:addition,sectorRepairs}: WallPlan): PmsMapData {
   if (!addition.length) return map;
-  if (!wallsFit(map,addition)) throw Error('PMS polygon limit exceeded (5000)');
+  if (!wallsFit(map,addition)) throw Error('Over the limit of 5000 polygons. Paint a smaller area.');
   if (!map.sectorsPolys || map.sectorsNum<1 || map.sectorsNum>25 || map.sectorsDivision<1 ||
       map.sectorsPolys.length!==(map.sectorsNum*2+1)**2) throw Error('Invalid PMS collision grid');
   const extra = compileMapSectors(addition,{sectorsNum:map.sectorsNum,fixedDivision:map.sectorsDivision}).sectorsPolys;

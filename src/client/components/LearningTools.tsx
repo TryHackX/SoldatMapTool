@@ -26,7 +26,7 @@ export function changeLabel(score:MatchedScore){
   return t('{diff} pp',{diff});
 }
 export type ResultKind=LearningKind;
-export const kindLabel=(kind:ResultKind)=>kind==='maps'?t('Maps'):t('Artwork');
+export const kindLabel=(kind:ResultKind)=>kind==='maps'?t('Maps'):t('Pictures of scenery');
 
 export function ReportButton({kind,children,className}:{kind:ResultKind;children?:ReactNode;className?:string}){
   const [open,setOpen]=useState(false);

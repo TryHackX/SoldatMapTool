@@ -33,7 +33,7 @@ test('the page with the problems says what is wrong, what works here and the las
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (all: string) => { copied = all; } } });
   t.after(() => { delete (navigator as { clipboard?: unknown }).clipboard; });
   await render(createElement(SettingsModal, { open: true, part: 'problems', wrong: 2, onShowBadMaps: () => { shown++; }, onRestart: () => { restarted++; }, onClose() {}, soldatPath: 'C:\\Soldat',
-    extraSources: [], unavailableSources: [], onSaveConfig: async () => {}, mapManagement: false, onChangeMapManagement: async () => {}, onMetaUpdated() {}, onRestored() {} }));
+    extraSources: [], unavailableSources: [], onSaveConfig: async () => {}, management: { enabled: false, atOnce: false, change: async () => {} }, onMetaUpdated() {}, onRestored() {} }));
   await settle();
   assert.match(text(), /2 maps do not load in the game\./);
   assert.match(text(), /Only 1\.0 GB are free on the disk with C:\\\./);

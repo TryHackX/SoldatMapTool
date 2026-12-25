@@ -31,12 +31,12 @@ export function extendLasso(drag: Extract<AreaDrag, { kind: 'lasso' }>, at: Poin
   return { select };
 }
 
-/** What is selected with the area as it is now; `to` is the corner of the frame under the pointer. */
+/** What is selected with the area as it is now; `to` is the corner of the frame under the pointer, `grow` takes whole groups. */
 export function selectArea(drag: AreaDrag, to: Point, index: EditorSpatialIndex, tool: EditorToolId, layers: RenderLayerVisibility,
-  locks: EditorLayerLocks, filter: SelectionFilterMode): EditorSelection {
+  locks: EditorLayerLocks, filter: SelectionFilterMode, grow: (found: EditorSelection) => EditorSelection): EditorSelection {
   const corners = tool === 'vertex';
   const inside = drag.kind === 'lasso'
     ? index.selectInLasso(drag.points, layers, locks, corners, filter)
     : index.selectInBox(drag.startX, drag.startY, to.x, to.y, layers, locks, corners, filter);
-  return mergeSelections(drag.baseSelection, inside, drag.mode);
+  return mergeSelections(drag.baseSelection, grow(inside), drag.mode);
 }

@@ -10,11 +10,13 @@ import { createArchiveJobs } from './archiveJobs';
 import { createLibrarySimilarityRouter } from './librarySimilarityJobs';
 import express from 'express';
 import { loadClimbProfile } from './courseProfile';
-import { aiCategorySummary, libraryLens, trainingLabelsRouter } from './trainingLabels';
+import { aiCategorySummary, trainingLabelsRouter } from './trainingLabels';
 import { excludeCopies, labelledLibrary, mapTrainingKeys, modeTagsToCategories } from './trainingStore';
 import { BackedUpMaps } from './backedUpMaps';
 import { FirstNames } from './firstNames';
+import { FolderWatch } from './folderWatch';
 import { createLibraryRouter } from './libraryRouter';
+import { libraryBusy, LibraryError } from './libraryTools';
 import { recordCorrection, sceneryCorrectionsRouter } from './sceneryCorrections';
 import { activeVisual } from './visualService';
 import { countNewPictures, sceneryContents } from './sceneryDescriptions';
@@ -22,6 +24,8 @@ import { sceneryLabelsRouter } from './sceneryLabelsRouter';
 import { editorChoicesRouter } from './editorChoices';
 import { editorSuggestions } from './editorSuggestions';
 import { mapAiRouter } from './mapAi';
+import { DrawingGallery } from './drawingGallery';
+import { GroundLight } from './groundLight';
 import { KeptDrawings } from './keptDrawings';
 import { validDrawingId } from '../shared/mapgen/api';
 import { buildingLibrary } from './buildingLibrary';
@@ -68,6 +72,7 @@ import { installFileLogger } from './logger';
 import { openInFileManager, pickerOpen, pickPathDialog } from './platform';
 import { PythonCheck } from './pythonCheck';
 import { systemRouter } from './systemRouter';
+import { savedViewsRouter } from './savedViewsRouter';
 import { UserDataStore } from './userDataStore';
 import { PackPresetStore } from './packPresets';
 import { extractionFolder, markExtracted } from './extractionFolder';
@@ -139,8 +144,21 @@ const editorService = new SoldatMapEditorService(
   notes
 );
 
-/** After a scan: the maps he put back by hand have his stars, categories, favourite marks and tags again */
-const wordsReturn = () => library.names.returned().catch((err) => logOnce('What the owner said of maps put back by hand waits until the ratings can be read', err));
+/** After a scan: the maps he put back or renamed by hand have his stars, categories, favourite marks and tags again */
+const wordsReturn = () => library.names.returned().then(() => library.names.renamedOutside())
+  .catch((err) => logOnce('What the owner said of maps put back or renamed by hand waits until the ratings can be read', err));
+
+const folderWatch = new FolderWatch({
+  news: (file, stat) => scanner.newsOf(file, stat),
+  scan: async (pictures) => {
+    await scanner.scanAsync(pictures);
+    await wordsReturn();
+  },
+  busy: () => libraryBusy() || scanner.getScanStatus().scanning,
+});
+scanner.changing = () => folderWatch.pending || scanner.getScanStatus().scanning;
+/** After everything that changes the folders of the library, or the setting */
+const watchFolders = () => folderWatch.follow(appConfig.watchFolders ? scanner.watchedFolders() : []);
 
 function convertModeTags(): void {
   try { modeTagsToCategories(path.join(DATA_DIR, 'generator'), userData, (id) => scanner.getMapEntry(id)); }
@@ -154,7 +172,9 @@ async function applySources(soldatPath: string, extraSources: AppConfig['extraSo
   appConfig = next;
   scanner.updateConfig(soldatPath, extraSources);
   workshop.invalidateCaches();
-  return scanner.scanAsync(true);
+  const meta = await scanner.scanAsync(true);
+  watchFolders();
+  return meta;
 }
 
 /** Adds a folder of maps to the library, or turns it on again, and gives its id */
@@ -187,17 +207,17 @@ const generator = new GeneratorService(path.join(DATA_DIR, 'generator'), undefin
 app.use('/api/admin', createAdminRouter(path.join(DATA_DIR, 'admin'), generator));
 app.use('/api/editor/scenery-corrections',sceneryCorrectionsRouter(path.join(DATA_DIR,'generator')));
 const drawings = new KeptDrawings(path.join(CACHE_DIR, 'map-ai'));
-app.use('/api/editor/map-ai',mapAiRouter(path.join(DATA_DIR,'generator'),scanner,path.join(DATA_DIR,'runtime','map-ai'),drawings,python));
+const gallery = new DrawingGallery(path.join(DATA_DIR, 'generator'));
+app.use('/api/editor/map-ai',mapAiRouter(path.join(DATA_DIR,'generator'),scanner,path.join(DATA_DIR,'runtime','map-ai'),drawings,
+  {python,gallery,light:new GroundLight(path.join(DATA_DIR,'generator'),scanner,CACHE_DIR),training:()=>generator.atWork()!==undefined}));
 app.post('/api/editor/choices/suggestions',express.json({limit:'6kb'}),editorSuggestions(path.join(DATA_DIR,'generator'),()=>scanner.getResolver()));
 app.use('/api/editor/choices',editorChoicesRouter(path.join(DATA_DIR,'generator')));
 app.use('/api/editor/scenery-labels',sceneryLabelsRouter(path.join(DATA_DIR,'generator'),()=>scanner.getResolver()));
 let deletedMaps: RemovedMap[] = [];
-const training = trainingLabelsRouter(path.join(DATA_DIR,'generator'),scanner,undefined,()=>deletedMaps);
+const training = trainingLabelsRouter(path.join(DATA_DIR,'generator'),scanner,undefined,()=>deletedMaps,()=>library.excludedCopies);
 app.use('/api/library/training',training);
-// "By AI" categories and the rating filter/order of the library list (see MapQueryRequest.aiCategories)
-const aiLens = (q: MapQueryRequest) => libraryLens(q.aiCategories?.length || q.aiMinStars || q.sortField === 'rating' ? training.libraryView() : undefined, q);
 app.get('/api/library/ai-categories', (req, res) => {
-  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('Map index is loading') }); return; }
+  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('The map list is still loading') }); return; }
   try {
     res.json(aiCategorySummary(training.libraryView(), { aiMinStars: Number(req.query.minStars) }));
   } catch (err) {
@@ -206,19 +226,20 @@ app.get('/api/library/ai-categories', (req, res) => {
 });
 app.use(express.json({ limit: '50mb' }));
 app.use('/api/languages', languagesRouter(languages));
+app.use('/api/library/views', savedViewsRouter(userData));
 const removedMaps = new RemovedMaps(path.join(DATA_DIR, 'removed-maps.json'), path.join(DATA_DIR, 'backups'));
 function rememberRemovedMaps(): void {
   removedMaps.list().then(maps => { deletedMaps = maps; }).catch(err => console.error('[Soldat Map Studio] Could not remember the deleted maps:', err));
 }
 const archiveJobs=createArchiveJobs(path.join(CACHE_DIR,'archive-cleaner'),path.join(WORKSPACE_ROOT,'exports','clean-archives'),()=>appConfig.soldatPath,
   (mapsPath,job)=>addMapSource({path:mapsPath,label:path.basename(job.source)+' · '+job.id.slice(0,8),recursive:false}),async()=>{
-    if(!scanner.isIndexReady())throw new Error(t('Map index is loading'));
+    if(!scanner.isIndexReady())throw new Error(t('The map list is still loading'));
     const entries=scanner.getAllEntries();
     const records=Object.values(labelledLibrary(path.join(DATA_DIR,'generator'),entries).keys).map(recordFile);
     return leftOutRequest(entries,new Set(records.filter(r=>r.mode==='exclude').map(r=>r.key)),await removedMaps.list());
   },copies=>excludeCopies(path.join(DATA_DIR,'generator'),copies),names=>firstNames.add(names));
 app.use('/api/archive-cleaner',archiveJobs);
-app.use('/api/library/similar',createLibrarySimilarityRouter(scanner,aiLens));
+app.use('/api/library/similar',createLibrarySimilarityRouter(scanner,training.listLens));
 
 /** The climb maps the tunnel tool may measure: by the owner's category first, and without the maps he excluded
  * from training and their identical copies. */
@@ -238,14 +259,14 @@ app.get('/api/editor/course-scenery', async (_req, res) => {
 });
 
 app.get('/api/editor/climb-collections', (_req, res) => {
-  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('Map index is loading') }); return; }
+  if (!scanner.isIndexReady()) { res.status(503).json({ error: t('The map list is still loading') }); return; }
   try { res.json(describeCollections(climbLibrary())); }
   catch (err) { sendError(res, err); }
 });
 
 app.get('/api/editor/climb-profile', async (req, res) => {
   if (!scanner.isIndexReady()) {
-    res.status(503).json({ error: t('Map index is loading') });
+    res.status(503).json({ error: t('The map list is still loading') });
     return;
   }
   const collection = req.query.collection ?? 'all', fold = req.query.fold ?? 'all';
@@ -292,6 +313,22 @@ app.post('/api/config', async (req, res) => {
   }
 });
 
+app.get('/api/watch-folders', (_req, res) => { res.set('Cache-Control', 'no-store').json({ on: appConfig.watchFolders }); });
+app.put('/api/watch-folders', (req, res) => {
+  try {
+    if (typeof req.body?.on !== 'boolean') throw new LibraryError(t('Expected true or false.'));
+    const next = { ...appConfig, watchFolders: req.body.on };
+    saveConfig(next);
+    appConfig = next;
+    watchFolders();
+    res.json({ on: appConfig.watchFolders });
+    // What was added while nobody watched
+    if (appConfig.watchFolders) scanner.scanAsync(true).then(wordsReturn).catch((err) => console.error('[Soldat Map Studio] New files could not be read:', err));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 /** What the owner has said about the maps of a source, before he takes it off the list */
 app.get('/api/sources/:id/records', (req, res) => {
   try {
@@ -320,6 +357,7 @@ app.use('/api/own-work', ownWorkRouter(ownWork, {
     workshop.invalidateCaches();
     await scanner.scanAsync(true);
     convertModeTags();
+    watchFolders();
     return scanner.getMeta();
   },
 }));
@@ -382,7 +420,7 @@ app.get('/api/index/meta', async (req, res) => {
 app.post('/api/maps/query', (req, res) => {
   try {
     const queryReq = (req.body || {}) as MapQueryRequest;
-    const result = scanner.queryMaps(queryReq, aiLens(queryReq));
+    const result = scanner.queryMaps(queryReq, training.listLens(queryReq));
     res.json({ ...result, items: training.withRatings(result.items) });
   } catch (err) {
     sendError(res, err, 400);
@@ -392,7 +430,7 @@ app.post('/api/maps/query', (req, res) => {
 app.post('/api/maps/query-ids', (req, res) => {
   try {
     const queryReq = (req.body || {}) as MapQueryRequest;
-    const ids = scanner.queryMatchingIds(queryReq, aiLens(queryReq));
+    const ids = scanner.queryMatchingIds(queryReq, training.listLens(queryReq));
     res.json({ ids, count: ids.length });
   } catch (err) {
     sendError(res, err, 400);
@@ -402,7 +440,7 @@ app.post('/api/maps/query-ids', (req, res) => {
 app.post('/api/maps/query-compacts', (req, res) => {
   try {
     const queryReq = (req.body || {}) as MapQueryRequest;
-    const items = training.withRatings(scanner.queryMatchingCompacts(queryReq, aiLens(queryReq)));
+    const items = training.withRatings(scanner.queryMatchingCompacts(queryReq, training.listLens(queryReq)));
     res.json({ items, count: items.length });
   } catch (err) {
     sendError(res, err, 400);
@@ -450,9 +488,11 @@ app.post('/api/maps/:mapId/user-data', (req, res) => {
   }
 });
 
+/** A map of the library, of the bin or of a pack that is about to be added */
+const mapNamed = (id: string) => library.newMaps.find(id) ?? backedUp.find(id);
 app.get('/api/maps/:mapId/raw', (req, res) => {
   const mapId = req.params.mapId;
-  const map = backedUp.find(mapId);
+  const map = mapNamed(mapId);
   if (!map || !fs.existsSync(map.file)) {
     res.status(404).json({ error: t('Map not found: {id}', { id: mapId }) });
     return;
@@ -492,8 +532,9 @@ app.get('/api/assets', async (req, res) => {
   }
 
   const mapId = req.query.mapId;
-  const map=typeof mapId==='string'?backedUp.find(mapId)?.entry:null;
+  const map=typeof mapId==='string'?mapNamed(mapId)?.entry:null;
   if(mapId!==undefined&&!map){res.status(404).end();return;}
+  await scanner.getResolver().prepare();
   const resolver=scanner.getResolver(),pkg=map?resolver.packageRootForMap(map.fullPath,map.sourceId):undefined;
   const entry = resolver.findExistingRenderFile(category as AssetCategory,name,preferClassicBmp,pkg);
 
@@ -527,8 +568,13 @@ app.get('/api/assets', async (req, res) => {
 });
 
 // 4. Cached Map Thumbnails
+/** Also for a map in the bin, which is called by its path there */
+function thumbnailKeyOf({ params, query }: express.Request): string | null {
+  const crc = String(params.crc32), mapId = query.mapId === undefined ? undefined : String(query.mapId);
+  return scanner.thumbnailKey(crc, mapId) ?? (mapId === undefined ? null : backedUp.thumbnailKey(mapId, crc));
+}
 app.get('/api/thumbnails/:crc32', (req, res) => {
-  const safeCrc = scanner.thumbnailKey(req.params.crc32,req.query.mapId===undefined?undefined:String(req.query.mapId));
+  const safeCrc = thumbnailKeyOf(req);
   const thumbPath = path.join(THUMB_DIR, `${safeCrc}.webp`);
   if (!safeCrc || (req.query.scope!==undefined&&safeCrc.split('-')[1]!==req.query.scope) || !fs.existsSync(thumbPath)) {
     res.status(404).end();
@@ -544,7 +590,7 @@ app.post(
   express.raw({ type: ['image/webp', 'image/png', 'application/octet-stream'], limit: '5mb' }),
   async (req, res) => {
     try {
-      const safeCrc = scanner.thumbnailKey(req.params.crc32,req.query.mapId===undefined?undefined:String(req.query.mapId));
+      const safeCrc = thumbnailKeyOf(req);
       if (!safeCrc) {
         res.status(400).json({ error: 'Invalid thumbnail id' });
         return;
@@ -569,19 +615,22 @@ const library = createLibraryRouter({
   scanner, userData, generatorDir: path.join(DATA_DIR, 'generator'), cacheDir: CACHE_DIR, backupsDir: path.join(DATA_DIR, 'backups'),
   decisionsFile: path.join(DATA_DIR, 'copy-decisions.json'), firstNames,
   management: {
-    enabled: () => appConfig.mapManagement,
-    set: (mapManagement) => {
-      const next = { ...appConfig, mapManagement };
+    read: () => ({ enabled: appConfig.mapManagement, atOnce: appConfig.deleteAtOnce }),
+    change: ({ enabled = appConfig.mapManagement, atOnce = appConfig.deleteAtOnce }) => {
+      const next = { ...appConfig, mapManagement: enabled, deleteAtOnce: atOnce };
       saveConfig(next);
       appConfig = next;
     },
   },
+  exclude: training.exclude,
+  countGuesses: training.countGuesses,
   onDeleted: rememberRemovedMaps,
-  removedMaps: () => removedMaps.list(),
+  removedMaps,
   onRenamed: (from, to) => {
     try { editorService.versions.renamed(from, to); }
     catch (err) { logOnce('The earlier saves of a renamed map could not follow', err); }
   },
+  notes,
 });
 app.use('/api/library', library);
 
@@ -903,7 +952,7 @@ app.post(
       try {
         meta = JSON.parse(String(req.query.meta || '{}'));
       } catch {
-        res.status(400).json({ error: t('Invalid tile metadata.') });
+        res.status(400).json({ error: t('The data of a tile are not valid.') });
         return;
       }
       await workshop.addOptimizeTile(req.params.sessionId, meta, req.body as Buffer);
@@ -946,8 +995,9 @@ app.delete('/api/workshop/optimize-session/:sessionId', (req, res) => {
 });
 
 // 8. Map Editor: Asset Catalog, Safe Save, Drafts & Prefabs
-app.get('/api/editor/assets', (req, res) => {
+app.get('/api/editor/assets', async (req, res) => {
   try {
+    await scanner.getResolver().prepare();
     res.json(editorService.listAssets(typeof req.query.mapId === 'string' ? req.query.mapId : undefined));
   } catch (err) {
     sendError(res, err);
@@ -1008,7 +1058,11 @@ app.post('/api/editor/save', async (req, res) => {
       if (recordCorrection(path.join(DATA_DIR, 'generator'), parsePmsFull(bytes), bytes, result.baseName) === 'full') result.correctionsFull = true;
     } catch (e) { console.warn('[scenery] Cannot record the correction', e); }
     if (validDrawingId(req.body?.drawing)) {
-      try { drawings.change(req.body.drawing, { savedAs: result.baseName }); } catch { /* It is not among the kept ones any more */ }
+      const { drawing } = req.body;
+      try {
+        if (gallery.has(drawing)) gallery.patch(drawing, { savedAs: result.baseName });
+        else drawings.change(drawing, { savedAs: result.baseName });
+      } catch { /* It is not among the kept ones any more */ }
     }
     res.json(result);
   } catch (err) {
@@ -1037,6 +1091,7 @@ app.post('/api/editor/drafts/:draftId', (req, res) => {
     const summary = editorService.saveDraft(req.params.draftId, {
       tunnels: req.body?.tunnels,
       sketch: req.body?.sketch,
+      groups: req.body?.groups,
       projectFile: req.body?.projectFile === true,
       openedMapId: req.body?.openedMapId,
       sourceMapId: typeof req.body?.sourceMapId === 'string' ? req.body.sourceMapId : null,
@@ -1162,7 +1217,7 @@ app.post('/api/system/pick-file', (_req, res) => {
   void answerPick(res, pickPathDialog('file', t('Map archives (*.zip;*.smap)|*.zip;*.smap|All files (*.*)|*.*')));
 });
 
-const enableRestart = installLocalRestart(app, DATA_DIR, PORT, () => [generator.atWork(), archiveJobs.atWork(), serverMaps.atWork(), pickerOpen()].filter((work) => work !== undefined));
+const enableRestart = installLocalRestart(app, DATA_DIR, PORT, () => [generator.atWork(), archiveJobs.atWork(), library.newMaps.atWork(), serverMaps.atWork(), pickerOpen()].filter((work) => work !== undefined));
 const clientDist = path.join(WORKSPACE_ROOT, 'dist', 'client');
 app.use('/api/system', systemRouter({
   dataDir: DATA_DIR,
@@ -1177,7 +1232,7 @@ app.use('/api/system', systemRouter({
 
 // Unknown API routes answer JSON (instead of the SPA index.html fallback)
 app.use('/api', (_req, res) => {
-  res.status(404).json({ error: t('Unknown API endpoint.') });
+  res.status(404).json({ error: t('The server does not know this request.') });
 });
 
 // Serve built frontend in production
@@ -1224,6 +1279,8 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   workshop.cleanupLeftoverSessions();
   try { serverMaps.removeLeftovers(); }
   catch (err) { console.error('[Soldat Map Studio] The copies of an unfinished pack for a server could not be removed:', err); }
+  try { library.newMaps.removeLeftovers(); }
+  catch (err) { console.error('[Soldat Map Studio] What was unpacked of a downloaded pack could not be removed:', err); }
   scanner.scanAsync(true)
     .then((meta) => {
       scanner.removeOldThumbnails();
@@ -1231,6 +1288,7 @@ const server = app.listen(PORT, '127.0.0.1', () => {
         `[Soldat Map Studio] SQLite WAL Index ready: ${meta.totalMaps} maps (${meta.modeGroups.length} mode groups) in ${meta.scanDurationMs}ms` +
           (meta.scanStatus.failedFiles > 0 ? `, ${meta.scanStatus.failedFiles} unreadable` : '')
       );
+      watchFolders();
       return wordsReturn().then(convertModeTags);
     })
     .catch((err) => {

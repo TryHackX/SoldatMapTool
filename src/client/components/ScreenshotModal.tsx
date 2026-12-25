@@ -311,7 +311,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         );
         setLastResult({ ...res, draw: () => drawPictureToCopy(mapData, currentMapEntry.baseName, settings) });
       } else {
-        setStatusText(t('Fetching the list of maps for batch rendering...'));
+        setStatusText(t('Reading the list of maps...'));
         // A resumed batch uses exactly its saved settings (also "skip existing": the user may have chosen to
         // overwrite old screens) and continues after the maps it had already processed
         const batch: BatchSettings = resume
@@ -351,11 +351,11 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
           if (candidates.length === 0) {
             clearSavedBatchJob();
             setSavedJob(null);
-            setStatusText(t('This batch was already finished.'));
+            setStatusText(t('These pictures were already finished.'));
             return;
           }
         } else if (candidates.length === 0) {
-          throw new Error(t('No maps to batch-generate screenshots for.'));
+          throw new Error(t('There are no maps to make screenshots of.'));
         }
         const folder = await checkScreenshotFolder(
           candidates.map((entry) => ({
@@ -563,8 +563,8 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                 <span className="truncate">
                   {tp(
                     savedJob.job.total,
-                    'Interrupted batch: {done} of {n} map (started {date}). Resuming continues from map {next} with the same settings.',
-                    'Interrupted batch: {done} of {n} maps (started {date}). Resuming continues from map {next} with the same settings.',
+                    'Interrupted: {done} of {n} map (started {date}). “Resume” goes on from map {next} with the same settings.',
+                    'Interrupted: {done} of {n} maps (started {date}). “Resume” goes on from map {next} with the same settings.',
                     {
                       done: Math.max(0, Math.min(savedJob.progress.processed, savedJob.job.total) - savedJob.progress.failedIds.length).toLocaleString(locale),
                       n: savedJob.job.total.toLocaleString(locale),
@@ -648,7 +648,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
               )}
               {mode === 'single' && picture && !picture.fits && (
                 <div className="text-red-200">
-                  {t('The {width}×{height} px image exceeds the limit of {limit} px per side — reduce the scale.',
+                  {t('The {width}×{height} px picture is over the limit of {limit} px per side — make the scale smaller.',
                     { width: picture.width, height: picture.height, limit: picture.limit })}
                 </div>
               )}
@@ -668,7 +668,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     options={[[0.25, '25%'], [0.5, '50%']]} />
                   <Choices label={t('Other file format')} value={format} onChange={change(setFormat)} options={[['webp', 'WEBP']]} />
                   <Choices label={t('Framing')} value={boundsMode} onChange={change(setBoundsMode)}
-                    options={[['poly', t('Polygon Bounds')], ['full', t('Full (+Sceneries)')]]} />
+                    options={[['poly', t('Up to the edges of the polygons')], ['full', t('Full (+Sceneries)')]]} />
                   <Choices label={t('Padding around the map')} value={paddingPx} onChange={change(setPaddingPx)}
                     options={[0, 32, 64, 128, 256].map((p) => [p, `${p}`])} />
                 </div>
@@ -687,32 +687,32 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     <LayerToggleBox
                       checked={exportLayers.showPolygons}
                       onChange={() => toggleExportLayer('showPolygons')}
-                      label={t('Polygons & Textures')}
+                      label={t('Polygons and textures')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSmoothEdges}
                       onChange={() => toggleExportLayer('showSmoothEdges')}
-                      label={t('HD Terrain Edges')}
+                      label={t('HD terrain edges')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSceneryBack}
                       onChange={() => toggleExportLayer('showSceneryBack')}
-                      label={t('Sceneries Back')}
+                      label={t('Back sceneries')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSceneryMid}
                       onChange={() => toggleExportLayer('showSceneryMid')}
-                      label={t('Sceneries Middle')}
+                      label={t('Middle sceneries')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showSceneryFront}
                       onChange={() => toggleExportLayer('showSceneryFront')}
-                      label={t('Sceneries Front')}
+                      label={t('Front sceneries')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.preferClassicBmp}
                       onChange={() => toggleExportLayer('preferClassicBmp')}
-                      label={t('Soldat 1.6 Textures (.bmp)')}
+                      label={t('Soldat 1.6 textures (.bmp)')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showFlags}
@@ -722,12 +722,12 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     <LayerToggleBox
                       checked={exportLayers.showSpawns}
                       onChange={() => toggleExportLayer('showSpawns')}
-                      label={t('Player Spawns')}
+                      label={t('Player spawns')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showBonuses}
                       onChange={() => toggleExportLayer('showBonuses')}
-                      label={t('Bonuses & Weapons')}
+                      label={t('Bonuses and weapons')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showColliders}
@@ -737,27 +737,27 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     <LayerToggleBox
                       checked={exportLayers.showPolyTypes}
                       onChange={() => toggleExportLayer('showPolyTypes')}
-                      label={t('Polygon Physics')}
+                      label={t('Polygon types')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showWaypoints}
                       onChange={() => toggleExportLayer('showWaypoints')}
-                      label={t('Bot Paths')}
+                      label={t('Bot paths')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showWireframe}
                       onChange={() => toggleExportLayer('showWireframe')}
-                      label={t('Triangle Mesh')}
+                      label={t('Wireframe')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showOutline}
                       onChange={() => toggleExportLayer('showOutline')}
-                      label={t('Terrain Outline')}
+                      label={t('Terrain outline')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.showGrid}
                       onChange={() => toggleExportLayer('showGrid')}
-                      label={t('Sectors / Axes')}
+                      label={t('Sectors and axes')}
                     />
                     <LayerToggleBox
                       checked={exportLayers.frontSceneryOpacity < 1}
@@ -789,7 +789,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="screenshot-folder" className="block font-medium text-zinc-300 mb-1">
-                      {tr('Output folder (default: {path})', { path: <code>exports/screenshots</code> })}
+                      {tr('Folder to save in (normally {path})', { path: <code>exports/screenshots</code> })}
                     </label>
                     <div className="flex gap-1.5">
                       <input
@@ -847,7 +847,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
           </fieldset>
 
           {question && !running && (
-            <div ref={intoView} role="alertdialog" aria-label={t('Before the batch starts')} className="bg-amber-950/50 border border-amber-500/40 rounded-lg p-3 space-y-2 text-amber-100">
+            <div ref={intoView} role="alertdialog" aria-label={t('Before it starts')} className="bg-amber-950/50 border border-amber-500/40 rounded-lg p-3 space-y-2 text-amber-100">
               <div className="font-semibold">
                 {tp(question.count, 'This will make {n} picture, about {size}.', 'This will make {n} pictures, about {size}.', {
                   n: question.count.toLocaleString(locale),
@@ -941,12 +941,12 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
             >
               <Camera className="w-4 h-4" />
               {running
-                ? t('Rendering...')
+                ? t('Drawing...')
                 : mode === 'single'
                 ? width
-                  ? t('Generate Screenshot {w} px wide', { w: width })
-                  : t('Generate {scale}% Screenshot', { scale: Math.round(scale * 100) })
-                : tp(batchPlan?.fitting.length ?? batchCount, 'Generate {n} Screenshot', 'Generate {n} Screenshots', {
+                  ? t('Make a screenshot {w} px wide', { w: width })
+                  : t('Make a screenshot at {scale}%', { scale: Math.round(scale * 100) })
+                : tp(batchPlan?.fitting.length ?? batchCount, 'Make {n} screenshot', 'Make {n} screenshots', {
                     n: (batchPlan?.fitting.length ?? batchCount).toLocaleString(locale),
                   })}
             </button>}

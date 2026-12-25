@@ -25,6 +25,7 @@ test('what every key does', () => {
   const table: Array<[string, Partial<EditorKeyState>, string | null]> = [
     ['Ctrl+k', {}, 'palette'], ['Ctrl+s', {}, 'save'], ['Ctrl+Shift+S', {}, 'save-as'], ['F4', {}, 'panels'], ['Ctrl+F4', {}, null],
     ['Ctrl+z', {}, 'undo'], ['Ctrl+Shift+Z', {}, 'redo'], ['Ctrl+y', {}, 'redo'], ['Ctrl+d', {}, 'duplicate'], ['Ctrl+c', {}, 'copy'],
+    ['Ctrl+g', {}, 'group'], ['Ctrl+Shift+G', {}, 'ungroup'], ['Ctrl+g', { tool: 'playtest' }, 'ignore'], ['Ctrl+g', { drag: 'move' }, 'ignore'],
     ['Ctrl+v', {}, 'paste'], ['Ctrl+a', {}, 'select-all'], ['Ctrl+Shift+A', {}, 'select-similar'], ['Ctrl+i', {}, 'invert'], ['Ctrl+p', {}, null],
     ['Home', {}, 'frame-map'], ['Shift+F', {}, 'frame-selection'], ['?', {}, 'shortcuts'], ['F1', {}, 'shortcuts'], ['Space', {}, 'pan'],
     ['PageUp', {}, 'order forward'], ['Shift+PageUp', {}, 'order front'], ['PageDown', {}, 'order backward'], ['Shift+PageDown', {}, 'order back'],

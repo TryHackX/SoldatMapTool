@@ -6,7 +6,7 @@ import {
 } from '@shared/apiTypes';
 import { fileNameFrom, mapFileNameProblem, mapFileStem } from '@shared/mapFileName';
 import { makeEditedMapName } from '@shared/pmsParser';
-import { AlertTriangle, CheckCircle2, FolderOpen, Save, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Boxes, CheckCircle2, FolderOpen, Save, ShieldCheck, X } from 'lucide-react';
 import { t } from '../../i18n';
 import { useModalDismiss } from '../../utils/useModalDismiss';
 import { openPathInExplorer } from '../../utils/mapCache';
@@ -132,7 +132,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   const nameProblem = mapFileNameProblem(stem, checkResult ? checkResult.exists : true);
   const editedName = snapshot.sourceBaseName && makeEditedMapName(snapshot.sourceBaseName, 24);
   const suggestions = [
-    ...(editedName ? [[editedName, t('Use safe {name}', { name: editedName })]] : []),
+    ...(editedName ? [[editedName, t('Use the name {name}', { name: editedName })]] : []),
     ...(snapshot.sourceBaseName ? [[snapshot.sourceBaseName, t('Original ({name})', { name: snapshot.sourceBaseName })]] : []),
   ].filter(([name]) => name !== stem);
 
@@ -163,7 +163,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
   return (
     <div
       {...backdropProps}
-      aria-label={t('Save Map (.pms)')}
+      aria-label={t('Save map (.pms)')}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <form
@@ -173,7 +173,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
         <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Save className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-bold text-zinc-100">{t('Save Map (.pms)')}</h2>
+            <h2 className="text-sm font-bold text-zinc-100">{t('Save map (.pms)')}</h2>
           </div>
           <button
             type="button"
@@ -193,11 +193,17 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
               {t('The drawn tunnel is not part of the map yet. Insert it first.')}
             </p>
           )}
+          {!!snapshot.map.editorGroups?.length && (
+            <p className="flex items-start gap-2 bg-zinc-950/70 border border-zinc-800 rounded-lg p-3 text-zinc-300">
+              <Boxes className="w-4 h-4 text-amber-300 shrink-0" />
+              {t('The groups stay in the project: a .pms has no place for them. All their objects are in the map, also those of hidden groups.')}
+            </p>
+          )}
           {/* File Name + Safe _e Suggestion */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <label htmlFor="editor-save-name" className="font-semibold text-zinc-300">
-                {t('Output map name (without .pms)')}
+                {t('Name of the map (without .pms)')}
               </label>
               <div className="flex items-center gap-1.5 text-[11px]">
                 {suggestions.map(([name, label], i) => (
@@ -227,7 +233,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
             />
             {nameProblem && baseName && !savedResult && <p role="alert" className="text-amber-300">{t(nameProblem[0], nameProblem[1])}</p>}
             {stem.length > 16 && !savedResult && <p className="text-zinc-500">
-              {t('Legacy server tools display up to 16 bytes of the map name.')}
+              {t('Older server tools show only 16 characters of the map name.')}
               {' '}<button type="button" className="underline" onClick={() => {
                 const ascii = fileNameFrom(stem);
                 setBaseName(snapshot.sourceBaseName ? makeEditedMapName(ascii, 16) : ascii.slice(0, 16).replace(/_+$/, ''));
@@ -241,9 +247,9 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  ['soldat_maps', t('Soldat maps/'), t('Ready to play in game & indexed live')],
-                  ['exports_editor', t('exports/edited_maps/'), t('Workspace exports folder')],
-                  ['custom', t('Custom folder'), t('Any path on disk')],
+                  ['soldat_maps', t('Soldat maps/'), t('In the game and on the map list at once')],
+                  ['exports_editor', t('exports/edited_maps/'), t('Exports folder of the program')],
+                  ['custom', t('Custom folder'), t('Any folder on the disk')],
                 ] as const
               ).map(([id, title, desc]) => (
                 <button
@@ -266,7 +272,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
 
           {destination === 'custom' && (
             <label className="space-y-1 block">
-              <span className="font-semibold text-zinc-300">{t('Custom output directory path')}</span>
+              <span className="font-semibold text-zinc-300">{t('Path of your own folder')}</span>
               <input
                 type="text"
                 value={customFolder}
@@ -319,7 +325,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
                   onChange={(e) => setApprovedKey(e.target.checked ? targetKey : null)}
                   className="rounded border-amber-500/60 bg-zinc-950"
                 />
-                <span>{t('I want to overwrite {name}.pms (with backup)', { name: checkResult?.baseName ?? '' })}</span>
+                <span>{t('Replace {name}.pms (with a backup)', { name: checkResult?.baseName ?? '' })}</span>
               </label>
             </div>
           )}
@@ -335,11 +341,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 font-semibold">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  {t('Saved {name}.pms ({bytes} B, CRC32 0x{crc})', {
-                    name: savedResult.baseName,
-                    bytes: savedResult.fileSize,
-                    crc: (savedResult.crc32 >>> 0).toString(16).toUpperCase(),
-                  })}
+                  {t('Saved {name}.pms', { name: savedResult.baseName })}
                 </span>
                 <button
                   type="button"
@@ -380,7 +382,7 @@ export const EditorSaveModal: React.FC<EditorSaveModalProps> = ({
               disabled={saving || !!nameProblem || (needsOverwriteConfirm && !confirmOverwrite)}
               className="px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
             >
-              {saving ? t('Saving...') : needsOverwriteConfirm ? t('Backup & Overwrite .pms') : leaveAfterSave ? t('Save and leave') : t('Save .pms')}
+              {saving ? t('Saving...') : needsOverwriteConfirm ? t('Make a backup and replace the .pms') : leaveAfterSave ? t('Save and leave') : t('Save .pms')}
             </button>
           )}
         </div>

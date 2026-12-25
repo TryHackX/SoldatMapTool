@@ -29,6 +29,11 @@ export const RECOGNITION_MODES = ['ctf','symmetric','climb','trenchwars','other'
 export const RSCS_CATEGORY = 'RSCS (Counter-Strike)';
 export type TrainingMode = typeof TRAINING_MODES[number];
 export type SuggestedMode = Exclude<TrainingMode, 'exclude'>;
+/** What every window calls a mode. The Map AI (mapgen/api.ts) also says what the short ones stand for. */
+export const MODE_NAMES:Record<TrainingMode,string> = {
+  ctf:'CTF', symmetric:'DM', trenchwars:'Trenchwars', climb:'Climb', other:'Other modes', exclude:'Exclude from training', rscs:'RSCS',
+  ...EXTRA_NAMES,
+};
 export function generatorMode(mode:TrainingMode) {
   return mode==='rscs'||extraMode(mode)?'other':mode;
 }
@@ -88,8 +93,11 @@ export type TrainingMap = TrainingRef & Pick<MapCompactEntry,
     barred?: boolean;
     /** Barred by what the owner excluded before: no map of the library has these bytes and is excluded */
     excludedBefore?: boolean;
-    /** Not judged, and the ground is that of a map the owner excluded (leftOutMaps.ts: copiesOfExcluded) */
-    excludedCopy?: boolean;
+    /** Not judged, and a copy of a map the owner excluded (leftOutMaps.ts: copiesOfExcluded): the name of that one, and the
+     * file keys of all such pairs, by which "keep it in the training" is remembered */
+    excludedCopy?: { name?: string; pairs: Array<[string, string]> };
+    /** It came with the game: the junk key asks before it takes it */
+    isVanillaMap?: boolean;
     noPrefix: boolean;
   };
 export interface TrainingFilter {
@@ -110,6 +118,8 @@ export interface TrainingFilter {
   needsReview?: boolean;
   stale?: boolean;
   excludedCopies?: boolean;
+  /** Maps whose category of the owner is another one than the AI thinks, the surest guesses first */
+  mistakes?: boolean;
   rscsCandidates?: boolean;
   candidatesFor?: ExtraMode;
 }
@@ -123,6 +133,9 @@ export function validDeferredMaps(value:unknown): value is DeferredMaps {
   return !!item&&typeof item.modelStamp==='string'&&Array.isArray(item.keys)&&
     item.keys.every(key=>typeof key==='string'&&/^(?:[a-f0-9]{1,8}\/\d{1,16}|r\/[a-f0-9]{24})$/.test(key));
 }
+/** How many maps, or groups of maps, the lists worth looking through have */
+export interface LookThrough { ctfOrClimb: number; mistakes: number; sameGround: number }
+
 /** What the owner said of one map, for its details in the library */
 export interface JudgedMap {
   revision: number;
@@ -138,6 +151,12 @@ export interface MapReviewQueue {
   /** The map that most likely comes after it */
   following?: string;
 }
+/** The order of the sheet of pictures: that of the list or of the queue of maps without stars */
+export interface SheetRequest { seed?: string; hideRated?: boolean; queue?: boolean;
+  /** Pictures on one sheet, and the map whose sheet is shown first */
+  size: number; from?: string }
+/** So many pictures one sheet has at most */
+export const SHEET_MOST = 40;
 export interface TrainingPageRequest {
   filter: TrainingFilter;
   offset?: number;
@@ -146,6 +165,8 @@ export interface TrainingPageRequest {
   ratingDeferred?: DeferredMaps;
   /** Keys of maps that come last in their queue, in this order */
   later?: string[];
+  /** The order of the sheet is wanted. `also` in the answer then holds the maps of its first two sheets. */
+  sheet?: SheetRequest;
   /** Maps to answer with as well, wherever they stand */
   also?: string[];
   /** `since` of the first page this window got */
@@ -171,8 +192,6 @@ export interface TrainingPage {
   items: TrainingMap[];
   categories: TrainingCategory[];
   aiState: 'ready' | 'empty' | 'error';
-  /** Maps with `excludedCopy` in the whole library */
-  excludedCopies?: number;
   /** Labelled maps whose file changed */
   stale?: number;
   rscs?: { assigned: number; candidates: number };
@@ -182,6 +201,8 @@ export interface TrainingPage {
   modelStamp?: string;
   browse?: TrainingBrowseStep<TrainingMap>;
   also?: TrainingMap[];
+  /** The ids of all maps of the sheet in their order */
+  sheet?: string[];
   /** The revision whose estimates `was` and `moved` start from */
   since?: number;
   /** How many maps the screen shows another estimate for since then, and the ones that moved most */

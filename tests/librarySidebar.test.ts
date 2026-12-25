@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { all, click, get, press, render, serve, settle, type } from './dom';
-import { createElement, useState } from 'react';
-import type { MapQueryRequest, ModeGroupCountItem, StatusFilterMode } from '../src/shared/apiTypes';
-import { savedSidebar, type ExtraFilterState } from '../src/client/utils/useLibraryFilters';
+import { act, createElement, useState } from 'react';
+import type { IndexMetaResponse, MapQueryRequest, ModeGroupCountItem, StatusFilterMode } from '../src/shared/apiTypes';
+import { savedSidebar, useLibraryFilters, type ExtraFilterState } from '../src/client/utils/useLibraryFilters';
 import { PrefixSidebar } from '../src/client/components/PrefixSidebar';
 import { RateButton } from '../src/client/components/LearningTools';
 
@@ -28,13 +28,28 @@ async function sidebar(more: Partial<Props> = {}) {
       totalMaps: 1300, customMapsCount: 1290, vanillaMapsCount: 10, brokenMapsCount: 0, duplicateMapsCount: 0, incompatibleMapsCount: 0, caseMismatchMapsCount: 0,
       favoriteMapsCount: 0, selectedCount: 0, userTags: [], onSearchTag() {}, modeGroups: groups, sources: [], unavailableSources: [], selectedModeGroupIds: [],
       selectedPrefixes: [], selectedSourceIds: [], onToggleModeGroup: (id, multi) => { toggled.push([id, multi]); }, onTogglePrefix: (id, multi) => { toggled.push([id, multi]); },
-      onToggleSource() {}, onClearCategories() {}, onSelectMaps: (query) => { selected.push(query); }, onOpenPrefixStudio() {}, onOpenCaseTools() {}, aiCategories: [],
+      onToggleSource() {}, onClearCategories() {}, onSelectMaps: (query) => { selected.push(query); }, onOpenPrefixStudio() {}, onOpenCaseTools() {}, aiCategories: [], views: [], suggestedViewName: '', onShowView() {}, onSaveView: async () => true, onRenameView: async () => true, onRemoveView() {}, onChangeOwnWord() {},
       onToggleAiCategory: (id, multi) => { toggled.push([id, multi]); }, aiRefreshKey: 0, ...more, statusFilter, onChangeStatusFilter, extraFilters, onChangeExtraFilters, aiMinStars, onChangeAiMinStars, view, onChangeView: (patch) => setView((now) => ({ ...now, ...patch })),
     });
   }
   await render(createElement(Whole));
   return { selected, toggled };
 }
+test('a saved view opens without the category and the folder that are gone, and names them', async () => {
+  const meta = { modeGroups: groups, sources: [], scanStatus: { scanning: false } } as unknown as IndexMetaResponse;
+  let filters!: ReturnType<typeof useLibraryFilters>;
+  const Whole = () => { filters = useLibraryFilters({ aiMinStars: 2, searchQuery: 'x' }, meta); return null; };
+  await render(createElement(Whole));
+  let gone: string[] = [];
+  await act(() => {
+    gone = filters.openView({ id: 'v', name: 'Old', sortField: 'name', sortDir: 'asc', names: { custom_1: 'My arenas', src9: 'Old disk' },
+      filters: { selectedModeGroupIds: ['custom_1', 'trenchwars'], selectedSourceIds: ['src9'], aiMinStars: 4, ownWord: 'nonsense' as 'rated', statusFilter: 'custom' } });
+  });
+  assert.deepEqual(gone, ['My arenas', 'Old disk']);
+  const { modeGroupIds, sourceIds, aiMinStars, ownWord, statusFilter, searchQuery } = filters.query;
+  assert.deepEqual([modeGroupIds, sourceIds, aiMinStars, ownWord, statusFilter, searchQuery], [['trenchwars'], undefined, 4, undefined, 'custom', undefined]);
+});
+
 const pressed = () => all('button').filter((one) => one.getAttribute('aria-pressed') === 'true').map((one) => one.textContent);
 
 test('rows without a map are not there, but a filter that is on always is', async () => {
@@ -59,7 +74,7 @@ test('the rarely used filters are folded and their number says how many are on',
   assert.equal(all('checkbox').length, 0);
   await click(get('button', 'More filters1'));
   assert.equal(all('checkbox', /Letter case/).length, 0, 'no map has the fault');
-  await click(get('checkbox', /^Favorites/));
+  await click(get('checkbox', /^Favourites/));
   await type(get('field', 'Weather'), '3');
   await click(get('button', 'More filters3'));
   get('button', 'More filters3');

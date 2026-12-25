@@ -153,14 +153,14 @@ export function readBuiltinPrefixOverrides(raw: unknown, ignoreInvalid = false):
   if (raw === undefined) return {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     if (ignoreInvalid) return {};
-    throw Error('Invalid built-in prefix assignments.');
+    throw Error('The groups of the built-in prefixes are not valid.');
   }
   const overrides: BuiltinPrefixOverrides = {};
   for (const [prefix, group] of Object.entries(raw)) {
     const original = BUILTIN_MODE_GROUPS.find(g => g.defaultPrefixes.includes(prefix));
     if (!original || (group !== null && (typeof group !== 'string' || !BUILTIN_GROUP_MAP.has(group)))) {
       if (ignoreInvalid) continue;
-      throw Error('Invalid built-in prefix assignments.');
+      throw Error('The groups of the built-in prefixes are not valid.');
     }
     if (group !== original.id) overrides[prefix] = group;
   }

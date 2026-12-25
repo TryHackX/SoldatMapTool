@@ -85,6 +85,13 @@ export function cameraOn(camera: StageCamera, stage?: StageBox): StageCamera {
   return setOn(stageCamera(zoom, (x - stage.left) / stage.width, (y - stage.top) / stage.height), stage);
 }
 
+/** The camera that has this part of the world in the middle, with some room around it and never closer than a player sees it */
+export function cameraAt(stage: StageBox, area: Pick<WorldFrame, 'left' | 'top' | 'right' | 'bottom'>): StageCamera {
+  const across = Math.max(1.5 * (area.right - area.left), 480), down = Math.max(1.5 * (area.bottom - area.top), 300);
+  const zoom = Math.max(1, Math.min(stage.maxZoom, stage.width / across, stage.height / down));
+  return stageCamera(zoom, ((area.left + area.right) / 2 - stage.left) / stage.width - 0.5 / zoom, ((area.top + area.bottom) / 2 - stage.top) / stage.height - 0.5 / zoom);
+}
+
 /** The camera that shows the same part of a copy mirrored left to right. Mirroring it again gives the camera back. */
 export function mirroredCamera(camera: StageCamera): StageCamera {
   return stageCamera(camera.zoom, 1 - 1 / camera.zoom - camera.u, camera.v);

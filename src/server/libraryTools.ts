@@ -31,6 +31,8 @@ export class LibraryError extends Error {
 }
 
 let libraryOperationRunning = false;
+/** Whether files of the library are being moved or written now */
+export const libraryBusy = () => libraryOperationRunning;
 
 /** Runs one tidy-up operation (move + rescan) at a time; a second request gets 409 instead of racing */
 export async function runLibraryOperation<T>(operation: () => Promise<T>): Promise<T> {
@@ -446,7 +448,7 @@ function cleanMapFileName(raw: unknown): string {
 
 function indexedMap(scanner: SoldatMapScanner, mapId: string): MapIndexEntry {
   const entry = scanner.getMapEntry(mapId);
-  if (!entry) throw new LibraryError(t('Map {id} is not in the index — refresh the list.', { id: mapId }), 404);
+  if (!entry) throw new LibraryError(t('Map {id} is not in the library — refresh the list.', { id: mapId }), 404);
   return entry;
 }
 

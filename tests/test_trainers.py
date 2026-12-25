@@ -192,7 +192,14 @@ class StepsTest(unittest.TestCase):
         pairs = steps.twins([0, 1, 2, 3, 4], [11, 12, 13, 16, 18], kind, np.random.default_rng(1))
         self.assertEqual(sorted(a for a, _ in pairs), [1, 2, 3])
         self.assertTrue(all(kind(a) == kind(b) and b > 10 for a, b in pairs))
-        self.assertEqual(len(steps.twins(range(50), range(100, 150), kind, np.random.default_rng(1), most=7)), 7)
+
+    def test_the_curves_of_a_long_training_are_thinned_and_keep_their_end(self):
+        looks = [(step, 1., .5, step * 60, .5 - step / 1000, .4) for step in range(1, 171)]
+        curve = steps.curve_of([(0, 1., .5, 0)] + looks)
+        self.assertEqual(curve[-1], [10200, .5 - .17, .4])
+        self.assertTrue(50 <= len(curve) <= 60, len(curve))
+        self.assertEqual({b[0] - a[0] for a, b in zip(curve, curve[1:])}, {180})
+        self.assertEqual(steps.curve_of([]), [])
 
 
 class TrainersTest(unittest.TestCase):
@@ -287,6 +294,10 @@ class TrainersTest(unittest.TestCase):
         self.assertAlmostEqual(sum(row['loss'] for row in modes.values()) / 3, report['heldOutLoss'], places=5)
         self.assertIsNone(report['compared'])
         self.assertEqual(len(saved['styles']), 258)
+        # As many maps it learns from are scored at every check. These here are noise, so both are alike.
+        self.assertEqual(len(report['curve']), len(report['history']))
+        self.assertAlmostEqual(report['curve'][-1][1], report['history'][-1][2], places=5)
+        self.assertAlmostEqual(report['curve'][-1][2] / report['curve'][-1][1], 1, places=1)
 
     def test_a_map_excluded_while_the_training_was_interrupted_is_not_learned_from_any_more(self):
         """Its row stays in the export with weight 0 (scripts/ai/mapgen/forget.ts, leaveOut)."""
@@ -337,6 +348,38 @@ class TrainersTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, r'map network cannot be trained on \(it has another size\)'):
             self.run_trainer(train_flow, 'other', 2, '--width', '64', '--depth', '1', '--init', os.path.join(self.temp.name, 'installed.pt'))
         self.assertFalse(os.path.exists(os.path.join(self.temp.name, 'other.pt')))
+
+    def test_extra_lessons_draw_the_maps_of_one_mode_and_are_judged_on_its_held_out_maps(self):
+        self.latents = os.path.join(self.temp.name, 'alike')
+        tiny_library.write_latents(self.latents, 276, 'climb')
+        self.run_trainer(train_flow, 'shared', 10, *self.FLOW)
+        shared, real, drawn = os.path.join(self.temp.name, 'shared.pt'), flow.LatentBank.batch, []
+
+        def batch(bank, canvas, ids, mirrored):
+            if torch.is_grad_enabled():  # not a look at the held-out maps
+                drawn.extend(bank.mode[ids].tolist())
+            return real(bank, canvas, ids, mirrored)
+        lessons = ('--init', shared, '--focus', 'climb', '--lr', '.02')
+        with mock.patch.object(flow.LatentBank, 'batch', batch):
+            report, saved, _ = self.run_trainer(train_flow, 'taught', 30, *self.FLOW, *lessons, every=10)
+        climb = data.MODES.index('climb')
+        self.assertGreater(sum(mode == climb for mode in drawn), .7 * len(drawn))
+        self.assertGreater(len(set(drawn)), 1, 'the other modes are not forgotten')
+        judged = report['lesson']
+        self.assertEqual((judged['mode'], judged['maps'], set(report['perMode'])), ('climb', 6, {'climb'}))
+        self.assertLess(judged['now'], .98 * judged['shared'])
+        self.assertNotIn('earlier', judged)
+        # Only the weights, in half precision.
+        self.assertEqual(set(saved), {'config', 'model', 'report'})
+        self.assertEqual({v.dtype for v in saved['model'].values()}, {torch.float16})
+        self.assertLess(os.path.getsize(os.path.join(self.temp.name, 'taught.pt')), .6 * os.path.getsize(shared))
+        # Another round of lessons starts from the shared network again and is judged beside the first one too.
+        again, _, _ = self.run_trainer(train_flow, 'again', 2, *self.FLOW, *lessons, '--lesson', os.path.join(self.temp.name, 'taught.pt'))
+        self.assertAlmostEqual(again['lesson']['shared'], judged['shared'], places=5)
+        self.assertAlmostEqual(again['lesson']['earlier'], judged['now'], places=5)
+        # A run that finds nothing better ends with what it started from.
+        nothing, _, _ = self.run_trainer(train_flow, 'nothing', 2, *self.FLOW, *lessons, every=1000)
+        self.assertAlmostEqual(nothing['lesson']['now'], nothing['lesson']['shared'], places=3)
 
     def test_an_interrupted_map_network_goes_on_from_its_checkpoint(self):
         ckpt = os.path.join(self.temp.name, 'stop.ckpt')

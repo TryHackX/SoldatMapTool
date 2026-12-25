@@ -35,7 +35,7 @@ function propertiesDock(open: EditorDocument, more: Record<string, unknown>) {
   return createElement(EditorRightDock as unknown as FC<Record<string, unknown>>, {
     activeTab: 'properties', snapshot, activeTool: 'scenery', selectionSummary: computeSelectionSummary(snapshot.map, snapshot.selection),
     brush: DEFAULT_BRUSH_SETTINGS, placement: DEFAULT_PLACEMENT_SETTINGS, assetCatalog: null, texDims: { w: 128, h: 128 }, sceneryPreviewDims: { w: 64, h: 64 },
-    preferClassicBmp: false, validationIssues: [], getViewCenter: () => null, weldSharedVertices: true, playtest: null, playtestTeam: 1, playtestCarryingFlag: false, ...more,
+    preferClassicBmp: false, validationIssues: [], groups: {}, getViewCenter: () => null, weldSharedVertices: true, playtest: null, playtestTeam: 1, playtestCarryingFlag: false, ...more,
   });
 }
 
@@ -74,19 +74,19 @@ test('values in which the selected sceneries differ are shown as mixed, and a ty
   const inspector = await openInspector({ scenery: ['plank.bmp', 'tree.bmp'].map((filename, i) => ({ index: i + 1, filename, date: 0, usedCount: 1 })),
     props: [plank(0), { ...plank(100), style: 2, alpha: 100, rotation: 1, scaleX: 2, level: 2 }] }, { props: [0, 1] });
   const picture = document.querySelector<HTMLInputElement>('input[list="sms-editor-sceneries"]')!;
-  const fields = [picture, field('Rotation (°)'), field('Opacity (alpha)')];
+  const fields = [picture, field('Rotation (°)'), field('Opacity')];
   for (const one of fields) assert.deepEqual([one.value, one.placeholder], ['', 'mixed']);
   assert.equal(all('field').filter(one => (one as HTMLInputElement).placeholder === 'mixed').length, 4, 'and the size in percent');
-  assert.ok(['Back (0)', 'Mid (1)', 'Front (2)'].every(name => !get('button', name).className.includes('cyan')), 'no layer is the layer of both');
+  assert.ok(['Back (0)', 'Middle (1)', 'Front (2)'].every(name => !get('button', name).className.includes('cyan')), 'no layer is the layer of both');
   // Leaving a field without typing changes nothing
   for (const one of fields) await inspector.after(press('Enter', { on: one }));
   assert.equal(inspector.steps, 0);
   // The value of the first one is a value like any other
   await inspector.write(picture, 'plank.bmp');
   await inspector.write(field('Rotation (°)'), '0');
-  await inspector.write(field('Opacity (alpha)'), '255');
+  await inspector.write(field('Opacity'), '255');
   assert.deepEqual(inspector.map.props.map(p => [p.style, Math.abs(p.rotation), p.alpha]), [[1, 0, 255], [1, 0, 255]]);
-  assert.equal(field('Opacity (alpha)').value, '255');
+  assert.equal(field('Opacity').value, '255');
 });
 
 test('vertices of different opacity are shown as mixed', async () => {
@@ -169,9 +169,9 @@ test('the Inspector begins with what is selected, and what is rarely needed stay
   const more = { onDuplicate: () => asked.push('duplicate'), onDelete: () => asked.push('delete') };
   const inspector = await openInspector({ polygons: [triangle] }, { polygons: [0] }, more);
   const headings = () => [...document.querySelectorAll('.uppercase')].map(one => one.textContent);
-  const closed = ['Color gradient', 'Texture and corner order', 'Terrain effects'];
-  assert.deepEqual(headings(), ['Polygons (1)', 'Transform & Alignment', ...closed]);
-  const order = ['Polygon type (0–25)', 'Vertex color & alpha', 'Bring to front'].map(name => document.body.innerHTML.indexOf(name.replace('&', '&amp;')));
+  const closed = ['Colour gradient', 'Texture and corner order', 'Terrain effects'];
+  assert.deepEqual(headings(), ['Polygons (1)', 'Place and alignment', ...closed]);
+  const order = ['Polygon type (0–25)', 'Colour and opacity of the corners', 'Bring to front'].map(name => document.body.innerHTML.indexOf(name.replace('&', '&amp;')));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   for (const name of closed) assert.equal(get('button', name).getAttribute('aria-expanded'), 'false');
   await click(get('button', 'Duplicate'));
@@ -198,7 +198,7 @@ test('the haze counts the sceneries it changes', async () => {
   const slider = (name: string) => (all('slider') as HTMLInputElement[]).find(one => one.previousElementSibling?.textContent === name)!;
   await type(slider('Front (2)'), '10');
   assert.equal(button().textContent, 'Apply haze to 6 sceneries');
-  for (const name of ['Back (0)', 'Mid (1)', 'Front (2)']) await type(slider(name), '0');
+  for (const name of ['Back (0)', 'Middle (1)', 'Front (2)']) await type(slider(name), '0');
   assert.equal(button().disabled, true);
 });
 
@@ -219,12 +219,12 @@ test('a spawn has one pair of position fields, which keeps it in the usable rang
 });
 
 test('dragging a scenery sorts the pictures of the Assets tab again only while it shows the used ones', async () => {
-  const { document: open, catalog, reads, drag } = openDocument();
+  const { document: open, catalog, reads, drag } = openDocument(), opened: string[] = [];
   const dock = (activeTab: string) => {
     const snapshot = open.getSnapshot();
     return createElement(EditorLeftDock as unknown as FC<Record<string, unknown>>, {
       documentState: snapshot, activeTab, map: snapshot.map, selection: snapshot.selection, layers: DEFAULT_RENDER_LAYERS, locks: DEFAULT_EDITOR_LOCKS,
-      snap: DEFAULT_EDITOR_SNAP, blueprint: null, assetCatalog: catalog, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: [], onChangeTab() {},
+      snap: DEFAULT_EDITOR_SNAP, blueprint: null, assetCatalog: catalog, placement: DEFAULT_PLACEMENT_SETTINGS, activePrefab: null, recentSceneries: [], onChangeTab() {}, onPicture: (file: string) => opened.push(file),
     });
   };
   const page = await render(dock('layers'));
@@ -234,6 +234,10 @@ test('dragging a scenery sorts the pictures of the Assets tab again only while i
   await page.rerender(dock('assets'));
   get('button', /Sceneries \(3\)/); // the .bmp and the .png of the plank are one picture
   for (const name of ['plank.bmp', 'tree.bmp', 'wall.png']) assert.ok(document.body.textContent!.includes(name), name);
+  const uses = all('button', 'Which maps use this picture');
+  assert.equal(uses.length, 3, 'every picture leads to its maps');
+  await click(uses[1]);
+  assert.deepEqual(opened, ['tree.bmp']);
 });
 
 test('the stamp card takes a name when it is complete and keeps proportions and mirroring', async () => {
@@ -259,11 +263,11 @@ test('the stamp card takes a name when it is complete and keeps proportions and 
   assert.deepEqual(scale(), [-1, 0.5]);
 });
 
-test('Re-roll varies what is selected and replaces only its own last roll, also with mirrored decorating', async () => {
+test('Re-roll varies what is selected and replaces only its own last roll, also while both halves are edited', async () => {
   for (const mirrored of [false, true]) {
     const map = { ...createEmptyMap(), scenery: [{ index: 1, filename: 'plank.bmp', date: 0, usedCount: 1 }], props: [-400, -300, -200, -100].map(plank) };
     const open = new EditorDocument({ map });
-    if (mirrored) open.setSceneryMirror(0);
+    if (mirrored) open.setMirror({ kind: 'upright', x: 0, y: 0, swapTeams: true });
     const dock = () => propertiesDock(open, {
       activeTool: 'select',
       onCommitMutation: (label: string, nextMap: typeof map, nextSelection: ReturnType<typeof emptySelection>, transactionId: string) =>
@@ -281,14 +285,14 @@ test('Re-roll varies what is selected and replaces only its own last roll, also 
     const first = sizes();
     assert.equal(steps(), 1);
     assert.deepEqual(first.map(size => size === 1), [false, false, true, true]);
-    for (let i = 0; i < 12; i++) await roll('Re-roll');
+    for (let i = 0; i < 12; i++) await roll('Roll again');
     assert.equal(steps(), 1, 'the same step');
     assert.ok(sizes().every(size => Math.abs(size - 1) <= 0.1501), `within 15 % of the start: ${sizes()}`);
 
     const trees = sizes().slice(0, 2);
     open.setSelection({ ...emptySelection(), props: [at(-200), at(-100)] });
     await page.rerender(dock());
-    await roll('Re-roll');
+    await roll('Roll again');
     assert.deepEqual(sizes().slice(0, 2), trees, 'the row varied before stays as it is');
     assert.deepEqual(sizes().slice(2).map(size => size === 1), [false, false]);
     assert.equal(steps(), 2);

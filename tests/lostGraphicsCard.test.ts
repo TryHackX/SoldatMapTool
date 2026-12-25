@@ -27,11 +27,11 @@ test('a graphics card lost during the last piece of a merged map fails instead o
   const readsOfAPiece = card.reads / 2;
   card.reads = 0;
   card.onRead = () => { card.lost = card.reads > readsOfAPiece; };
-  await assert.rejects(bake(), /WebGL2 context lost/);
+  await assert.rejects(bake(), /onto the graphics card|graphics card stopped/);
   // The browser may tell about it only after the running work has ended
   card.lost = false; card.reads = 0;
   card.onRead = () => { if (card.reads === readsOfAPiece * 2) setTimeout(() => { card.lost = true; }); };
-  await assert.rejects(bake(), /WebGL2 context lost/);
+  await assert.rejects(bake(), /onto the graphics card|graphics card stopped/);
 });
 
 test('a thumbnail drawn by a lost graphics card is not stored, and the next one is', async (t) => {

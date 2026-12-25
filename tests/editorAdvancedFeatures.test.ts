@@ -6,6 +6,7 @@ import {
   laserContour,
   suggestTraceMode,
   traceImageToPolygons,
+  traceWithin,
 } from '../src/shared/imageTracer.js';
 import { polygonSignedArea2 } from '../src/shared/pmsCompiler.js';
 import { computePropCorners, PmsMapData, PmsProp } from '../src/shared/pmsParser.js';
@@ -159,6 +160,27 @@ test('holes of a traced shape stay open, also when its line is thin', () => {
   assert.equal(corner.covered(14.2, 15.1), false);
   assert.equal(corner.covered(5.2, 15.1), true);
   assert.ok(Math.abs(corner.area - 700) < 5, String(corner.area));
+});
+
+test('a noisy picture is traced quickly, and one of nothing but small spots makes nothing', () => {
+  const size = 256, rgba = new Uint8ClampedArray(size * size * 4);
+  let seed = 1;
+  for (let i = 0; i < rgba.length; i += 4) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    rgba.set(seed / 0x7fffffff < 0.7 ? [0, 0, 0, 255] : [255, 255, 255, 255], i);
+  }
+  const trace = (minIslandPixels: number, most: number) => {
+    const began = performance.now();
+    const result = traceWithin(rgba, size, size, { mode: 'luminance_dark', simplifyEpsilonPx: 1.6, smoothPasses: 1, minIslandPixels, worldScale: 4 }, most);
+    return { ...result, ms: performance.now() - began };
+  };
+  const { polygons, tooMany, ms } = trace(12, 800);
+  assert.ok(polygons.length > 200 && polygons.length <= 800 && !tooMany, String(polygons.length));
+  assert.ok(ms < 1500, `${Math.round(ms)} ms`);
+  // Two pixels are enough for an opening there: thousands of them
+  const spots = trace(2, 4000);
+  assert.deepEqual([spots.tooMany, spots.polygons.length], [true, 0]);
+  assert.ok(spots.ms < 1500, `${Math.round(spots.ms)} ms`);
 });
 
 test('only the largest shapes are kept, and the number found is told', () => {

@@ -238,9 +238,9 @@ export function WallMaskPreview({map,settings,onStrokes,onExportable,onScope}:{
     </div>
     <p className="text-zinc-400">{t(resultView?'Drag to pan. Turn off the strip highlight to see the exported appearance.':'Wheel to zoom here · middle drag or Space + drag to pan · right drag to exclude · Shift + wheel for brush size.')}</p>
     {!resultView && <p>{t('Shift + drag draws a straight strip between two points. Strips bend where clearance requires it.')}</p>}
-    <p role="status" className="text-amber-200">{ready ? (ready.error ? t(ready.error) : t('Amber preview: {n} new Deadly polygons · {total}/5000 polygons.',{n:count,total:map.polygons.length+count})) : t('Calculating wall protection…')}</p>
+    <p role="status" className="text-amber-200">{ready ? (ready.error ? t(ready.error) : t('Preview (amber): {n} new Deadly polygons · {total}/5000 polygons.',{n:count,total:map.polygons.length+count})) : t('Calculating wall protection…')}</p>
     {!!ready?.sectorRepairs.length && <p>{t('Missing wall collision entries restored along your stroke: {n}.',{n:ready.sectorRepairs.length})}</p>}
-    {ready && !fits && <p className="text-rose-300">{t('Polygon limit exceeded. Narrow the included area before export.')}</p>}
+    {ready && !fits && <p className="text-rose-300">{t('Too many polygons. Make the painted area smaller before you save.')}</p>}
     {!resultView && <p className="text-zinc-400">{t(count===0 && ready && !ready.error?'No new strips here. Check the mask or move the stroke deeper into solid terrain.':'Pink excludes an area. Paint it green to include it again. The last brush wins where strokes overlap.')}</p>}
   </div>;
 }

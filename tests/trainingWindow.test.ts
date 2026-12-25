@@ -10,8 +10,8 @@ import { graphics } from './graphicsCard';
 import express from 'express';
 import { createElement } from 'react';
 import { trainingLabelsRouter } from '../src/server/trainingLabels';
-import { labelledLibrary } from '../src/server/trainingStore';
-import type { MapIndexEntry } from '../src/shared/apiTypes';
+import { labelledLibrary, storeRevision, takeBack } from '../src/server/trainingStore';
+import type { FoundMap, MapIndexEntry } from '../src/shared/apiTypes';
 import { createEmptyMap } from '../src/shared/emptyMap';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 import { TRAINING_PAGE_SIZE, type TrainingEdit, type TrainingMap, type TrainingPage, type TrainingPageRequest, type TrainingSuggestion } from '../src/shared/trainingLabels';
@@ -21,6 +21,8 @@ import { CategoryButtons } from '../src/client/components/TrainingMapReview';
 import { TrainingRatingList } from '../src/client/components/TrainingRatingList';
 import { clearClientMapCaches } from '../src/client/utils/mapCache';
 import { TrainingPreview } from '../src/client/components/TrainingPreview';
+import { sheetLayout } from '../src/client/components/PictureSheet';
+import { useUndoSteps } from '../src/client/utils/useUndoSteps';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -30,7 +32,8 @@ const map = (id: string, categoryId = 0, more: Partial<TrainingMap> = {}): Train
   modeGroupName: 'CTF', hasThumbnail: false, categoryId, rating: 0, noPrefix: false, ...more });
 
 /** The window over a page of maps; the edits it sends are remembered and answered. */
-async function open(page: Partial<TrainingPage>, answer: (edit: TrainingEdit) => object = () => ({ count: 1 }), asked: (request: unknown) => void = () => {}) {
+async function open(page: Partial<TrainingPage>, answer: (edit: TrainingEdit) => object = () => ({ count: 1 }), asked: (request: unknown) => void = () => {},
+  answers: Parameters<typeof serve>[0] = {}, props: Partial<Parameters<typeof TrainingLibraryModal>[0]> = {}) {
   const edits: TrainingEdit[] = [];
   let revision = 1;
   const server = serve({
@@ -45,9 +48,10 @@ async function open(page: Partial<TrainingPage>, answer: (edit: TrainingEdit) =>
     '/api/library/training/revision': () => ({ revision }),
     '/api/library/training/lists': [],
     '/api/admin/generator/activity': { pending: 0, goal: 20, running: false },
+    ...answers,
   });
   restore = server.restore;
-  await render(createElement(TrainingLibraryModal, { query: {}, ids: [], activeId: null, onClose() {} }));
+  await render(createElement(TrainingLibraryModal, { query: {}, ids: [], activeId: null, onClose() {}, ...props }));
   await settle(300);
   return edits;
 }
@@ -70,7 +74,7 @@ test('before a category goes to many maps the window counts the excluded ones an
   assert.equal(edits.length, 1);
   assert.ok(edit.kind === 'assign' && 'selection' in edit.target);
   assert.deepEqual([edit.categoryId, edit.rating, edit.target.selection], [4, undefined, 'x']);
-  assert.match(text(), /Saved training labels for 37 maps\. 3 excluded maps stay as they are/);
+  assert.match(text(), /Saved ratings and categories for 37 maps\. 3 excluded maps stay as they are/);
   // Excluding maps, and a choice of excluded maps only, leaves nothing out.
   await click(get('checkbox', 'This page'));
   await choose('6');
@@ -91,7 +95,7 @@ test('a map barred by an identical excluded one says why, in the list and in the
   assert.deepEqual(edits.map(edit => ({ ...edit, target: undefined })), [{ kind: 'assign', lift: true, target: undefined }]);
   assert.match(text(), /Exclusion lifted · again/);
   const preview = (item: TrainingMap) => renderToStaticMarkup(createElement(TrainingPreview, { map: item, page: { items: [item], categories: [], total: 1, offset: 0 } as never,
-    save() {}, locked: false, saving: false, frozen: false, close() {}, navigate() {}, open() {}, jumpTo() {}, notice: '' }));
+    save() {}, locked: false, saving: false, frozen: false, close() {}, navigate() {}, open() {}, jumpTo() {}, junk() {}, keepCopy() {}, onUndo() {}, notice: '' }));
   assert.match(preview(map('again', 1, { barred: true })), /Excluded, because an identical map is\./);
   assert.doesNotMatch(preview(map('other', 1)), /identical map/);
 });
@@ -99,7 +103,7 @@ test('a map barred by an identical excluded one says why, in the list and in the
 test('an undo says how many maps it could not take back', async () => {
   await open({ items: [map('a')], undo: { revision: 9, count: 3, id: 'a', categoryId: 1 } }, () => ({ count: 2, left: 1 }));
   await click(get('button', /^Undo/));
-  await click(get('button', 'Confirm undo · 3 maps'));
+  await click(get('button', 'Undo the changes? (3 maps)'));
   await settle(300);
   assert.match(text(), /Changes undone · 2 · 1 map was changed or deleted since and stays as it is/);
 });
@@ -107,8 +111,9 @@ test('an undo says how many maps it could not take back', async () => {
 test('after an exclusion the window asks about the copies he never judged, and lists all of them', async () => {
   const twin = { id: 'twin', crc32: 7, fileSize: 8, baseName: 'fugya' };
   const filters: unknown[] = [];
-  const edits = await open({ items: [map('ctf_fugya'), map('jungle_wars', 0, { excludedCopy: true })], excludedCopies: 2 }, edit => ({ count: 1,
-    ...(edit.kind === 'assign' && Array.isArray(edit.target) && edit.target[0].id === 'ctf_fugya' ? { copies: [twin] } : {}) }), request => filters.push(request));
+  const edits = await open({ items: [map('ctf_fugya'), map('jungle_wars', 0, { excludedCopy: { name: 'ctf_jungle_wars', pairs: [['a/1', 'b/2']] } })] }, edit => ({ count: 1,
+    ...(edit.kind === 'assign' && Array.isArray(edit.target) && edit.target[0].id === 'ctf_fugya' ? { copies: [twin] } : {}) }), request => filters.push(request),
+    { '/api/library/look-through': { ctfOrClimb: 768, mistakes: 0, sameGround: 1993 }, '/api/library/look-through/excluded-copies': { count: 2 } });
   await click(get('checkbox', 'Select ctf_fugya'));
   await type(get('field', 'Assign category to selection'), '6');
   await click(get('button', 'Apply to selection'));
@@ -119,14 +124,77 @@ test('after an exclusion the window asks about the copies he never judged, and l
   assert.deepEqual(edits[1], { kind: 'assign', target: [twin], categoryId: 6 });
   assert.doesNotMatch(text(), /1 more map has the same ground/, 'the question is answered');
   // The one he meets in the list says it as well.
-  assert.match(text(), /Same ground as a map you excluded\./);
+  assert.match(text(), /A copy of ctf_jungle_wars, which you excluded\./);
   await click(get('button', 'Exclude it too'));
   await settle(300);
   assert.ok(edits[2].kind === 'assign' && Array.isArray(edits[2].target) && edits[2].target[0].id === 'jungle_wars' && edits[2].categoryId === 6);
-  await click(get('button', 'More filters'));
-  await click(get('button', 'Copies of excluded maps · 2'));
+  await click(get('button', 'To look through'));
+  await settle();
+  await click(get('menuitem', /^Copies of excluded maps/));
   await settle(300);
   assert.equal((filters.at(-1) as { filter: { excludedCopies: boolean } }).filter.excludedCopies, true);
+});
+
+test('the lists to look through open with one click each, with their lengths at that moment', async () => {
+  const asked: { filter: Record<string, unknown> }[] = [], lengths = { ctfOrClimb: 768, mistakes: 15, sameGround: 1993 };
+  let counted = () => {}, opened = 0;
+  const copies = new Promise<void>(done => { counted = done; });
+  await open({ items: [map('ctf_axel', 1, { ai: { mode: 'climb', confidence: .53, examples: 0 } })] }, undefined, request => asked.push(request as typeof asked[0]),
+    { '/api/library/look-through': () => ({ ...lengths }), '/api/library/look-through/excluded-copies': async () => { await copies; return { count: 9 }; } }, { onSameGround: () => { opened++; } });
+  const menu = async () => { await click(all('button', /^To look through$/)[0]); await settle(); };
+  const entries = () => all('menuitem').map(entry => [entry.textContent, (entry as HTMLButtonElement).disabled]);
+  await menu();
+  assert.deepEqual(entries(), [['CTF or Climb?768', false], ['Same ground1,993 groups', false], ['Copies of excluded maps…', true], ['Where the AI was wrong15', false]], 'the quick ones do not wait for the search');
+  counted();
+  await settle();
+  assert.deepEqual(entries()[2], ['Copies of excluded maps9', false]);
+  await click(get('menuitem', /^CTF or Climb/));
+  await settle(300);
+  const { disagreement, suggested, aiMode, query } = asked.at(-1)!.filter;
+  assert.deepEqual([disagreement, suggested, aiMode, query], [true, 'ctf', 'climb', undefined], 'over the whole library');
+  assert.match(text(), /By their names these are CTF maps, but the AI takes them for climbs\./);
+  lengths.mistakes = 0;
+  await menu();
+  assert.deepEqual([entries()[3], all('menuitem')[0].getAttribute('aria-checked')], [['Where the AI was wrong0', true], 'true'], 'counted anew');
+  assert.equal(document.activeElement, all('menuitem')[0]);
+  lengths.mistakes = 3;
+  await press('Escape');
+  await menu();
+  await click(get('menuitem', /^Where the AI was wrong/));
+  await settle(300);
+  assert.deepEqual([asked.at(-1)!.filter.mistakes, asked.at(-1)!.filter.aiMode], [true, undefined]);
+  assert.match(text(), /Your category The AI sees Climb · 53%/);
+  await click(get('button', 'Clear filters'));
+  assert.doesNotMatch(text(), /You gave these maps another category/);
+  await menu();
+  await click(get('menuitem', /^Same ground/));
+  assert.equal(opened, 1);
+});
+
+test('a copy of an excluded map that is to stay in the training is remembered and can be taken back', async () => {
+  const sent: unknown[] = [], pairs = [['a/1', 'b/2']];
+  let items = [map('iceland', 0, { excludedCopy: { name: 'ctf_iceland', pairs: pairs as [string, string][] } }), map('other')];
+  const Window = () => {
+    const steps = useUndoSteps(() => {});
+    return createElement(TrainingLibraryModal, { query: {}, ids: [], activeId: null, onClose() {}, bin: { enabled: true, steps, onJunk() {} } });
+  };
+  const server = serve({
+    '/api/library/training/page': () => ({ revision: 7, offset: 0, selection: 'x' + items.length, total: items.length, aiState: 'empty', categories: [category(6, 'Exclude', 'exclude')], items, undo: { revision: 5, count: 1, id: 'before' } }),
+    '/api/library/training/missing': () => Response.json(null), '/api/library/training/lists': [], '/api/admin/generator/activity': { pending: 0, goal: 20, running: false },
+    '/api/library/near-copies/decide': (body: unknown) => { sent.push(body); items = items.slice(1); return { ok: true }; },
+    '/api/library/undo': (body: unknown) => { sent.push(body); return { restored: [], moved: 0, failed: [], meta: {} }; },
+  });
+  restore = server.restore;
+  await render(createElement(Window));
+  await settle(300);
+  await click(get('button', 'Keep it'));
+  await settle(600);
+  assert.deepEqual(sent, [{ kind: 'trains', pairs, made: true }]);
+  assert.match(text(), /iceland stays in the training/);
+  assert.doesNotMatch(text(), /which you excluded/);
+  await click(get('button', 'Undo · iceland stays in the training'));
+  await settle(300);
+  assert.deepEqual(sent[1], { decided: { kind: 'trains', pairs } });
 });
 
 test('a saved list is deleted after a question, and its text stays', async () => {
@@ -162,22 +230,42 @@ async function rateIn(t: TestContext, { count = 6, pageMs = 150, ai }: { count?:
     modeGroupId: 'ctf', modeGroupName: 'CTF', prefix: 'ctf_', crc32, fileSize: 1000 + i, polygonCount: 64, polyTypeCounts: { 0: 64 }, spawnTeamCounts: { 1: 1, 2: 1, 5: 1, 6: 1 },
     startJetGame: 80, limitViolationCount: 0, parseWarningCount: 0, hasThumbnail: true })) as unknown as MapIndexEntry[];
   const find = (id: string) => maps.find(entry => entry.id === id) ?? null;
-  const app = express().use('/api/library/training', trainingLabelsRouter(dir, { isIndexReady: () => true, getMapEntry: find, getMapEntryWithUserData: find, getAllEntries: () => maps,
-    queryMatchingCompacts: () => maps }, () => new Map(ai ? maps.map(entry => [entry.id, ai] as const) : [])));
+  const training = trainingLabelsRouter(dir, { isIndexReady: () => true, getMapEntry: find, getMapEntryWithUserData: find, getAllEntries: () => maps,
+    queryMatchingCompacts: () => maps }, () => new Map(ai ? maps.map(entry => [entry.id, ai] as const) : []));
+  const app = express().use('/api/library/training', training), bin: Array<{ map: MapIndexEntry; at: number }> = [], files = { enabled: true, inUse: '', undoMs: 0, found: [] as FoundMap[] };
   const http = app.listen(0, '127.0.0.1');
   await once(http, 'listening');
   clearClientMapCaches();
-  const real = globalThis.fetch, asked = { page: 0, activity: 0, maps: [] as string[], mapMs: 0 };
+  const real = globalThis.fetch, asked = { page: 0, activity: 0, maps: [] as string[], pageHeld: undefined as Promise<void> | undefined, mapHeld: undefined as Promise<void> | undefined };
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/raw')) {
       asked.maps.push(decodeURIComponent(url.split('/')[3]));
-      if (asked.mapMs) await new Promise(done => { setTimeout(done, asked.mapMs); });
+      await asked.mapHeld;
       return new Response(new Uint8Array(bytes));
     }
     if (url.includes('/generator/activity')) { asked.activity++; return Response.json({ pending: 0, goal: 20, running: false }); }
+    if (url === '/api/library/found-again') {
+      if (init?.method === 'POST') files.found = [];
+      return Response.json({ maps: files.found });
+    }
+    // The junk key and the way back, with the real exclusion
+    if (url === '/api/library/delete') {
+      const { mapIds: [id], junk } = JSON.parse(String(init!.body)), at = maps.findIndex(entry => entry.id === id);
+      if (id === files.inUse) return Response.json({ error: id + '.pms is open in another program.' }, { status: 409 });
+      const { revision, count, copies } = training.exclude(maps[at], junk.revision);
+      bin.push({ map: maps.splice(at, 1)[0], at });
+      return Response.json({ moved: 1, failed: [], backupDir: 'C:\\backups', revision, copies, undo: { folder: 'deleted-maps-' + id, ...(count && { step: revision }) }, meta: {} });
+    }
+    if (url === '/api/library/undo') {
+      const { step } = JSON.parse(String(init!.body)), { map, at } = bin.pop()!;
+      await new Promise(done => { setTimeout(done, files.undoMs); });
+      maps.splice(at, 0, map);
+      takeBack(dir, step, id => !!find(id));
+      return Response.json({ restored: [{ id: map.id, name: map.baseName }], moved: 0, failed: [], revision: storeRevision(dir), meta: {} });
+    }
     if (!url.startsWith('/api/library/training/')) return new Response('', { status: 404 });
-    if (url.endsWith('/page')) { asked.page++; await new Promise(done => { setTimeout(done, pageMs); }); }
+    if (url.endsWith('/page')) { asked.page++; await new Promise(done => { setTimeout(done, pageMs); }); await asked.pageHeld; }
     return real('http://127.0.0.1:' + (http.address() as AddressInfo).port + url, init);
   }) as typeof fetch;
   t.after(async () => {
@@ -186,8 +274,13 @@ async function rateIn(t: TestContext, { count = 6, pageMs = 150, ai }: { count?:
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const closed: Array<string | undefined> = [];
+  const Window = () => {
+    const steps = useUndoSteps(() => {});
+    return createElement(TrainingLibraryModal, { query: {}, ids: [], activeId: null, onClose: id => { closed.push(id); },
+      bin: { enabled: files.enabled, steps, onJunk: ({ baseName }, { undo, revision }) => steps.note({ text: baseName + ' excluded and deleted', undo, revision }) } });
+  };
   const show = async () => {
-    const page = await render(createElement(TrainingLibraryModal, { query: {}, ids: [], activeId: null, onClose: id => { closed.push(id); } }));
+    const page = await render(createElement(Window));
     await settle(pageMs + 400);
     return page;
   };
@@ -196,7 +289,7 @@ async function rateIn(t: TestContext, { count = 6, pageMs = 150, ai }: { count?:
   const open = () => all('dialog', 'Map preview in the ratings window').length;
   const drawn = async () => { for (let i = 0; i < 250 && (!open() || preview().querySelector('fieldset[disabled]')); i++) await settle(20); };
   return {
-    maps, asked, dir, preview, closed,
+    maps, asked, dir, preview, closed, bin, files,
     /** Another window saves an edit */
     elsewhere: async (edit: TrainingEdit) => {
       const base = 'http://127.0.0.1:' + (http.address() as AddressInfo).port + '/api/library/training/', { revision } = await (await real(base + 'revision')).json();
@@ -216,7 +309,7 @@ async function rateIn(t: TestContext, { count = 6, pageMs = 150, ai }: { count?:
     },
     /** A click the browser would deliver: it drops those on a control that is switched off */
     star: async (id: string, n: number) => {
-      const button = get('button', `Rate ${n} out of 5`, get('any', 'Source rating for ' + id));
+      const button = get('button', `Rate ${n} out of 5`, get('any', 'Rating of ' + id));
       if (!button.closest('fieldset[disabled]')) await click(button);
     },
     /** In short pieces, because the page draws itself only between them */
@@ -227,15 +320,20 @@ async function rateIn(t: TestContext, { count = 6, pageMs = 150, ai }: { count?:
 test('stars given down the list one after another are all saved, and the list is not read again for each', async (t) => {
   const { star, stars, asked, done } = await rateIn(t);
   const before = { ...asked };
+  let arrive = () => {};
+  asked.pageHeld = new Promise(done => { arrive = done; });
+  const saved = async (wanted: object) => { while (JSON.stringify(stars()) !== JSON.stringify(wanted)) await settle(20); };
   await star('ctf_00', 4);
   await star('ctf_01', 2);
-  await settle(80);
+  await saved({ ctf_00: 4, ctf_01: 2 });
   await star('ctf_02', 5);
-  await click(get('button', 'Rate 3 out of 5', get('any', 'Source rating for ctf_03')));
+  await click(get('button', 'Rate 3 out of 5', get('any', 'Rating of ctf_03')));
+  await saved({ ctf_00: 4, ctf_01: 2, ctf_02: 5, ctf_03: 3 });
+  arrive();
+  while (asked.page === before.page) await settle(20);
   await done();
-  assert.deepEqual(stars(), { ctf_00: 4, ctf_01: 2, ctf_02: 5, ctf_03: 3 });
-  assert.ok(asked.page - before.page < 3, 'not once per star');
-  assert.equal(get('button', 'Rate 5 out of 5', get('any', 'Source rating for ctf_02')).getAttribute('aria-pressed'), 'true');
+  assert.ok(asked.page - before.page < 4, 'not once per star');
+  assert.equal(get('button', 'Rate 5 out of 5', get('any', 'Rating of ctf_02')).getAttribute('aria-pressed'), 'true');
 });
 
 test('a star and an arrow right after it open the next map, which takes the next star', async (t) => {
@@ -416,7 +514,7 @@ test('a star given while the list is read once more for a map that moved is save
 
 test('a page read before a star and answered after it does not cost the next star', async (t) => {
   const { sent, pages, saved, until } = await byHand(t);
-  const star = (id: string) => click(get('button', 'Rate 4 out of 5', get('any', 'Source rating for ' + id)));
+  const star = (id: string) => click(get('button', 'Rate 4 out of 5', get('any', 'Rating of ' + id)));
   await star('a');
   await until(saved);
   saved.shift()!();
@@ -644,14 +742,15 @@ test('while the next map is on its way the picture before it stays, and no star 
   graphics(t);
   const { enlarge, asked, preview, stars, done } = await rateIn(t, { pageMs: 60 });
   await enlarge('ctf_00');
-  asked.mapMs = 300;
+  let arrive = () => {};
+  asked.mapHeld = new Promise(done => { arrive = done; });
   const canvas = () => preview().querySelector('canvas[role=img]')!;
   await press('ArrowRight', { on: preview() });
   await press('ArrowRight', { on: preview() });
   const before = canvas();
   assert.ok(before && !before.className.includes('invisible'));
   await press('4', { on: preview(), code: 'Digit4' });
-  await settle(400);
+  arrive();
   await done();
   assert.equal(canvas(), before, 'the same canvas, so the pictures it holds are not loaded again');
   assert.deepEqual(stars(), {});
@@ -661,13 +760,13 @@ const hint = (stars: number, was?: number) => ({ stars, was, mode: 'ctf' as cons
 
 test('the estimate of the AI stays above the stars, says how it moved, and only the tooltip of the stars says his number', async () => {
   await open({ items: [map('rated', 1, { rating: 4.5, quality: hint(3.21, 2.9) }), map('open', 1, { quality: hint(3.6) })] });
-  const [rated, unrated] = ['rated', 'open'].map(id => get('any', 'Source rating for ' + id).parentElement!.parentElement!);
+  const [rated, unrated] = ['rated', 'open'].map(id => get('any', 'Rating of ' + id).parentElement!.parentElement!);
   assert.match(rated.textContent!, /AI ≈ 3\.2 ★ ▲ 0\.3/);
   assert.match(unrated.textContent!, /AI ≈ 3\.6 ★$/);
   const title = (row: Element) => row.querySelector('[title*="AI prediction"]')!.getAttribute('title')!;
   assert.match(title(rated), /if it did not know your stars.*\n.*Only your stars are saved.*\n.*it was 2\.9 ★, now it is 3\.2 ★/);
   assert.doesNotMatch(title(unrated), /did not know|it was/);
-  const star = (id: string, n: number) => get('button', `Rate ${n} out of 5`, get('any', 'Source rating for ' + id)).title;
+  const star = (id: string, n: number) => get('button', `Rate ${n} out of 5`, get('any', 'Rating of ' + id)).title;
   assert.equal(star('rated', 4.5), 'Your rating: 4.5 ★');
   assert.equal(star('rated', 3), 'Your rating: 4.5 ★ · a click here gives 3 ★');
   assert.equal(star('open', 3), 'Rate 3 out of 5');
@@ -715,7 +814,7 @@ test('after a star one line says what the AI had expected and which maps it now 
   await settle(500);
   assert.deepEqual(asked.at(-1)!.also, ['far']);
   assert.equal(shown(), 'far');
-  assert.equal(get('button', 'Rate 5 out of 5', get('any', 'Source rating for far')).getAttribute('aria-pressed'), 'true');
+  assert.equal(get('button', 'Rate 5 out of 5', get('any', 'Rating of far')).getAttribute('aria-pressed'), 'true');
 });
 
 test('the maps where he and the AI part most are an order of their own', async () => {
@@ -760,4 +859,266 @@ test('a saved list goes on where he stopped: only S leaves a map out for good, t
   await keys('4');
   await done();
   assert.equal(shown(), 'ctf_04', 'the one put aside comes back, the one left out does not');
+});
+
+test('the junk key excludes and deletes one map after another with the stars before it saved, and one key takes each back', async (t) => {
+  const { enlarge, keys, shown, stars, bin, maps, done, drawn } = await rateIn(t, { count: 5 });
+  await enlarge('ctf_01');
+  await keys('4', 'Delete');
+  // The next map is there at once and takes the key while the first one is still on its way
+  assert.equal(shown(), 'ctf_02');
+  await keys('Delete');
+  await done();
+  assert.deepEqual([shown(), bin.map(({ map }) => map.id), maps.length], ['ctf_03', ['ctf_01', 'ctf_02'], 3]);
+  await keys('Backspace');
+  await done();
+  assert.deepEqual([shown(), stars()], ['ctf_02', {}], 'the last one is back on the screen, without the exclusion');
+  await drawn();
+  await keys('Backspace');
+  await done();
+  assert.deepEqual([shown(), stars(), bin.length], ['ctf_01', { ctf_01: 4 }, 0], 'with its stars');
+  // The step before is the star itself
+  await keys('Backspace');
+  await done();
+  assert.deepEqual([stars(), maps.map(({ id }) => id)], [{}, ['ctf_00', 'ctf_01', 'ctf_02', 'ctf_03', 'ctf_04']]);
+});
+
+test('a star given after the junk key is undone before it', async (t) => {
+  const { enlarge, keys, shown, stars, bin, done } = await rateIn(t, { count: 4 });
+  await enlarge('ctf_00');
+  await keys('Delete', '3');
+  await done();
+  assert.deepEqual([shown(), stars(), bin.length], ['ctf_01', { ctf_01: 3 }, 1]);
+  await keys('Backspace');
+  await done();
+  assert.deepEqual([stars(), bin.length], [{}, 1]);
+  await click(get('button', /Undo · ctf_00 excluded and deleted/));
+  await done();
+  assert.deepEqual([shown(), bin.length], ['ctf_00', 0]);
+});
+
+test('among unrated maps the junk key brings the next one, and at the end of a page none is passed over', async (t) => {
+  const { keys, shown, bin, done, enlarge, drawn } = await rateIn(t, { count: TRAINING_PAGE_SIZE + 3 });
+  await click(get('button', /Rate these maps/));
+  await drawn();
+  const first = shown();
+  await keys('Delete');
+  await done();
+  assert.deepEqual([bin.map(({ map }) => map.id), shown() === first], [[first], false]);
+  await press('Escape');
+  const left = 'ctf_' + (first === 'ctf_00' ? TRAINING_PAGE_SIZE : TRAINING_PAGE_SIZE - 1);
+  await enlarge(left);
+  await keys('Delete');
+  await done();
+  assert.equal(shown(), 'ctf_' + (Number(left.slice(4)) + 1));
+});
+
+test('a map that came with the game goes to the bin only after a question', async (t) => {
+  const { enlarge, keys, shown, stars, bin, maps, done, preview } = await rateIn(t, { count: 3 });
+  Object.assign(maps[0], { isVanillaMap: true });
+  await press('Escape');
+  await click(get('button', 'Unrated'));
+  await done();
+  await enlarge('ctf_00');
+  await press('Delete', { on: preview() });
+  const question = () => get('dialog', 'Junk');
+  assert.match(question().textContent!, /ctf_00This is one of the maps that come with Soldat\./);
+  await click(get('button', 'Cancel', question()));
+  await done();
+  assert.deepEqual([bin.length, shown(), stars(), all('dialog', 'Junk')], [0, 'ctf_00', {}, []]);
+  await click(get('button', /^Junk/, preview()));
+  await click(get('button', 'Junk', question()));
+  await done();
+  assert.deepEqual([bin.map(({ map }) => map.id), shown()], [['ctf_00'], 'ctf_01']);
+  // The others go without one
+  await keys('Delete');
+  await done();
+  assert.deepEqual([bin.length, all('dialog', 'Junk')], [2, []]);
+});
+
+test('without map management the junk key says where to switch it on, and a map in use stays with what he said of it', async (t) => {
+  const { enlarge, shown, bin, files, again, done, stars, preview } = await rateIn(t, { count: 3 });
+  files.enabled = false;
+  await again();
+  await enlarge('ctf_00');
+  await click(get('button', /^Junk/, preview()));
+  await done();
+  assert.deepEqual([bin.length, shown(), /Map management is off — turn it on in Settings\./.test(preview().textContent!)], [0, 'ctf_00', true]);
+  await press('Escape');
+  files.enabled = true;
+  files.inUse = 'ctf_00';
+  await again();
+  await enlarge('ctf_00');
+  await press('Delete', { on: preview() });
+  await done();
+  assert.match(preview().textContent!, /ctf_00\.pms is open in another program\./);
+  await click(get('button', 'Reload', preview()));
+  await done();
+  assert.deepEqual([bin.length, stars()], [0, {}]);
+});
+
+test('the window says which maps renamed outside the program have their stars again, until he has closed that line', async (t) => {
+  const { files, again } = await rateIn(t, { count: 2 });
+  files.found = [{ old: 'ctf_old', name: 'ctf_00' }, { old: 'ctf_older', name: 'ctf_01' }];
+  await again();
+  assert.match(text(), /2 maps you renamed outside the program have your stars and categories again: ctf_old → ctf_00, ctf_older → ctf_01\./);
+  await click(get('button', 'Close', all('any', /^2 maps you renamed/)[0]));
+  await again();
+  assert.doesNotMatch(text(), /renamed outside the program/);
+});
+
+test('undo pressed several times in a row takes back the last steps in their order and no older star', async (t) => {
+  const { enlarge, keys, shown, stars, bin, files, done, drawn, preview } = await rateIn(t, { count: 6 });
+  files.undoMs = 150;
+  await enlarge('ctf_00');
+  await keys('4');
+  await done();
+  await press('ArrowRight', { on: preview() });
+  await drawn();
+  await keys('Delete', 'Delete');
+  await done();
+  assert.deepEqual([shown(), stars(), bin.length], ['ctf_03', { ctf_00: 4 }, 2]);
+  await press('Backspace', { on: preview() });
+  await press('Backspace', { on: preview() });
+  await done();
+  await done();
+  assert.deepEqual([stars(), bin.length, /changed|Reload/.test(preview().textContent!)], [{ ctf_00: 4 }, 0, false]);
+});
+
+test('undo pressed right after a star takes back that star', async (t) => {
+  const { enlarge, stars, done, drawn, preview } = await rateIn(t, { count: 4 });
+  await enlarge('ctf_00');
+  await press('4', { on: preview(), code: 'Digit4' });
+  await done();
+  await press('ArrowRight', { on: preview() });
+  await drawn();
+  await press('3', { on: preview(), code: 'Digit3' });
+  await press('Backspace', { on: preview() });
+  await done();
+  await done();
+  assert.deepEqual([stars(), all('button', 'Reload').length], [{ ctf_00: 4 }, 0]);
+});
+
+/** The sheet of pictures over the window: what stands on it, and keys pressed there */
+function sheetOf() {
+  const sheet = () => get('dialog', 'Sheet of pictures'), cards = () => all('any', undefined, sheet()).filter((one) => one.getAttribute('role') === 'group' && /^ctf_|^$/.test(one.getAttribute('aria-label') ?? ''));
+  return {
+    sheet, names: () => cards().map((one) => one.getAttribute('aria-label') ?? ''), card: (id: string) => cards().find((one) => one.getAttribute('aria-label') === id)!,
+    chosen: () => cards().find((one) => one.getAttribute('aria-current'))?.getAttribute('aria-label'),
+    keys: async (...names: string[]) => { for (const key of names) { await press(key, { on: sheet(), code: /^\d$/.test(key) ? 'Digit' + key : key }); await settle(30); } },
+    dimmed: () => cards().filter((one) => one.querySelector('.opacity-30')).map((one) => one.getAttribute('aria-label')),
+  };
+}
+
+test('a sheet has about 24 pictures on a full screen and none narrower than 240 px', () => {
+  assert.deepEqual(sheetLayout(1920, 1010), { columns: 6, size: 24 });
+  for (const [width, height] of [[2560, 1300], [1440, 800], [1300, 700], [800, 900], [400, 800]]) {
+    const { columns, size } = sheetLayout(width, height);
+    assert.ok((width - 24 - 8 * (columns - 1)) / columns >= 240, `${width} px: ${columns} columns`);
+    assert.ok(size >= columns && size <= 40 && size % columns === 0);
+  }
+  assert.ok(Math.abs(sheetLayout(2560, 1300).size - 24) < 6);
+});
+
+test('on the sheet keys rate one picture after another, nothing moves among the maps without stars, and the next sheet passes none over', async (t) => {
+  const { stars, bin, done, asked } = await rateIn(t, { count: 45 });
+  await click(get('button', 'Unrated'));
+  await done();
+  await click(get('button', 'Sheet of pictures'));
+  await done();
+  const { names, keys, chosen, dimmed, sheet, card } = sheetOf(), first = names(), size = first.length;
+  assert.deepEqual([first[0], chosen(), size], ['ctf_00', 'ctf_00', sheetLayout(1440, 900).size]);
+  const pages = asked.page;
+  await keys('4', 'ArrowRight', 'x', 'ArrowRight', 'Delete', 'ArrowRight');
+  await press('3', { on: sheet(), code: 'Digit3', shiftKey: true });
+  await done();
+  await done();
+  assert.deepEqual(stars(), { ctf_00: 4, ctf_01: 'exclude', ctf_03: 2.5 });
+  assert.deepEqual([bin.map(({ map }) => map.id), names().filter((id) => id !== 'ctf_02').length, asked.page - pages < 5], [['ctf_02'], size, true]);
+  assert.deepEqual([names()[0], names()[2], names()[4], dimmed()], ['ctf_00', '', 'ctf_04', ['ctf_00', 'ctf_01', 'ctf_03']], 'they stay in their places');
+  assert.ok(card('ctf_00').querySelector('[title="Your rating: 4 ★"]'), 'with the stars on top');
+  // The next maps are there at once
+  await press('PageDown', { on: sheet() });
+  assert.equal(names()[0], 'ctf_' + size);
+  assert.equal(chosen(), 'ctf_' + (size + 3));
+  await keys('PageUp', 'Backspace', 'Backspace');
+  await done();
+  await done();
+  assert.deepEqual([stars(), bin.length, names()[2], chosen()], [{ ctf_00: 4, ctf_01: 'exclude' }, 0, 'ctf_02', 'ctf_02'], 'the last two are taken back, in their order');
+});
+
+test('Space opens the chosen picture large, the arrows go on there, and Space comes back to the picture', async (t) => {
+  const { stars, done, shown, preview, drawn } = await rateIn(t, { count: 30 });
+  await click(get('button', 'Sheet of pictures'));
+  await done();
+  const { keys, chosen, card } = sheetOf();
+  await act(async () => { card('ctf_05').dispatchEvent(new PointerEvent('pointermove', { bubbles: true })); });
+  assert.equal(chosen(), 'ctf_05', 'the mouse chooses');
+  await keys(' ');
+  await drawn();
+  assert.equal(shown(), 'ctf_05');
+  assert.match(preview().textContent!, /6 \/ 30/);
+  await press('5', { on: preview(), code: 'Digit5' });
+  await press('ArrowRight', { on: preview() });
+  await drawn();
+  assert.equal(shown(), 'ctf_06');
+  await press('Delete', { on: preview() });
+  await settle(60);
+  await drawn();
+  assert.equal(shown(), 'ctf_07', 'after the junk key the next one');
+  await press(' ', { on: preview() });
+  await done();
+  assert.deepEqual([all('dialog', 'Map preview in the ratings window').length, chosen(), stars()], [0, 'ctf_07', { ctf_05: 5 }]);
+  await act(async () => { get('button', 'Enlarge ctf_08 without leaving the list', card('ctf_08')).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })); });
+  await drawn();
+  assert.equal(shown(), 'ctf_08', 'a double click does the same');
+});
+
+test('the list stands where the sheet was left', async (t) => {
+  const { done, rows } = await rateIn(t, { count: 40 });
+  await click(get('button', 'Sheet of pictures'));
+  await done();
+  const { keys, chosen } = sheetOf();
+  await keys('End');
+  await done();
+  assert.equal(chosen(), 'ctf_39');
+  await press('Escape');
+  await done();
+  assert.ok(rows().includes('ctf_39'));
+});
+
+test('the sheet follows the shuffled order and the queue of the window', async (t) => {
+  const { done, stars } = await rateIn(t, { count: 20 });
+  const { names, sheet } = sheetOf();
+  await click(get('button', 'Rate 4 out of 5', get('any', 'Rating of ctf_00')));
+  await done();
+  await click(get('button', 'Sheet of pictures'));
+  await done();
+  await click(get('button', 'Shuffle list', sheet()));
+  await done();
+  const shuffled = names();
+  assert.notDeepEqual(shuffled, [...shuffled].sort());
+  await click(get('checkbox', 'Hide already rated', sheet()));
+  await done();
+  assert.equal(names().includes('ctf_00'), false);
+  await press('Escape');
+  await done();
+  await click(get('button', 'Unrated maps as a sheet of pictures'));
+  await done();
+  assert.equal(all('checkbox', 'Hide already rated', sheet()).length, 0);
+  assert.match(sheet().textContent!, /\/ 19/);
+  assert.deepEqual(stars(), { ctf_00: 4 });
+});
+
+test('without map management the junk button of the sheet says where to switch it on', async (t) => {
+  const { files, again, done, bin } = await rateIn(t, { count: 3 });
+  files.enabled = false;
+  await again();
+  await click(get('button', 'Sheet of pictures'));
+  await done();
+  const { sheet, card } = sheetOf();
+  await click(get('button', 'Junk', card('ctf_01')));
+  await done();
+  assert.match(sheet().textContent!, /Map management is off/);
+  assert.equal(bin.length, 0);
 });

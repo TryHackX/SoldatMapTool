@@ -440,3 +440,20 @@ test('the window learns how the estimates moved since it was opened, and where h
   assert.ok(gaps[0]>1);
   assert.equal((await page({qualityOrder:'differs'})).total,42);
 });
+
+test('the sheet of pictures gets the whole order of the list or of the queue, and the maps of its first two pages', async t => {
+  const {edit,page,maps}=await ratingRoutes(t,Array.from({length:30},(_,i)=>listedMap(i)));
+  await edit({kind:'assign',target:[maps[1]],rating:4});
+  await edit({kind:'assign',target:[maps[2]],categoryId:6});
+  const ids=maps.map(m=>m.id),sheet=async(order:object,filter={})=>{const {sheet,also}=await page(filter,{sheet:{size:4,...order}});return {sheet:sheet!,also:also!.map(m=>m.id)};};
+  const list=await sheet({from:ids[6]});
+  assert.deepEqual([list.sheet,list.also],[ids,ids.slice(4,12)],'it begins with the page that holds the map');
+  assert.deepEqual((await sheet({hideRated:true})).sheet,ids.filter(id=>id!==ids[1]));
+  const shuffled=(await sheet({seed:'abc'})).sheet;
+  assert.deepEqual([shuffled.toSorted(),shuffled.join()===ids.join()],[ids,false]);
+  assert.deepEqual((await sheet({seed:'abc'})).sheet,shuffled);
+  // The queue is the one whose first map the window offers
+  const queue=(await sheet({queue:true})).sheet,{ratings}=await page();
+  assert.deepEqual([queue[0],queue[1],queue.length],[ratings!.next!.id,ratings!.following,28]);
+  assert.equal((await page()).sheet,undefined);
+});

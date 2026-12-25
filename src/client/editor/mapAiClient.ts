@@ -1,17 +1,19 @@
 /** The New map dialog's side of the Map AI: what the controls send, what the answer means, and the
  * requests themselves. The logic is kept out of the components so it can be tested without a DOM. */
 import {
-  MAP_AI_FEW_MAPS, MAP_AI_MIN_MAPS, MAP_AI_MODES, MAP_AI_NEAR_COPY, mapAiSizeFits,
-  type MapAiAssembled, type MapAiDetail, type MapAiDrawings, type MapAiLayoutDetail, type MapAiMode, type MapAiModelInfo, type MapAiProgress,
-  type MapAiRequest, type MapAiResult, type MapAiScenery, type MapAiSourceFacts, type MapAiStatus,
+  MAP_AI_FEW_MAPS, MAP_AI_MIN_MAPS, MAP_AI_MODES, MAP_AI_NEAR_COPY, MAP_AI_TASTE_MIN, mapAiSizeFits,
+  type MapAiAssembled, type MapAiChecked, type MapAiDetail, type MapAiDrawings, type MapAiLayoutDetail, type MapAiMode, type MapAiModelInfo, type MapAiProgress,
+  type MapAiDrawing, type MapAiRequest, type MapAiResult, type MapAiScenery, type MapAiSourceFacts, type MapAiStatus,
 } from '@shared/mapgen/api';
 import type { AssembleReport } from '@shared/mapgen/assemble';
-import { parsePmsFull, type PmsMapData } from '@shared/pmsParser';
+import { drawingChecked, type CheckedDrawing, type DrawingCheck } from '@shared/mapgen/drawingCheck';
+import { parsePmsFull, serializePms, type PmsMapData } from '@shared/pmsParser';
 import { locale, t, tp } from '../i18n';
+import { base64ToUint8, uint8ToBase64 } from '../utils/binary';
 import { jobRequest, postJob } from '../utils/jobRequest';
+import { missingFlag, teamName } from './reachHints';
 
-/** Fewer rated maps than this make "in the style of my highest-rated maps" a style of a handful of maps. */
-export const MAP_AI_TASTE_MIN=20;
+export { MAP_AI_TASTE_MIN };
 export const MAP_AI_MAX_SEED=0x7fffffff;
 export const MAP_AI_CUSTOM_RANGE=[256,16000] as const;
 
@@ -148,10 +150,19 @@ export function newMapAiRequestId() {
   return 'map'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 }
 
-export function decodeMapAiPms(base64:string):PmsMapData {
-  const text=atob(base64),bytes=new Uint8Array(text.length);
-  for(let i=0;i<text.length;i++)bytes[i]=text.charCodeAt(i);
-  return parsePmsFull(bytes);
+export const decodeMapAiPms=(base64:string):PmsMapData=>parsePmsFull(base64ToUint8(base64));
+/** The map of the editor as it is now, for a request. */
+export const pmsBase64=(map:PmsMapData)=>uint8ToBase64(serializePms(map));
+
+/** Why the Map AI cannot draw now; empty when it can. */
+export function mapAiStatusText(status:MapAiStatus|null,failed:boolean):string {
+  if(failed)return t('Could not reach the Map AI. Check that the program is still running.');
+  if(!status)return t('Checking the Map AI…');
+  if(status.state==='no-model')return t('The Map AI has not been trained yet. Train it under Settings → AI training.');
+  if(status.state==='training')return t('A training run is using the graphics card. The Map AI can draw again when it has finished.');
+  if(status.state==='python'&&status.noPython)return t('Python with PyTorch and NumPy is not on this computer, and the Map AI needs them. Settings → Problems says what is there.');
+  if(status.state==='python')return t('The generator process did not start. Check that Python and PyTorch are installed, then try again.');
+  return '';
 }
 
 const URL_BASE='/api/editor/map-ai';
@@ -173,10 +184,33 @@ export const fetchMapAiDrawings=async (signal:AbortSignal)=>(await jobRequest<Ma
 const drawingUrl=(id:string,what:string)=>`${URL_BASE}/drawings/${encodeURIComponent(id)}/${what}`;
 /** Makes a kept drawing into a map, without drawing again. Without a level: the one it had last. */
 export const assembleMapAiDrawing=(id:string,detail?:MapAiDetail)=>postJob<MapAiAssembled>(drawingUrl(id,'map'),{detail});
+/** What was found out about the map of a kept drawing. Answers when the server has looked it over, which can take a minute,
+ * and says nothing about the map when that failed. It throws only when `signal` ends it. */
+export async function checkMapAiDrawing(d:Pick<MapAiDrawing,'id'|'detail'>&Partial<Pick<MapAiDrawing,'request'>>,signal?:AbortSignal):Promise<CheckedDrawing> {
+  const nothing:CheckedDrawing={check:{detail:d.detail,points:0},waypoints:[]};
+  if(d.request&&!drawingChecked(d.request.mode))return nothing;
+  try {
+    const checked=await postJob<MapAiChecked>(drawingUrl(d.id,'check'),{},signal);
+    // Another window may have given the drawing another number of polygons: that is the check of another map.
+    return checked?.check.detail===d.detail?checked:nothing;
+  } catch(error) {
+    if(signal?.aborted)throw error;
+    return nothing;
+  }
+}
+/** The check of a drawing, when it is one of the map it has now. */
+export const checkOf=(d:Pick<MapAiDrawing,'check'|'detail'>)=>d.check?.detail===d.detail?d.check:undefined;
+export const allFlagsReached=(d:Pick<MapAiDrawing,'check'|'detail'>)=>checkOf(d)?.problems?.length===0;
+/** What the check found, in sentences. */
+export function checkSentences({problems=[]}:DrawingCheck):string[] {
+  return problems.map(({what,team,flag})=>what==='home'?t('{team} cannot bring the flag of {owner} home',{team:teamName(team),owner:teamName(flag)}):missingFlag(team,false,flag));
+}
 export const mapAiPictureUrl=(id:string)=>drawingUrl(id,'picture');
-/** Both are only for the row of drawings: a failure costs a picture or a mark there. */
+/** What is told on the side: a failure costs a picture or a mark. */
 const tell=(url:string,body?:unknown)=>void fetch(url,{method:'POST',...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}).catch(()=>undefined);
 export const sendMapAiPicture=(id:string,picture:string)=>tell(drawingUrl(id,'picture'),{picture});
+/** The ground of this map is a drawing still, although a part of it was drawn again. */
+export const noteDrawnGround=(map:PmsMapData)=>tell(URL_BASE+'/redraw/taken',{pmsBase64:pmsBase64(map)});
 export const markMapAiOpened=(id:string)=>tell(drawingUrl(id,'opened'));
 /** What library maps can be used for, and why one cannot be followed. */
 export const fetchSourceFacts=async (ids:string[],near:boolean,signal:AbortSignal)=>

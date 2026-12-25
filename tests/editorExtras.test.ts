@@ -8,6 +8,7 @@ import {
   polygonSignedArea2,
 } from '../src/shared/pmsCompiler';
 import { validateMapDocument } from '../src/shared/mapValidator';
+import { uprightAxis } from '../src/shared/mirrorAxis';
 import {
   computePropCorners,
   parsePmsFull,
@@ -119,7 +120,7 @@ test('mirrorMapElements: mirror_copy & flip_in_place preserve CW winding, reflec
   // 1. Duplicate & Mirror around X = 0 (CTF Builder workflow)
   const copied = mirrorMapElements(halfMap, {
     mode: 'mirror_copy',
-    axisX: 0,
+    axis: uprightAxis(0),
     swapTeams: true,
     mirrorUvs: true,
   });
@@ -212,7 +213,7 @@ test('mirrorMapElements: mirror_copy & flip_in_place preserve CW winding, reflec
   // 2. Flip in place around custom axis X = 120 without swapping teams
   const flipped = mirrorMapElements(halfMap, {
     mode: 'flip_in_place',
-    axisX: 120,
+    axis: uprightAxis(120),
     swapTeams: false,
     mirrorUvs: false,
   });

@@ -22,6 +22,7 @@ import type { ScreenshotMode } from './components/ScreenshotModal';
 import { MapBrowserPanel, naturalOrder, type RowOf } from './components/MapBrowserPanel';
 import { MapPointerMenu } from './components/MapPointerMenu';
 import { MapViewport } from './components/MapViewport';
+import { PictureMaps } from './components/PictureMaps';
 import { LibraryTopBar } from './components/LibraryTopBar';
 import { SelectionBar } from './components/SelectionBar';
 import type { ShownView } from './renderer/mapFilm';
@@ -43,15 +44,19 @@ import {
 } from './utils/mapCache';
 import { useFileManagement } from './utils/useFileManagement';
 import { useMapList } from './utils/useMapList';
+import { useOwnWords, wordOfKey, type ShownMap } from './utils/ownWords';
+import { useSavedViews } from './utils/useSavedViews';
 import { useMapSelection } from './utils/useMapSelection';
 import { isAnyModalOpen } from './utils/useModalDismiss';
 import { useTrainingStateWatch } from './utils/trainingWatch';
+import { useFileDrop } from './utils/useFileDrop';
 import { UndoBar } from './components/UndoBar';
 import { CommandPalette } from './components/CommandPalette';
 import { NewVersionNotice, RestartDialog } from './components/RestartDialog';
 import type { SettingsPart } from './components/SettingsModal';
 import type { PaletteCommand } from './utils/commandSearch';
 import { libraryCommands, mapsNamed, programCommands } from './utils/libraryCommands';
+import { packNameOf } from './utils/packName';
 import { useProgramState } from './utils/useProgramState';
 import { savedSidebar, useLibraryFilters, type SavedFilters, type SidebarView } from './utils/useLibraryFilters';
 import { MapBulkDeleteDialog, MapManageDialog } from './components/MapManageDialogs';
@@ -61,12 +66,14 @@ import { EditorDraftRecoveryBanner } from './editor/components/EditorDraftRecove
 import { claimDraft } from './editor/keptMaps';
 import { ProjectFilePicker } from './editor/components/ProjectFilePicker';
 import type { EditorValidationIssueUI } from './editor/components/EditorRightDock';
+import { galleryWanted } from './utils/gallery';
 import { jobRequest } from './utils/jobRequest';
 import { emptySelection, isEditableProject } from './editor/EditorDocument';
 import { probableMode } from './editor/choiceHistory';
 import { issueText } from './editor/issueText';
 import { drawOnPlanOf } from './editor/mapAiSession';
 import { canRuleOut, reachHints } from './editor/reachHints';
+import { modeOfDocument } from './editor/useMapMode';
 import { useDeferredValidation } from './editor/useDeferredValidation';
 import { CRUST_PRESETS, CRUST_THICKNESS, ISLAND, RELIEF } from './editor/terrainPresets';
 import { useEditorController } from './editor/useEditorController';
@@ -75,6 +82,8 @@ import { useEditorController } from './editor/useEditorController';
 const EditorCommandPalette = lazy(() =>
   import('./editor/components/EditorCommandPalette').then((m) => ({ default: m.EditorCommandPalette }))
 );
+const DecorateMap = lazy(() => import('./editor/components/DecorateMap').then((m) => ({ default: m.DecorateMap })));
+const PartRedrawBar = lazy(() => import('./editor/components/PartRedrawBar').then((m) => ({ default: m.PartRedrawBar })));
 const PictureBar = lazy(() => import('./editor/components/PictureBar').then((m) => ({ default: m.PictureBar })));
 const EditorImageTraceModal = lazy(() =>
   import('./editor/components/EditorImageTraceModal').then((m) => ({ default: m.EditorImageTraceModal }))
@@ -142,6 +151,9 @@ const ScreenshotModal = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const AddMapsModal = lazy(() =>
+  import('./components/AddMapsModal').then((m) => ({ default: m.AddMapsModal }))
+);
 const LibraryToolsModal = lazy(() =>
   import('./components/LibraryToolsModal').then((m) => ({ default: m.LibraryToolsModal }))
 );
@@ -190,7 +202,7 @@ const scanPhaseLabel = (phase: ScanProgressStatus['phase']): string =>
   phase === 'discovering'
     ? t('finding files')
     : phase === 'indexing'
-    ? t('indexing')
+    ? t('reading the maps')
     : phase === 'finalizing'
     ? t('finishing')
     : t('idle');
@@ -214,6 +226,8 @@ export const App: React.FC = () => {
   const [metaRevision, setMetaRevision] = useState(0);
   // Re-runs only the list query (favourites / tags changed) without reloading the active map
   const [listRevision, setListRevision] = useState(0);
+  /** Follows his stars from the library once he pauses: the numbers of the AI and of the categories, which take the server a while */
+  const [ratedRevision, setRatedRevision] = useState(0);
   const knownNamesByIdRef = useRef<Map<string, string>>(new Map());
 
   // Selected map & WebGL2 data
@@ -314,6 +328,10 @@ export const App: React.FC = () => {
 
   // Modals & Live Repair Preview
   const [packModalOpen, setPackModalOpen] = useState(false);
+  /** The maps the list showed when "Pack these maps" was pressed, with a name made from its filters. Without it a pack holds the ticked maps. */
+  const [shownPack, setShownPack] = useState<{ ids: string[]; name: string } | null>(null);
+  /** The scenery picture whose maps are listed */
+  const [picture, setPicture] = useState<string>();
   const [serverPack, setServerPack] = useState<{ open: boolean; maps: Array<{ id: string; name: string }> }>({ open: false, maps: [] });
   const [prefixStudioOpen, setPrefixStudioOpen] = useState(false);
   const [screenshotModalState, setScreenshotModalState] = useState<{
@@ -353,14 +371,17 @@ export const App: React.FC = () => {
   /** The map of the list the right button was pressed on */
   const [mapMenu, setMapMenu] = useState<{ map: MapCompactEntry; x: number; y: number } | null>(null);
   const [trainingOpen, setTrainingOpen] = useState(false);
-  const [libraryToolsState, setLibraryToolsState] = useState<{ open: boolean; tab: LibraryToolsTab }>({
+  const [libraryToolsState, setLibraryToolsState] = useState<{ open: boolean; tab: LibraryToolsTab; sameGround?: boolean }>({
     open: false,
     tab: 'duplicates',
   });
 
+  const shownPictures = useRef<string | undefined>(undefined);
   const applyMetaUpdate = useCallback((nextMeta: IndexMetaResponse) => {
     // Files may have changed on disk (new/overwritten _f/_o maps): never serve stale parsed maps or details
     clearClientMapCaches();
+    if (shownPictures.current !== undefined && shownPictures.current !== nextMeta.pictures) clearSoldatAssetCache();
+    shownPictures.current = nextMeta.pictures;
     setMeta(nextMeta);
     setLiveScanStatus(nextMeta.scanStatus);
     setMetaRevision((r) => r + 1);
@@ -395,9 +416,10 @@ export const App: React.FC = () => {
 
   // A background training run or another window can move maps between AI categories: the sidebar counts and the
   // loaded library pages are refreshed together, as after closing the training window. Another tab can also delete or
-  // add maps: then the whole library is read again.
-  useTrainingStateWatch(trainingOpen, () => setListRevision((r) => r + 1),
-    meta?.index, () => void triggerLoadMeta(false));
+  // add maps, and the server notices new files in the map folders: then the whole library is read again, after the stars
+  // he has just given are saved.
+  const ownRating = useTrainingStateWatch(trainingOpen, () => setListRevision((r) => r + 1),
+    meta?.index, () => void words.inLine(async () => {}).then(() => triggerLoadMeta(false)));
 
   // Poll background scan progress when indexing massive 50k+ map collections.
   // Self-rescheduling (no overlapping polls). When the scan ends, the finished index is fetched BEFORE
@@ -524,7 +546,7 @@ export const App: React.FC = () => {
     const from = Math.min(last.index, clicked.index), to = Math.max(last.index, clicked.index);
     try {
       const ids = await pages.ids(from, to);
-      if (!ids) files.setNote({ text: t('The library has changed meanwhile. Nothing was selected: choose the maps again.') });
+      if (!ids) files.steps.note({ text: t('The library has changed meanwhile. Nothing was selected: choose the maps again.') });
       // The map clicked last has moved: there is no range, only this map
       else if (ids[last.index - from] !== last.id) toggleTick(clicked.id);
       else if (add) addTicks(ids);
@@ -539,6 +561,23 @@ export const App: React.FC = () => {
       .then(addTicks)
       .catch((err) => setProblem(t('Could not select the maps: {error}', { error: reasonOf(err) })));
   };
+  /** The builder with the ticked maps, or with those the list shows */
+  const packTicked = () => {
+    setShownPack(null);
+    setPackModalOpen(true);
+  };
+  const packShown = () => {
+    queryMatchingMapIds({ ...baseQueryRequest, snapshot: pages.snapshot }).then((ids) => {
+      setShownPack({ ids, name: packNameOf(filters.remembered, (id) => meta?.modeGroups.find((group) => group.id === id)?.name ?? id) });
+      setPackModalOpen(true);
+    }).catch((err) => setProblem(t('Could not select the maps: {error}', { error: reasonOf(err) })));
+  };
+  /** Only the maps this search finds */
+  const showSearch = (search: string) => {
+    filters.clearAll();
+    filters.setSearchQuery(search);
+    if (editor.isOpen) editor.notify('info', t('The map list shows them when you leave the editor.'));
+  };
   const clearSelection = () => {
     selection.clear();
     if (filters.statusFilter === 'in_pack') filters.setStatusFilter('all');
@@ -547,11 +586,37 @@ export const App: React.FC = () => {
   function closeTrainingLibrary(openMapId?: string) {
     if (openMapId) selectMapById(openMapId);
     setTrainingOpen(false);
+    files.showLatest();
     // Both exits can change sidebar counts, filter matches and star ordering.
     setListRevision((r) => r + 1);
   }
 
-  const files = useFileManagement({ pages, selection, activeMapId, setActiveMapId, selectMapById, applyMetaUpdate });
+  const files = useFileManagement({ pages, selection, activeMapId, setActiveMapId, selectMapById, applyMetaUpdate, rating: trainingOpen });
+
+  const views = useSavedViews({ filters, sort, setSort, meta, say: (text) => files.steps.note({ text }) });
+
+  // The rows stay where they are after a rating, also when the filter shows only maps without stars, until the list is read again
+  const ratedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(ratedTimer.current), []);
+  const words = useOwnWords({
+    patch: (id, word) => {
+      pages.patch(id, (entry) => ({ ...entry, ...word }));
+      const known = compactsByIdRef.current.get(id);
+      if (known) compactsByIdRef.current.set(id, { ...known, ...word });
+    },
+    note: files.steps.note,
+    onSaved: (revision, others) => {
+      ownRating(revision);
+      if (others) setListRevision((r) => r + 1);
+      clearTimeout(ratedTimer.current);
+      ratedTimer.current = setTimeout(() => setRatedRevision((r) => r + 1), 1200);
+    },
+  });
+  const ratingsRevision = listRevision + '/' + ratedRevision;
+  /** Stars he gives while a step is being taken back wait for that, or they would meet the ratings from before it */
+  const undoLast = () => words.inLine(files.steps.undo);
+  /** A row of the list: there it is known whether he has said something of the map */
+  const judgedRow = (row: MapCompactEntry): ShownMap => ({ ...row, rating: row.rating ?? 0, excluded: !!row.excluded });
 
   const handleSaveConfig = async (soldatPath: string, extraSources: ExtraMapSource[]) => {
     setScanning(true);
@@ -576,7 +641,7 @@ export const App: React.FC = () => {
         ...sort,
       });
     }
-    return await queryMatchingMapCompacts(baseQueryRequest);
+    return await queryMatchingMapCompacts({ ...baseQueryRequest, snapshot: pages.snapshot });
   }, [selection.list, sort, baseQueryRequest]);
 
   const getMapLabelById = useCallback((id: string) => {
@@ -659,28 +724,50 @@ export const App: React.FC = () => {
     onChangeLayers: setEditorLayers,
     onMetaUpdated: applyMetaUpdate,
     onSavedToLibrary: selectMapById,
+    libraryMap: activeMapDetails,
   });
   useEffect(() => { if (editor.isOpen) setDrawer(null); }, [editor.isOpen]);
+  useEffect(() => { if (editor.isOpen) void editor.refreshAssetCatalog(); }, [meta?.pictures]);
+
+  // Maps of a downloaded pack, dropped on the page or chosen in the window
+  const [addMaps, setAddMaps] = useState<{ open: boolean; files: File[] }>({ open: false, files: NONE });
+  const addMapsMounted = useMountedAfterFirstOpen(addMaps.open);
+  const openAddMaps = () => setAddMaps({ open: true, files: NONE });
+  const dropping = useFileDrop(() => !editor.isOpen && (addMaps.open || !isAnyModalOpen()), (dropped) => setAddMaps({ open: true, files: dropped }));
 
   const manageListedMap = (kind: 'rename' | 'delete', id: string) => {
     fetchMapDetails(id).then((map) => files.setAction({ kind, map })).catch((err) => setProblem(reasonOf(err)));
   };
+  /** A map to delete, which goes at once when he has chosen that. Those that come with the game are asked about in any case. */
+  const deleteMap = (map: MapCompactEntry) => files.atOnce && !map.isVanillaMap ? files.removeAtOnce(map) : manageListedMap('delete', map.id);
+  /** The open map as its row says, which is there before its details */
+  const activeRow = pages.at(pages.activeIndex) ?? activeMapDetails;
 
-  // F2 / Del act on the selected map while map management is on (not while typing or in a dialog)
+  // 0–5 and X judge the open map as in the ratings window, F2 / Del act on its file while map management is on, and Backspace
+  // takes the last step back (not while typing or in a dialog)
   useEffect(() => {
-    if (!files.enabled || editor.isOpen || !activeMapDetails) return;
+    if (editor.isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-      if (e.key !== 'F2' && e.key !== 'Delete') return;
-      if (isAnyModalOpen() || document.querySelector('[role="dialog"]')) return;
+      if (e.defaultPrevented || e.repeat || e.altKey) return;
+      const command = e.ctrlKey || e.metaKey, word = command ? undefined : wordOfKey(e);
+      const undo = !e.shiftKey && (command ? e.key.toLowerCase() === 'z' : e.key === 'Backspace');
+      if (!word && !undo && (command || e.shiftKey || !files.enabled || (e.key !== 'F2' && e.key !== 'Delete'))) return;
+      if (isAnyModalOpen() || document.querySelector('[role="dialog"], [role="menu"]')) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (target?.closest?.('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]')) return;
+      if (undo) void undoLast();
+      else if (word) {
+        // No stars for a map that is not on the screen yet
+        const row = pages.at(pages.activeIndex), map = row?.id === activeMapId ? judgedRow(row) : activeMapDetails;
+        if (map && (activeMapData || mapLoadError)) words.say(map, word);
+      } else if (e.key === 'Delete' && activeRow) deleteMap(activeRow);
+      else if (e.key === 'F2' && activeMapDetails) files.setAction({ kind: 'rename', map: activeMapDetails });
+      else return;
       e.preventDefault();
-      files.setAction({ kind: e.key === 'F2' ? 'rename' : 'delete', map: activeMapDetails });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [files.enabled, editor.isOpen, activeMapDetails]);
+  });
 
   useEffect(() => {
     if (editor.isOpen) return;
@@ -734,21 +821,25 @@ export const App: React.FC = () => {
     drawOnPlanOf(activeMapDetails);
     editor.setNewMapModalOpen(true);
   };
+  const openGallery = () => {
+    galleryWanted.now = true;
+    editor.setNewMapModalOpen(true);
+  };
   const basicCommands = () => programCommands({ onSettings: openSettings, onRestart: canRestart ? () => setRestarting(true) : undefined,
-    onNewMap: () => editor.setNewMapModalOpen(true), onOpenProject: openProjectPicker });
+    onNewMap: () => editor.setNewMapModalOpen(true), onGallery: openGallery, onOpenProject: openProjectPicker, onAddMaps: openAddMaps });
   const paletteCommands = (): PaletteCommand[] => [
     ...basicCommands(),
     ...libraryCommands({
-      meta, busy: isBgScanning, map: activeMapDetails, versions: compareCandidates, ticked: selection.ids.size, managing: files.enabled, filters, viewMode,
+      meta, busy: isBgScanning, map: activeMapDetails, versions: compareCandidates, ticked: selection.ids.size, managing: files.enabled, filters, viewMode, views: views.views, onShowView: views.show,
       onRefresh: () => triggerLoadMeta(true), onRate: () => setTrainingOpen(true), onPrefixes: () => setPrefixStudioOpen(true),
       onCleanUp: (tab) => setLibraryToolsState({ open: true, tab }), onWorkshop: (what) => setWorkshopModalState({ open: true, ...what }),
       onScreenshot: (mode) => setScreenshotModalState({ open: true, mode }), onFindSimilar: () => setSimilarityOpen(true), onEdit: handleEditCurrentMap,
       onRename: () => activeMapDetails && files.setAction({ kind: 'rename', map: activeMapDetails }),
-      onDelete: () => activeMapDetails && files.setAction({ kind: 'delete', map: activeMapDetails }),
+      onDelete: () => activeRow && deleteMap(activeRow), onUndo: files.steps.last && (() => void undoLast()),
       onFavorite: () => activeMapDetails && void handleUpdateUserData(activeMapDetails.id, { favorite: !activeMapDetails.favorite }),
       onShowFile: () => activeMapDetails && void openPathInExplorer(activeMapDetails.fullPath), onDrawOnPlan: drawOnPlan,
       onCompareWith: (id) => activeMapId && setComparedIds([activeMapId, id]), onCompareTicked: () => setComparedIds(selection.list), onDeleteTicked: () => files.setBulk(selection.list),
-      onPack: () => setPackModalOpen(true), onServer: () => activeMapId && makeReadyForServer([activeMapId]), onServerTicked: () => makeReadyForServer(selection.list), onTickAll: () => selectMaps(baseQueryRequest), onClearTicked: clearSelection, onTogglePanel: togglePanel, onViewMode: setViewMode,
+      onPack: packTicked, onPackShown: packShown, shown: totalFiltered, onServer: () => activeMapId && makeReadyForServer([activeMapId]), onServerTicked: () => makeReadyForServer(selection.list), onTickAll: () => selectMaps({ ...baseQueryRequest, snapshot: pages.snapshot }), onClearTicked: clearSelection, onTogglePanel: togglePanel, onViewMode: setViewMode,
       onSort: (sortField) => setSort({ sortField, sortDir: naturalOrder(sortField) }),
     }),
     ...(viewCommands.current?.() ?? []),
@@ -787,8 +878,11 @@ export const App: React.FC = () => {
     });
   }, [deferredValidation.issues]);
   const reachCertain = !!editor.snapshot && !!editorMode && canRuleOut(editor.snapshot.map, editorMode);
-  const editorReachHints = useMemo(() => (reachCertain && editor.snapshot ? reachHints(editor.reach.picture, editor.snapshot.map.spawnpoints) : []),
-    [reachCertain, editor.reach.picture, editor.snapshot?.map.spawnpoints]);
+  const infiltration = editorModeHint === 'inf' || (!!editor.snapshot && modeOfDocument(editor.snapshot) === 'inf');
+  // The view tells where everybody gets to, the checks only what is wrong with the map
+  const [editorReachHints, checkedReachHints] = useMemo(() => [false, infiltration].map((alphaOnly) =>
+    (reachCertain && editor.snapshot ? reachHints(editor.reach.picture, editor.snapshot.map.spawnpoints, alphaOnly) : [])),
+    [reachCertain, infiltration, editor.reach.picture, editor.snapshot?.map.spawnpoints]);
   const editorErrorCount = editorValidationIssues.filter((i) => i.severity === 'error').length;
   const editorWarningCount = editorValidationIssues.filter((i) => i.severity === 'warning').length;
 
@@ -823,7 +917,7 @@ export const App: React.FC = () => {
           hasProjectFile={editor.hasProjectFile}
           onOpenSave={() => editor.setSaveWindow('save')}
           onOpenSymmetry={() => editor.setSymmetryModalOpen(true)}
-          sceneryMirrorOn={!!editor.snapshot?.sceneryMirror}
+          bothHalvesOn={!!editor.snapshot?.mirror}
           onOpenValidation={() => { editor.setPanelsHidden(false); editor.setRightTab('validation'); }}
           onOpenCommandPalette={() => editor.setCommandPaletteOpen(true)}
           onExitEditor={(force) => {
@@ -848,7 +942,9 @@ export const App: React.FC = () => {
         onTogglePanel={togglePanel}
         onToggleList={() => setDrawer((prev) => (prev === 'list' ? null : 'list'))}
         onNewMap={() => editor.setNewMapModalOpen(true)}
-        onCleanUp={() => setLibraryToolsState({ open: true, tab: meta && !isBgScanning ? 'near' : 'archive' })}
+        onGallery={openGallery}
+        onAddMaps={openAddMaps}
+        onCleanUp={() => setLibraryToolsState({ open: true, tab: 'near' })}
         onRefresh={() => triggerLoadMeta(true)}
         wrong={program.state?.wrong ?? 0}
         onSettings={() => openSettings()}
@@ -873,7 +969,7 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-2 text-emerald-200 truncate">
             <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0" />
             <span>
-              {t('Indexing the map collection ({phase}):', { phase: scanPhaseLabel(liveScanStatus.phase) })}{' '}
+              {t('Reading the map library ({phase}):', { phase: scanPhaseLabel(liveScanStatus.phase) })}{' '}
               <strong className="font-mono">
                 {liveScanStatus.scannedFiles.toLocaleString(locale)} /{' '}
                 {liveScanStatus.totalFiles.toLocaleString(locale)}
@@ -948,6 +1044,7 @@ export const App: React.FC = () => {
               activeTab={editor.leftTab}
               onChangeTab={editor.setLeftTab}
               onUpdateSelection={editor.updateSelection}
+              groups={editor.groups}
               onFocusBounds={editor.focusWorldRect}
               layers={editorLayers}
               onChangeLayers={setEditorLayers}
@@ -969,6 +1066,10 @@ export const App: React.FC = () => {
               onSelectPrefab={editor.setActivePrefab}
               onReplaceSelectedScenery={editor.replaceSelectedScenery}
               recentSceneries={editor.recentSceneries}
+              proposal={editor.leftTab === 'assistant' && editor.decoration.open && <DecorateMap decoration={editor.decoration} snapshot={editor.snapshot} />}
+              onDecorate={editor.decorate}
+              onDrawPartAgain={editor.drawPartAgain}
+              onPicture={setPicture}
             />
             </div>
           </Suspense>
@@ -1011,7 +1112,16 @@ export const App: React.FC = () => {
                 onToggleAiCategory={(id, multi) => filters.toggleCategory('ai', id, multi)}
                 aiMinStars={filters.aiMinStars}
                 onChangeAiMinStars={filters.setAiMinStars}
-                aiRefreshKey={metaRevision + '/' + listRevision}
+                ownWord={filters.ownWord}
+                onChangeOwnWord={filters.setOwnWord}
+                views={views.views}
+                openViewId={views.open}
+                suggestedViewName={views.suggested}
+                onShowView={views.show}
+                onSaveView={views.save}
+                onRenameView={views.rename}
+                onRemoveView={views.remove}
+                aiRefreshKey={metaRevision + '/' + ratingsRevision}
                 view={sidebarView}
                 onChangeView={(patch) => setSidebarView((prev) => ({ ...prev, ...patch }))}
               />
@@ -1030,9 +1140,11 @@ export const App: React.FC = () => {
               onSelectMapAt={handleSelectMapAt}
               packMapIds={selection.ids}
               onToggleMapInPack={toggleTick}
+              onRateMap={(map, rating) => words.say(judgedRow(map), { rating })}
               onMapMenu={(map, at) => setMapMenu({ map, ...at })}
               onSelectRange={handleSelectRange}
-              onSelectAllResults={() => selectMaps(baseQueryRequest)}
+              onSelectAllResults={() => selectMaps({ ...baseQueryRequest, snapshot: pages.snapshot })}
+              onPackResults={packShown}
               selectionBar={selection.ids.size > 0 && (
                 <SelectionBar
                   count={selection.ids.size}
@@ -1042,7 +1154,7 @@ export const App: React.FC = () => {
                   onScreenshots={() => setScreenshotModalState({ open: true, mode: 'batch' })}
                   onSheet={() => setScreenshotModalState({ open: true, mode: 'sheet' })}
                   onWorkshop={() => setWorkshopModalState({ open: true, forList: true })}
-                  onBuildPack={() => setPackModalOpen(true)}
+                  onBuildPack={packTicked}
                   onServer={() => makeReadyForServer(selection.list)}
                   onClear={clearSelection}
                 />
@@ -1058,7 +1170,7 @@ export const App: React.FC = () => {
               viewMode={viewMode}
               onChangeViewMode={setViewMode}
               jump={pages.jump}
-              ratingsRevision={metaRevision + '/' + listRevision}
+              ratingsRevision={metaRevision + '/' + ratingsRevision}
               listError={pages.error}
               onRetryList={() => setListRevision((r) => r + 1)}
             />
@@ -1067,7 +1179,7 @@ export const App: React.FC = () => {
           </>
         )}
 
-        <ErrorBoundary fallbackTitle={t('WebGL2 map view rendering error')}>
+        <ErrorBoundary fallbackTitle={t('The map could not be shown')}>
           <MapViewport
             mapEntry={
               editor.isOpen
@@ -1085,7 +1197,7 @@ export const App: React.FC = () => {
             }
             mapData={
               editor.isOpen && editor.snapshot
-                ? editor.snapshot.map
+                ? editor.shownMap
                 : livePreviewMap && livePreviewMap.forMapId === activeMapId
                 ? livePreviewMap.data
                 : loadedMap?.data ?? null
@@ -1117,6 +1229,7 @@ export const App: React.FC = () => {
             onCompareWithOriginal={previewActive && activeMapDetails ? () => setPreviewCompared(true) : null}
             editorBridge={editor.viewportBridge}
             editorPanel={<>{editor.tracedPicture.picture && <Suspense fallback={null}><PictureBar tool={editor.tracedPicture} onMore={() => editor.setImageTraceModalOpen(true)} /></Suspense>}
+              {editor.part.open && <Suspense fallback={null}><PartRedrawBar part={editor.part} /></Suspense>}
               {editor.reach.shown && <Suspense fallback={null}><ReachLegend reach={editor.reach} hints={editorReachHints} certain={reachCertain}
               flags={!!editor.snapshot?.map.spawnpoints.some((s) => s.active && [5, 6, 14].includes(s.team))} /></Suspense>}</>}
             onEditCurrentMap={handleEditCurrentMap}
@@ -1141,6 +1254,8 @@ export const App: React.FC = () => {
             activeTab={editor.rightTab}
             onChangeTab={editor.setRightTab}
             snapshot={editor.snapshot}
+            groups={editor.groups}
+            botPaths={editor.botPaths}
             activeTool={editor.activeTool}
             selectionSummary={editor.selectionSummary}
             brush={editor.brush}
@@ -1151,7 +1266,7 @@ export const App: React.FC = () => {
             texDims={editor.texDims}
             sceneryPreviewDims={editor.sceneryPreviewDims}
             preferClassicBmp={editorLayers.preferClassicBmp}
-            validationIssues={editorReachHints.length ? [...editorValidationIssues, ...editorReachHints] : editorValidationIssues}
+            validationIssues={checkedReachHints.length ? [...editorValidationIssues, ...checkedReachHints] : editorValidationIssues}
             weldSharedVertices={editor.snap.weldSharedVertices}
             validationPending={deferredValidation.pending}
             validationHintsEnabled={validationHints}
@@ -1217,16 +1332,17 @@ export const App: React.FC = () => {
                 loadingDetails={loadingDetails}
                 detailsError={detailsError}
                 libraryRevision={metaRevision}
-                ratingsRevision={listRevision}
-                onRated={() => setListRevision((r) => r + 1)}
+                ratingsRevision={ratingsRevision}
+                ownWords={words}
                 onSelectMapById={selectMapById}
                 onCompareWith={(mapId) => activeMapId && setComparedIds([activeMapId, mapId])}
                 onOpenWorkshop={(tab) => setWorkshopModalState({ open: true, tab })}
                 onServer={() => activeMapId && makeReadyForServer([activeMapId])}
                 onDrawOnPlan={drawOnPlan}
                 onRenameMap={files.enabled ? () => activeMapDetails && files.setAction({ kind: 'rename', map: activeMapDetails }) : undefined}
-                onDeleteMap={files.enabled ? () => activeMapDetails && files.setAction({ kind: 'delete', map: activeMapDetails }) : undefined}
+                onDeleteMap={files.enabled ? () => activeRow && deleteMap(activeRow) : undefined}
                 onUpdateUserData={handleUpdateUserData}
+                onPicture={setPicture}
                 knownTags={knownTags}
               />
             </Suspense>
@@ -1247,12 +1363,14 @@ export const App: React.FC = () => {
       {editor.isOpen && (
         <ErrorBoundary overlay>
         <Suspense fallback={null}>
-          <EditorPointerMenu editor={editor} onShowMaps={(search) => {
-            filters.clearAll();
-            filters.setSearchQuery(search);
-            editor.notify('info', t('The map list shows them when you leave the editor.'));
-          }} />
+          <EditorPointerMenu editor={editor} onShowMaps={showSearch} />
         </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {picture && (
+        <ErrorBoundary overlay>
+          <PictureMaps file={picture} onClose={() => setPicture(undefined)} onShow={(search) => { setPicture(undefined); showSearch(search); }} />
         </ErrorBoundary>
       )}
 
@@ -1262,6 +1380,7 @@ export const App: React.FC = () => {
         <Suspense fallback={<div className="h-7 shrink-0 bg-zinc-950 border-t border-zinc-800/90" />}>
         <EditorStatusBar
           map={editor.snapshot.map}
+          openGroup={editor.snapshot.openGroup}
           activeTool={editor.activeTool}
           cursor={editor.cursor}
           zoom={editor.zoom}
@@ -1284,7 +1403,7 @@ export const App: React.FC = () => {
         <MapPointerMenu key={mapMenu.x + '/' + mapMenu.y} {...mapMenu} ticked={selection.ids.has(mapMenu.map.id)} selectedCount={selection.ids.size}
           onTick={() => toggleTick(mapMenu.map.id)}
           onRename={files.enabled ? () => manageListedMap('rename', mapMenu.map.id) : undefined}
-          onDelete={files.enabled ? () => manageListedMap('delete', mapMenu.map.id) : undefined}
+          onDelete={files.enabled ? () => deleteMap(mapMenu.map) : undefined}
           onRepair={() => setWorkshopModalState({ open: true })}
           onCompareWith={(id) => setComparedIds([mapMenu.map.id, id])}
           onCompareSelected={() => setComparedIds(selection.list)}
@@ -1294,7 +1413,8 @@ export const App: React.FC = () => {
       {comparedIds && <SelectedMapsCompare ids={comparedIds} onClose={() => setComparedIds(undefined)}/>}
       {previewCompared && previewActive && livePreviewMap && activeMapDetails && <PreviewCompare map={activeMapDetails} preview={livePreviewMap.data} onClose={() => setPreviewCompared(false)}/>}
       {trainingOpen && <TrainingLibraryModal onClose={closeTrainingLibrary}
-        query={baseQueryRequest} ids={selection.list} activeId={activeMapId}/>}
+        query={baseQueryRequest} ids={selection.list} activeId={activeMapId} bin={{ enabled: files.enabled, onJunk: files.onJunk, steps: files.steps }}
+        onSameGround={() => { closeTrainingLibrary(); setLibraryToolsState({ open: true, tab: 'near', sameGround: true }); }}/>}
       {workshopMounted && (
       <MapWorkshopModal
         open={workshopModalState.open}
@@ -1340,12 +1460,13 @@ export const App: React.FC = () => {
       <PackBuilderModal
         open={packModalOpen}
         onClose={() => setPackModalOpen(false)}
-        packMapIds={selection.list}
+        packMapIds={shownPack?.ids ?? selection.list}
+        suggestedName={shownPack?.name}
         getMapLabelById={getMapLabelById}
-        onRemoveMapFromPack={toggleTick}
-        onClearPack={clearSelection}
+        onRemoveMapFromPack={shownPack ? (id) => setShownPack({ ...shownPack, ids: shownPack.ids.filter((one) => one !== id) }) : toggleTick}
+        onClearPack={shownPack ? () => setShownPack({ ...shownPack, ids: [] }) : clearSelection}
         shownCount={totalFiltered}
-        onAddAllShown={() => queryMatchingMapIds(baseQueryRequest).then(addTicks)}
+        onAddAllShown={() => queryMatchingMapIds({ ...baseQueryRequest, snapshot: pages.snapshot }).then(shownPack ? (ids) => setShownPack({ ...shownPack, ids }) : addTicks)}
       />
       )}
 
@@ -1386,8 +1507,7 @@ export const App: React.FC = () => {
           files.readEnabled();
         }}
         onSaveConfig={handleSaveConfig}
-        mapManagement={files.enabled}
-        onChangeMapManagement={files.changeEnabled}
+        management={files}
         onMetaUpdated={applyMetaUpdate}
       />
       )}
@@ -1410,10 +1530,28 @@ export const App: React.FC = () => {
         />
       )}
 
+      {addMapsMounted && (
+      <AddMapsModal
+        {...addMaps}
+        undone={files.undone}
+        onClose={() => setAddMaps({ open: false, files: NONE })}
+        onAdded={files.onAdded}
+        onTakeBack={files.steps.takeBack}
+        onShow={(ids) => {
+          selection.add(ids);
+          filters.clearAll();
+          filters.setStatusFilter('in_pack');
+          selectMapById(ids[0]);
+          setAddMaps({ open: false, files: NONE });
+        }}
+      />
+      )}
+
       {libraryToolsMounted && (
       <LibraryToolsModal
         open={libraryToolsState.open}
         initialTab={libraryToolsState.tab}
+        sameGround={libraryToolsState.sameGround}
         libraryReady={!!meta && !isBgScanning}
         exactCopies={meta?.duplicateMapsCount}
         onClose={() => setLibraryToolsState((st) => ({ ...st, open: false }))}
@@ -1423,8 +1561,9 @@ export const App: React.FC = () => {
         onMapsRestored={files.onRestored}
         onMapsSwapped={files.onSwapped}
         undone={files.undone}
-        onStep={files.setNote}
-        onUndo={files.note?.undo ? () => files.undoLast.current?.() : undefined}
+        depth={files.steps.depth}
+        onStep={files.steps.note}
+        onUndo={files.steps.last && (() => void undoLast())}
         similarity={{ ...similarityScope, onOpenMap: (id) => {
           selectMapById(id);
           setLibraryToolsState((st) => ({ ...st, open: false }));
@@ -1444,6 +1583,7 @@ export const App: React.FC = () => {
         onSaveFirst={editor.saveOpenMap}
         onOpenDraft={openDiscarded}
         onOpenProject={openProjectPicker}
+        onSaved={(nextMeta) => nextMeta && applyMetaUpdate(nextMeta)}
         onCreateMap={options => {
           // The user confirmed in the dialog: close the old document (its draft goes too) before the new one
           if (editor.isOpen) editor.closeEditor(true);
@@ -1468,10 +1608,12 @@ export const App: React.FC = () => {
           onClose={() => editor.setSymmetryModalOpen(false)}
           snapshot={editor.snapshot}
           selectionSummary={editor.selectionSummary}
-          onSetPreviewAxisX={editor.setSymmetryAxisX}
+          onPreviewAxis={editor.setAxisPreview}
           onApplyMirror={editor.applyMirror}
-          onMirrorScenery={editor.mirrorSceneryFrom}
-          onStopSceneryMirror={editor.stopSceneryMirror}
+          onSetMirror={editor.setMirror}
+          onMatchHalves={editor.matchHalves}
+          onCutHalvesApart={editor.cutHalvesApart}
+          onSelect={editor.updateSelection}
         />
       )}
 
@@ -1519,12 +1661,22 @@ export const App: React.FC = () => {
         onOpenNewMap={() => editor.setNewMapModalOpen(true)}
         onSelectRightTab={(tab) => { editor.setPanelsHidden(false); editor.setRightTab(tab); }}
         extraActions={[
-          { id: 'repair_safe', label: t('Repair everything safe'), category: t('Transform & Geometry'), run: editor.repairEverythingSafe },
+          { id: 'repair_safe', label: t('Repair everything safe'), category: t('Moving, turning and shapes'), run: editor.repairEverythingSafe },
+          { id: 'decorate', label: t('Decorate the map'), category: t('Scenery'), run: editor.decorate },
+          { id: 'draw_part', label: t('Draw a part again'), category: t('Moving, turning and shapes'), words: t('Map AI'), run: editor.drawPartAgain },
           {id:'remove_unused_scenery',label:t('Remove unused scenery entries'),category:t('Scenery'),run:editor.removeUnusedScenery},
+          { id: 'group', label: t('Make a group'), category: t('Edit'), shortcut: 'Ctrl+G', needs: 'objects', run: editor.groups.join },
+          { id: 'ungroup', label: t('Take the group apart'), category: t('Edit'), shortcut: 'Ctrl+Shift+G', needs: 'objects', run: editor.groups.takeApart },
           { id: 'sel_similar', label: t('Select similar objects'), category: t('Edit'), shortcut: 'Ctrl+Shift+A', needs: 'anything', run: editor.selectSimilar },
           { id: 'sel_invert', label: t('Invert selection'), category: t('Edit'), shortcut: 'Ctrl+I', run: editor.invertSelection },
           { id: 'view_frame_sel', label: t('Zoom to the selection'), category: t('View'), shortcut: 'Shift+F', needs: 'anything', run: editor.frameSelection },
           { id: 'view_frame_map', label: t('Zoom to the whole map'), category: t('View'), shortcut: 'Home', run: editor.frameMap },
+          { id: 'bot_paths', label: t('Lay paths for bots'), category: t('Tools'), run: () => {
+            editor.setActiveTool('waypoint');
+            editor.setPanelsHidden(false);
+            editor.setRightTab('properties');
+            editor.botPaths.lay();
+          } },
           { id: 'view_reach', label: t('Where a soldier can get to'), category: t('View'), run: editor.reach.toggle },
           { id: 'view_panels', label: t('Hide / show the side panels'), category: t('View'), shortcut: 'F4', run: () => editor.setPanelsHidden((v) => !v) },
           { id: 'panel_map', label: t('Map settings'), category: t('Panels'), run: () => {
@@ -1539,7 +1691,7 @@ export const App: React.FC = () => {
           { id: 'act_save_project', label: t('Save project'), category: t('File'), shortcut: editor.snapshot && isEditableProject(editor.snapshot) ? 'Ctrl+S' : undefined, run: () => void editor.saveProject() },
           ...(editor.hasProjectFile ? [{ id: 'act_save_project_as', label: t('Save project as…'), category: t('File'), run: () => void editor.saveProject(true) }] : []),
           { id: 'act_open_project', label: t('Open project file'), category: t('File'), run: () => projectInput.current?.click() },
-          ...basicCommands().filter(({ id }) => id !== 'new' && id !== 'project' && !(id === 'restart' && !canRestart)),
+          ...basicCommands().filter(({ id }) => id !== 'new' && id !== 'project' && id !== 'add-maps' && !(id === 'restart' && !canRestart)),
         ]}
       />
       )}
@@ -1550,7 +1702,10 @@ export const App: React.FC = () => {
         <RestartDialog state={program.state} pageOnly={program.oldPage} onClose={() => setRestarting(false)}
           unsaved={editor.isOpen && editor.isDirty && editor.snapshot ? { name: editor.snapshot.currentBaseName, saveFirst: editor.saveOpenMap, keep: editor.keepDraft } : undefined} />
       )}
-      {files.note && !editor.isOpen && <UndoBar note={files.note} undoRef={files.undoLast} onUndone={files.onUndone} onClose={files.closeNote}/>}
+      {!editor.isOpen && <UndoBar steps={{ ...files.steps, undo: undoLast }}/>}
+      {dropping && <div className="pointer-events-none fixed inset-0 z-[80] flex items-center justify-center border-4 border-dashed border-emerald-500/70 bg-black/70 text-lg font-semibold text-emerald-100">
+        {t('Drop a pack of maps here to see what is new in it')}
+      </div>}
       </ErrorBoundary>
     </div>
   );

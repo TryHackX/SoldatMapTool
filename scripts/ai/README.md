@@ -15,11 +15,14 @@ categories give the game mode, the owner's stars steer the style, excluded maps 
 
 ```
 npm run train:mapai -- cuda          # all stages, about ten and a half hours on an RTX 3080 Ti
-npx tsx scripts/ai/train-mapgen.ts cuda [--fresh] [--clean] [--keep] [--force] [--continue] [--stop-after STAGE]
+npx tsx scripts/ai/train-mapgen.ts cuda [--fresh] [--clean] [--keep] [--force] [--continue] [--beside] [--stop-after STAGE]
     [--autoencoder-minutes 60] [--flow-minutes 360] [--objects-minutes 180]
 npx tsx scripts/ai/train-mapgen.ts cuda --clean   # a clean rebuild from today's library alone
+npx tsx scripts/ai/train-mapgen.ts cuda --focus ctf [--focus-minutes 20]   # extra lessons in one mode
 npx tsx scripts/ai/train-mapgen.ts --resume       # go on with a training that was stopped or cut short
-npx tsx scripts/ai/train-mapgen.ts --accept       # take a model that came out worse and waits
+npx tsx scripts/ai/train-mapgen.ts --accept       # go on after a first network that came out worse
+npx tsx scripts/ai/train-mapgen.ts --install      # take the finished model that waits, or --decline: keep the installed one
+npx tsx scripts/ai/train-mapgen.ts --swap         # the installed model and the other one trade places
 ```
 
 Every start is a new training on today's library, or goes on with one that was not finished. What a training
@@ -66,7 +69,8 @@ how many in the log: only a clean training (`--clean`) forgets them.
 | `encode` | `mapgen/latents.py` | every map and its mirror image → `run/latents/` |
 | `flow` | `mapgen/train_flow.py`, `flow.py` | latent grids → `flow.pt` |
 | `objects` | `mapgen/train_objects.py`, `objects.py` | latent grids and object lists → `objects.pt` |
-| `publish` | `train-mapgen.ts` | backup, then `data/generator/mapgen/{autoencoder,flow,objects}.pt` and `model.json` |
+| `drawings` | `mapgen/side-by-side.ts` | the same maps drawn by the installed and the new model → `run/question/`; not for a first model or one that is installed without a question |
+| `publish` | `train-mapgen.ts`, `mapgen/publish.ts` | the new set waits in `data/generator/mapgen/waiting/`; when it is taken: backup, then `data/generator/mapgen/{autoencoder,flow,objects}.pt` and `model.json` |
 
 Each stage stores a digest of its inputs in `data/generator/mapgen/run/run.json`, together with the
 stage that was begun and how far it came (what the panel shows). The device is no part of a digest. Before the export the run measures the pictures: coverage and visible part of
@@ -93,9 +97,10 @@ program trains. Before the export the free space of the disk is compared with 3 
 The reason a run ended with is the exception or the last words of the Python script; the ones the panel
 translates are in `src/shared/trainingReasons.ts`.
 
-**Rehearsal.** `npx tsx scripts/ai/mapgen/rehearsal.ts cuda` runs all of this in about five minutes: the
+**Rehearsal.** `npx tsx scripts/ai/mapgen/rehearsal.ts cuda` runs all of this in about ten minutes: the
 real driver and trainers on 330 made-up maps in a temporary folder, with a cancel, a map excluded
-meanwhile, a killed driver, the installation, a run that trains on and a drawing. Nothing in `data/` is
+meanwhile, a killed driver, the installation, a run that trains on, the drawings of both models, the new
+one taken and the old one put back, extra lessons and a drawing. Nothing in `data/` is
 read or changed; only the training lock is taken. Run it after a change of the training code and before
 a long training. It says what works step by step and ends with status 1 at the first thing that does not.
 
@@ -133,9 +138,14 @@ their first map (`staysHeldOut`), so it is the same in every run.
 
 The log gives the held-out score of both long networks for every mode, with the number of maps
 behind it, and the report in `model.json` keeps it (`perMode`). A mode with a handful of held-out
-maps has a noisy number. The line `pairs of like maps` says whether a network memorises: up to 200
-held-out maps beside as many it learned from, each pair of one mode and one size and scored in the
-same way. The running loss `train` cannot be compared with `held out`: its times are concentrated
+maps has a noisy number; the panel shows modes with fewer than 15 in grey. The line `pairs of like maps`
+says whether a network memorises: every held-out map that has one beside a map it learned from, of the same
+mode and size and scored in the same way, the map network also with the same noise and time. Both numbers of
+every check are the two curves of a training (`curve` in the reports, `curves` in `model.json`, at most 60
+points). `learningTrend` in `src/shared/mapgen/learning.ts` reads the last third of them: when the held-out
+maps still gained half a percent there, a longer training would help; when only the known ones did, more maps
+would; when neither did, a larger network might. The log and the panel say it in one sentence. The running
+loss `train` cannot be compared with `held out`: its times are concentrated
 in the easy middle, its weights are not the averaged ones and most of its maps are larger.
 
 **What a model remembers (`mapgen/lineage.json`, code in `mapgen/lineage.ts`).** The owner adds,
@@ -174,16 +184,37 @@ A model is worse when the autoencoder's outline accuracy fell by more than 0.01 
 rose by more than 15 %, or when a network that started from scratch has a loss more than 5 % (map
 network) or 3 % (objects network) above the installed one. (A network that trained on cannot come
 out worse than what it started from.) To make that a fair race, an objects network from scratch gets
-three hours, or as long as the installed one has learned over all its runs, six hours at most. A
-worse model is not installed and not lost: the run stops, after the autoencoder or at the end, writes
-`run/refused.json` and waits. **Install it anyway** in the panel, or `--accept`, installs it as it is
-without looking at the library again. After the autoencoder it goes on with the training instead, and
-that autoencoder is used although maps were added, excluded or renamed in the meantime
-(`run/accepted.json`; `lineage.json` gets the maps it really learned from). **Discard** removes the
-run folder. Until then no other training of the Map AI starts, except with `--fresh`.
-`--force` installs a worse model without asking.
+three hours, or as long as the installed one has learned over all its runs, six hours at most. A run whose
+autoencoder is worse stops right after it, writes `run/refused.json` and waits. **Train on anyway** in the
+panel, or `--accept`, goes on with it, and that autoencoder is used although maps were added, excluded or
+renamed in the meantime (`run/accepted.json`; `lineage.json` gets the maps it really learned from).
+**Discard** removes the run folder. Until then no other training of the Map AI starts, except with `--fresh`.
 
-Publishing copies the installed set to `mapgen/backup-<time>/` (one backup is kept). The three files, `lineage.json` and `model.json` are replaced
+**Old and new side by side.** A finished model is not installed at once, better or worse. The installed model
+draws one map of every mode with at least 24 training maps, those with most maps first, then a second one and
+so on up to six, from fixed seeds and on rated layout maps chosen as the application does; then the new one
+draws the same (`mapgen/side-by-side.ts`). All of it takes 45 minutes at most: each model gets half, and
+what is left out is the last drawing of each mode, not a mode. The new set then lies in `mapgen/waiting/`
+with its description, the ratings it has seen and `question/` (the pictures and `decision.json`), and the run
+folder goes: neither a restart nor a cleaned run folder touches it, and another training starts only with
+`--beside` (the panel asks), whose model takes that place at its end. **Install the new one** or `--install`
+installs it as described below. **Keep the old one** or `--decline` moves it to `mapgen/declined/`. That
+folder, or else the newest backup, is the other model: **Put it back** or `--swap` changes places with it,
+the ratings each has seen included. Without a question a model is installed when it is the first one, with
+`--force`, and with `installMapAi` in `settings.json` (a tick in the panel) unless it is worse as above.
+
+**Extra lessons in one mode (`--focus`).** The installed map network trains on for 20 minutes at half the
+learning rate with the weights of all other modes at a tenth. All held-out maps of the mode choose the
+weights at every check; the result is then judged on them with other noise and other times, beside the shared
+network and beside earlier lessons in that mode. It is kept when its loss is at most 0.98 of the shared
+network's, and only modes with at least 25 held-out maps can be taught. `flow-MODE.pt` holds only the weights,
+in half precision; `lessons` in `model.json` lists it (`tried` lists the last attempt that brought too little),
+and the worker draws that mode with it. The maps only the lessons learned from stand in `lineage.json`
+(`lessons`), so they are never tested on and count among the excluded ones a model remembers. A new shared
+network ends all lessons; the backup keeps them with the model they belong to. They need the installed
+autoencoder to be kept, and no training or finished model may wait.
+
+Installing copies the installed set to `mapgen/backup-<time>/` (one backup is kept). The three files, `lineage.json` and `model.json` are replaced
 together and the backup is put back if that fails (`mapgen/publish.ts`). `model.json` is written
 last and lists the size and digest of every other file of the set; a folder without a readable one
 is an interrupted install. Only a complete install is backed up, the backup
@@ -505,6 +536,25 @@ usual one takes 2 MB): the planes as the worker wrote them, its lists, and the r
 again in about half a second (three for the largest Trenchwars maps) with another level of detail or without a picture that was barred since, with neither the
 worker nor the card, so also during a training.
 
+**The gallery.** `src/server/drawingGallery.ts` holds the queue (`data/generator/drawing-queue.json`), the drawings
+(`data/generator/drawings/`, in the format of the kept ones, with a picture and the date of the model) and the stars
+(`drawing-ratings.json`, which nothing but the table reads). A drawing of the gallery *lends* the training lock
+(`lendTrainingLock`): a training started by the server gets the lock and the card at once, and the drawing is made again
+afterwards with the same seed. A trainer started in a terminal does not know of this: pause the gallery first. A map
+that could not be drawn goes to the end of the queue, and after three failures in a row the gallery pauses. The picture
+comes from a program of its own (`drawingPictureWorker.ts`, the renderer of `render-map.ts`), so the server stays free.
+
+**Saved drawings.** `drawnGrounds.ts` notes the ground of every map made from a drawing (`data/generator/drawn-grounds.txt`).
+`trainingLibrary` counts a library map with such a ground as excluded.
+
+**Brightness.** The networks see vertex colours only, and the game multiplies them by the texture. `src/shared/mapgen/light.ts`
+measures the mean colour of the ground that is seen, on points 16 units apart, times the mean colour of the texture.
+`groundLight.ts` does that once for every rated map (four stars and more, three where there are fewer than 20 of them, else
+all modes together) and once for every texture. A drawing darker than nine of ten of them gets all its vertex colours multiplied
+up to that brightness, by 3 at most and not past white; one that takes the colours of another map keeps them. Of 56 drawings
+4 were changed. With 1.6 as the limit the darkest stayed nearly black, and 5 shows the blotches of colour the decoder leaves in
+ground it drew nearly black. Bright drawings stay as they are. The tools in this folder draw without this step.
+
 `assemble.ts` also settles two things the decoder leaves open: ground of an opacity of 200 of 255
 and more becomes opaque, and a slit of air one or two pixels wide between ground and a visual
 polygon goes to the visual polygon. It adds the spawn points, one flag per team, the props and the
@@ -581,6 +631,110 @@ maps the networks learn from have a start nearer the other flag than its own; in
 it is one in a hundred.
 There are no playability gates: the owner judges maps by eye.
 
+**Decorating a finished map.** `decorate` in the worker writes scenery, colliders and kits for a map that exists; the map
+network has no part in it, and the terrain is only read. The server describes the map with `writeMapToDecorate`
+(`src/server/mapAiExample.ts`) and turns the lists into objects with `placeDecoration` (`src/shared/mapgen/decorate.ts`), which gives a
+bundle the editor inserts like a prefab: the polygons and sectors in the file stay the same to the byte.
+In the program it is "Decorate the map" in the Scenery assistant of the editor (`src/client/editor/useDecoration.ts`), over
+`POST /api/editor/map-ai/decorate` with the map as it is in the editor. The pieces lie over the map until they are taken. While both
+halves are edited, only those of the left half are used, and they need room twice. Scenery taken from a proposal is no lesson for the
+suggestions (`collectChoices`).
+`scripts/ai/mapgen/decorate.ts` does all of it from a terminal; with `--bare` it takes the scenery of a map out first and shows
+the original beside the result.
+
+The objects network learned to write scenery where the planes show some, and a map without scenery shows none: asked as for
+a drawing it wrote nothing on four of ten maps, one piece on another, and 25 to 49 on the rest, where the mappers had 108 to 411. What helps is to tell it the amount. A list begins with what a map has once, the
+last of it the step of its amount of scenery, and the network keeps to that step. So the map's own texture, sky and spawn
+points are written first, then the step that belongs to the length of its floors (`DENSITY`, the quartiles of the rated maps
+of the mode), and only the rest is the network's. Some rules go with it:
+
+- Only what stands, hangs or leans is written. Without drawn scenery nothing says where a free piece belongs, and up to half
+  of the pieces were scattered over the inside of the ground.
+- Nothing is written where nobody sees it (behind the walls around the spawn points, under the whole map) or beside scenery
+  the map has already, and floors there do not count.
+- The palette stays open until it has as many pictures as three in four rated maps with that amount (`PICTURES`). One map got
+  426 columns of one kind.
+- The list runs from left to right and has to keep pace with the floors (`pace`). Before, a long one spent its tokens on
+  the left half.
+- Kits are written only of the kinds the map has none of, where the mode has them, and where one can stand.
+
+A collider that travels with a prop is written as a share of its picture, a quarter at least. No wider one than 32 units is
+placed (`placeScenery`, in drawings as well): 99 % of the colliders of rated maps are no wider, and a quarter of a house was a wall nobody sees.
+
+Ten maps rated four stars and more from held-out families (four CTF, two Climb, two DM, one RSCS, one Trenchwars), without their scenery
+and colliders, one seed each (2026-12-25; means of the maps; "suits" is the share of pieces whose picture stands on another library map with the
+same texture, copies of the ten left out):
+
+| | pieces | per 1 000 units of floor | touch a surface | centre inside the ground | pictures | suits the texture |
+|---|---|---|---|---|---|---|
+| the mappers' own scenery | 195 | 19.1 | 65 % | 10 % | 26 | 77 % |
+| `decorate` | 147 | 14.1 | 98 % | 0.3 % | 17 | 63 % |
+| amount, on scenery drawn first | 207 | 20.2 | 73 % | 17 % | 11 | 64 % |
+| the same in the style of a rated map of like colours | 208 | 20.5 | 70 % | 15 % | 12 | 63 % |
+
+The last two rows had the map network draw over the terrain (held to it in blocks of 128 units), took the scenery planes of that
+drawing where its ground agreed with the real one, and let the objects network read the terrain with them. They were made
+without the rules above, so what separates them from the second row is mostly the rules: on six of the maps the amount alone, without
+the rules, gave 62 % touching and 27 % inside the ground, and with drawn scenery 67 to 68 % and 24 to 25 %. That gain did not
+pay for a second network and up to ten seconds. The drawn planes are faint, because holding the terrain also holds the
+sky empty; holding only the terrain (its planes put back after every step) filled the sky with large panels.
+
+What to expect: grass, bushes, trees, crates and sandbags on the floors, vines and chains under ceilings, in pictures that go with
+the texture where that is a common one. It does not build. The walls and containers that make an RSCS map are missing, a
+Climb map gets odd things, and a rare texture gave a Deathmatch map cars and clouds. Another seed is another proposal.
+
+
+**Drawing a part again.** `redraw` in the worker draws the ground, scenery and spawn points inside an outline anew, a rectangle or a
+lasso, so that they go on from the rest of the map. The server describes the part with `writePartToRedraw` (`src/server/mapAiExample.ts`)
+and puts the answer into the map with `redrawPart` (`src/shared/mapgen/redraw.ts`). `scripts/ai/mapgen/redraw.ts` does all of it from a
+terminal. In the program it is "Draw a part again" in the editor (`src/client/editor/usePartRedraw.ts`): `POST /api/editor/map-ai/redraw`
+draws one proposal for the map as it is in the editor and sends back what was drawn around the part (`cutDrawing`), and the page joins it to
+the map in a worker (`partJoin.ts`), so other outlines need no new drawing. Locked things stay (`PartLocks`). While both halves are edited,
+the drawing is joined on the other half too, to the ground that is there, and the part has to lie on one half. A proposal whose ground does not fit
+into the 5,000 polygons (`unfit` in the report) is not offered. Ground that hangs in the air and is smaller than a soldier (`CRUMB`) is left out. Where
+a part of a drawing is drawn again, the map stays a drawing no training learns from.
+
+- *Inside the flow.* The map goes through the autoencoder. After every step the cells outside the part are put on the straight path from
+  their own noise to the real latents (`known` and `free` of `flow.sample`), and over the two outermost cells of the part the two are mixed.
+  Mode, size and style are those of the map. The noise has a spread of .8 (`PART_NOISE`).
+- *The list.* The objects network reads the drawing and is given the beginning of the list: the globals of the map, its spawn points, its pictures
+  and tints. It chooses a new place for the spawn points of the part, and as many pieces of scenery as lay there, all inside the part. A picture
+  gets size, colour, transparency and layer from the one of the map nearest to it in size, or is left out: the network knows where a picture goes and
+  not that this map draws its beams of light at a fifth of their strength.
+- *The join.* Polygons outside the part keep their records in the file. Those that reach into it are cut at its outline (Clipper). The new ground is
+  traced on a raster that is the map outside and the drawing inside; over 48 units the signed distances of both are mixed, so outlines move over from
+  the old ground to the new one. Then it is cut at the same outline, every outline that reaches the border is led to the
+  corner of the old ground it goes on from, both sides get all corners of the other, and there the new ones take colour and texture
+  coordinates of the old polygon (a whole repeat of the texture does not show).
+
+Eight parts of six rated maps from held-out families, three seeds each (2026-12-25), measured on the finished files every quarter unit along the
+border: ground meets ground everywhere (the longest place where only one side has some is a quarter of a unit), no crack, .1 square units
+covered twice at most, and colour and place of the texture are the same on both sides (off by less than one step of 255 and a thousandth of a repeat on
+average). Every polygon that does not reach into the part has the same 121 bytes in the file, and every map has as many spawn points as
+before. With outlines for work by hand (`--detail hand`) an island of 27 polygons became 27 to 30, a third of a map with 76 became 201 to 223, and a
+corridor in 17 large ones 102 to 153. The join alone was also tried with a wrong drawing (the map itself, moved) on 344 random rectangles and lassos in 86
+maps: no crack, and .04 % of the border with ground on one side only, 48 units in the worst place.
+
+| noise | going back | pieces of ground | smaller than 200 pixels | ground that differs from the map within 32 units |
+|---|---|---|---|---|
+| 1 | no | 4.5 | 1.8 | .14 % |
+| 1 | four steps at a time, once, from a quarter of the way on | 5.0 | 1.8 | .10 % |
+| .8 | no | 4.0 | 1.4 | .13 % |
+
+These are means of twelve drawings (two parts of an island map, a lasso, a third of a map) before anything is joined. Going back and drawing some steps again,
+which other inpainting needs so that both sides get to know each other, takes three quarters more steps and changed nothing one could see.
+The calmer noise gave smoother colours and, with outlines for work by hand, a quarter to a half fewer polygons.
+
+How much `keep` leaves was tried on two of the parts: from .3 on the drawing has the outlines of the present ground, and only small shapes, colours and
+scenery are new, because the layout is decided in the first tenths of the way. At .1 most drawings are between the two: 0, .1 and .3 are three
+steps one can tell apart, and .5 and .7 look like .3.
+
+What to expect: islands, floors, ceilings and edges of maps with natural ground go on so that the border cannot be seen, and by eye about two drawings of three
+are a place one could play. What is left to do by hand: a wall where an island of the map is cut in two and the drawing does
+not go on with it, scenery that hung on ground that is gone, waypoints for the bots. It does not know the way through a map: a Climb corridor was
+closed or opened into another one unless `keep` held it. And it does not build: where a map is made of scenery, as in RSCS, containers and
+walls come back as a few loose pieces, and a tunnel in evenly coloured ground got stains of colour.
+
 `DATASET` in the commands below is `run/dataset`, which a training removes when its model is installed.
 `npx tsx scripts/ai/train-mapgen.ts --stop-after export` makes one without training anything. The run
 then waits as an unfinished training: `--resume` goes on with it, **Discard** in the panel removes it.
@@ -588,6 +742,8 @@ then waits as an unfinished training: `--resume` goes on with it, **Discard** in
 ```
 node --import tsx scripts/ai/mapgen/generate.ts --mode ctf --seed 1 --count 4 --sheet exports/ai-maps/ctf.png
 node --import tsx scripts/ai/mapgen/roundtrip.ts --sample 200 --out report.json   # raster → polygons → raster on real maps
+node --import tsx scripts/ai/mapgen/decorate.ts A.pms B.pms --bare --mode ctf --sheet sheet.png  # scenery for finished maps
+node --import tsx scripts/ai/mapgen/redraw.ts A.pms --part -260,30,260,410 --mode ctf --sheet sheet.png  # a part of a map drawn anew
 python -B scripts/ai/mapgen/reconstruct.py DATASET autoencoder.pt OUT NAME…       # what the autoencoder keeps of a real map
 python -B scripts/ai/mapgen/polish_decoder.py DATASET autoencoder.pt OUT.pt cuda   # truer colours, the encoder untouched
 npx tsx scripts/ai/mapgen/install-decoder.ts OUT.pt                               # makes the polished one part of the installed model

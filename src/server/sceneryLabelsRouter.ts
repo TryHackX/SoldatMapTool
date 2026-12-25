@@ -17,8 +17,8 @@ function failed(res:Response,error:unknown){
 }
 
 const wordBefore=(value:unknown):value is ReviewBefore=>{
-  const {name,size,mtime,stored}=(value??{}) as ReviewBefore;
-  if(!visualFilename(name,50)||!Number.isSafeInteger(size)||size<=0||!Number.isFinite(mtime))return false;
+  const {name,size,mtime,stored,made}=(value??{}) as ReviewBefore;
+  if(!visualFilename(name,50)||!Number.isSafeInteger(size)||size<=0||!Number.isFinite(mtime)||typeof made!=='string')return false;
   if(stored===null)return true;
   try { return typeof stored==='string'&&!!parseReview(JSON.parse(stored)); } catch { return false; }
 };
@@ -39,11 +39,11 @@ export function sceneryLabelsRouter(dir:string,getResolver:()=>SoldatAssetResolv
     try {
       const answer=(state:Parameters<typeof barredBy>[1],back?:ReviewBefore[])=>{
         const now=barredBy(dir,state);
-        res.set('Cache-Control','no-store').json({barred:now.has(artworkStem(file)),count:now.size,...(back?{undo:back}:{})} satisfies PictureUse);
+        res.set('Cache-Control','no-store').json({barred:now.has(artworkStem(file)),count:now.size,...(back?.length?{undo:back}:{})} satisfies PictureUse);
       };
       barredArtwork(dir);
       if(undo){
-        const state=restoreReviews(dir,undo as ReviewBefore[],barred?'auto':'manual');
+        const state=restoreReviews(dir,undo as ReviewBefore[]);
         if(!state)throw Object.assign(Error(t('This picture was changed again since. Choose anew whether generated maps may use it.')),{status:409});
         answer(state);
         return;

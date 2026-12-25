@@ -8,15 +8,14 @@ import {
 } from '../src/shared/mapgen/api';
 import type { AssembleReport } from '../src/shared/mapgen/assemble';
 import { createEmptyMap } from '../src/shared/emptyMap';
-import { serializePms, soldatCrc32 } from '../src/shared/pmsParser';
+import { serializePms, soldatCrc32, type PmsMapData } from '../src/shared/pmsParser';
 import {
-  buildMapAiRequest, cleanBaseName, DEFAULT_MAP_AI_CONTROLS, defaultMapAiMode,
-  mapAiCustomSizeProblem, mapAiLayoutNote, mapAiModeChoices, mapAiWarnings, newMapAiRequestId, randomMapAiSeed, type MapAiControls,
+  buildMapAiRequest, checkMapAiDrawing, cleanBaseName, DEFAULT_MAP_AI_CONTROLS, defaultMapAiMode,
+  mapAiCustomSizeProblem, mapAiLayoutNote, mapAiModeChoices, mapAiStatusText, mapAiWarnings, newMapAiRequestId, randomMapAiSeed, type MapAiControls,
 } from '../src/client/editor/mapAiClient';
 import { EditorNewMapModal, finishedMap } from '../src/client/editor/components/EditorNewMapModal';
-import { drawOnPlanOf, joinDrawings, mapAiSession, newMapAiSession, type Drawn } from '../src/client/editor/mapAiSession';
+import { botPathsWanted, drawOnPlanOf, joinDrawings, mapAiSession, newMapAiSession, type Drawn } from '../src/client/editor/mapAiSession';
 import { SoldatWebGLRenderer } from '../src/client/renderer/SoldatWebGLRenderer';
-import { mapAiStatusText } from '../src/client/editor/components/MapAiPanel';
 import { mapAiReportLine } from '../src/client/editor/components/MapAiDrawings';
 import { fitMapView } from '../src/client/editor/components/MapAiPreview';
 import { createMapClassifier } from '../src/shared/prefixUtils';
@@ -257,7 +256,8 @@ const pmsOf=(title:string)=>Buffer.from(serializePms(createEmptyMap({title}))).t
 const libraryMap=(id:string)=>({id,baseName:id,crc32:1,hasThumbnail:true});
 /** A Map AI that is installed and draws at once. `fail` makes the next drawing fail. With `kept` the server keeps what
  * it draws, as the program does; `library` are the maps the search finds, `excluded` one of them. */
-function drawingServer(kept?:MapAiDrawing[],library:string[]=[],excluded='') {
+/** `checked`: what the server found out about the maps of the kept drawings, by id. */
+function drawingServer(kept?:MapAiDrawing[],library:string[]=[],excluded='',checked:Record<string,unknown>={}) {
   const asked:Record<string,unknown>[]=[],state={fail:false,state:'ready'},told:string[]=[];
   const again=(id:string)=>({detail}:{detail?:string})=>{
     const drawing=kept?.find(d=>d.id===id);
@@ -269,7 +269,7 @@ function drawingServer(kept?:MapAiDrawing[],library:string[]=[],excluded='') {
   const of=(what:(id:string)=>(body:never)=>unknown,part:string)=>Object.fromEntries((['old-one-0','old-one-1','old-two-0','map-0','map-1']).map(id=>
     ['POST /api/editor/map-ai/drawings/'+id+'/'+part,what(id)]));
   const served=serve({
-    ...of(again as never,'map'),...of(id=>()=>{told.push(id+' opened');return {};},'opened'),...of(id=>()=>{told.push(id+' picture');return {};},'picture'),
+    ...of(again as never,'map'),...of(id=>()=>checked[id]??null,'check'),...of(id=>()=>{told.push(id+' opened');return {};},'opened'),...of(id=>()=>{told.push(id+' picture');return {};},'picture'),
     'GET /api/editor/map-ai/drawings':()=>kept?{drawings:kept}:Response.json({},{status:404}),
     'POST /api/maps/query':(body:{searchQuery?:string})=>({items:library.filter(id=>id.includes(body.searchQuery??'')).map(libraryMap)}),
     'POST /api/editor/map-ai/sources':(body:{ids:string[]})=>({sources:body.ids.map(id=>({mapId:id,mode:id.startsWith('ctf_kz')?'climb':'ctf',
@@ -289,7 +289,7 @@ function drawingServer(kept?:MapAiDrawing[],library:string[]=[],excluded='') {
 }
 const openWindow=(props:Partial<Parameters<typeof EditorNewMapModal>[0]>={})=>render(createElement(EditorNewMapModal,
   {open:true,onClose:()=>{},availableTextures:['default.bmp'],onCreateMap:()=>{},...props}));
-const createButton=()=>get('button',/^(Create & Open in Editor|Discard changes and create)$/) as HTMLButtonElement;
+const createButton=()=>get('button',/^(Create and open in the editor|Discard changes and create)$/) as HTMLButtonElement;
 const nameField=()=>(get('field','File name (without .pms)') as HTMLInputElement).value;
 /** A list by the label above it: its own text would be all its choices. */
 const list=(label:string)=>all('field').filter(field=>field.closest('label')?.textContent?.startsWith(label)) as HTMLSelectElement[];
@@ -397,7 +397,7 @@ test('the open map can be saved first, and the drawings wait meanwhile',async t=
   assert.equal(all('button',/^Variant/).length,1);
   await page.rerender(createElement(EditorNewMapModal,{open:true,availableTextures:[],onCreateMap:()=>{},...props,hasUnsavedChanges:false}));
   assert.equal(all('button','Save first').length,0);
-  assert.equal(createButton().textContent,'Create & Open in Editor');
+  assert.equal(createButton().textContent,'Create and open in the editor');
   await press('Escape');
   assert.deepEqual(calls,['save','close']);
 });
@@ -479,6 +479,67 @@ test('the drawings of the last days wait after a restart and get another number 
   assert.deepEqual(created,[{title:'Soldat Map Studio AI',drawing:'old-one-1'}]);
   assert.deepEqual(ai.told.slice(2),['old-one-1 hand','old-one-1 opened']);
   assert.equal(ai.asked.length,0);
+});
+
+test('a drawing says whether all flags can be reached, marks the place, and is taken over with paths for bots unless they are not wanted',async t=>{
+  Object.assign(mapAiSession,newMapAiSession());
+  const ctf=(id:string)=>keptDrawing(id,{request:{requestId:id.slice(0,-2),mode:'ctf',seed:40}});
+  const point=(index:number,connections:number[])=>({index,active:true,id:index,x:10*index,y:0,left:false,right:true,up:false,down:false,jetpack:false,pathNum:1,action:0,connections});
+  const waypoints=[point(1,[2]),point(2,[])];
+  let answer=(_:unknown)=>{};
+  const checked:Record<string,unknown>={'old-one-0':{check:{detail:'normal',problems:[],moved:[[0,5,6]],points:2},waypoints},
+    'old-one-1':{check:{detail:'normal',problems:[{what:'take',team:2,flag:5,x:-300,y:40},{what:'home',team:1,flag:6,x:-300,y:40}],points:0},waypoints:[]},
+    'old-two-0':new Promise(done=>{answer=done;})};
+  const ai=drawingServer([ctf('old-one-0'),ctf('old-one-1'),ctf('old-two-0')],[],'',checked);
+  t.after(()=>{ai.restore();botPathsWanted.set(true);});
+  const created:PmsMapData[]=[];
+  await openWindow({onCreateMap:made=>created.push(made.map)});
+  await settle();
+  await click(earlier()[1]);
+  await settle(30);
+  const text=document.body.textContent!;
+  assert.match(text,/Paths for bots with 2 points/);
+  assert.match(text,/1 start point led nowhere and stands with another one of its team now/);
+  assert.match(text,/All flags can be reached/);
+  assert.match(text,/Bravo cannot reach the flag of Alpha/);
+  assert.match(text,/Alpha cannot bring the flag of Bravo home/);
+  await click(all('button',/^Variant/)[0]);
+  await click(createButton());
+  assert.deepEqual(created[0].waypoints.map(w=>[w.x,w.connections]),[[10,[2]],[20,[]]]);
+  assert.equal(created[0].crc32,soldatCrc32(serializePms(created[0])));
+  await click(get('checkbox',/^Paths for bots/));
+  await click(createButton());
+  assert.deepEqual(created[1].waypoints,[]);
+
+  // Nothing waits for the check: the map can be taken before it is there
+  await click(earlier()[0]);
+  await settle(30);
+  assert.match(document.body.textContent!,/Looking at the ways to the flags/);
+  assert.equal(createButton().disabled,false);
+  answer({check:{detail:'normal',points:0},waypoints:[]});
+  await settle(30);
+  assert.doesNotMatch(document.body.textContent!,/Looking at the ways|flags can be reached/,'nothing is said where nothing is known');
+});
+
+test('a drawing whose polygons another window changed meanwhile is asked about once, and gets nothing that belongs to the other map',async t=>{
+  Object.assign(mapAiSession,newMapAiSession());
+  let asked=0;
+  const checked={get 'old-one-0'() { asked++;return {check:{detail:'low',problems:[],moved:[[0,5,6]],points:0},waypoints:[]}; }};
+  const ai=drawingServer([keptDrawing('old-one-0',{request:{requestId:'old-one',mode:'ctf',seed:40}})],[],'',checked);
+  t.after(()=>ai.restore());
+  await openWindow();
+  await settle();
+  await click(earlier()[0]);
+  await settle(60);
+  assert.equal(asked,1);
+  assert.doesNotMatch(document.body.textContent!,/Looking at the ways|flags can be reached|led nowhere/);
+});
+
+test('a check that fails says nothing about the map, and only a closed window ends it without an answer',async t=>{
+  t.after(serve({'POST /api/editor/map-ai/drawings/old-one-0/check':()=>Response.json({},{status:500})} as never).restore);
+  const d=keptDrawing('old-one-0',{request:{requestId:'old-one',mode:'ctf',seed:40}});
+  assert.deepEqual(await checkMapAiDrawing(d),{check:{detail:'normal',points:0},waypoints:[]});
+  await assert.rejects(checkMapAiDrawing(d,AbortSignal.abort()));
 });
 
 test('more like a drawing: its plan and its style with a new seed, or only small changes',async t=>{

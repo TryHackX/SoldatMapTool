@@ -36,7 +36,7 @@ test('a start, a collider, a scenery and a waypoint are not placed on a full map
   await editor.act(() => editor.now.setPlacement(now => ({ ...now, sceneryFilename: 'plank.png' })));
   const counts = () => [editor.map.spawnpoints.length, editor.map.colliders.length, editor.map.props.length, editor.map.waypoints.length];
   for (const [tool, said] of [['spawn', /Spawn points: 256, at most 255/], ['collider', /Colliders: 129, at most 128/],
-    ['scenery', /props\): 501, at most 500/], ['waypoint', /Bot waypoints: 5001, at most 5000/]] as const) {
+    ['scenery', /Sceneries placed: 501, at most 500/], ['waypoint', /Bot waypoints: 5001, at most 5000/]] as const) {
     await editor.tool(tool);
     await editor.act(() => new Promise<void>(done => { setTimeout(done, 0); }) as never);
     await editor.drag([0, 0], [60, 60]);
@@ -49,7 +49,7 @@ test('the checks and the wall protection count the bot waypoints too', () => {
   const map: PmsMapData = { ...mapOf({ polygons: polygons(1) }), waypoints: rows(5001, point) };
   const sectors = { version: 11, sectorsNum: 1, sectorsDivision: 100, sectorsPolys: rows(9, () => new Uint16Array()), parseWarnings: [] };
   assert.equal(wallSourceProblem({ ...map, ...sectors, waypoints: rows(5000, point) }), undefined);
-  assert.match(wallSourceProblem({ ...map, ...sectors })!, /exceeds Soldat map limits/);
+  assert.match(wallSourceProblem({ ...map, ...sectors })!, /over the limits of the game already/);
   assert.deepEqual(validateMapDocument(map).filter(issue => issue.id.startsWith('limit_')).map(issue => [issue.id, issue.messageParams]),
     [['limit_maxWaypoints', { label: 'Bot waypoints', value: 5001, limit: 5000 }]]);
 });
@@ -101,8 +101,8 @@ test('unused scenery entries of the file do not stop a new scenery, a mirrored p
   await place();
   assert.deepEqual([editor.map.props.length, editor.map.scenery.length], [500, 501]);
   await editor.act(() => editor.now.undo());
-  await editor.act(() => editor.now.mirrorSceneryFrom('left', 0));
-  assert.match(editor.said.at(-1)!, /props\): 998, at most 500/);
+  await editor.act(() => { editor.now.matchHalves({ kind: 'upright', x: 0, y: 0, swapTeams: true }, 'left', true); });
+  assert.match(editor.said.at(-1)!, /Sceneries placed: 998, at most 500/);
   assert.equal(editor.map.props.length, 499);
-  assert.equal(editor.now.snapshot!.sceneryMirror ?? null, null);
+  assert.equal(editor.now.snapshot!.mirror, null);
 });

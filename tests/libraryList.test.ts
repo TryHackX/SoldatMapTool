@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { all, click, get, press, render, serve, settle, type } from './dom';
+import { all, click, get, nameOf, press, render, serve, settle, type } from './dom';
 import { act, createElement } from 'react';
 import { SoldatWebGLRenderer } from '../src/client/renderer/SoldatWebGLRenderer';
 import type { IndexMetaResponse, LibraryUndo, MapQueryRequest } from '../src/shared/apiTypes';
-import type { QualityHint } from '../src/shared/trainingLabels';
+import type { QualityHint, TrainingEdit } from '../src/shared/trainingLabels';
+import type { SavedView } from '../src/shared/savedViews';
 import { createEmptyMap } from '../src/shared/emptyMap';
-import { serializePms } from '../src/shared/pmsParser';
+import { serializePms, soldatCrc32 } from '../src/shared/pmsParser';
 import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { auditKey } from '../src/server/climbCollections';
 import { libraryComplete } from '../src/client/utils/useMapSelection';
@@ -28,7 +29,7 @@ async function template(t: TestContext) {
 }
 
 /** The program over a library of 1300 maps, which `change` alters as another tab would. */
-async function openLibrary(t: TestContext, remembered?: object) {
+async function openLibrary(t: TestContext, remembered?: object, atOnce = false) {
   if (remembered) localStorage.setItem('soldat-map-studio.ui.v1', JSON.stringify(remembered));
   const renderer = SoldatWebGLRenderer.prototype as unknown as Record<string, unknown>;
   const fakes: Record<string, unknown> = { loadMap: async () => true, updateMapFast: () => true, render() {}, destroy() {},
@@ -47,16 +48,20 @@ async function openLibrary(t: TestContext, remembered?: object) {
   const held = new Set<string>();
   /** Maps whose file was replaced since the list was loaded, and the files the page asked to delete */
   const other = new Set<string>(), sent: string[][][] = [];
+  /** Map management, the maps in the bin by their folder there, and how long the server takes for a deletion */
+  const settings = { enabled: true, atOnce }, bin = new Map<string, string[]>(), slow = { ms: 0 };
   const labels = { revision: 0, modelStamp: 'a' }, stars: Record<string, number> = {}, estimates: Record<string, QualityHint> = {};
   let maps = Array.from({ length: 1300 }, (_, i) => 'm' + String(i).padStart(4, '0')), state = 0;
   const change = (next: (maps: string[]) => string[]) => { maps = next(maps); state++; };
-  const { row, meta: scanned } = await template(t);
+  /** Maps he excluded, the steps of his words with what was there before, the views he saved, and the lists begun over maps without stars */
+  const excluded = new Set<string>(), history = new Map<number, () => void>(), views: SavedView[] = [], begun = new Map<number, string[]>();
+  const { row: plain, meta: scanned } = await template(t), vanilla = new Set<string>(), row = (id: string) => ({ ...plain(id), isVanillaMap: vanilla.has(id) });
   const meta = () => ({ ...scanned, totalMaps: maps.length, defaultMapId: maps[0], index: String(state) });
   const pms = serializePms(createEmptyMap());
   /** Requests for rows that get no answer, as while the server restarts */
   let down: (request: MapQueryRequest) => boolean = () => false;
-  const found = ({ statusFilter, packMapIds, requireWaypoints }: MapQueryRequest) =>
-    requireWaypoints ? [] : statusFilter === 'in_pack' ? maps.filter((id) => packMapIds?.includes(id)) : maps;
+  const found = ({ statusFilter, packMapIds, requireWaypoints, ownWord, snapshot }: MapQueryRequest) =>
+    ownWord === 'unrated' ? begun.get(snapshot ?? -1) ?? maps.filter((id) => !stars[id] && !excluded.has(id)) : requireWaypoints ? [] : statusFilter === 'in_pack' ? maps.filter((id) => packMapIds?.includes(id)) : maps;
   const server = serve({
     '/api/index/meta': meta,
     '/api/maps/query-ids': (body: unknown) => {
@@ -66,21 +71,52 @@ async function openLibrary(t: TestContext, remembered?: object) {
     '/api/maps/query-compacts': (body: unknown) => ({ items: found(body as MapQueryRequest).map(row) }),
     '/api/maps/query': (body: unknown) => {
       if (down(body as MapQueryRequest)) throw new TypeError('Failed to fetch');
-      const { offset = 0, limit = 300, locateId } = body as MapQueryRequest, list = found(body as MapQueryRequest);
-      return { items: list.slice(offset, offset + limit).map((id) => ({ ...row(id), rating: stars[id] })), totalFiltered: list.length, offset, limit,
+      const { offset = 0, limit = 300, locateId, ownWord, snapshot = labels.revision + 1 } = body as MapQueryRequest, list = found(body as MapQueryRequest);
+      if (ownWord) begun.set(snapshot, list);
+      return { ...(ownWord && { snapshot }), items: list.slice(offset, offset + limit).map((id) => ({ ...row(id), rating: stars[id], excluded: excluded.has(id) || undefined })), totalFiltered: list.length, offset, limit,
         index: String(state), ...(locateId ? { locatedIndex: list.indexOf(locateId) } : {}) };
     },
-    '/api/library/manage': { enabled: true }, '/api/library/ai-categories': { available: false, total: 0, categories: [] },
+    '/api/library/manage': () => settings, '/api/library/ai-categories': { available: false, total: 0, categories: [] },
     '/api/library/training/revision': () => ({ ...labels, index: String(state) }),
     '/api/library/training/estimates': (body: unknown) => ({ revision: 0, estimates: Object.fromEntries((body as { ids: string[] }).ids.flatMap((id) => estimates[id] ? [[id, estimates[id]]] : [])) }),
+    '/api/library/training/map': (body: unknown) => {
+      const { id } = body as { id: string };
+      return { revision: labels.revision, categories: [{ id: 6, name: 'Exclude', mode: 'exclude', builtIn: true, count: 0 }], map: { ...row(id), rating: stars[id] ?? 0, categoryId: excluded.has(id) ? 6 : 0 } };
+    },
+    '/api/library/training/edit': (body: unknown) => {
+      const { revision, edit } = body as { revision: number; edit: TrainingEdit };
+      if (revision !== labels.revision) return Response.json({ error: 'conflict' }, { status: 409 });
+      assert.ok(edit.kind === 'assign' && Array.isArray(edit.target));
+      const { rating, categoryId } = edit, [{ id }] = edit.target, before = stars[id], was = excluded.has(id);
+      if (rating !== undefined) stars[id] = rating;
+      if (categoryId !== undefined) excluded[categoryId === 6 ? 'add' : 'delete'](id);
+      history.set(++labels.revision, () => { stars[id] = before; if (!was) excluded.delete(id); });
+      return { revision: labels.revision, count: 1 };
+    },
+    'GET /api/library/views': () => ({ views }),
+    'POST /api/library/views': (body: unknown) => { views.push({ id: 'v' + views.length, ...body as Omit<SavedView, 'id'> }); return { views }; },
+    'POST /api/library/views/v0': (body: unknown) => { views[0] = { ...views[0], ...body as object }; return { views }; },
+    'DELETE /api/library/views/v0': () => { views.shift(); return { views }; },
     '/api/library/records': { records: [] }, '/api/editor/drafts': { drafts: [] },
-    '/api/library/delete': (body: unknown) => {
-      const { mapIds, files } = body as { mapIds: string[]; files: string[][] };
+    '/api/library/training/page': () => ({ revision: labels.revision, selection: String(state), offset: 0, total: maps.length, aiState: 'empty', categories: [],
+      items: maps.slice(0, 18).map((id) => ({ ...row(id), crc32: soldatCrc32(new Uint8Array(pms)), categoryId: 0, rating: 0, noPrefix: false })) }),
+    '/api/library/delete': async (body: unknown) => {
+      const { mapIds, files, junk } = body as { mapIds: string[]; files: string[][]; junk?: object };
+      if (slow.ms) await new Promise((done) => { setTimeout(done, slow.ms); });
       if (files.some(([id]) => other.has(id))) return Response.json({ error: 'Nothing was deleted: another file' }, { status: 409 });
       sent.push(files);
       const gone = mapIds.filter((id) => !held.has(id));
       change((now) => now.filter((id) => !gone.includes(id)));
-      return { moved: gone.length, failed: mapIds.filter((id) => held.has(id)).map((name) => ({ name, error: 'open in the game' })), backupDir: 'C:\\backups\\deleted-maps-1', undo: { folder: 'deleted-maps-1', step: 7 }, meta: meta() };
+      const folder = `deleted-maps-${sent.length}`;
+      bin.set(folder, gone);
+      return { moved: gone.length, failed: mapIds.filter((id) => held.has(id)).map((name) => ({ name, error: 'open in the game' })), backupDir: 'C:\\backups\\deleted-maps-1', undo: gone.length ? { folder, step: 7 } : undefined, ...(junk && { revision: ++labels.revision }), meta: meta() };
+    },
+    // A pack with one new map
+    'POST /api/library/new-maps': { id: 'p', step: 'waiting' }, '/api/library/new-maps/p/file': { ok: true }, '/api/library/new-maps/p/read': { id: 'p', step: 'reading', files: 1 }, 'DELETE /api/library/new-maps/p': { ok: true },
+    'GET /api/library/new-maps/p': { id: 'p', step: 'ready', files: 1, leftOut: [], unread: [], maps: [{ id: 'new-maps/p/m9999.pms', name: 'm9999', size: 1, polygons: 1, missing: [], renamed: 0 }] },
+    '/api/library/new-maps/p/add': () => {
+      change((now) => [...now, 'm9999']);
+      return { added: [{ id: 'm9999', name: 'm9999', from: 'new-maps/p/m9999.pms' }], files: ['C:\\Soldat\\maps\\m9999.pms'], failed: [], undo: { added: 'added-maps-1' }, meta: meta() };
     },
     '/api/library/rename': (body: unknown) => {
       const { mapId, name } = body as { mapId: string; name: string };
@@ -88,9 +124,20 @@ async function openLibrary(t: TestContext, remembered?: object) {
       return { mapId: name, to: name + '.pms', meta: meta() };
     },
     '/api/library/undo': (body: unknown) => {
-      assert.deepEqual(body, { folder: 'deleted-maps-1', step: 7 } satisfies LibraryUndo);
-      change((now) => [...now, 'm0001'].sort());
-      return { restored: [{ id: 'm0001', name: 'm0001' }], moved: 0, failed: [], meta: meta() };
+      const { folder, step, added } = body as LibraryUndo;
+      if (added) {
+        change((now) => now.filter((id) => id !== 'm9999'));
+        return { restored: [], moved: 0, left: ['m9999'], failed: [], meta: meta() };
+      }
+      if (!folder) {
+        history.get(step!)!();
+        return { restored: [], moved: 0, failed: [], revision: ++labels.revision, meta: meta() };
+      }
+      const back = bin.get(folder)!;
+      assert.equal(step, 7);
+      bin.delete(folder!);
+      change((now) => [...now, ...back].sort());
+      return { restored: back.map((id) => ({ id, name: id })), moved: 0, failed: [], meta: meta() };
     },
   });
   t.after(server.restore);
@@ -127,7 +174,7 @@ async function openLibrary(t: TestContext, remembered?: object) {
   const look = async () => { await act(async () => { window.dispatchEvent(new Event('focus')); }); await settle(50); };
   /** The filters of the last list the page asked for */
   const wanted = () => server.calls.findLast(({ path }) => path === '/api/maps/query')!.body as MapQueryRequest;
-  return { row, held, other, sent, fail: (when: typeof down) => { down = when; }, change, stars, estimates, list, labels, asked, wanted, tick, rows, cell, scroll, look, metas, get maps() { return maps; } };
+  return { row, held, other, sent, slow, bin, vanilla, fail: (when: typeof down) => { down = when; }, change, stars, excluded, views, estimates, list, labels, asked, wanted, tick, rows, cell, scroll, look, metas, get maps() { return maps; } };
 }
 /** Down to the rows of the third page; those of the second one are then not loaded */
 const BELOW = 46 * 1000;
@@ -288,24 +335,24 @@ test('a row has the stars of the owner and above them what the AI thinks, also f
   await app.look();
   await settle(400);
   const row = (name: string) => app.cell(name).closest('.group')!;
-  get('any', 'Your rating: 4.5 ★', row('m0001'));
+  assert.match(get('button', 'Rate 4.5 out of 5', row('m0001')).title, /^Your rating: 4\.5 ★$/);
   assert.match(row('m0001').textContent!, /AI ≈ 3\.5 ★|AI ≈ 3\.6 ★/);
-  get('any', 'You have not rated this map yet.', row('m0002'));
+  assert.equal(all('button', /^Rate/, row('m0002')).some((one) => one.getAttribute('aria-pressed') === 'true'), false);
   assert.match(row('m0002').textContent!, /AI ≈ 2\.0 ★/);
   assert.doesNotMatch(row('m0003').textContent!, /AI/);
-  assert.equal(all('button', /favorites/, app.list()).length, 0);
+  assert.equal(all('button', /favourites/, app.list()).length, 0);
   await click(get('button', 'Show as pictures'));
   await settle(400);
-  get('any', 'Your rating: 4.5 ★', row('m0001'));
+  assert.match(get('button', 'Rate 4.5 out of 5', row('m0001')).title, /^Your rating: 4\.5 ★$/);
 });
 
 test('the sidebar is as it was left after it was hidden and after a restart', async (t) => {
   await openLibrary(t);
   await click(get('button', 'AI'));
   const tab = () => get('button', 'AI').getAttribute('aria-pressed');
-  await click(get('button', 'Toggle the categories panel'));
+  await click(get('button', 'Show or hide the categories panel'));
   assert.equal(all('button', 'AI').length, 0);
-  await click(get('button', 'Toggle the categories panel'));
+  await click(get('button', 'Show or hide the categories panel'));
   assert.equal(tab(), 'true');
   await settle(700);
   assert.equal(JSON.parse(localStorage.getItem('soldat-map-studio.ui.v1')!).sidebarView.tab, 'ai');
@@ -323,6 +370,56 @@ test('the page reads the library again when maps came or went elsewhere, and aft
   get('button', 'All maps1,299');
   await app.look();
   assert.equal(app.metas(), before + 1);
+});
+
+test('maps that are added behind the page appear without moving what he looks at, and his ticks and stars stay', async (t) => {
+  const app = await openLibrary(t);
+  await app.scroll(46 * 100);
+  const place = () => { const at = Math.floor(app.list().scrollTop / 46); return app.maps[at]; };
+  await app.tick('m0105');
+  const first = place();
+  // The server is still reading the new files when he comes back to the window
+  Object.assign(app.labels, { changing: true });
+  await app.look();
+  Object.assign(app.labels, { changing: undefined });
+  // He rates a map at this very moment
+  await press('4', { code: 'Digit4' });
+  app.change((maps) => ['m000a', 'm000b', 'm000c', ...maps]);
+  await settle(1700);
+  assert.equal(place(), first, 'the same row is at the top');
+  assert.equal(app.list().scrollTop, 46 * 103);
+  assert.equal(app.stars.m0000, 4);
+  assert.match(document.body.textContent!, /1 map selected|Selected: 1/);
+  // At the top of the list new maps are in sight at once
+  await app.scroll(0);
+  app.change((maps) => ['m000d', ...maps]);
+  await app.look();
+  await settle(50);
+  assert.equal(app.list().scrollTop, 0);
+});
+
+test('a pack dropped on the window opens it with this pack, and the added maps are shown in the list and taken back in one step', async (t) => {
+  const app = await openLibrary(t);
+  const drop = async (name: string) => {
+    const event = Object.assign(new Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: { types: ['Files'], files: [new File(['x'], name)] } });
+    await act(async () => { document.body.dispatchEvent(event); });
+    await settle(400);
+    return event.defaultPrevented;
+  };
+  assert.equal(await drop('pack.zip'), true);
+  await settle(700);
+  assert.ok(get('dialog', 'Add maps'));
+  await click(get('button', 'Add 1 map'));
+  await settle(50);
+  await click(get('button', 'Show them in the list'));
+  await settle(50);
+  assert.equal(all('dialog').length, 0);
+  assert.deepEqual([app.wanted().statusFilter, app.wanted().packMapIds, app.rows()], ['in_pack', ['m9999'], ['m9999']]);
+  await click(get('button', 'Undo'));
+  await settle(100);
+  assert.match(document.body.textContent!, /1 added map is out of the library again/);
+  assert.equal(app.maps.includes('m9999'), false);
+  assert.doesNotMatch(document.body.textContent!, /m9999/);
 });
 
 test('after a deletion one press on Undo brings the map back and shows it', async (t) => {
@@ -353,6 +450,54 @@ test('after a deletion one press on Undo brings the map back and shows it', asyn
   assert.match(document.body.textContent!, /m0001 is back in the library\./);
   assert.equal(all('button', 'Undo').length, 0);
   assert.equal(all('any', 'm0001').filter((one) => !one.closest('.overflow-y-auto')).length > 0, true, 'its details are open');
+});
+
+test('without a question Del deletes one map after another, none of the presses is lost, and one key brings them back one at a time', async (t) => {
+  const app = await openLibrary(t, { activeMapId: 'm0002' }, true), open = () => JSON.parse(localStorage.getItem('soldat-map-studio.ui.v1') ?? '{}').activeMapId;
+  app.slow.ms = 120;
+  // Three presses while the first deletion is still on its way
+  for (let i = 0; i < 3; i++) await press('Delete', { on: document.body });
+  await settle(700);
+  assert.deepEqual(app.sent.map(([[id]]) => id), ['m0002', 'm0003', 'm0004']);
+  assert.deepEqual([all('dialog'), app.rows().slice(0, 4)], [[], ['m0000', 'm0001', 'm0005', 'm0006']]);
+  await settle(1300);
+  assert.equal(open(), 'm0005', 'the next one is open');
+  assert.match(document.body.textContent!, /Deleted m0004/);
+  // Pressed twice in a row
+  for (let i = 0; i < 2; i++) await press('Backspace', { on: document.body });
+  await settle(300);
+  assert.deepEqual([app.rows().slice(0, 5), [...app.bin.values()]], [['m0000', 'm0001', 'm0003', 'm0004', 'm0005'], [['m0002']]]);
+  await click(get('button', 'Undo: Deleted m0002'));
+  await settle(300);
+  assert.deepEqual([app.rows().slice(0, 4), app.bin.size, all('button', /^Undo/)], [['m0000', 'm0001', 'm0002', 'm0003'], 0, []]);
+  // Deleted once more after it came back
+  await press('Delete', { on: document.body });
+  await settle(400);
+  assert.deepEqual([app.sent.length, app.rows()[2]], [4, 'm0003']);
+});
+
+test('without a question a map in use stays and is named, and several maps or one of the game are still asked about', async (t) => {
+  const app = await openLibrary(t, { activeMapId: 'm0002' }, true);
+  app.held.add('m0002');
+  await press('Delete', { on: document.body });
+  await settle(300);
+  assert.match(document.body.textContent!, /m0002 was not deleted: open in the game/);
+  assert.equal(app.rows()[2], 'm0002');
+  for (const id of ['m0004', 'm0005']) await app.tick(id);
+  await click(get('button', 'Delete', bar()));
+  await settle(100);
+  assert.equal(all('dialog', /^Delete the selected maps/).length, 1);
+  await press('Escape');
+  const sent = app.sent.length;
+  app.vanilla.add('m0006');
+  app.change((maps) => [...maps]);
+  await app.look();
+  await click(app.cell('m0006'));
+  await settle(200);
+  await press('Delete', { on: document.body });
+  await settle(100);
+  assert.match(get('dialog', 'Delete map?').textContent!, /one of the maps that come with Soldat/);
+  assert.equal(app.sent.length, sent);
 });
 
 test('of many maps to delete the ones that stayed are named, stay ticked and stay in the list', async (t) => {
@@ -426,7 +571,7 @@ const bar = () => all('any', 'Selected maps')[0];
 test('the actions for ticked maps stand above the list only while something is ticked', async (t) => {
   const app = await openLibrary(t);
   assert.equal(bar(), undefined);
-  assert.deepEqual(all('button', /pack/i), []);
+  assert.deepEqual(all('button', /pack/i).map(nameOf), ['Pack these maps']);
   const lists = app.asked('/api/maps/query');
   await app.tick('m0002');
   assert.match(bar().textContent!, /Selected: 1/);
@@ -461,8 +606,8 @@ test('the bar of the selection opens the comparison, the deletion and the Worksh
   await click(get('button', 'More', bar()));
   await click(get('menuitem', 'Repair and optimize'));
   await settle(300);
-  assert.match(document.body.textContent!, /2 maps — from the selected maps/);
-  assert.equal(all('button', /^Batch.*from the selected maps/).some((one) => one.getAttribute('aria-pressed') === 'true'), true, 'on the list of maps, not on the open one');
+  assert.match(document.body.textContent!, /2 maps \(from the selected maps/);
+  assert.equal(all('button', /^2 maps \(from the selected maps/).some((one) => one.getAttribute('aria-pressed') === 'true'), true, 'on the list of maps, not on the open one');
 });
 
 test('closing the ratings window brings new counts and a new list', async (t) => {
@@ -477,6 +622,30 @@ test('closing the ratings window brings new counts and a new list', async (t) =>
   await settle(200);
   assert.equal(all('dialog').length, 0);
   assert.deepEqual([app.asked('/api/maps/query'), app.asked('/api/library/ai-categories')], before.map((n) => n + 1));
+});
+
+test('maps called junk in the ratings window leave the library behind it at once when it closes, with the next one open, and one key brings them back', async (t) => {
+  const app = await openLibrary(t, { activeMapId: 'm0002' });
+  await click(get('button', /Rate and sort/));
+  await settle(700);
+  await click(all('button', 'Enlarge m0002 without leaving the list').at(-1)!);
+  const preview = () => get('dialog', 'Map preview in the ratings window');
+  const junk = async () => { for (let i = 0; i < 50 && preview().querySelector('fieldset[disabled]'); i++) await settle(20); await press('Delete', { on: preview() }); await settle(600); };
+  const lists = app.asked('/api/maps/query');
+  await junk();
+  await junk();
+  assert.deepEqual([app.sent.map(([[id]]) => id), app.asked('/api/maps/query')], [['m0002', 'm0003'], lists], 'the list behind the window waits');
+  await press('Escape');
+  await press('Escape');
+  await settle(400);
+  assert.deepEqual([all('dialog'), app.rows().slice(0, 3)], [[], ['m0000', 'm0001', 'm0004']]);
+  assert.match(document.body.textContent!, /m0003 excluded and deleted/);
+  await settle(1300);
+  assert.equal(JSON.parse(localStorage.getItem('soldat-map-studio.ui.v1')!).activeMapId, 'm0004');
+  await press('Backspace', { on: document.body });
+  await press('Backspace', { on: document.body });
+  await settle(400);
+  assert.deepEqual(app.rows().slice(0, 4), ['m0000', 'm0001', 'm0002', 'm0003']);
 });
 
 test('all results are ticked with one button beside their number', async (t) => {
@@ -513,6 +682,40 @@ test('an empty list offers the way out, also when only a search word empties it'
   assert.equal(all('button', 'Clear all filters').length, 0);
 });
 
+test('a scenery picture of the open map leads to all maps with it, as a filter that can be taken off', async (t) => {
+  const app = await openLibrary(t, { selectedPrefixes: ['ctf_'] });
+  await click(get('button', /^Files/));
+  await click(get('button', /^Maps with this picture/));
+  await settle(50);
+  const window = get('dialog', 'Maps with this picture'), file = window.querySelector('h2 span')!.textContent!;
+  assert.match(window.textContent!, /1,300 maps/);
+  await click(get('button', 'Show them in the map list', window));
+  await settle(200);
+  assert.deepEqual([app.wanted().searchQuery, app.wanted().prefixes], [`uses:"${file}"`, undefined]);
+  await click(get('button', /^Remove the filter with the picture/));
+  await settle(200);
+  assert.equal(app.wanted().searchQuery, undefined);
+});
+
+test('the maps a filter shows go into a pack with a name made from it, and the ticked maps stay as they are', async (t) => {
+  const app = await openLibrary(t, { selectedPrefixes: ['ctf_'], aiMinStars: 4 });
+  await app.tick('m0002');
+  await click(get('button', 'Pack these maps'));
+  await settle(200);
+  const window = get('dialog', 'Map pack builder');
+  assert.equal((get('field', 'Pack name', window) as HTMLInputElement).value, 'ctf 4 stars');
+  assert.match(window.textContent!, /Selected maps \(1,300\)/);
+  await click(all('button', /^Remove from pack: m0000/, window)[0]);
+  assert.match(window.textContent!, /Selected maps \(1,299\)/);
+  await click(get('button', 'Close the map pack builder'));
+  assert.match(document.body.textContent!, /Selected: 1Clear/);
+  await click(get('button', /^More$/, get('any', 'Selected maps')));
+  await click(all('any', 'Build a map pack')[0]);
+  await settle(200);
+  assert.match(get('dialog', 'Map pack builder').textContent!, /Selected maps \(1\)/);
+  assert.equal((get('field', 'Pack name') as HTMLInputElement).value, 'Soldat_MapPack');
+});
+
 test('the list can be sorted in both directions, which is remembered, and another field begins with its usual one', async (t) => {
   const app = await openLibrary(t);
   const turn = () => all('button').find((one) => /turn the order around/.test(one.title))!;
@@ -540,10 +743,10 @@ test('a remembered map that is gone gives way to the default one', async (t) => 
   assert.equal(JSON.parse(localStorage.getItem('soldat-map-studio.ui.v1')!).activeMapId, 'm0000');
 });
 
-test('the top bar holds the program: panels, new map, clean-up, refresh and settings', async (t) => {
+test('the top bar holds the program: panels, new map, added maps, clean-up, refresh and settings', async (t) => {
   await openLibrary(t);
   assert.deepEqual(all('button', undefined, document.querySelector('header')!).map((one) => one.getAttribute('aria-label')),
-    ['Toggle the categories panel', 'Map list', 'Toggle the details panel', 'New map and Map AI', 'Clean-up', 'Refresh', 'Settings', 'Command palette']);
+    ['Show or hide the categories panel', 'Map list', 'Show or hide the details panel', 'New map and Map AI', 'Add maps', 'Clean-up', 'Refresh', 'Settings', 'Command palette']);
 });
 
 test('Ctrl+K opens every action of the library and any map by its name', async (t) => {
@@ -565,4 +768,151 @@ test('Ctrl+K opens every action of the library and any map by its name', async (
   await settle(100);
   assert.ok(get('dialog', /[Cc]lean-up/));
   assert.ok(app);
+});
+
+/** A key of the row of digits, as the browser names it */
+const digit = (n: number, more = {}) => press(String(n), { code: 'Digit' + n, ...more });
+
+test('1 to 5 and X judge the open map on any list, the map stays in its place, and Backspace takes back one after another', async (t) => {
+  const { rows, stars, excluded, asked, cell, wanted } = await openLibrary(t, { ownWord: 'unrated', activeMapId: 'm0000' });
+  assert.equal(wanted().ownWord, 'unrated');
+  const lists = asked('/api/maps/query'), before = rows();
+  await digit(4);
+  await press('ArrowDown');
+  await settle(150);
+  await digit(3, { shiftKey: true });
+  await press('ArrowDown');
+  await settle(150);
+  await press('x');
+  await settle(150);
+  assert.deepEqual([stars, [...excluded]], [{ m0000: 4, m0001: 2.5 }, ['m0002']]);
+  assert.deepEqual([rows().slice(0, 20), asked('/api/maps/query')], [before.slice(0, 20), lists], 'nothing moves and the list is not read again');
+  const line = (name: string) => cell(name).closest('.group')!;
+  assert.equal(get('button', 'Rate 4 out of 5', line('m0000')).getAttribute('aria-pressed'), 'true');
+  assert.match(line('m0002').textContent!, /excluded/);
+  assert.match(document.body.textContent!, /Excluded from training · m0002/);
+  for (let i = 0; i < 2; i++) { await press('Backspace'); await settle(100); }
+  assert.deepEqual([stars.m0000, stars.m0001, stars.m0002, [...excluded]], [4, undefined, undefined, []]);
+  assert.equal(all('button', /^Rate/, line('m0001')).some((one) => one.getAttribute('aria-pressed') === 'true'), false);
+  // The page looks whether something changed elsewhere: his own stars are no such change
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await settle(100);
+  assert.equal(asked('/api/maps/query'), lists);
+});
+
+test('the same stars twice on an open map that is not in the list are one step', async (t) => {
+  const { stars, asked, labels } = await openLibrary(t, { activeMapId: 'm0000', extraFilters: { requireWaypoints: true } }), begin = labels.revision;
+  await digit(4);
+  await digit(4);
+  await settle(200);
+  await digit(4);
+  await settle(200);
+  assert.deepEqual([stars.m0000, labels.revision - begin, asked('/api/library/training/edit')], [4, 1, 1]);
+  await digit(2);
+  await settle(200);
+  await press('Backspace');
+  await settle(200);
+  assert.equal(stars.m0000, 4, 'other stars are a step of their own');
+  await press('Backspace');
+  await settle(200);
+  assert.equal(stars.m0000, undefined);
+});
+
+test('stars given while the last ones are being taken back are kept', async (t) => {
+  const { stars, cell } = await openLibrary(t, { activeMapId: 'm0000' }), { fetch: answer } = globalThis;
+  await digit(4);
+  await settle(150);
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    const response = await answer(input, init);
+    if (/library\/undo/.test(String(input))) await new Promise((done) => { setTimeout(done, 400); });
+    return response;
+  }) as typeof fetch;
+  await press('Backspace');
+  await settle(20);
+  await digit(5);
+  await settle(700);
+  assert.equal(stars.m0000, 5);
+  assert.equal(get('button', 'Rate 5 out of 5', cell('m0000').closest('.group')!).getAttribute('aria-pressed'), 'true');
+  assert.doesNotMatch(document.body.textContent!, /changed in another window/);
+});
+
+test('the stars of a row take a click without opening the map', async (t) => {
+  const { stars, cell } = await openLibrary(t, { activeMapId: 'm0000' });
+  await click(get('button', 'Rate 3.5 out of 5', get('any', 'Rating of m0005')));
+  await settle(100);
+  assert.equal(stars.m0005, 3.5);
+  assert.match(cell('m0000').closest('.group')!.className, /emerald/, 'still the open one');
+  // The same stars again are no new step, and the arrows go on through the list
+  await click(get('button', 'Rate 3.5 out of 5', get('any', 'Rating of m0005')));
+  await press('ArrowDown');
+  await settle(100);
+  assert.match(cell('m0001').closest('.group')!.className, /emerald/);
+});
+
+test('no digit reaches a map from a text field or a window, or while the map is not there yet', async (t) => {
+  const { stars } = await openLibrary(t, { activeMapId: 'm0000' });
+  await digit(4, { on: get('field', 'Search maps') });
+  await digit(4, { on: get('field', 'Sort:') });
+  await click(get('button', /^Settings/));
+  await settle(300);
+  await digit(4);
+  await press('Escape');
+  await settle(100);
+  const { fetch: answer } = globalThis;
+  let arrive = () => {};
+  const arrived = new Promise<void>((done) => { arrive = done; });
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (/m0009\/raw/.test(String(input))) await arrived;
+    return answer(input, init);
+  }) as typeof fetch;
+  await click(all('any', 'm0009').at(-1)!);
+  await digit(2);
+  await settle(50);
+  assert.deepEqual(stars, {});
+  arrive();
+  await settle(150);
+  await digit(2);
+  await settle(100);
+  assert.deepEqual(stars, { m0009: 2 });
+});
+
+test('among maps without stars the rows further down follow the list as it was begun, whatever was rated since', async (t) => {
+  const { scroll, rows, wanted, cell } = await openLibrary(t, { ownWord: 'unrated', activeMapId: 'm0000' });
+  for (let i = 0; i < 3; i++) { await digit(5); await press('ArrowDown'); await settle(120); }
+  await scroll(400 * 46);
+  await settle(100);
+  assert.equal(wanted().offset, 400);
+  assert.ok(rows().includes('m0400'), 'the first row of the second page is not passed over');
+  await scroll(0);
+  assert.ok(cell('m0000'), 'and the rated ones still stand there');
+});
+
+test('what the list shows is kept under a name, opened with one click, renamed and removed', async (t) => {
+  const { views, wanted } = await openLibrary(t);
+  assert.equal(all('button', 'Save this view').length, 0, 'every map is no view');
+  await type(get('field', 'Your rating'), 'unrated');
+  await type(get('field', 'Search maps'), 'ctf_');
+  await settle(200);
+  await click(get('button', 'Save this view'));
+  assert.equal((get('field', 'Name of the view') as HTMLInputElement).value, 'Unrated');
+  await type(get('field', 'Name of the view'), 'CTF without stars');
+  await click(get('button', 'Save'));
+  await settle(50);
+  assert.deepEqual([views[0].name, views[0].filters.ownWord, views[0].filters.searchQuery], ['CTF without stars', 'unrated', 'ctf_']);
+  assert.equal(get('button', 'CTF without stars').getAttribute('aria-pressed'), 'true');
+  await click(get('button', 'Clear all filters'));
+  await settle(200);
+  assert.deepEqual([wanted().ownWord, get('button', 'CTF without stars').getAttribute('aria-pressed')], [undefined, 'false']);
+  await click(get('button', 'CTF without stars'));
+  await settle(200);
+  assert.deepEqual([wanted().ownWord, wanted().searchQuery], ['unrated', 'ctf_']);
+  await click(get('button', 'More for the view CTF without stars'));
+  await click(get('menuitem', 'Rename'));
+  await type(get('field', 'Name of the view'), 'To rate');
+  await click(get('button', 'Save'));
+  await settle(50);
+  await click(get('button', 'More for the view To rate'));
+  await click(get('menuitem', 'Remove'));
+  await settle(50);
+  assert.equal(views.length, 0);
 });

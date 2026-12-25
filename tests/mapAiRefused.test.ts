@@ -1,7 +1,7 @@
 import { all, click, get, render, serve, settle } from './dom';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChildProcess, spawnSync } from 'node:child_process';
+import { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -15,11 +15,10 @@ import { GeneratorSettings } from '../src/client/components/GeneratorSettings';
 import { createAdminRouter } from '../src/server/adminRouter';
 import { GeneratorService } from '../src/server/generatorService';
 import { readRefused, readUnfinished } from '../src/server/mapAiRun';
-import { TSX_ARGS } from '../src/server/platform';
 import { readTrainingFailure } from '../src/server/trainingCheckpoint';
 import { TRAINING_REASONS } from '../src/shared/trainingReasons';
 import type { MapAiRefused } from '../src/shared/mapgen/api';
-import { mapAiLibrary } from './mapAiDriver';
+import { mapAiLibrary, needsPython } from './mapAiDriver';
 
 const report=(installed:number,now:number,continued=false):NetworkReport=>({continued,compared:{maps:692,
   installed:{loss:installed,perMode:{ctf:{loss:installed,maps:131},htf:{loss:.4,maps:14}}},now:{loss:now,perMode:{ctf:{loss:now,maps:131}}}}});
@@ -48,52 +47,21 @@ test('a new autoencoder is refused only on enough maps that the installed one ne
   assert.deepEqual(judgeAutoencoder({}),{compared:{},worse:[]});
 });
 
-const SET=['autoencoder.pt','flow.pt','objects.pt'],AT=Date.parse('2026-12-22T06:00:00Z');
-const lineage=(tag:string)=>({version:1,encoder:[tag],networks:[tag],held:[],mean:[0],std:[1],empty:[0]});
-/** A data folder with an installed Map AI ("old") and a finished one ("new") that waits for a decision. */
-function waits(t:TestContext,stage:MapAiRefused['stage']='publish',at=new Date(AT).toISOString()) {
+const SET=['autoencoder.pt','flow.pt','objects.pt'],AT='2026-12-22T06:00:00.000Z';
+/** A data folder with an installed Map AI and a training whose first network came out worse. */
+function waits(t:TestContext) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'sms-refused-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const generator=path.join(root,'data','generator'),models=path.join(generator,'mapgen'),run=path.join(models,'run');
   fs.mkdirSync(path.join(run,'latents'),{recursive:true});
-  for(const name of SET){fs.writeFileSync(path.join(models,name),'old '+name);fs.writeFileSync(path.join(run,name),'new '+name);}
-  fs.writeFileSync(path.join(models,'lineage.json'),JSON.stringify(lineage('old')));
+  for(const name of SET)fs.writeFileSync(path.join(models,name),'old '+name);
   fs.writeFileSync(path.join(models,'model.json'),JSON.stringify({version:1,created:'2026-12-21T11:17:39.958Z',modes:{ctf:{maps:9,liked:1}},maps:9,rated:1}));
   fs.writeFileSync(path.join(run,'latents','latents.bin'),'x');
-  const compared={terrain:{maps:692,installed:.44,now:.47,modes:{ctf:{maps:131,installed:.44,now:.43},rscs:{maps:5,installed:.4,now:.4}}},scenery:{maps:600,installed:1.33,now:1.4}};
-  fs.writeFileSync(path.join(run,'refused.json'),JSON.stringify({version:1,at,stage,worse:['terrain','scenery'],compared,args:['auto']}));
-  fs.writeFileSync(path.join(run,'ready.json'),JSON.stringify({at:AT,lineage:lineage('new'),labelKeys:{a:'[1,2,4,null,null]'},
-    info:{version:1,created:at,modes:{ctf:{maps:12,liked:2}},maps:12,rated:3,compared,scores:{flow:.47}}}));
+  const compared={outlines:{maps:150,installed:.98,now:.96},colours:{maps:150,installed:.033,now:.034}};
+  fs.writeFileSync(path.join(run,'refused.json'),JSON.stringify({version:1,at:AT,worse:['outlines'],compared,args:['auto']}));
   return {root,generator,models,run,compared};
 }
-const drive=(root:string,args:string[],env:NodeJS.ProcessEnv={})=>spawnSync(process.execPath,[...TSX_ARGS,path.resolve('scripts/ai/train-mapgen.ts'),...args],
-  {cwd:root,encoding:'utf8',timeout:60_000,env:{...process.env,NODE_NO_WARNINGS:'1',TSX_TSCONFIG_PATH:path.resolve('tsconfig.json'),...env}});
-
-test('a training that waits is installed as it is with --accept, and no other start touches it',t=>{
-  const {root,generator,models,run,compared}=waits(t);
-  const other=drive(root,['cpu']);
-  assert.equal(other.status,1);
-  assert.match(other.stderr,/waits for your decision/);
-  assert.equal(fs.readFileSync(path.join(run,'flow.pt'),'utf8'),'new flow.pt');
-  assert.equal(fs.readFileSync(path.join(models,'flow.pt'),'utf8'),'old flow.pt');
-
-  const taken=drive(root,['cpu','--accept']);
-  assert.equal(taken.status,0,taken.stderr);
-  for(const name of SET)assert.equal(fs.readFileSync(path.join(models,name),'utf8'),'new '+name);
-  const model=JSON.parse(fs.readFileSync(path.join(models,'model.json'),'utf8'));
-  assert.equal(model.maps,12);
-  assert.deepEqual(model.compared,compared);
-  assert.ok(Date.now()-Date.parse(model.created)<60_000);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(models,'lineage.json'),'utf8')).networks,['new']);
-  // The label snapshot is as old as the training: later ratings still count as new.
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(generator,'trained-mapai.json'),'utf8')),{trainedAt:AT,keys:{a:'[1,2,4,null,null]'}});
-  assert.equal(fs.existsSync(run),false);
-  const backup=fs.readdirSync(models).find(name=>name.startsWith('backup-'))!;
-  assert.equal(fs.readFileSync(path.join(models,backup,'flow.pt'),'utf8'),'old flow.pt');
-  assert.equal(drive(root,['cpu','--accept']).status,1,'nothing waits any more');
-});
-
-test('a first network that was taken is used as it is, although the library has changed since',()=>{
+test('a first network that was taken is used as it is, although the library has changed since', needsPython,()=>{
   const {generator,run,file,mark,train}=mapAiLibrary(4);
   // What is not installed is said at once, not after the waits between the attempts.
   mark('no-torch');
@@ -123,7 +91,7 @@ test('a first network that was taken is used as it is, although the library has 
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(run,'accepted.json'),'utf8')).encoder,learned);
 });
 
-test('a first network that was taken is not lost when the training ends during its new export',()=>{
+test('a first network that was taken is not lost when the training ends during its new export', needsPython,()=>{
   const {models,run,file,mark,train}=mapAiLibrary(4);
   mark('worse');
   assert.equal(train('cpu','--stop-after','autoencoder').status,4);
@@ -151,7 +119,7 @@ test('while a Map AI waits the server starts no other training of it, and a refu
     jobs.push({args,child});
     return child;
   }) as never);
-  assert.equal(service.status().mapAiRefused?.stage,'publish');
+  assert.deepEqual(service.status().mapAiRefused?.worse,['outlines']);
   assert.equal(service.start(false,false,true),false);
   assert.equal(service.start(false,false,true,'continue'),false);
   assert.equal(jobs.length,0);
@@ -172,12 +140,12 @@ test('while a Map AI waits the server starts no other training of it, and a refu
   // A training that ends with this question has not failed.
   assert.ok(service.start(false,false,true));
   fs.mkdirSync(run);
-  fs.writeFileSync(path.join(run,'refused.json'),JSON.stringify({version:1,at:new Date(Date.now()+1).toISOString(),stage:'autoencoder',worse:['colours'],compared:{},args:[]}));
+  fs.writeFileSync(path.join(run,'refused.json'),JSON.stringify({version:1,at:new Date(Date.now()+1).toISOString(),worse:['colours'],compared:{},args:[]}));
   fs.rmSync(path.join(generator,'failed-mapai.json'),{force:true});
   jobs[1].child.emit('close',4);
   assert.equal(service.status().stage,'idle');
   assert.equal(service.status().mapAiFailure,undefined);
-  assert.equal(service.status().mapAiRefused?.stage,'autoencoder');
+  assert.deepEqual(service.status().mapAiRefused?.worse,['colours']);
 });
 
 test('only the signed-in owner decides, and a damaged note is no question',async t=>{
@@ -194,7 +162,7 @@ test('only the signed-in owner decides, and a damaged note is no question',async
   await post('setup',json,login);
   const cookie=(await post('login',json,login)).headers.getSetCookie()[0].split(';')[0];
   const refused=(await (await fetch(base+'generator',{headers:{cookie}})).json()).mapAiRefused;
-  assert.deepEqual([refused.stage,refused.worse,refused.compared.terrain.maps,refused.args],['publish',['terrain','scenery'],692,undefined]);
+  assert.deepEqual([refused.worse,refused.compared.outlines.maps,refused.args],[['outlines'],150,undefined]);
   // A start says how it trains, one way at a time, and this one waits for another answer.
   for(const query of ['','?run=further','?run=continue&run=clean'])assert.equal((await post('generator/train-map-ai'+query,{cookie})).status,400,query);
   assert.equal((await post('generator/train-map-ai?run=clean',{cookie})).status,409);
@@ -202,17 +170,17 @@ test('only the signed-in owner decides, and a damaged note is no question',async
   assert.equal(fs.existsSync(run),false);
   assert.equal((await post('generator/discard-map-ai',{cookie})).status,409);
   fs.mkdirSync(run);
-  for(const text of ['{','{}','{"version":1,"at":"x","stage":"publish","worse":[],"compared":{},"args":[]}']){
+  for(const text of ['{','{}','{"version":1,"at":"x","worse":[],"compared":{},"args":[]}']){
     fs.writeFileSync(path.join(run,'refused.json'),text);
     assert.equal(readRefused(models),undefined);
   }
 });
 
-test('the panel shows old and new for every mode and asks before it throws a training away',async t=>{
+test('the panel says what the first network did worse and asks before it throws a training away',async t=>{
   const {compared}=waits(t);
   const status=(refused?:Partial<MapAiRefused>)=>({device:'auto',automatic:{enabled:false,maps:20,scenery:8,quietMinutes:3,intervalMinutes:45},
     stage:'idle',done:0,total:0,model:null,mapAi:{created:'2026-12-21T11:17:39.958Z',modes:{},maps:9,rated:1},
-    mapAiRefused:refused&&{at:'2026-12-22T06:00:00Z',stage:'publish',worse:['terrain'],compared,...refused}});
+    mapAiRefused:refused&&{at:AT,worse:['outlines'],compared,...refused}});
   let now=status({});
   const {calls,restore}=serve({'/api/admin/generator':()=>now,'/api/admin/generator/caps':{},'/api/admin/generator/train-map-ai':()=>(now=status()),
     '/api/admin/generator/discard-map-ai':()=>(now=status())});
@@ -221,9 +189,8 @@ test('the panel shows old and new for every mode and asks before it throws a tra
   const request=(async(endpoint:string,options?:RequestInit)=>(await fetch('/api/admin/'+endpoint,options)).json()) as Parameters<typeof GeneratorSettings>[0]['request'];
   let page=await render(createElement(GeneratorSettings,{request}));
   await settle();
-  const rows=()=>[...document.querySelectorAll('[role=alert] tbody tr')].map(row=>[...row.children].map(cell=>cell.textContent));
-  assert.deepEqual(rows(),[['All modes','692','7% worse','5% worse'],['CTF · Capture the Flag','131','2% better','–'],[rows()[2][0],'5','the same','–']]);
-  assert.match(page.box.textContent!,/worse than the installed one\. Nothing is lost, you decide\. Both were tested on the same 692 maps/);
+  assert.match(page.box.textContent!,/stopped before its long part\. Nothing is lost, you decide\. Both were tested on the same 150 maps/);
+  assert.match(page.box.textContent!,/right on 96% of the pixels, with the earlier Map AI on 98%.*off by 3\.4%, with the earlier Map AI by 3\.3%/);
   for(const name of ['Train further','Completely from scratch'])assert.ok((get('button',name) as HTMLButtonElement).disabled,name);
   let answer=false,asked=0;
   Object.assign(window,{confirm:()=>{asked++;return answer;}});
@@ -240,16 +207,8 @@ test('the panel shows old and new for every mode and asks before it throws a tra
   now=status({});
   page=await render(createElement(GeneratorSettings,{request}));
   await settle();
-  await click(get('button','Install it anyway'));
+  await click(get('button',/^Train on anyway/));
   await settle();
   assert.deepEqual(sent(),['discard-map-ai','train-map-aiaccept']);
   await page.close();
-
-  // Stopped after the first network: nothing can be installed yet, the training goes on.
-  now=status({stage:'autoencoder',worse:['outlines'],compared:{outlines:{maps:150,installed:.98,now:.96},colours:{maps:150,installed:.033,now:.034}}});
-  page=await render(createElement(GeneratorSettings,{request}));
-  await settle();
-  assert.match(page.box.textContent!,/stopped before its long part.*right on 96% of the pixels, with the earlier Map AI on 98%.*off by 3\.4%, with the earlier Map AI by 3\.3%/);
-  assert.ok(get('button',/^Train on anyway/));
-  assert.equal(all('button','Install it anyway').length,0);
 });

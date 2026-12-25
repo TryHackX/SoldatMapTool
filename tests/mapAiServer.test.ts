@@ -1,30 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import childProcess from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
-import type { AddressInfo } from 'node:net';
-import express from 'express';
-import { imageSize, mapAiInstalled, mapAiRouter, readMapAiModel } from '../src/server/mapAi';
+import { imageSize, mapAiInstalled, readMapAiModel } from '../src/server/mapAi';
 import { KeptDrawings } from '../src/server/keptDrawings';
 import { openStore } from '../src/server/trainingStore';
 import type { MapAiDrawing } from '../src/shared/mapgen/api';
 import { MODEL_FILES } from '../scripts/ai/mapgen/publish';
 import type { SoldatMapScanner } from '../src/server/soldatScanner';
-import { opacityOf, pictureOpacity, writeExample } from '../src/server/mapAiExample';
+import { opacityOf, pictureOpacity, writeExample, writeMapToDecorate } from '../src/server/mapAiExample';
 import { createEmptyMap } from '../src/shared/emptyMap';
 import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
 import { computeMapBounds, createPolygonFromPoints } from '../src/shared/pmsCompiler';
 import { rasterFrame } from '../src/shared/mapgen/raster';
 import { datasetPlanes } from '../src/shared/mapgen/datasetPlanes';
-import { DRAWN_PLANE_COUNT } from '../src/shared/mapgen/datasetPlanes';
-import { PLANE, rasteriseMap } from '../src/shared/mapgen/raster';
 import type { MapIndexEntry } from '../src/shared/apiTypes';
 import { acquireTrainingLock, clearTrainingFailure, readTrainingFailure, saveTrainingFailure, trainingLocked } from '../src/server/trainingCheckpoint';
 
-const folder=()=>fs.mkdtempSync(path.join(os.tmpdir(),'sms-map-ai-'));
+import { DRAWS, drawingIn, folder, post, until, withPictures, withRouter } from './mapAiRoutes';
+
 /** A piece of ground with the picture tree.png in front of it */
 function mapWithTree() {
   const map=createEmptyMap();
@@ -125,38 +119,19 @@ test('an example map is encoded with the measured opacity of its scenery, and 60
     const written=fs.readFileSync(made.planes);
     assert.ok(written.equals(datasetPlanes(map,frame,()=>.25)!.planes));
     assert.ok(!written.equals(datasetPlanes(map,frame,()=>.6)!.planes));
+    // A map to decorate is written the same way and says what belongs to the whole map as well.
+    const mine=writeMapToDecorate(map,opacity,path.join(dir,'mine.planes'))!,{globals,...rest}=mine;
+    assert.ok(fs.readFileSync(mine.planes).equals(written));
+    assert.deepEqual({...rest,planes:made.planes,uvOffset:made.uvOffset},made);
+    assert.deepEqual([globals.texture,globals.jet,[globals.uvOffsetX,globals.uvOffsetY]],[map.texture,map.startJet,made.uvOffset]);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
 
-/** The routes of the Map AI on a temporary folder. `worker` is the script that stands in for the Python process. */
-async function withRouter(worker:string,work:(base:string,started:()=>number,dir:string)=>Promise<void>,scanner:Partial<SoldatMapScanner>={}) {
-  const dir=folder(),models=path.join(dir,'mapgen'),stub=path.join(dir,'worker.cjs');
-  fs.mkdirSync(models);
-  for(const name of MODEL_FILES)fs.writeFileSync(path.join(models,name),'x');
-  fs.writeFileSync(path.join(models,'model.json'),JSON.stringify({version:1,created:'x',modes:{}}));
-  fs.writeFileSync(stub,worker);
-  const real=childProcess.spawn,children:childProcess.ChildProcess[]=[];
-  childProcess.spawn=(()=>{const child=real(process.execPath,[stub],{windowsHide:true});children.push(child);return child;}) as unknown as typeof real;
-  syncBuiltinESMExports();
-  const server=express().use('/ai',mapAiRouter(dir,scanner as SoldatMapScanner,path.join(dir,'runtime'),new KeptDrawings(path.join(dir,'drawings')))).listen(0,'127.0.0.1');
-  try {
-    await new Promise(done=>server.once('listening',done));
-    await work(`http://127.0.0.1:${(server.address() as AddressInfo).port}/ai`,()=>children.length,dir);
-  } finally {
-    childProcess.spawn=real;
-    syncBuiltinESMExports();
-    for(const child of children)if(child.exitCode===null&&child.signalCode===null){const gone=new Promise(done=>child.once('exit',done));child.kill();await gone;}
-    server.closeAllConnections();
-    await new Promise(done=>server.close(done));
-    fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100});
-  }
-}
 const entry=(id:string,patch:Partial<MapIndexEntry>={}):MapIndexEntry=>({id,baseName:id,crc32:id.length*7919,fileSize:1000,polyWidth:3000,polyHeight:1200,
   polygonCount:400,limitViolationCount:0,parseWarningCount:0,spawnTeamCounts:{},polyTypeCounts:{},modeGroupId:'dm',...patch} as MapIndexEntry);
 const drawingRequest=(signal?:AbortSignal)=>({method:'POST',signal,headers:{'Content-Type':'application/json'},
   body:JSON.stringify({requestId:'request-1',mode:'ctf',seed:1,layout:'free'})});
 const stateOf=async (base:string)=>(await (await fetch(base)).json() as {state:string}).state;
-const until=async (true_:()=>boolean|Promise<boolean>)=>{for(let i=0;i<400&&!await true_();i++)await new Promise(done=>setTimeout(done,10));};
 /** Loads for ever and leaves when it is told to, as the real worker does. */
 const LOADING="process.stdin.on('data',text=>{if(String(text).includes('quit'))process.exit(0);});";
 
@@ -242,6 +217,31 @@ test('a worker that dies while it draws costs that drawing, and the next request
   });
 });
 
+test('a model that was changed from a terminal is drawn with at once, the worker with the old one goes',async()=>{
+  await withRouter(DRAWS.replace("fs.writeFileSync(path.join(__dirname,'asked.json'),line);","fs.appendFileSync(path.join(__dirname,'by.txt'),process.pid+' ');"),async (base,started,dir)=>{
+    drawingIn(dir);
+    const model=path.join(dir,'mapgen','model.json'),statuses:number[]=[];
+    const draw=async(n:number)=>{ statuses.push((await post(base+'/generate',{requestId:'request-'+n,mode:'symmetric',seed:n,layout:'free'})).status); };
+    await draw(1);
+    await draw(2);
+    assert.equal(started(),1);
+    const old=fs.readFileSync(model);
+    fs.renameSync(model,model+'.old');
+    fs.writeFileSync(model,JSON.stringify({version:1,created:'y',modes:{},lessons:[]}));
+    await draw(3);
+    await draw(4);
+    assert.equal(started(),2);
+    // Put back as it was, with its old time
+    fs.rmSync(model);
+    fs.renameSync(model+'.old',model);
+    assert.deepEqual(fs.readFileSync(model),old);
+    await draw(5);
+    assert.deepEqual([started(),statuses],[3,[200,200,200,200,200]]);
+    const by=fs.readFileSync(path.join(dir,'by.txt'),'utf8').trim().split(' ');
+    assert.deepEqual(by.map(pid=>[...new Set(by)].indexOf(pid)),[0,0,1,1,2]);
+  },withPictures('.'));
+});
+
 test('a training that has the card is told apart from a generator that does not work',async()=>{
   await withRouter(LOADING,async (base,started,dir)=>{
     const lock=acquireTrainingLock(dir);
@@ -254,28 +254,6 @@ test('a training that has the card is told apart from a generator that does not 
   });
 });
 
-/** Hands out the drawing of `drawingIn` for every variant and writes down what it was asked for. */
-const DRAWS="const fs=require('fs'),path=require('path');console.log(JSON.stringify({ready:true,device:'card'}));"+
-  "require('readline').createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.cmd==='quit')process.exit(0);"+
-  "fs.writeFileSync(path.join(__dirname,'asked.json'),line);const maps=[];"+
-  "for(let k=0;k<r.count;k++){const planes=path.join(r.out,r.id+'-'+k+'.planes');fs.copyFileSync(path.join(__dirname,'drawn.bin'),planes);"+
-  "maps.push({...JSON.parse(fs.readFileSync(path.join(__dirname,'drawn.json'))),planes,seed:r.seed+k,index:k,nearest:.2,layout:r.layout?.[k]?.name});}"+
-  "console.log(JSON.stringify({id:r.id,maps}));});";
-/** A hill with a rolling outline and shading, and two pictures over it. */
-function drawingIn(dir:string) {
-  const line=Array.from({length:101},(_,i)=>({x:8*i,y:100+30*Math.sin(i/12)}));
-  const ground=line.slice(1).flatMap((p,i)=>[[line[i],p,{x:p.x,y:300}],[line[i],{x:p.x,y:300},{x:line[i].x,y:300}]] as const)
-    .map(corners=>createPolygonFromPoints([...corners],{polyType:0}));
-  const frame={left:-32,top:0,width:216,height:88},n=frame.width*frame.height,planes=new Uint8Array(DRAWN_PLANE_COUNT*n);
-  planes.set(rasteriseMap({...createEmptyMap(),polygons:ground},frame,128)!.planes);
-  for(let i=0;i<n;i++)if(planes[i])for(const plane of [PLANE.red,PLANE.green,PLANE.blue])planes[plane*n+i]=120+Math.round(20*Math.sin(i%frame.width/4)*Math.sin(i/frame.width/4));
-  fs.writeFileSync(path.join(dir,'drawn.bin'),planes);
-  const prop=(file:string,x:number)=>({file,x,y:40,rotation:0,scaleX:1,scaleY:1,alpha:255,colour:[255,255,255],level:0,support:2});
-  fs.writeFileSync(path.join(dir,'drawn.json'),JSON.stringify({...frame,spawns:[[1,100,60]],props:[prop('sign.bmp',100),prop('tree.png',300)],colliders:[],
-    globals:{texture:'sand.bmp',uvScaleX:128,uvScaleY:128,skyTop:[9,9,9],skyBottom:[9,9,9],weather:1,steps:1,jet:77,grenades:1,medikits:1}}));
-}
-const post=(url:string,body?:unknown)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body??{})});
-const withPictures=(dir:string)=>({getResolver:()=>({findBestRenderFile:(_:string,name:string)=>({fullPath:path.join(dir,'picture.png'),diskName:name})})}) as unknown as Partial<SoldatMapScanner>;
 
 test('the last drawings are kept: another number of polygons, a barred picture and a picture need no new drawing',async t=>{
   t.mock.method(console,'warn',()=>{});
@@ -315,7 +293,7 @@ test('the last drawings are kept: another number of polygons, a barred picture a
     assert.ok(Buffer.from(await (await fetch(base+'/drawings/request-1-1/picture')).arrayBuffer()).equals(jpeg));
     assert.equal((await fetch(base+'/drawings/request-1-1/opened',{method:'POST'})).status,204);
     // A new start of the program finds them all.
-    const later=new KeptDrawings(path.join(dir,'drawings'));
+    const later=new KeptDrawings(path.join(dir,'last-drawings'));
     later.change('request-1-0',{savedAs:'ctf_ai_7'});
     assert.deepEqual(later.list().map(d=>[d.id,d.picture,d.opened,d.savedAs]),[['request-1-0',undefined,undefined,'ctf_ai_7'],['request-1-1',true,true,undefined]]);
 
@@ -349,6 +327,10 @@ test('only the last drawings are kept, inside the space they may take, and half 
     await narrow.keep(drawing('drawing-6','2026-12-26T10:00:00Z'),lists,noise());
     assert.deepEqual(narrow.list().map(d=>d.id),['drawing-5','drawing-6']);
     assert.throws(()=>narrow.open('drawing-2'),(error:Error&{status?:number})=>error.status===404&&/only the last 3/.test(error.message));
+    // The computer went off while the planes were on their way to the disk.
+    fs.truncateSync(path.join(dir,'drawing-5.planes.gz'),10);
+    assert.throws(()=>narrow.open('drawing-5'),{status:404});
+    assert.deepEqual(narrow.list().map(d=>d.id),['drawing-6']);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
 

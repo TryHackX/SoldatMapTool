@@ -53,8 +53,8 @@ function SceneryFields({item,value,change,uncertain}:{
       </div>
       <p className="text-[11px] leading-relaxed text-zinc-400">{t('These two descriptions scored almost equally. The scores are relative to all 39 classes. Choose another below if needed.')}</p>
     </div>}
-    <label className={caption}><span>{t('What does the artwork show?')}</span>
-      <select aria-label={t('What does the artwork show?')} className={field} value={value.label} onChange={e=>pickLabel(e.target.value as SceneryLabel)}>
+    <label className={caption}><span>{t('What does the picture show?')}</span>
+      <select aria-label={t('What does the picture show?')} className={field} value={value.label} onChange={e=>pickLabel(e.target.value as SceneryLabel)}>
         {labels.map(key=><option key={key} value={key}>{sceneryLabel(key)}</option>)}
       </select>
     </label>
@@ -155,18 +155,18 @@ export function SceneryReviewDialog({design,queue,model}:{
     <div className="flex max-h-[95dvh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-700 px-4 py-3">
         <div className="min-w-0 flex-[1_1_9rem]">
-          <h3 className="font-semibold text-sm text-white">{t(queue.uncertain?'Review uncertain artwork':'Correct the description')}</h3>
+          <h3 className="font-semibold text-sm text-white">{t(queue.uncertain?'Review pictures the AI is not sure about':'Correct the description')}</h3>
           <p className="break-all font-mono text-[11px] text-zinc-400" aria-live="polite">
             {name}{item&&' · '+item.width+'×'+item.height+' px'}
           </p>
         </div>
         {design.browseArtwork&&<button type="button" disabled={!!busy} className={button+' text-cyan-200'}
-          onClick={()=>request('catalogue')}>{t('Browse all artwork')}</button>}
+          onClick={()=>request('catalogue')}>{t('Look through all pictures')}</button>}
         {queue.names.length>1&&<div className="flex items-center gap-2">
-          <button type="button" aria-label={t('Previous artwork')} disabled={!!busy||!index}
+          <button type="button" aria-label={t('Previous picture')} disabled={!!busy||!index}
             className={button+' p-1.5'} onClick={()=>request(index-1)}><ChevronLeft size={16}/></button>
           <span className="font-mono text-[11px]">{(index+1).toLocaleString(locale)} / {queue.names.length.toLocaleString(locale)}</span>
-          <button type="button" aria-label={t('Next artwork')} disabled={!!busy||last}
+          <button type="button" aria-label={t('Next picture')} disabled={!!busy||last}
             className={button+' p-1.5'} onClick={()=>request(index+1)}><ChevronRight size={16}/></button>
         </div>}
         <button type="button" aria-label={t('Close')} className="ml-auto p-1.5 text-zinc-300 hover:text-white" disabled={!!busy} onClick={()=>request('close')}><X size={18}/></button>
@@ -179,12 +179,12 @@ export function SceneryReviewDialog({design,queue,model}:{
           <div className="min-w-0 space-y-3">
             <p className="break-all text-[11px] text-cyan-200">
               {human?t('My correction'):item.learnedFrom?t('Learned from {file}',{file:item.learnedFrom}):
-                item.inspected?t('Reviewed in the audit'):queue.uncertain?t('Current catalogue label'):t('AI suggestion')}
+                item.inspected?t('Reviewed before'):queue.uncertain?t('Description now'):t('AI suggestion')}
               {' · '}{sceneryLabel(item.label)}
             </p>
             <SceneryFields item={item} value={value} change={change} uncertain={queue.uncertain}/>
           </div>
-        </fieldset>:<p role="alert" className="p-4 text-amber-300">{t('This file is no longer available in the catalogue.')}</p>}
+        </fieldset>:<p role="alert" className="p-4 text-amber-300">{t('This file is no longer on the list.')}</p>}
       </div>
       <div className="space-y-2 border-t border-zinc-700 bg-zinc-950/50 px-4 py-3">
         {confirm!==undefined?<div role="alert" className="flex flex-wrap items-center gap-2">
@@ -196,17 +196,17 @@ export function SceneryReviewDialog({design,queue,model}:{
           <div role="status" className="text-[11px] text-zinc-400">
             {busy?t(busy==='reload'?'Loading…':'Saving locally…'):
             conflict?<div className="flex items-center gap-2 text-amber-300">
-              <span>{t(feedback==='conflict'?'The file or its corrections changed. Reload to review the latest version.':'Could not reload the catalogue.')}</span>
+              <span>{t(feedback==='conflict'?'The file or its corrections changed. Reload to review the latest version.':'Could not read the list of pictures again.')}</span>
               <button type="button" className="text-cyan-200 underline" onClick={()=>void reload()}>{t('Reload')}</button></div>:
             feedback==='failed'?<span className="text-amber-300">{problem??t('Could not save this correction. Try again.')}</span>:
             feedback?<span className="text-emerald-300">{t(feedback==='saved'?'Correction saved.':
-              feedback==='reset'?'AI settings restored.':'Catalogue updated.')}</span>:
-            queue.uncertain?t('Skip hides the artwork in this tab until the next visual training. No label is saved.'):
+              feedback==='reset'?'AI settings restored.':'The list was read again.')}</span>:
+            queue.uncertain?t('A skipped picture does not come up in this tab until the next training of the pictures. Nothing is saved.'):
             t('The correction applies immediately. The next visual training can use it for similar graphics.')}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {queue.uncertain&&!human&&<button type="button" className={button} disabled={!!busy}
-              onClick={()=>request('skip')}>{t('Skip artwork')}</button>}
+              onClick={()=>request('skip')}>{t('Skip the picture')}</button>}
             {human&&<button type="button" className="inline-flex items-center gap-1 text-zinc-300 hover:text-white" onClick={()=>request('reset')}
               disabled={!!busy||conflict}><RotateCcw size={13}/>{t('Restore AI settings')}</button>}
             <div className="ml-auto flex flex-wrap gap-2">

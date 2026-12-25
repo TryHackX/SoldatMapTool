@@ -1,13 +1,18 @@
 /** What the New map dialog and the server say to each other about the Map AI. */
-import { EXTRA_NAMES, RECOGNITION_MODES } from '../trainingLabels';
+import { MODE_NAMES, RECOGNITION_MODES } from '../trainingLabels';
+import type { EditorPrefabElementBundle } from '../apiTypes';
+import type { MirrorAxis } from '../mirrorAxis';
 import type { AssembleReport } from './assemble';
+import type { MapDecoration } from './decorate';
+import type { RasterFrame } from './raster';
+import type { DrawnPart, DrawnWindow } from './redraw';
+import type { CheckedDrawing, DrawingCheck } from './drawingCheck';
 
 /** Game modes the Map AI can be asked for, in the order of the training categories. */
 export const MAP_AI_MODES=RECOGNITION_MODES;
 export type MapAiMode=typeof MAP_AI_MODES[number];
 export const MAP_AI_MODE_NAMES:Record<MapAiMode,string>={
-  ctf:'CTF · Capture the Flag',symmetric:'DM · Deathmatch',climb:'Climb',trenchwars:'Trenchwars',other:'Other',
-  rscs:'RSCS · Counter-Strike',...EXTRA_NAMES,
+  ...MODE_NAMES,ctf:'CTF · Capture the Flag',symmetric:'DM · Deathmatch',rscs:'RSCS · Counter-Strike',
 };
 /** File name prefix suggested for a new map of each mode. */
 export const MAP_AI_PREFIX:Record<MapAiMode,string>={
@@ -21,6 +26,14 @@ export const defaultMapAiFileName=(mode:MapAiMode,seed:number)=>(MAP_AI_PREFIX[m
 export const MAP_AI_FEW_MAPS=120;
 /** Below this the mode is not offered: the network has nothing to go by. */
 export const MAP_AI_MIN_MAPS=24;
+/** Fewer rated maps than this make "in the style of my highest-rated maps" a style of a handful of maps. */
+export const MAP_AI_TASTE_MIN=20;
+/** Extra lessons in one mode can only be judged on at least this many maps that no network has learned from. They
+ * are kept when the loss on those is at most this share of the shared network's. */
+export const MAP_AI_LESSON_MAPS=25;
+export const MAP_AI_LESSON_BETTER=.98;
+/** With fewer test maps than this a number says little. */
+export const MAP_AI_FEW_TESTED=15;
 
 export type MapAiSize='auto'|'small'|'medium'|'large'|[number,number];
 /** Sides of the canvases the map network draws on, in cells of 32 world units (flow.py, SIDES). */
@@ -95,6 +108,45 @@ export const MAP_AI_NEAR_COPY=.035;
 export interface MapAiResult { maps:MapAiMap[]; seconds:number; device:string }
 export interface MapAiProgress { stage:string; done:number; total:number }
 
+export const DECORATE_AMOUNTS=['little','normal','much'] as const;
+export type DecorateAmount=typeof DECORATE_AMOUNTS[number];
+/** POST /api/editor/map-ai/decorate: scenery, colliders and kits for the map that is open in the editor. */
+export interface DecorateRequest extends Pick<MapAiRequest,'requestId'|'mode'|'seed'> {
+  amount:DecorateAmount;
+  /** The map as it is now, saved or not. */
+  pmsBase64:string;
+  /** Both halves are edited: only what belongs on the left one is wanted, and it needs room for its mirror images. */
+  mirror?:MirrorAxis;
+}
+/** The pieces lie where they belong on the map. Nothing of the map comes back. */
+export interface Decorated extends Pick<MapDecoration,'owners'>,Pick<MapAiResult,'seconds'|'device'> {
+  bundle:Pick<EditorPrefabElementBundle,'props'|'colliders'|'spawns'>;
+}
+
+/** How much of the present ground a part keeps that is drawn again: nothing, its broad shapes, or its outlines. */
+export const REDRAW_KEEPS=[0,.1,.3] as const;
+/** The most corners of the outline of a part. */
+export const REDRAW_CORNERS=400;
+/** POST /api/editor/map-ai/redraw: a part of the map that is open in the editor drawn anew. */
+export interface RedrawRequest extends Pick<MapAiRequest,'requestId'|'mode'|'seed'>,Pick<DecorateRequest,'pmsBase64'> {
+  keep:typeof REDRAW_KEEPS[number];
+  /** The outline of the part. */
+  part:[number,number][];
+  /** Scenery and spawn points in the part that stay as they are, by their places in the lists of the map. */
+  stay:{props:number[];spawns:number[]};
+}
+/** What was drawn. The page puts it into its map (redrawPart). */
+export interface Redrawn extends Pick<DrawnPart,'props'|'colliders'|'spawns'>,Pick<MapAiResult,'seconds'|'device'> {
+  seed:number; frame:RasterFrame;
+  /** The planes around the part (cutDrawing). */
+  window:DrawnWindow['window']; planes:string;
+  /** The size of each picture that is on this computer, by the name in `props`, and the pictures that stay out of generated maps. */
+  sizes:Record<string,{width:number;height:number}>; barred:string[];
+  /** The ground of the map is a drawing already, so with this part it is still one: POST /redraw/taken says so when the part
+   * is taken, and no training learns from it. */
+  drawing?:true;
+}
+
 /** The server keeps this many drawings, and no more of them than fit this many bytes. */
 export const MAP_AI_KEPT={drawings:20,bytes:1024**3};
 /** A drawing the server keeps, without its map. */
@@ -110,11 +162,50 @@ export interface MapAiDrawing extends Pick<MapAiMap,'seed'|'nearest'|'layoutOf'|
   picture?:boolean;
   /** It was opened in the editor, and the name it was last saved under. */
   opened?:boolean; savedAs?:string;
+  /** Can its map be played through? It holds for the level of polygons it names. */
+  check?:DrawingCheck;
+  /** Of a drawing of the gallery: when the model was trained that drew it, and when it was thrown out. */
+  model?:string; deleted?:string;
 }
 /** GET /api/editor/map-ai/drawings, oldest first. */
 export interface MapAiDrawings { drawings:MapAiDrawing[] }
 /** POST /api/editor/map-ai/drawings/:id/map: a kept drawing made into a map again. */
 export interface MapAiAssembled { pmsBase64:string; report:AssembleReport; detail:MapAiDetail }
+/** POST /api/editor/map-ai/drawings/:id/check answers when the map was looked over, and null for a drawing that is gone
+ * or a mode in which nothing can be said. */
+export type MapAiChecked=CheckedDrawing|null;
+
+/** The most maps of one order for the gallery, and the space its drawings may take at first, in GB. */
+export const GALLERY_MOST=200, GALLERY_ROOM=2;
+/** POST /api/editor/map-ai/gallery/order: maps to draw one after another, of all `modes` in turn. */
+export interface GalleryOrder extends Pick<MapAiRequest,'layout'|'layoutDetail'|'detail'|'scenery'> { modes:MapAiMode[]; count:number }
+export interface GalleryDrawing extends MapAiDrawing {
+  /** The owner's stars for the drawing. No training reads them. */
+  stars?:number;
+}
+/** Why the gallery does not draw although it is not paused: a training has the graphics card, its space is used up, no
+ * model is installed, or Python is missing. */
+export type GalleryHold='training'|'room'|'model'|'python';
+export interface GalleryState {
+  /** The orders since the queue was empty last: maps in all and those that are done. */
+  total:number; done:number;
+  paused:boolean; hold?:GalleryHold;
+  /** What it was paused for by itself. */
+  problem?:string;
+  /** The map that is drawn now. */
+  now?:{mode:MapAiMode;progress?:MapAiProgress};
+  /** Space of the drawings, those in the bin included, and how much they may take. */
+  bytes:number; most:number;
+  drawings:number;
+  /** Of these, the ones without stars. */
+  unrated:number;
+  /** Changes with every drawing that comes or goes, and with every change of one. */
+  change:number;
+}
+/** A line of the table: how the owner rated the drawings of one kind. */
+export interface GalleryScore { of:'mode'|'layout'|'closeness'|'model'; name:string; mode?:MapAiMode; rated:number; average:number; good:number }
+/** GET /api/editor/map-ai/gallery/drawings, newest first. The scores also count rated drawings that were thrown out. */
+export interface GalleryDrawings { drawings:GalleryDrawing[]; scores:GalleryScore[]; change:number }
 /** POST /api/editor/map-ai/sources: what a library map can be used for. `problem`: why it cannot be followed, or with
  * `near` in the request why no map can stay close to it. */
 export interface MapAiSourceFacts { mapId:string; mode:MapAiMode; problem?:string }
@@ -131,30 +222,55 @@ export interface MapAiModelInfo {
   pictures?:number;
   textures?:number;
   scores?:{kind:number;edge:number;overlap:number;colour:number;flow:number;objects?:number};
+  /** The scores of the two long networks for every mode, on maps they never learned from. */
+  tested?:Partial<Record<MapAiMode,{maps:number;terrain?:number;scenery?:number}>>;
+  /** How the two long networks got on in this training (learning.ts). */
+  curves?:Partial<Record<'terrain'|'scenery',LearningCurve>>;
   /** This model beside the one it replaced. */
   compared?:MapAiCompared;
+  /** The extra lessons the map network had in single modes, and the last ones of a mode that brought nothing. */
+  lessons?:Partial<Record<MapAiMode,MapAiLesson>>;
+  tried?:Partial<Record<MapAiMode,MapAiLesson>>;
 }
+/** Looks at a network during its training: seconds, loss on maps it never learned from, loss on as many it learns from. */
+export type LearningCurve=[number,number,number][];
+/** Extra lessons in one mode: the loss on `maps` test maps of the mode with the shared network and after the lessons. */
+export interface MapAiLesson { at:string; maps:number; shared:number; now:number }
 /** A new network and the installed one, scored on the same maps that neither learned from. `outlines`
  * is a share of pixels that are right; for all others lower is better. */
 export interface MapAiComparison { maps:number; installed:number; now:number;
   modes?:Partial<Record<MapAiMode,{maps:number;installed:number;now:number}>> }
 export type MapAiPart='outlines'|'colours'|'terrain'|'scenery';
 export type MapAiCompared=Partial<Record<MapAiPart,MapAiComparison>>;
-/** A training that came out worse than the installed model. Nothing is installed and nothing is lost
- * until the owner decides. `autoencoder`: it stopped after the first network. `publish`: all three
- * networks are ready to be installed. */
-export interface MapAiRefused { at:string; stage:'autoencoder'|'publish'; worse:MapAiPart[]; compared:MapAiCompared }
+/** A training that stopped after its first network, because that came out worse than the installed one. Nothing is
+ * lost until the owner decides whether it goes on. */
+export interface MapAiRefused { at:string; worse:MapAiPart[]; compared:MapAiCompared }
+/** The same seed and the same layout map drawn by the installed model and by the new one (`mapAiPairFile`). */
+export interface MapAiPair { mode:MapAiMode; seed:number; layoutOf?:string }
+export const mapAiPairFile=({mode,seed}:MapAiPair,side:'old'|'new')=>mode+'-'+seed+'-'+side+'.jpg';
+/** A finished model that waits until the owner takes it or keeps the installed one. `worse`: the parts that tested
+ * clearly worse than those of the installed model. */
+export interface MapAiWaiting extends Pick<MapAiModelInfo,'created'|'hours'|'curves'> { worse:MapAiPart[]; compared:MapAiCompared; pairs:MapAiPair[] }
+/** The model that can be put in place of the installed one: the one before it, or a newer one the owner did not take
+ * or took back. */
+export interface MapAiOther extends Pick<MapAiModelInfo,'created'|'hours'> { newer:boolean }
 /** How the networks of a training start. `continue`: the two long ones from the installed ones. `full`: from
  * scratch, but the installed autoencoder stays while it fits the library. `clean`: all from scratch. */
 export type MapAiRun='continue'|'full'|'clean';
+/** What the panel can ask for: a training, going on with one, the answer about one that waits, extra lessons, or the
+ * installed model and the other one trading places. */
+export const MAP_AI_JOBS=['continue','clean','full','resume','accept','install','swap','lesson'] as const;
+export type MapAiJob=typeof MAP_AI_JOBS[number];
 /** A training that was stopped or cut short and can go on. */
 export interface MapAiUnfinished {
   /** When its maps and ratings were read. */
   at:string;
   run:MapAiRun;
+  /** The mode, when it gives extra lessons. */
+  lesson?:MapAiMode;
   /** The stage it goes on with, how much of it is saved and how long it is in all, in seconds (0 when
-   * unknown). Without it everything is trained and only has to be installed. */
-  step?:{name:'autoencoder'|'encode'|'flow'|'objects';done:number;total:number};
+   * unknown). Without it everything is trained, and only the drawings to compare are missing. */
+  step?:{name:'autoencoder'|'encode'|'flow'|'objects'|'lesson';done:number;total:number};
   /** Maps whose rating, category or exclusion the owner changed since then. */
   changed?:number;
   /** Size of its files. */
@@ -173,6 +289,23 @@ export interface MapAiStatus {
 export const validDrawingId=(id:unknown):id is string=>typeof id==='string'&&/^[A-Za-z0-9_-]{8,72}$/.test(id);
 const validSource=(source:MapAiSource|null)=>!!source&&typeof source==='object'&&(source.drawing===undefined?
   typeof source.mapId==='string'&&source.mapId.length>0&&source.mapId.length<=260:source.mapId===undefined&&validDrawingId(source.drawing));
+export function validGalleryOrder(value:unknown):value is GalleryOrder {
+  const order=value as GalleryOrder;
+  return Array.isArray(order?.modes)&&order.modes.length>0&&new Set(order.modes).size===order.modes.length&&
+    Number.isInteger(order.count)&&order.count>=1&&order.count<=GALLERY_MOST&&
+    order.modes.every(mode=>validMapAiRequest({...order,modes:undefined,count:1,requestId:'an-order',mode,seed:0}));
+}
+export function validDecorateRequest(value:unknown):value is DecorateRequest {
+  const r=value as DecorateRequest,m=r?.mirror;
+  return validMapAiRequest(r&&{requestId:r.requestId,mode:r.mode,seed:r.seed})&&DECORATE_AMOUNTS.includes(r.amount)&&typeof r.pmsBase64==='string'&&!!r.pmsBase64&&
+    (m===undefined||!!m&&['upright','level','turn'].includes(m.kind)&&Number.isFinite(m.x)&&Number.isFinite(m.y));
+}
+export function validRedrawRequest(value:unknown):value is RedrawRequest {
+  const r=value as RedrawRequest,places=(list:unknown)=>Array.isArray(list)&&list.every(n=>Number.isInteger(n)&&n>=0);
+  return validMapAiRequest(r&&{requestId:r.requestId,mode:r.mode,seed:r.seed})&&typeof r.pmsBase64==='string'&&!!r.pmsBase64&&REDRAW_KEEPS.includes(r.keep)&&
+    Array.isArray(r.part)&&r.part.length>=3&&r.part.length<=REDRAW_CORNERS&&r.part.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))&&
+    places(r.stay?.props)&&places(r.stay?.spawns);
+}
 export const validMapAiDetail=(detail:unknown):detail is MapAiDetail=>typeof detail==='string'&&Object.hasOwn(MAP_AI_POLYGONS,detail);
 
 export function validMapAiRequest(value:unknown):value is MapAiRequest {

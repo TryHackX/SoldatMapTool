@@ -41,7 +41,7 @@ export function canvasToBlob(
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
-        if (!blob) reject(new Error(t('Could not encode the image from the canvas.')));
+        if (!blob) reject(new Error(t('Could not write the picture to a file.')));
         else resolve(blob);
       },
       mimeType,
@@ -130,7 +130,7 @@ async function prepare(map: PmsMapData, settings: PictureLook, { card, signal }:
   try {
     const sprites = anyOverlay(settings.layers) ? await loadSoldatObjectSprites() : null;
     if (!(await glRenderer.loadMap(map, { preferClassicBmp: settings.layers.preferClassicBmp }))) {
-      throw new Error(t('Could not load the map onto the GPU (WebGL2 context lost).'));
+      throw new Error(t('Could not load the map onto the graphics card. Try again.'));
     }
     if (signal?.aborted) {
       throw new DOMException(t('Export cancelled.'), 'AbortError');
@@ -141,7 +141,7 @@ async function prepare(map: PmsMapData, settings: PictureLook, { card, signal }:
       // Asked after a picture was encoded too: a browser may report a lost context only after the running work has ended
       requireContext: () => {
         if (glRenderer.isContextLost()) {
-          throw new Error(t('WebGL2 context lost while rendering — the screenshot was not saved.'));
+          throw new Error(t('The graphics card stopped while the picture was drawn, so it was not saved. Try again.'));
         }
       },
     };
@@ -242,11 +242,11 @@ export async function generateFullSizeScreenshot(
   try {
     // Case A: Single-pass GPU export (up to 4096 x 4096)
     if (outWidth <= SINGLE_PASS_LIMIT && outHeight <= SINGLE_PASS_LIMIT) {
-      onProgress?.(0.45, t('Rendering the full view ({w} × {h} px)...', { w: outWidth, h: outHeight }));
+      onProgress?.(0.45, t('Drawing the whole map ({w} × {h} px)...', { w: outWidth, h: outHeight }));
 
       const finalCanvas = drawWhole(easel, map, mapBaseName, { world, width: outWidth, height: outHeight }, settings);
 
-      onProgress?.(0.8, t('Encoding the image file...'));
+      onProgress?.(0.8, t('Writing the picture to a file...'));
       const mime =
         settings.format === 'jpeg'
           ? 'image/jpeg'
@@ -267,7 +267,7 @@ export async function generateFullSizeScreenshot(
 
     onProgress?.(
       0.1,
-      t('Starting tiled rendering of a large map ({w} × {h} px, {tiles} tiles)...', {
+      t('Drawing a large map in tiles ({w} × {h} px, {tiles} tiles)...', {
         w: outWidth,
         h: outHeight,
         tiles: totalTiles,
@@ -290,7 +290,7 @@ export async function generateFullSizeScreenshot(
     });
     const startData = await startRes.json().catch(() => ({}));
     if (!startRes.ok) {
-      throw new Error(startData.error || t('Failed to start the tile session on the server.'));
+      throw new Error(startData.error || t('Could not start drawing the picture in tiles.'));
     }
     const sessionId: string = startData.sessionId;
     tileSessionId = sessionId;
@@ -381,13 +381,13 @@ export async function generateFullSizeScreenshot(
           }
         );
         if (!tileRes.ok) {
-          throw new Error(t('Failed to save tile ({x}, {y}).', { x: cx, y: ry }));
+          throw new Error(t('Could not save tile ({x}, {y}).', { x: cx, y: ry }));
         }
 
         tileIdx++;
         onProgress?.(
           0.12 + 0.76 * (tileIdx / totalTiles),
-          t('Rendering tile {n} / {total} ({w} × {h} px)...', {
+          t('Drawing tile {n} / {total} ({w} × {h} px)...', {
             n: tileIdx,
             total: totalTiles,
             w: outWidth,
@@ -410,7 +410,7 @@ export async function generateFullSizeScreenshot(
     tileSessionId = null; // finalize always consumes the session on the server
     if (!finRes.ok) {
       const errJson = await finRes.json().catch(() => ({}));
-      throw new Error(errJson.error || t('Failed to assemble the final 100% image.'));
+      throw new Error(errJson.error || t('Could not put the full-size picture together.'));
     }
     return { ...(await finRes.json()), width: outWidth, height: outHeight };
   } finally {

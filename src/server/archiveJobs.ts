@@ -144,20 +144,20 @@ export function createArchiveJobs(cache:string,exportsDir:string,soldatRoot:()=>
       else if(!ended)job.progress=message.progress;
     });
     proc.once('error',e=>finish({status:'failed',error:e.message}));
-    proc.once('exit',code=>finish({status:'failed',error:`Archive worker stopped (${code})`}));
+    proc.once('exit',code=>finish({status:'failed',error:`The work on the archive stopped suddenly (code ${code}). Start it again.`}));
     proc.send({job,work:path.join(dir(job.id),'work'),target:path.join(exportsDir,job.id),soldatRoot:soldatRoot(),leftOut});
   }
   router.use((_req,_res,next)=>{initialise();next();});
   router.get('/jobs/current',(_req,res)=>{res.json(current&&shown(current));});
   router.post('/jobs',async(req,res,next)=>{
     try{
-      if(typeof req.body?.source!=='string'||!path.isAbsolute(req.body.source)) {res.status(400).json({error:'Choose an absolute archive directory.'});return;}
+      if(typeof req.body?.source!=='string'||!path.isAbsolute(req.body.source)) {res.status(400).json({error:'Enter the full path of the archive folder.'});return;}
       const source=await fs.promises.realpath(req.body.source).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return null;throw e;});
       if(!source){res.status(400).json({error:`Folder does not exist: ${req.body.source}`});return;}
       if(!(await fs.promises.stat(source)).isDirectory()){res.status(400).json({error:'Expected a folder.'});return;}
       const includeLoose=req.body.includeLoose!==false,includeArchives=req.body.includeArchives!==false;
       if(!includeLoose&&!includeArchives){res.status(400).json({error:'Select loose files or archives.'});return;}
-      if(isInside(source,cache)||isInside(cache,source)||isInside(source,exportsDir)){res.status(400).json({error:'Choose a source separate from the working and output directories.'});return;}
+      if(isInside(source,cache)||isInside(cache,source)||isInside(source,exportsDir)){res.status(400).json({error:'Choose a source folder that is not the working folder or the output folder of the program.'});return;}
       const leftOut=await leftOutMaps?.();
       if(child){res.status(409).json({error:'An archive job is running.'});return;}
       if(current?.status==='ready') void discard(current);
@@ -203,7 +203,7 @@ export function createArchiveJobs(cache:string,exportsDir:string,soldatRoot:()=>
     const job=read(req.params.id);
     if(!job?.summary){res.sendStatus(404);return;}
     const file=reportFile(job,'review.csv');
-    if(!file){res.status(404).json({error:'No review CSV for this analysis. Run a new archive analysis.'});return;}
+    if(!file){res.status(404).json({error:'This analysis has no list of maps to look at. Analyse the archive again.'});return;}
     res.type('text/csv; charset=utf-8').download(file,'archive-review.csv');
   });
   router.get('/jobs/:id/left-out.csv',(req,res)=>{

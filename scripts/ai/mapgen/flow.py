@@ -304,7 +304,7 @@ def update_average(average, model, decay):
 
 @torch.no_grad()
 def sample(net, canvas, sizes, mode, taste, symmetry, *, steps=48, guidance=3., generator=None, amp=False,
-           start=None, start_time=0., style=None, layout=None, coarse=4, layout_until=.8, noise_scale=1.):
+           start=None, start_time=0., style=None, layout=None, coarse=4, layout_until=.8, noise_scale=1., known=None, free=None):
     """Integrate from noise to data with Heun's method. Returns normalised latents [B, 16, H, W].
 
     style: optional [B, 32]. Guidance sharpens the mode, the taste and the symmetry; the style and
@@ -321,6 +321,10 @@ def sample(net, canvas, sizes, mode, taste, symmetry, *, steps=48, guidance=3., 
     bilinearly, which blends neighbouring blocks near their borders. Where the
     ground lies at the scale of `coarse` cells (128 world units for 4) then comes from the layout
     map, and every shape below that scale is drawn anew.
+
+    known, free: optional normalised latents of a map on the same canvas, and [1, 1, H, W] between 0 and 1: how much of a
+    cell is drawn. After every step the rest of it is the straight path from the drawing's own noise to that map, so the
+    drawing goes on from what stands around it.
 
     noise_scale: the spread of the noise the drawing starts from. Below 1 the drawing keeps closer
     to what is usual for its mode: calmer outlines and fewer loose pieces, and less variety.
@@ -345,7 +349,10 @@ def sample(net, canvas, sizes, mode, taste, symmetry, *, steps=48, guidance=3., 
             return x
         return x + broad((1 - t) * noise + t * layout) - broad(x)
 
-    x = keep_layout(x, times[0])
+    def keep_known(x, t):
+        return x if known is None else free * x + (1 - free) * ((1 - t) * noise + t * known)
+
+    x = keep_known(keep_layout(x, times[0]), times[0])
 
     def velocity(x, t):
         time_ = torch.full((n,), t, device=device)
@@ -367,5 +374,5 @@ def sample(net, canvas, sizes, mode, taste, symmetry, *, steps=48, guidance=3., 
         else:
             v1 = velocity(x + (t1 - t0) * v0, t1)
             x = x + (t1 - t0) * .5 * (v0 + v1)
-        x = keep_layout(x, t1)
+        x = keep_known(keep_layout(x, t1), t1)
     return x

@@ -317,7 +317,7 @@ export async function bakeSceneryTiles(
   const glRenderer = new SoldatWebGLRenderer(glCanvas, { transparentCanvas: true, textureCacheBudgetMB: 0 });
   const tiles: BakedTile[] = [];
   const throwIfAborted = () => {
-    if (signal?.aborted) throw new DOMException(t('Optimization cancelled.'), 'AbortError');
+    if (signal?.aborted) throw new DOMException(t('Merging cancelled.'), 'AbortError');
   };
 
   try {
@@ -348,7 +348,7 @@ export async function bakeSceneryTiles(
         propFilter: (_p, idx) => allowedSet.has(idx),
       });
       if (!applied) {
-        throw new Error(t('Could not load the sceneries on the GPU (WebGL2 context lost).'));
+        throw new Error(t('Could not load the sceneries onto the graphics card. Try again.'));
       }
 
       const layerVis: RenderLayerVisibility = {
@@ -367,7 +367,7 @@ export async function bakeSceneryTiles(
       if (!groupTiles) {
         throw new Error(
           t(
-            "The {layer} layer #{run} needs more than {max} tiles at {ss}× quality (the map would exceed the game's scenery limit) — choose a lower quality or 4096 px tiles.",
+            "The {layer} layer #{run} needs more than {max} tiles at {ss}× quality, and the map would be over the scenery limit of the game. Choose a lower quality or 4096 px tiles.",
             { layer: levelLabel, run: grp.runIndex, max: MAX_BAKE_TILES, ss: supersample }
           )
         );
@@ -431,7 +431,7 @@ export async function bakeSceneryTiles(
     }
     // A browser may report a lost context only after the running work has ended
     await new Promise((r) => setTimeout(r, 0));
-    if (glRenderer.isContextLost()) throw new Error(t('WebGL2 context lost while rendering a layer.'));
+    if (glRenderer.isContextLost()) throw new Error(t('The graphics card stopped while a layer was drawn. Try again.'));
   } finally {
     glRenderer.destroy(true);
   }
@@ -653,7 +653,7 @@ export async function buildOptimizePreview(
   onProgress?: (progress0to1: number, statusText: string) => void,
   signal?: AbortSignal
 ): Promise<OptimizePreview> {
-  onProgress?.(0.05, t('Analyzing the layers and the scenery draw order...'));
+  onProgress?.(0.05, t('Analysing the layers and the scenery draw order...'));
   const plan = await fetchOptimizePlan(mapId, options, signal);
   const tiles = await bakeSceneryTiles(mapData, plan, options, onProgress, signal);
 
@@ -696,7 +696,7 @@ export async function executeSceneryOptimization(
   commit?: { overwritePolicy?: OverwritePolicy; skipRescan?: boolean; expectedOutputPath?: string }
 ): Promise<{ result: OptimizeSaveResponse; meta: IndexMetaResponse }> {
   if (signal?.aborted) {
-    throw new DOMException(t('Optimization cancelled.'), 'AbortError');
+    throw new DOMException(t('Merging cancelled.'), 'AbortError');
   }
 
   let plan: MapOptimizePlanResponse;
@@ -704,7 +704,7 @@ export async function executeSceneryOptimization(
   if (prebaked) {
     ({ plan, tiles } = prebaked);
   } else {
-    onProgress?.(0.05, t('Analyzing the layers and the scenery draw order...'));
+    onProgress?.(0.05, t('Analysing the layers and the scenery draw order...'));
     plan = await fetchOptimizePlan(mapId, options, signal);
     tiles = await bakeSceneryTiles(mapData, plan, options, onProgress, signal);
   }
@@ -717,11 +717,11 @@ export async function executeSceneryOptimization(
 
   try {
     for (let i = 0; i < tiles.length; i++) {
-      if (signal?.aborted) throw new DOMException(t('Optimization cancelled.'), 'AbortError');
+      if (signal?.aborted) throw new DOMException(t('Merging cancelled.'), 'AbortError');
       const { png, ...meta } = tiles[i];
       onProgress?.(
         0.84 + 0.1 * (i / Math.max(1, tiles.length)),
-        t('Uploading layer {index} / {total} ({file})...', { index: i + 1, total: tiles.length, file: meta.tileFileName })
+        t('Saving layer {index} / {total} ({file})...', { index: i + 1, total: tiles.length, file: meta.tileFileName })
       );
       const q = new URLSearchParams({ meta: JSON.stringify(meta) });
       const res = await fetch(
@@ -730,7 +730,7 @@ export async function executeSceneryOptimization(
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || t('Could not upload layer {file}.', { file: meta.tileFileName }));
+        throw new Error(data.error || t('Could not save layer {file}.', { file: meta.tileFileName }));
       }
     }
 
@@ -757,7 +757,7 @@ export async function executeSceneryOptimization(
     if (options.destination === 'soldat_maps' && !commit?.skipRescan) {
       clearSoldatAssetCache();
     }
-    onProgress?.(1.0, t('Scenery optimization finished!'));
+    onProgress?.(1.0, t('The layers are merged.'));
     return saveData;
   } catch (err) {
     fetch(`/api/workshop/optimize-session/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }).catch(

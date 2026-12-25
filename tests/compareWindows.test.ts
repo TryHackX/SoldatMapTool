@@ -2,16 +2,19 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { graphics, turnWheel } from './graphicsCard';
 import { act, all, click, get, press, render, serve, settle } from './dom';
-import { createElement, useRef, useState } from 'react';
+import { createElement, useState } from 'react';
 import { LibraryToolsModal } from '../src/client/components/LibraryToolsModal';
 import type { RandomName } from '../src/shared/apiTypes';
 import { CompareWindow } from '../src/client/components/NearCopyCompare';
 import { SelectedPairs } from '../src/client/components/SelectedMapsCompare';
-import { UndoBar, type LibraryNote } from '../src/client/components/UndoBar';
+import { UndoBar } from '../src/client/components/UndoBar';
+import { changeAreas } from '../src/client/utils/changeAreas';
 import { afterDecision, firstPair, lastPair, stepPair } from '../src/client/utils/comparePairs';
+import { pairFrames } from '../src/client/utils/stageCamera';
 import { clearClientMapCaches } from '../src/client/utils/mapCache';
 import { SoldatWebGLRenderer } from '../src/client/renderer/SoldatWebGLRenderer';
 import { useModalDismiss } from '../src/client/utils/useModalDismiss';
+import { useUndoSteps } from '../src/client/utils/useUndoSteps';
 import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import type { PmsMapData } from '../src/shared/pmsParser';
 import { hasRandomEnding, nameInAdvance, namesInAdvance } from '../src/shared/mapNames';
@@ -86,6 +89,7 @@ async function openTools(t: TestContext, { groups = [], hidden = 0, answers = {}
       ...(url.searchParams.get('all') && { all: true }), groups: structuredClone(groups) }),
     'GET /api/library/near-copies/compare': { score: 1, terrain: 1, scenery: 1, mirrored: false, identicalBytes: false, shared: 1, alike: true, differences: [] },
     'POST /api/library/near-copies/now': { gone: [], records: {} },
+    'POST /api/library/near-copies/kinds': (body: unknown) => ({ kinds: (body as { pairs: unknown[] }).pairs.map(() => ({})) }),
     'POST /api/library/near-copies/decide': { ok: true },
     'POST /api/library/training/estimates': { estimates: {} },
     'POST /api/library/delete': (body: unknown) => {
@@ -104,10 +108,10 @@ async function openTools(t: TestContext, { groups = [], hidden = 0, answers = {}
   }) as typeof fetch;
   t.after(server.restore);
   function Program({ open }: { open: boolean }) {
-    const [note, setNote] = useState<LibraryNote | null>(null), [undone, setUndone] = useState(0), undoLast = useRef<(() => void) | undefined>(undefined);
-    return [createElement(LibraryToolsModal, { key: 'tools', open, initialTab: 'near', libraryReady: true, similarity: {} as never, undone, onClose() {}, onMetaUpdated() {}, onStep: setNote,
-      onMapsRemoved: (gone: string[], _partial: boolean, { undo }) => setNote({ text: 'Deleted ' + gone.join(), undo }), onUndo: note?.undo ? () => undoLast.current?.() : undefined }),
-    note && createElement(UndoBar, { key: 'bar', note, undoRef: undoLast, onClose() {}, onUndone: () => { setUndone((n) => n + 1); setNote(null); } })];
+    const [undone, setUndone] = useState(0), steps = useUndoSteps(() => setUndone((n) => n + 1));
+    return [createElement(LibraryToolsModal, { key: 'tools', open, initialTab: 'near', libraryReady: true, similarity: {} as never, undone, depth: steps.depth, onClose() {}, onMetaUpdated() {}, onStep: steps.note,
+      onMapsRemoved: (gone: string[], _partial: boolean, { undo }) => steps.note({ text: 'Deleted ' + gone.join(), undo }), onUndo: steps.last && (() => void steps.undo()) }),
+    createElement(UndoBar, { key: 'bar', steps })];
   }
   const page = await render(createElement(Program, { open: true }));
   await settle();
@@ -162,7 +166,11 @@ test('the kept map stays on its side, up and down go through the pairs, and one 
   assert.deepEqual(sent('/delete').map((body) => (body as { mapIds: string[] }).mapIds), [['a'], ['d']]);
   assert.equal(pair(), 'x | y');
   await key('Backspace');
-  assert.deepEqual([sent('/undo').length, pair(), get('button', 'Undo', dialog()).matches(':disabled')], [1, 'd | c', true]);
+  assert.deepEqual([sent('/undo').length, pair(), get('button', 'Undo', dialog()).matches(':disabled')], [1, 'd | c', false]);
+  // And the deletion before it as well
+  await key('Backspace');
+  assert.deepEqual([sent('/undo').length, pair(), get('button', 'Undo', dialog()).matches(':disabled')], [2, 'a | c', true]);
+  await key('ArrowRight');
   await key('ArrowUp');
   assert.equal(pair(), 'b | c');
   // At the end it says so and stays where it is
@@ -182,7 +190,7 @@ test('B keeps both: the pair leaves the list and is noted by content, and the sa
   const { compare, key, pair, sent, dialog } = await openTools(t, { groups: [group(['a', 'b']), group(['x', 'y'])] });
   await compare();
   await key('b');
-  assert.deepEqual(sent('/decide'), [{ kind: 'both', keys: ['a/1', 'b/1'], made: true }]);
+  assert.deepEqual(sent('/decide'), [{ kind: 'both', pairs: [['a/1', 'b/1']], made: true }]);
   assert.deepEqual([pair(), /Group 1 of 1/.test(dialog().textContent!), sent('/delete')], ['x | y', true, []]);
   assert.match(text(), /1 pair you keep both of is left out\./);
   assert.match(text(), /You keep both: a and b/);
@@ -209,7 +217,7 @@ test('pairs he keeps both of can be looked at again, and asked about again', asy
   await compare();
   assert.deepEqual([pair(), get('button', /^Ask about them again/, dialog()).getAttribute('aria-pressed')], ['a | b', 'true']);
   await key('b');
-  assert.deepEqual([sent('/decide'), pair(), all('button', /^Keep both/, dialog()).length], [[{ kind: 'both', keys: ['a/1', 'b/1'], made: false }], 'a | b', 1]);
+  assert.deepEqual([sent('/decide'), pair(), all('button', /^Keep both/, dialog()).length], [[{ kind: 'both', pairs: [['a/1', 'b/1']], made: false }], 'a | b', 1]);
 });
 
 test('nothing is decided before the pair has been seen, and pairs passed with a held key ask for nothing', async (t) => {
@@ -280,6 +288,24 @@ test('the result of a search waits while the window is closed, without maps that
   assert.equal(pair(), 'c | e');
 });
 
+test('opened from the ratings window the clean-up searches for the same ground by itself, and goes on with it', async (t) => {
+  const asked: string[] = [], { restore } = serve({
+    'GET /api/library/manage': { enabled: true }, 'POST /api/library/near-copies/now': { gone: [], records: {} }, 'POST /api/library/near-copies/kinds': { kinds: [null] },
+    'GET /api/library/near-copies': (_body: unknown, url: URL): NearCopyReport => { asked.push(url.search); return { threshold: 0, ground: true, maps: 9, extraCopies: 1, ms: 10, hidden: 1, groups: [group(['a', 'b'])] }; },
+  });
+  t.after(restore);
+  const tools = (open: boolean) => createElement(LibraryToolsModal, { open, initialTab: 'near', sameGround: true, libraryReady: true, similarity: {} as never, onClose() {}, onMetaUpdated() {} });
+  const page = await render(tools(true));
+  await settle(50);
+  assert.match(text(), /Exactly the same ground: 1 group/);
+  await click(get('button', 'Show them too'));
+  await settle(50);
+  await page.rerender(tools(false));
+  await page.rerender(tools(true));
+  await settle(50);
+  assert.deepEqual(asked, ['?ground=1', '?ground=1&all=1', '?ground=1']);
+});
+
 test('a search can be stopped', async (t) => {
   let signal: AbortSignal | undefined;
   const { search } = await openTools(t, {});
@@ -326,6 +352,77 @@ test('the bulk removal gives the maps that stay the normal name while the box is
   await click(get('button', 'Move 2 files'));
   await settle();
   assert.equal(searches(), 3);
+});
+
+test('small filters list the pairs by what sets them apart, and the comparison goes through those alone', async (t) => {
+  const groups = [group(['a', 'a_new', 'a_plays']), group(['b', 'b_name'], { b: { record: { rating: 4 } } }), group(['c', 'c_new'], { c: { record: { rating: 3 } }, c_new: { record: { rating: 5 } } }), group(['d', 'd_plays'])];
+  let portions = 0;
+  const { compare, key, pair, sent, dialog } = await openTools(t, { groups, answers: { 'POST /api/library/near-copies/kinds': (body: unknown) => {
+    // The server answers for as many as it manages in its time
+    const { pairs } = body as { pairs: string[][] };
+    portions++;
+    return { kinds: pairs.slice(0, 2).map(([, right]) => right.endsWith('_new') ? { only: 'pictures', newer: 'right' } : right.endsWith('_name') ? { only: 'name' } : { plays: true }) };
+  } } });
+  await settle(50);
+  const filters = () => all('radio', undefined, get('any', 'What sets the maps apart')).map((radio) => radio.textContent), rows = () => all('button', 'Compare').length;
+  assert.deepEqual([filters(), portions, rows()], [['All pairs', 'Only the scenery pictures2', 'Only the name1', 'Plays differently2', 'One of them rated1'], 3, 4]);
+  assert.doesNotMatch(text(), /still being compared/);
+  await click(get('radio', /^Plays differently/));
+  assert.equal(rows(), 2);
+  assert.deepEqual([...document.querySelectorAll('li li')].map((row) => row.textContent!.match(/^[a-d](_[a-z]+)?/)![0].replace('suggested', '')), ['a', 'a_plays', 'd', 'd_plays']);
+  assert.equal(all('button', /^(Keep the|Delete copies)/).length, 0, 'the hard ones are looked at one by one');
+  await compare();
+  assert.equal(pair(), 'a | a_plays');
+  await key('ArrowDown');
+  assert.equal(pair(), 'd | d_plays');
+  await key('ArrowUp');
+  await key('ArrowLeft');
+  assert.deepEqual([sent('/delete').map((body) => (body as { mapIds: string[] }).mapIds), pair(), /Group 1 of 1/.test(dialog().textContent!)], [[['a_plays']], 'd | d_plays', true]);
+  await press('Escape');
+  await click(get('radio', 'All pairs'));
+  assert.equal(rows(), 4);
+  await click(get('radio', /^One of them rated/));
+  assert.equal(rows(), 1);
+});
+
+test('one button keeps the copies with the new scenery, one the suggested ones that differ only in their names', async (t) => {
+  const groups: NearCopyGroup[] = [
+    // The suggested map has the old pictures: the copy takes its place, and its name
+    group(['ctf_old', 'ctf_old_98a96'], { ctf_old: { record: { rating: 4 }, keep: 3 } }), group(['ctf_new', 'ctf_small']),
+    // Two with new pictures: only the old one goes, and the two stay to be compared with each other
+    group(['tw_old', 'tw_new_a', 'tw_new_b']),
+    // He keeps the new one and the smallest one beside each other: only the suggested one goes
+    { ...group(['htf_old', 'htf_new', 'htf_small']), both: [['htf_new', 'htf_small']] },
+    // He judged them differently, or excluded only one: these he decides himself
+    group(['kz_x', 'kz_y'], { kz_x: { record: { rating: 2 } }, kz_y: { record: { rating: 5 } } }), group(['kz_v', 'kz_w'], { kz_v: { record: { excluded: true } } }),
+    group(['dm_a', 'dm_b']), group(['dm_c', 'dm_d'], { dm_d: { record: { excluded: true } } }), group(['dm_mixed', 'dm_mixed_b']),
+    // Two that go must not have different stars either: the map that stays could take over only one of them
+    group(['dm_e', 'dm_f', 'dm_g'], { dm_e: { record: { category: 'Climb' } }, dm_f: { record: { rating: 4 } }, dm_g: { record: { rating: 2 } } })];
+  const { sent } = await openTools(t, { groups, answers: { 'POST /api/library/near-copies/kinds': (body: unknown) => ({ kinds: (body as { pairs: string[][] }).pairs.map(([left, right]) =>
+    left === 'tw_new_a' ? {} : right.endsWith('_small') ? { only: 'pictures', newer: 'left' } : right === 'dm_mixed_b' ? { only: 'pictures' } : right.startsWith('dm_') ? { only: 'name' } : { only: 'pictures', newer: 'right' }) }) } });
+  await settle(50);
+  await click(get('radio', /^Only the scenery pictures/));
+  await click(get('button', 'Keep the copies with the new scenery (4)'));
+  assert.match(text(), /4 maps with the old, small pictures of the sceneries move to the bin\. The copies with the new ones stay and take over their stars, categories, favourite marks and tags\./);
+  assert.deepEqual(sent('/delete'), [], 'not without the answer');
+  await click(get('button', 'Move 4 files'));
+  await settle();
+  assert.deepEqual(sent('/delete'), [{ mapIds: ['ctf_old', 'ctf_small', 'tw_old', 'htf_old'], kept: [['ctf_old', 'ctf_old_98a96'], ['ctf_small', 'ctf_new'], ['tw_old', 'tw_new_a'], ['htf_old', 'htf_new']], names: [['ctf_old_98a96', 'ctf_old']],
+    files: ['ctf_old_98a96', 'ctf_old', 'ctf_new', 'ctf_small', 'tw_new_a', 'tw_old', 'htf_new', 'htf_old'].map((id) => [id, id + '/1']) }]);
+  assert.deepEqual([all('button', /^Keep the copies/).length, /Deleted ctf_old,ctf_small,tw_old,htf_old/.test(text())], [0, true], 'one step to undo');
+  await click(get('radio', /^Only the name/));
+  await click(get('button', 'Keep the suggested copies (2)'));
+  assert.match(text(), /2 maps that differ only in their names move to the bin\./);
+  await click(get('button', 'Move 2 files'));
+  await settle();
+  assert.deepEqual((sent('/delete')[1] as { kept: string[][] }).kept, [['dm_b', 'dm_a'], ['dm_f', 'dm_e']]);
+});
+
+test('the bulk question names the maps that come with the game among those that go', async (t) => {
+  const vanilla = { isVanillaMap: true as const }, maps = ['ctf_a', 'ctf_b', 'ctf_c', 'ctf_d'];
+  await openTools(t, { groups: [...maps.map((name) => group([name + '_new', name], { [name]: vanilla })), group(['ctf_e', 'ctf_e_new'], { ctf_e: vanilla })] });
+  await click(get('button', /^Delete copies in 5 certain groups/));
+  assert.match(text(), /Among them are 4 maps that come with Soldat: ctf_a, ctf_b, ctf_c …\./, 'ctf_e stays');
 });
 
 test('the bulk question says how many of the new names the servers do not take', async (t) => {
@@ -562,6 +659,80 @@ test('both views draw the chosen layers over both maps and mark what differs on 
   assert.deepEqual(await drawn(() => choose(/^Spawn points/)), ['AB', 'true,true']);
   assert.deepEqual(await drawn(() => choose(/^Show changes/)), ['', 'false,false']);
   assert.deepEqual(await drawn(() => choose('Slider')), ['', 'false,false']);
+});
+
+test('C leads both maps from one place that differs to the next, and Shift+C back; kinds that are switched off are passed over', async (t) => {
+  const right = roomsAt((x) => x + 500, 0), left = ROOMS.spawnpoints, flag = (index: number, x: number, y: number) => ({ index, active: true, x, y, team: 5 });
+  // A flag that moved a little is one place, one far to the right another; and the floor on the left has another type
+  ROOMS.spawnpoints = [flag(0, 100, 200), flag(1, 820, 300)];
+  right.spawnpoints = [flag(0, 660, 200)];
+  right.polygons[6] = { ...right.polygons[6], polyType: 5 };
+  t.after(() => { ROOMS.spawnpoints = left; });
+  const { seen, choose } = await openMaps(t, right), dialog = get('dialog', 'Pair'), places = () => get('any', 'Places that differ').querySelector('[role=status]')!.textContent;
+  const go = async (key: string, shiftKey = false) => { await press(key, { on: dialog, shiftKey }); await settle(60); };
+  const middle = () => seen().map(([l, , r]) => Math.round((l + r) / 2));
+  const whole = seen()[0];
+  assert.equal(places(), '3 changes');
+  await go('c');
+  assert.deepEqual([places(), middle()], ['1 of 3', [130, 630]], 'the flag, between its two places');
+  assert.ok(seen()[0][2] - seen()[0][0] < (whole[2] - whole[0]) / 2, 'from near');
+  await go('c');
+  const floor = middle();
+  await go('c');
+  assert.deepEqual([places(), middle()[1] - middle()[0]], ['3 of 3', 500]);
+  assert.ok(floor[0] > 130 && middle()[0] > floor[0], 'from left to right');
+  await go('C', true);
+  assert.deepEqual([places(), middle()], ['2 of 3', floor]);
+  // Of the two kinds only the terrain is left
+  await choose(/^Show changes/);
+  await choose(/^Objects/, all('button', /^Objects/).length - 1);
+  assert.equal(places(), '1 change');
+  await choose('Next change');
+  assert.deepEqual([places(), middle()], ['1 of 1', floor]);
+});
+
+test('a place that differs lies where the left map has it, also in a mirrored copy, and far ones are not joined', () => {
+  const flags = (map: PmsMapData, ...places: number[]) => ({ ...map, spawnpoints: places.map((x, index) => ({ index, active: true, x, y: 100, team: 5 })) });
+  const there = (x: number) => 1700 - x, left = flags(ROOMS, 0), right = flags(roomsAt(there, -41), there(5), there(700));
+  const marks = (map: PmsMapData) => new Map<object, string>(map.spawnpoints.map((flag) => [flag, '#fff']));
+  const places = changeAreas({ left, right }, { left: marks(left), right: marks(right) }, pairFrames(left.polyBounds, right.polyBounds, { dx: 1700, dy: -41 }, true) as never, true);
+  assert.deepEqual(places.map(({ left, right, top, bottom }) => [left, right, top, bottom].map(Math.round)), [[-16, 21, 84, 157], [684, 716, 125, 157]]);
+});
+
+for (const mirrored of [false, true]) test(`while V is held ${mirrored ? 'a mirrored copy' : 'the other map'} stands in the place of each map`, async (t) => {
+  await openMaps(t, roomsAt((x) => mirrored ? 1700 - x : x, 0), mirrored);
+  const boxes = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () { return this.contains(document.querySelectorAll('canvas[role=img]')[1]) ? new DOMRect(410, 20, 400, 300) : new DOMRect(0, 20, 400, 300); };
+  t.after(() => { HTMLElement.prototype.getBoundingClientRect = boxes; });
+  const dialog = get('dialog', 'Pair'), pictures = [...dialog.querySelectorAll('canvas[role=img]')].map((canvas) => canvas.closest<HTMLElement>('.min-h-40')!);
+  const hold = (type: 'keydown' | 'keyup', repeat = false) => act(() => { dialog.dispatchEvent(new KeyboardEvent(type, { key: 'v', repeat, bubbles: true, cancelable: true })); });
+  const moved = () => pictures.map((picture) => [picture.style.transform, (picture.firstElementChild as HTMLElement).style.transform, picture.querySelector(':scope > span')?.textContent]);
+  const still = [['', '', undefined], ['', '', undefined]], turned = mirrored ? 'scaleX(-1)' : '';
+  assert.deepEqual(moved(), still);
+  await hold('keydown');
+  assert.deepEqual(moved(), [['translate(410px, 0px)', turned, 'a'], ['translate(-410px, 0px)', turned, 'b']]);
+  await hold('keydown', true);
+  // The button pressed meanwhile starts no second hold: the pictures are moved, their places cannot be measured
+  const swapButton = get('button', /^Swap for a moment/), measured = t.mock.method(HTMLElement.prototype, 'getBoundingClientRect');
+  await act(() => { swapButton.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); });
+  await act(() => { window.dispatchEvent(new PointerEvent('pointerup')); });
+  assert.deepEqual([measured.mock.callCount(), moved()[0][0]], [0, 'translate(410px, 0px)']);
+  measured.mock.restore();
+  await hold('keyup');
+  assert.deepEqual(moved(), still);
+  await act(() => { swapButton.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); });
+  await hold('keydown');
+  await hold('keyup');
+  assert.equal(moved()[0][0], 'translate(410px, 0px)', 'the button is still held');
+  await act(() => { window.dispatchEvent(new PointerEvent('pointerup')); });
+  assert.deepEqual(moved(), still);
+  // With the slider the sides of the line are exchanged; the button does the same with the mouse, also when it is let go elsewhere
+  await click(get('button', 'Slider'));
+  const over = dialog.querySelector<HTMLElement>('[style*="clip-path"]')!, button = get('button', /^Swap for a moment/);
+  await act(() => { button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); });
+  assert.deepEqual([over.style.clipPath, [...dialog.querySelectorAll('.truncate.absolute')].map((tag) => tag.textContent)], ['inset(0 50% 0 0)', ['b', 'a']]);
+  await act(() => { window.dispatchEvent(new PointerEvent('pointerup')); });
+  assert.deepEqual([over.style.clipPath, [...dialog.querySelectorAll('.truncate.absolute')].map((tag) => tag.textContent)], ['inset(0 0 0 50%)', ['On the left · a', 'On the right · b']]);
 });
 
 test('a window keeps its keys when the button with the focus is switched off, and only the window on top takes them', async () => {

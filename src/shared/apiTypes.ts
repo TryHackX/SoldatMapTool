@@ -1,10 +1,11 @@
 import type { MapAiMode } from './mapgen/api';
+import type { FaultKind, MapFaults } from './mapFaults';
 import type { CopyDecision } from './nearCopyTypes';
 import type { StudioProjectData } from './studioProjectData';
 import { MapLimitViolation, PmsBounds } from './pmsParser';
 import { BuiltinPrefixOverrides, CustomPrefixRule } from './prefixUtils';
 import { RgbaColor } from './soldatConstants';
-import type { RatingCount } from './trainingLabels';
+import type { RatingCount, TrainingEditResult } from './trainingLabels';
 
 export type AssetStatus =
   | 'vanilla'       // Default Soldat asset listed in readonly.txt
@@ -92,6 +93,8 @@ export interface MapCompactEntry {
   tags?: string[];
   /** The owner's stars for this very file, in the pages of the map list */
   rating?: number;
+  /** The owner excluded this very file from training */
+  excluded?: boolean;
   /** For a search: what the words were found in when the name and the title do not hold them all */
   foundIn?: { kind: 'scenery' | 'texture'; name: string };
 }
@@ -239,7 +242,12 @@ export interface LibraryUndo {
   lists?: Array<{ id: string; version: number; name: string; names: Array<[at: number, old: string]>; resumeId?: string }>;
   /** What the owner had just decided about copies */
   decided?: { kind: CopyDecision; pairs: Array<[string, string]> };
+  /** Maps of a pack that were added, with all their pictures: the folder in the backups with the list of these files */
+  added?: string;
 }
+
+/** A map that got another name outside the program and has its ratings again */
+export interface FoundMap { old: string; name: string }
 
 /** A map that has another name now, and with it another id */
 export interface RenamedMap { from: string; id: string; name: string; file: string }
@@ -252,12 +260,19 @@ export interface LibraryRestoreResult {
   left?: string[];
   /** Maps that have their name from before again */
   renamed?: RenamedMap[];
+  /** Added maps that stay when the adding is taken back, because they are other files by now */
+  changed?: string[];
   failed: Array<{ name: string; error: string }>;
   /** The maps are back, but what the maps that stayed had taken over could not be taken from them */
   takenProblem?: string;
+  /** The revision of the ratings after a step of them was taken back */
+  revision?: number;
   undo?: LibraryUndo;
   meta: IndexMetaResponse;
 }
+
+/** What the owner allows with his map files: renaming and deleting them, and deleting one without a question */
+export interface MapManagement { enabled: boolean; atOnce: boolean }
 
 /** A deleted map whose file lies in the backups */
 export interface DeletedMap {
@@ -268,9 +283,19 @@ export interface DeletedMap {
   deleted: string;
   /** Stands for the content of the file (auditKey) */
   key: string;
+  size: number;
   record?: OwnerRecord;
+  /** His favourite mark and tags, which come back with it as the record does */
+  favorite?: boolean;
+  tags?: string[];
+  /** So many maps were deleted in the same go, this one included */
+  together: number;
+  /** Deleted with the junk key */
+  junk?: true;
   /** Deleted in one go with many others, and not because the owner had excluded it */
   bulk?: true;
+  /** Another map has its place and its name now: the name under which it would come back */
+  freeName?: string;
   /** The map of the library that is the same file under another name or in another folder */
   same?: string;
   /** The name it had before a clean archive cut it, when no map of the library has that */
@@ -291,6 +316,31 @@ export interface RandomName {
   holder?: { id: string; name: string };
   /** The first name is free, short enough for the servers, and of the maps that want it this is the best one */
   suggested?: true;
+}
+
+/** A map with faults its picture does not show */
+export interface FaultyMap {
+  id: string;
+  /** Stands for the content of the file (auditKey) */
+  key: string;
+  name: string;
+  crc32: number;
+  hasThumbnail: boolean;
+  faults: MapFaults;
+  record?: OwnerRecord;
+  /** Repaired copies of it that are in the library, and what was repaired on them */
+  copies?: Array<{ id: string; name: string; kinds: FaultKind[] }>;
+}
+
+/** How far the search for faults is, or what it has found. `unread` maps were never looked at: the search has to be started. */
+export type LibraryFaults = { maps?: undefined; done: number; total: number } | { maps: FaultyMap[]; unread: number; unreadable: number };
+
+/** Repaired copies that were written into the library. `id` and `name` are those of the map, `copy` those of its copy. */
+export interface RepairedMaps {
+  /** `already`: the same repaired map lay in the library before */
+  copies: Array<{ id: string; name: string; copy: { id: string; name: string }; repaired: MapFaults; already?: true }>;
+  failed: Array<{ name: string; error: string }>;
+  meta: IndexMetaResponse;
 }
 
 /** Maps got their first names back */
@@ -334,8 +384,14 @@ export interface LibraryMoveResult {
   renamed?: RenamedMap[];
   renameFailed?: Array<{ name: string; error: string }>;
   undo?: LibraryUndo;
+  /** After the junk key: the revision of the ratings with the exclusion, and the maps with the same ground he has not judged */
+  revision?: number;
+  copies?: TrainingEditResult['copies'];
   meta?: IndexMetaResponse;
 }
+
+/** Deleted maps whose files are gone for good, by their paths in the backups */
+export interface PurgeResult { purged: string[]; failed: LibraryMoveResult['failed'] }
 
 /** Deleted maps came back and their copies went to the backups. `file` is where one lay there, `copy` the id of its copy. */
 export interface LibrarySwapResult extends LibraryMoveResult {
@@ -492,6 +548,8 @@ export interface IndexMetaResponse {
   scanDurationMs: number;
   /** The state of the map list these numbers are from: it changes with every map that comes or goes */
   index?: string;
+  /** The state of the scenery and texture files: with another one pictures that were loaded before may be old */
+  pictures?: string;
   totalMaps: number;
   vanillaMapsCount: number;
   customMapsCount: number;
@@ -528,6 +586,8 @@ export type MapSortField =
   /** Your rating, else the AI's estimate (maps without either come last) */
   | 'rating';
 
+export type OwnWordFilter = 'unrated' | 'rated' | 'excluded';
+
 export interface MapQueryRequest {
   statusFilter?: StatusFilterMode;
   modeGroupIds?: string[];
@@ -548,6 +608,10 @@ export interface MapQueryRequest {
   aiCategories?: string[];
   /** Only maps rated at least this many stars: your rating, else the AI's estimate */
   aiMinStars?: number;
+  /** Only maps the owner has rated, has excluded, or has done neither with */
+  ownWord?: OwnWordFilter;
+  /** `snapshot` of the first page: the later ones follow the ratings as they were then, whatever was rated since */
+  snapshot?: number;
   sortField?: MapSortField;
   sortDir?: 'asc' | 'desc';
   offset?: number;
@@ -579,6 +643,8 @@ export interface MapQueryResponse {
   items: MapCompactEntry[];
   /** The place of `locateId`, -1 when the result does not hold it */
   locatedIndex?: number;
+  /** Which state of the ratings the filters and the order follow, when they do */
+  snapshot?: number;
   /** Which state of the map list this page is from: pages of two states do not fit together */
   index: string;
 }
@@ -722,6 +788,8 @@ export interface FixMapResponse {
   removedUnusedSceneryCount: number;
   /** Objects that pointed at no entry of the scenery list, so the game never drew them */
   removedLostPropCount: number;
+  /** The map was saved without its collision grid; the copy has one */
+  madeSolid: boolean;
   newMapId?: string | null;
   backupDir?: string | null; // copy of the overwritten file (data/backups/<timestamp>)
   records?: CarriedRecords;
@@ -747,6 +815,7 @@ export interface BatchScanFixResponse {
 export interface FixBatchResponse {
   fixedMapIds: string[];
   totalFixedProps: number;
+  madeSolid: number;     // maps that had no collision grid
   skippedExistingCount: number;
   failed: Array<{ mapId: string; error: string }>;
   stoppedEarly: boolean; // too many errors in a row (unwritable folder, full disk...)
@@ -850,6 +919,7 @@ export interface OptimizeSaveResponse {
   generatedPngFiles: string[];
   propsBefore: number;
   propsAfter: number;
+  madeSolid: boolean;         // the map had no collision grid, the copy has one
   totalPngBytes: number;
   newMapId?: string | null;
   removedOrphanPngs: number;  // stale tiles of the previous `_o` version that were deleted
@@ -968,10 +1038,13 @@ export interface EditorDraftPayload extends EditorDraftSummary, StudioProjectDat
 }
 
 export interface EditorPrefabElementBundle {
+  /** The names of the groups in it; `group` of an object is the place of its group in this list */
+  groups?: string[];
   polygons: Array<{
     vertices: Array<{ x: number; y: number; color: RgbaColor; u: number; v: number }>;
     polyType: number;
     bounciness: number;
+    group?: number;
   }>;
   props: Array<{
     sceneryName: string;
@@ -986,9 +1059,10 @@ export interface EditorPrefabElementBundle {
     alpha: number;
     color: RgbaColor;
     level: number;
+    group?: number;
   }>;
-  spawns: Array<{ x: number; y: number; team: number }>;
-  colliders: Array<{ x: number; y: number; radius: number }>;
+  spawns: Array<{ x: number; y: number; team: number; group?: number }>;
+  colliders: Array<{ x: number; y: number; radius: number; group?: number }>;
   waypoints: Array<{
     x: number;
     y: number;
@@ -1000,6 +1074,7 @@ export interface EditorPrefabElementBundle {
     pathNum: number;
     action: number;
     connections: number[]; // 0-based indices within this bundle's waypoints list
+    group?: number;
   }>;
 }
 

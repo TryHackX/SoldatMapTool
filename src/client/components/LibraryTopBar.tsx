@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
-import { Archive, FilePlus2, List, PanelLeft, PanelRight, RefreshCw, Search, Settings, ShieldCheck } from 'lucide-react';
+import { Archive, FilePlus2, Images, Loader2, Pause, Play, List, PackagePlus, PanelLeft, PanelRight, RefreshCw, Search, Settings, ShieldCheck } from 'lucide-react';
 import type { IndexMetaResponse } from '@shared/apiTypes';
 import { APP_VERSION } from '@shared/version';
 import { t } from '../i18n';
+import { galleryText, pauseGallery, useGallery } from '../utils/gallery';
 
 const BUTTON = 'px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-40';
 
@@ -19,8 +20,22 @@ function PanelButton({ shown, name, title, onClick, className = '', children }: 
   );
 }
 
+/** What the gallery of drawings does while maps wait to be drawn, with a button to pause it */
+function GalleryStatus({ onOpen }: { onOpen: () => void }) {
+  const state = useGallery();
+  if (!state?.total) return null;
+  const { done, total, paused, problem, hold } = state, says = galleryText(state), pause = paused ? t('Go on with the gallery') : t('Pause the gallery');
+  return <span className={'flex items-center rounded-lg border bg-zinc-900 text-xs ' + (problem || hold ? 'border-amber-400/40 text-amber-200' : 'border-cyan-500/35 text-cyan-200')}>
+    <button type="button" onClick={onOpen} title={t('Gallery of drawings') + ': ' + says} aria-label={t('Gallery of drawings') + ', ' + t('{done} of {total} maps drawn', { done, total })}
+      className="flex items-center gap-1.5 rounded-l-lg px-2.5 py-1.5 hover:bg-zinc-800">
+      {state.now ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Images className="h-3.5 w-3.5" />}<span className="tabular-nums">{done}/{total}</span></button>
+    <button type="button" onClick={() => void pauseGallery(!paused).catch(() => { /* The next look shows what it does */ })} title={pause} aria-label={pause} className="rounded-r-lg px-1.5 py-1.5 hover:bg-zinc-800">
+      {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}</button>
+  </span>;
+}
+
 /** The bar on top of the library: the program itself. What concerns a map stands beside the map or above the list. */
-export function LibraryTopBar({ meta, scanning, panels, listShown, onTogglePanel, onToggleList, onNewMap, onCleanUp, onRefresh, wrong, onSettings, onFindCommand }: {
+export function LibraryTopBar({ meta, scanning, panels, listShown, onTogglePanel, onToggleList, onNewMap, onGallery, onAddMaps, onCleanUp, onRefresh, wrong, onSettings, onFindCommand }: {
   meta: IndexMetaResponse | null;
   scanning: boolean;
   panels: { sidebar: boolean; inspector: boolean };
@@ -29,6 +44,8 @@ export function LibraryTopBar({ meta, scanning, panels, listShown, onTogglePanel
   onTogglePanel: (panel: 'sidebar' | 'inspector') => void;
   onToggleList: () => void;
   onNewMap: () => void;
+  onGallery: () => void;
+  onAddMaps: () => void;
   onCleanUp: () => void;
   onRefresh: () => void;
   /** How many things are wrong now; the settings say what */
@@ -49,22 +66,28 @@ export function LibraryTopBar({ meta, scanning, panels, listShown, onTogglePanel
       </div>
 
       <div className="flex flex-wrap items-center gap-1 md:gap-2">
-        <PanelButton shown={panels.sidebar} name={t('Toggle the categories panel')} onClick={() => onTogglePanel('sidebar')}
+        <PanelButton shown={panels.sidebar} name={t('Show or hide the categories panel')} onClick={() => onTogglePanel('sidebar')}
           title={panels.sidebar ? t('Hide the categories panel') : t('Show the categories panel')}>
           <PanelLeft className="w-3.5 h-3.5" />
         </PanelButton>
         <PanelButton shown={listShown} name={t('Map list')} title={t('Map list')} onClick={onToggleList} className="md:hidden">
           <List className="w-3.5 h-3.5" />
         </PanelButton>
-        <PanelButton shown={panels.inspector} name={t('Toggle the details panel')} onClick={() => onTogglePanel('inspector')}
+        <PanelButton shown={panels.inspector} name={t('Show or hide the details panel')} onClick={() => onTogglePanel('inspector')}
           title={panels.inspector ? t('Hide the map details panel') : t('Show the map details panel')}>
           <PanelRight className="w-3.5 h-3.5" />
         </PanelButton>
 
+        <GalleryStatus onOpen={onGallery} />
         <button type="button" onClick={onNewMap} aria-label={t('New map and Map AI')} title={t('Draw a map with the Map AI, start an empty one or open a project')}
           className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-emerald-500/35 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 cursor-pointer">
           <FilePlus2 className="w-3.5 h-3.5 text-emerald-400" />
           <span className="hidden md:inline">{t('New map and Map AI')}</span>
+        </button>
+        <button type="button" onClick={onAddMaps} aria-label={t('Add maps')} className={BUTTON}
+          title={t('Add maps from a ZIP, RAR or 7z. You can also drop the file anywhere on this window')}>
+          <PackagePlus className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden lg:inline">{t('Add maps')}</span>
         </button>
         <button type="button" onClick={onCleanUp} aria-label={t('Clean-up')} className={BUTTON}
           title={t('Find near copies of maps and unused sceneries. Under More: letter case for Linux and the clean archive')}>

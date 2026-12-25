@@ -7,11 +7,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import express from 'express';
 import sharp from 'sharp';
-import type { MapQueryRequest, RandomName } from '../src/shared/apiTypes';
+import type { DeletedMap, MapQueryRequest, RandomName } from '../src/shared/apiTypes';
 import { bulkRemovals, MOST_SELECTED, type NearCopyReport } from '../src/shared/nearCopyTypes';
+import { createPolygonFromPoints, mirrorMapElements } from '../src/shared/pmsCompiler';
 import { parsePmsFull, serializePms, type PmsMapData } from '../src/shared/pmsParser';
 import { auditKey } from '../src/server/climbCollections';
 import { FirstNames } from '../src/server/firstNames';
+import { BackedUpMaps } from '../src/server/backedUpMaps';
 import { CopyDecisions } from '../src/server/copyDecisions';
 import { SoldatMapEditorService } from '../src/server/editorService';
 import { RemovedMaps, type RemovedMap } from '../src/server/leftOutMaps';
@@ -20,9 +22,11 @@ import { GeneratedOutputRegistry } from '../src/server/safeFileWriter';
 import { savedRatingListsRouter } from '../src/server/savedRatingLists';
 import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { changedTrainingKeys, saveTrainingCheckpoint } from '../src/server/trainingCheckpoint';
+import { savedViewsRouter } from '../src/server/savedViewsRouter';
+import type { TrainingFilter, TrainingPage, TrainingSuggestion } from '../src/shared/trainingLabels';
 import { aiCategorySummary, libraryLens, trainingLabelsRouter } from '../src/server/trainingLabels';
 import { labelledLibrary, mapTrainingKeys, missingRatings, openStore, storeFile } from '../src/server/trainingStore';
-import { lastAssignment, rememberAssignment, undoAssignment } from '../src/server/trainingUndo';
+import { HISTORY_STEPS, lastAssignment, rememberAssignment, undoAssignment } from '../src/server/trainingUndo';
 import { UserDataStore } from '../src/server/userDataStore';
 import { buildSyntheticPms } from './helpers';
 
@@ -49,12 +53,20 @@ async function library(t: TestContext) {
   judge('ctf_bad', 6, null);
   userData.update('ctf_good', { favorite: true, tags: ['fun'] });
 
-  const setting = { on: true };
+  const setting = { on: true, atOnce: false };
   const app = express();
   app.use(express.json());
   const removed = new RemovedMaps(path.join(base, 'removed-maps.json'), backups), firstNames = new FirstNames(path.join(base, 'first-names.json'));
-  const router = createLibraryRouter({ scanner, userData, generatorDir, cacheDir: cache, backupsDir: backups, decisionsFile: path.join(base, 'copy-decisions.json'), firstNames, removedMaps: () => removed.list(),
-    management: { enabled: () => setting.on, set: on => { setting.on = on; } } });
+  /** What the AI thinks of a map, and the deleted maps the ratings window knows */
+  const guesses = new Map<string, TrainingSuggestion>(), gone: RemovedMap[] = [];
+  const training = trainingLabelsRouter(generatorDir, scanner, () => new Map(guesses), () => gone, () => router.excludedCopies);
+  /** File names that were told to what is kept by the path */
+  const renamedFiles: string[][] = [];
+  const router = createLibraryRouter({ scanner, userData, generatorDir, cacheDir: cache, onRenamed: (...files) => { renamedFiles.push(files.map((file) => path.basename(file))); }, backupsDir: backups, decisionsFile: path.join(base, 'copy-decisions.json'), firstNames, removedMaps: removed, exclude: training.exclude,
+    countGuesses: training.countGuesses,
+    management: { read: () => ({ enabled: setting.on, atOnce: setting.atOnce }), change: ({ enabled = setting.on, atOnce = setting.atOnce }) => { Object.assign(setting, { on: enabled, atOnce }); } } });
+  app.use('/api/library/views', savedViewsRouter(userData));
+  app.use('/api/library/training', training);
   app.use('/api/library', router);
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -79,7 +91,7 @@ async function library(t: TestContext) {
     await scanner.scanAsync(true);
   };
   const nearCopies = async () => (await ask('near-copies?threshold=97')).body as NearCopyReport;
-  return { names: router.names, firstNames, removed, judge, copies, nearCopies, base, ask, scanner, userData, generatorDir, maps, scenery, backups, setting, labels, files: () => fs.readdirSync(maps).sort() };
+  return { guesses, gone, names: router.names, firstNames, removed, judge, copies, nearCopies, base, ask, scanner, userData, generatorDir, maps, scenery, backups, setting, labels, renamedFiles, files: () => fs.readdirSync(maps).sort() };
 }
 const ORIGINAL = ['ctf_bad.pms', 'ctf_good.pms', 'ctf_plain.pms', 'ctf_plain_copy.pms'];
 /** The route reports what it undid; here only the answer matters. */
@@ -179,6 +191,14 @@ test('while the ratings are missing a map is not renamed, and near copies say wh
   assert.equal(fs.existsSync(storeFile(env.generatorDir)), false);
 });
 
+test('near copies say which maps came with the game', async t => {
+  const env = await library(t);
+  fs.writeFileSync(path.join(env.scenery, '..', 'readonly.txt'), 'maps/ctf_plain.pms\r\n');
+  await env.scanner.scanAsync(true);
+  const { groups } = (await env.ask('near-copies?threshold=97')).body as NearCopyReport;
+  assert.deepEqual(groups.flatMap(({ members }) => members.map(({ id, isVanillaMap }) => [id, isVanillaMap])).sort(), [['ctf_plain', true], ['ctf_plain_copy', undefined]]);
+});
+
 test('a deleted map goes to the backups; its exclusion stays with every copy of the file', async t => {
   quiet(t);
   const env = await library(t);
@@ -196,8 +216,8 @@ test('a deleted map goes to the backups; its exclusion stays with every copy of 
 test('renaming and deleting need the setting, which the same routes turn on and off', async t => {
   quiet(t);
   const env = await library(t);
-  assert.deepEqual((await env.ask('manage', { enabled: false }, 'PUT')).body, { enabled: false });
-  assert.deepEqual((await env.ask('manage')).body, { enabled: false });
+  assert.deepEqual((await env.ask('manage', { enabled: false }, 'PUT')).body, { enabled: false, atOnce: false });
+  assert.deepEqual((await env.ask('manage')).body, { enabled: false, atOnce: false });
   assert.equal((await env.ask('rename', { mapId: 'ctf_good', name: 'ctf_new' })).status, 403);
   assert.equal((await env.ask('delete', { mapIds: ['ctf_good'] })).status, 403);
   assert.equal((await env.ask('manage', { enabled: 'yes' }, 'PUT')).status, 400);
@@ -346,10 +366,10 @@ test('deleted maps whose stars their copy does not have are listed with the sear
   const keys = ratingsLeft![0].keys;
   assert.deepEqual(ratingsLeft, [{ from: 'kz_cave', name: 'kz_cave', to: 'kz_cave_d7278', toName: 'kz_cave_d7278', score: 1, record: { rating: 5, category: 'Climb' }, keys }]);
   // Without a tick it is not offered again, until he looks at everything he had decided
-  assert.equal((await env.ask('near-copies/decide', { kind: 'stars', keys, made: true })).status, 200);
+  assert.equal((await env.ask('near-copies/decide', { kind: 'stars', pairs: [keys], made: true })).status, 200);
   assert.deepEqual((await env.nearCopies()).ratingsLeft, []);
   assert.deepEqual((await env.ask('near-copies?threshold=97&all=1')).body.ratingsLeft, ratingsLeft);
-  await env.ask('near-copies/decide', { kind: 'stars', keys, made: false });
+  await env.ask('near-copies/decide', { kind: 'stars', pairs: [keys], made: false });
   const pairs = ratingsLeft!.map(({ from, to }) => ({ from, to }));
   assert.deepEqual((await env.ask('near-copies/hand-over', { pairs })).body, { taken: [{ id: 'kz_cave_d7278', rating: 5, category: 'Climb' }] });
   assert.equal(env.labels().labels.get('kz_cave_d7278')?.rating, 5);
@@ -431,7 +451,7 @@ test('one undo brings deleted maps back and takes from the copy that stayed what
   assert.equal(undone.body.meta.totalMaps, before.maps.length);
   assert.deepEqual(everything(env), before);
   assert.deepEqual(fs.readdirSync(env.backups), [], 'nothing is left of the folder of the deletion');
-  assert.deepEqual([(await env.ask('undo', body.undo)).status, everything(env)], [409, before]);
+  assert.deepEqual([(await env.ask('undo', body.undo)).status, everything(env)], [410, before]);
 });
 
 test('an undo takes the favourite mark and the tags back also from a copy that got another name since', async t => {
@@ -471,10 +491,12 @@ test('an undo says so when too much was rated since to take the stars from the c
   env.judge('kz_a', 4, 5);
   const { body } = await env.ask('delete', { mapIds: ['kz_a'], kept: [['kz_a', 'kz_a_copy']] });
   const db = openStore(env.generatorDir), { crc32, fileSize } = env.scanner.getMapEntry('ctf_plain')!;
-  for (let i = 1; i <= 32; i++) {
+  db.exec('BEGIN');
+  for (let i = 1; i <= HISTORY_STEPS; i++) {
     db.exec('UPDATE training_state SET revision=revision+1');
     rememberAssignment(db, body.undo.step + i, [{ after: { id: 'ctf_plain', crc32, fileSize, categoryId: null, rating: 1 + i % 5 } }]);
   }
+  db.exec('COMMIT');
   db.close();
   const undone = (await env.ask('undo', body.undo)).body;
   assert.deepEqual([undone.restored.length, undone.takenProblem], [1, 'This change of the ratings can no longer be undone.']);
@@ -586,7 +608,7 @@ test('the filter for stars keeps its list during a scan, loses only the deleted 
   const view = trainingLabelsRouter(env.generatorDir, starting).libraryView();
   starting.close();
   for (const wanted of [query, { aiCategories: ['ctf'] }, { sortField: 'rating' as const }])
-    assert.throws(() => libraryLens(view, wanted), { status: 503, message: 'Map index is loading' });
+    assert.throws(() => libraryLens(view, wanted), { status: 503, message: 'The map list is still loading' });
   assert.equal(libraryLens(view, {}), undefined, 'a list without such a filter needs no stars');
 });
 
@@ -753,7 +775,7 @@ test('the map that stays gets the name of the deleted one with all he said of it
     const undone = await env.ask('undo', body.undo);
     assert.deepEqual([undone.status, undone.body.failed, undone.body.renamed[0].id, undone.body.restored], [200, [], long, [{ id: 'ctf_ex1', name: 'ctf_ex1' }]]);
     assert.deepEqual(everything(env), before);
-    assert.equal((await env.ask('undo', body.undo)).status, 409, 'once only');
+    assert.equal((await env.ask('undo', body.undo)).status, 410, 'once only');
   }
 });
 
@@ -907,13 +929,14 @@ test('a renaming cut off after the file got its name is finished at the next sta
   // Before the file had its name nothing happens
   fs.writeFileSync(note, noted!);
   env.names.finish();
-  assert.deepEqual([said(long), fs.existsSync(note)], [OF_LONG, false]);
+  assert.deepEqual([said(long), fs.existsSync(note), env.renamedFiles], [OF_LONG, false, []]);
   fs.renameSync(path.join(env.maps, long + '.pms'), path.join(env.maps, 'ctf_ex1.pms'));
   for (let start = 0; start < 2; start++) {
     fs.writeFileSync(note, noted!);
     env.names.finish();
     await env.scanner.scanAsync(false);
     assert.deepEqual([said('ctf_ex1'), fs.existsSync(note)], [OF_LONG, false]);
+    assert.deepEqual(env.renamedFiles.at(-1), [long + '.pms', 'ctf_ex1.pms'], 'its earlier saves hear of it too');
   }
   const [map] = (await env.ask('removed')).body.maps;
   await env.ask('restore', { files: [map.file] });
@@ -1023,12 +1046,12 @@ test('two copies the owner keeps both of are left out of every search until one 
   const first = await search('97'), group = first.groups.find(({ members }) => members.some(({ id }) => id === 'kz_a'))!;
   const key = (id: string) => group.members.find(map => map.id === id)!.key!;
   assert.deepEqual([names(first), first.hidden, group.both], [[['kz_a', 'kz_b', 'kz_c']], 0, undefined]);
-  await env.ask('near-copies/decide', { kind: 'both', keys: [key('kz_b'), key('kz_a')], made: true });
+  await env.ask('near-copies/decide', { kind: 'both', pairs: [[key('kz_b'), key('kz_a')]], made: true });
   // The third map still joins the two; the group says which of them are decided
   let now = await search('97');
   assert.deepEqual([names(now), now.hidden], [[['kz_a', 'kz_b', 'kz_c']], 1]);
   assert.deepEqual(now.groups.find(({ both }) => both)!.both!.map(both => [...both].sort()), [['kz_a', 'kz_b']]);
-  await env.ask('near-copies/decide', { kind: 'both', keys: [key('kz_a'), key('kz_c')], made: true });
+  await env.ask('near-copies/decide', { kind: 'both', pairs: [[key('kz_a'), key('kz_c')]], made: true });
   now = await search('95');
   assert.deepEqual([names(now), now.hidden], [[['kz_b', 'kz_c']], 2]);
   assert.deepEqual([names(await search('95&all=1')), (await search('95&all=1')).all], [[['kz_a', 'kz_b', 'kz_c']], true]);
@@ -1038,7 +1061,116 @@ test('two copies the owner keeps both of are left out of every search until one 
   assert.equal((await search('97')).hidden, 1);
   await env.copies(['kz_a'], { kz_a: map => { map.mapName = 'another'; } });
   assert.equal((await search('97')).hidden, 0);
-  assert.equal((await env.ask('near-copies/decide', { kind: 'both', keys: ['x', key('kz_c')], made: true })).status, 400);
+  assert.equal((await env.ask('near-copies/decide', { kind: 'both', pairs: [['x', key('kz_c')]], made: true })).status, 400);
+});
+
+test('maps of exactly the same ground are found whatever else differs, and those he keeps both of are left out', async t => {
+  quiet(t);
+  const env = await library(t), night = (map: PmsMapData) => { Object.assign(map, { texture: 'night.bmp', props: [], scenery: [], startJet: 5 }); };
+  const wider = (map: PmsMapData) => { for (const { vertices } of map.polygons) for (const v of vertices) v.x *= 1.02; };
+  await env.copies(['kz_a', 'kz_b', 'kz_c'], { kz_a: wider, kz_b: map => { wider(map); night(map); }, kz_c: map => { wider(map); map.polygons[0].vertices[0].x += 3; } });
+  const search = async (query: string) => (await env.ask('near-copies?' + query)).body as NearCopyReport;
+  const names = ({ groups }: NearCopyReport) => groups.map(({ members }) => members.map(({ id }) => id).filter(id => id.startsWith('kz_')).sort()).filter(group => group.length);
+  assert.deepEqual(names(await search('threshold=97')), [['kz_a', 'kz_c']], 'by their looks');
+  const twins = await search('ground=1');
+  assert.deepEqual([names(twins), twins.ground, twins.maps, twins.groups.length], [[['kz_a', 'kz_b']], true, 7, 2]);
+  assert.ok(twins.groups.every(({ pairs }) => pairs.every(({ score }) => score > 0.5 && score <= 1)));
+  assert.equal((await env.ask('look-through')).body.sameGround, 2);
+  const [a, b] = twins.groups.find(({ members }) => members.some(({ id }) => id === 'kz_a'))!.members;
+  await env.ask('near-copies/decide', { kind: 'both', pairs: [[a.key, b.key]], made: true });
+  const now = await search('ground=1');
+  assert.deepEqual([names(now), now.hidden, names(await search('ground=1&all=1')), (await env.ask('look-through')).body.sameGround], [[], 1, [['kz_a', 'kz_b']], 1]);
+});
+
+test('pairs are told apart by what differs: only names, only pictures and in which map they are new, or how the map plays', async t => {
+  const { env } = await lost(t), names = ['dm_plain', 'dm_named', 'dm_new', 'dm_other', 'dm_missing', 'dm_kits', 'dm_moved', 'dm_sand', 'dm_sand_too', 'dm_sand_new', 'dm_lava', 'dm_hill', 'dm_hill_turned'];
+  for (const [name, side] of [['bush.png', 16], ['rock.png', 64]] as const) await sharp({ create: { width: side, height: side, channels: 3, background: '#aa2222' } }).png().toFile(path.join(env.scenery, name));
+  // The ground of the first is there twice under two names, once larger, and once it is another one
+  const textures = path.join(env.base, 'Soldat', 'textures');
+  for (const [name, side, background] of [['s_sand_3dt8zndavgb2o.png', 32, '#c2a060'], ['s_sand_2s1hh7khp1g9y.png', 32, '#c2a060'], ['s_sand_1s1hh7khp1g9y.png', 128, '#c2a060'], ['lava.png', 32, '#ff2200']] as const) {
+    await sharp({ create: { width: side, height: side, channels: 3, background } }).png().toFile(path.join(textures, name));
+  }
+  const drawn = (file: string) => (map: PmsMapData) => { map.scenery[0].filename = file; };
+  await env.copies(names, Object.fromEntries(names.map(name => [name, map => {
+    drawn(({ dm_new: NEW, dm_sand_new: NEW, dm_other: 'bush.png', dm_missing: 'gone.png' } as Record<string, string>)[name] ?? 'tree.png')(map);
+    if (name === 'dm_kits') map.medikits = 9;
+    if (name === 'dm_moved') map.props[0].x += 30;
+    const ground = ({ dm_sand: '3dt8zndavgb2o', dm_sand_too: '2s1hh7khp1g9y', dm_sand_new: '1s1hh7khp1g9y' } as Record<string, string>)[name];
+    if (ground || name === 'dm_lava') map.texture = ground ? `s_sand_${ground}.png` : 'lava.png';
+    if (name.startsWith('dm_hill')) {
+      map.polygons = [createPolygonFromPoints([{ x: 0, y: 0 }, { x: 800, y: 400 }, { x: 0, y: 400 }]), createPolygonFromPoints([{ x: 500, y: 0 }, { x: 600, y: 60 }, { x: 500, y: 60 }])];
+      if (name === 'dm_hill_turned') Object.assign(map, mirrorMapElements(map, { mode: 'flip_in_place', axis: { kind: 'upright', x: 0, y: 0 }, swapTeams: false, mirrorUvs: true }).nextMap);
+    }
+  }])));
+  // A slow computer answers in portions, as for the page
+  const kinds = async (...pairs: string[][]) => {
+    const found: unknown[] = [];
+    while (found.length < pairs.length) found.push(...(await env.ask('near-copies/kinds', { pairs: pairs.slice(found.length) })).body.kinds);
+    return found;
+  };
+  const pairs = [['dm_plain', 'dm_named'], ['dm_plain', 'dm_new'], ['dm_new', 'dm_plain'], ['dm_plain', 'dm_other'], ['dm_plain', 'dm_missing'], ['dm_plain', 'dm_kits'], ['dm_plain', 'dm_moved'], ['dm_plain', 'dm_gone'],
+    ['dm_sand', 'dm_sand_too'], ['dm_sand', 'dm_sand_new'], ['dm_sand', 'dm_lava'], ['dm_hill', 'dm_hill_turned']];
+  const expected = [{ only: 'name' }, { only: 'pictures', newer: 'right' }, { only: 'pictures', newer: 'left' }, { only: 'pictures' }, {}, { plays: true }, {}, null, { only: 'name' }, { only: 'pictures', newer: 'right' }, {}, {}];
+  const { mirrored } = (await env.ask('near-copies/compare?a=dm_hill&b=dm_hill_turned')).body;
+  assert.equal(mirrored, true);
+  assert.deepEqual(await kinds(...pairs), expected);
+  // What was found out is kept by the content of the files: the maps are not read again
+  const read = fs.promises.readFile, again = t.mock.method(fs.promises, 'readFile', (async (file: string, ...rest: never[]) => {
+    assert.doesNotMatch(String(file), /\.pms$/);
+    return read(file, ...rest);
+  }) as typeof read);
+  assert.deepEqual(await kinds(...pairs), expected);
+  // With another picture in the folder the pictures are looked at again
+  await sharp({ create: { width: 64, height: 64, channels: 3, background: '#2f7d32' } }).png().toFile(path.join(env.scenery, 'tree.png'));
+  await env.scanner.scanAsync(true);
+  assert.deepEqual(await kinds(['dm_plain', 'dm_new']), [{ only: 'name' }]);
+  again.mock.restore();
+});
+
+test('copies of excluded maps are found by their ground and by their looks, also of deleted ones, until he excludes or keeps them', async t => {
+  quiet(t);
+  const env = await library(t), nudge = (by: number) => (map: PmsMapData) => { for (const { vertices } of map.polygons) for (const v of vertices) Object.assign(v, { x: v.x * 1.5, y: v.y * 3 + v.x }); map.polygons[0].vertices[0].x += by; };
+  await env.copies(['kz_a', 'kz_b', 'kz_c'], { kz_a: nudge(0), kz_b: nudge(3), kz_c: nudge(4) });
+  env.judge('kz_a', 6, null);
+  env.judge('kz_c', 4, 5);
+  const count = async () => (await env.ask('look-through/excluded-copies')).body.count;
+  const listed = async () => {
+    const page = (await env.ask('training/page', { filter: { excludedCopies: true } satisfies TrainingFilter })).body as TrainingPage;
+    return { revision: page.revision, maps: Object.fromEntries(page.items.map(({ id, excludedCopy }) => [id, excludedCopy!.name])), pairs: page.items.flatMap(({ excludedCopy }) => excludedCopy!.pairs) };
+  };
+  // ctf_bad and both files of ctf_plain have the same ground. The list looks for the others itself, nobody has asked for its length yet
+  assert.deepEqual((await listed()).maps, { ctf_plain: 'ctf_bad', ctf_plain_copy: 'ctf_bad', kz_b: 'kz_a' }, 'the one he rated is his decision');
+  assert.equal(await count(), 3);
+  await env.ask('delete', { mapIds: ['kz_a'] });
+  env.gone.push(...await env.removed.list());
+  assert.deepEqual([await count(), (await listed()).maps.kz_b], [3, 'kz_a']);
+  // To keep one is remembered by the content of the two files, and can be taken back
+  const { pairs } = await listed(), kept = pairs.filter(([, copy]) => copy === auditKey(env.scanner.getMapEntry('ctf_plain')!));
+  assert.equal((await env.ask('near-copies/decide', { kind: 'trains', pairs: kept, made: true })).status, 200);
+  assert.deepEqual([await count(), (await listed()).maps], [1, { kz_b: 'kz_a' }]);
+  await env.ask('undo', { decided: { kind: 'trains', pairs: kept } });
+  assert.equal(await count(), 3);
+  // A map that comes later is compared as well; one that is excluded leaves the list
+  await env.copies(['kz_d'], { kz_d: nudge(5) });
+  assert.deepEqual([(await listed()).maps.kz_d, await count()], ['kz_a', 4]);
+  env.judge('kz_d', 6, null);
+  assert.equal(await count(), 3);
+});
+
+test('the lists by the AI have as many maps as their entries say', async t => {
+  quiet(t);
+  const env = await library(t), guess = (mode: TrainingSuggestion['mode'], confidence: number) => ({ mode, confidence, examples: 0 });
+  const flags = (map: PmsMapData) => {
+    map.polygons = Array.from({ length: 12 }, () => structuredClone(map.polygons[0]));
+    map.spawnpoints = [1, 2, 5, 6].map((team, index) => ({ index, active: true, x: index * 40, y: 0, team }));
+  };
+  await env.copies(['ctf_x', 'ctf_y', 'kz_a'], { ctf_x: flags, ctf_y: flags });
+  for (const [id, mode, sure] of [['ctf_x', 'climb', 0.6], ['ctf_y', 'climb', 0.9], ['ctf_good', 'climb', 0.7], ['ctf_plain', 'ctf', 0.8], ['ctf_bad', 'climb', 0.9], ['kz_a', 'climb', 0.9]] as const) env.guesses.set(id, guess(mode, sure));
+  const { ctfOrClimb, mistakes } = (await env.ask('look-through')).body;
+  const page = async (filter: TrainingFilter) => ((await env.ask('training/page', { filter })).body as TrainingPage).items.map(({ id }) => id);
+  assert.deepEqual([ctfOrClimb, await page({ disagreement: true, suggested: 'ctf', aiMode: 'climb' })], [2, ['ctf_y', 'ctf_x']], 'the surest first');
+  // He said CTF, the AI sees a climb; of an excluded map nobody asks the AI
+  assert.deepEqual([mistakes, await page({ mistakes: true })], [1, ['ctf_good']]);
 });
 
 test('a list left open learns which of its maps are gone or are other files by now', async t => {
@@ -1118,8 +1250,8 @@ test('a map left where it is, one that was swapped and one he keeps both of are 
   const { env, review, name, state } = await lost(t), names = async () => (await review()).map(name).sort(), all = await names();
   const rows = await review(), row = (which: string) => rows.find(one => name(one) === which)!, key = async (which: string) => (await env.ask('removed')).body.maps.find((map: { name: string }) => map.name === which).key;
   const fuel: [string, string] = [await key('dm_fuel'), row('dm_fuel').copy!.key], alone = await key('dm_alone');
-  assert.equal((await env.ask('near-copies/decide', { kind: 'deleted', keys: fuel, made: true })).status, 200);
-  assert.equal((await env.ask('near-copies/decide', { kind: 'deleted', keys: [alone, alone], made: true })).status, 200);
+  assert.equal((await env.ask('near-copies/decide', { kind: 'deleted', pairs: [fuel], made: true })).status, 200);
+  assert.equal((await env.ask('near-copies/decide', { kind: 'deleted', pairs: [[alone, alone]], made: true })).status, 200);
   assert.deepEqual(await names(), all.filter(one => !['dm_fuel', 'dm_alone'].includes(one)));
   env.setting.on = false;
   assert.equal((await env.ask('undo', { decided: { kind: 'deleted', pairs: [fuel, [alone, alone]] } })).status, 200);
@@ -1162,7 +1294,7 @@ test('all maps with new scenery come back in one go with the normal name, keep o
     assert.deepEqual([undone.failed, undone.takenProblem, undone.moved, undone.restored.length], [[], undefined, 3, 3]);
     assert.deepEqual(state(), before);
     assert.deepEqual(await review(), rows);
-    assert.equal((await env.ask('undo', body.undo)).status, 409, 'once only');
+    assert.equal((await env.ask('undo', body.undo)).status, 410, 'once only');
   }
 });
 
@@ -1342,4 +1474,298 @@ test('near copies and deleted maps carry a first name only while no map of the l
   assert.deepEqual([row.name, row.firstName], [now[0], 'dm_Mapa0']);
   const { body } = await env.ask('removed/similar?file=' + encodeURIComponent(row.file));
   assert.equal(body.members[0].firstName, 'dm_Mapa0');
+});
+
+/** The bin as the window gets it */
+const bin = async (env: Awaited<ReturnType<typeof library>>) => (await env.ask('removed')).body.maps as DeletedMap[];
+/** All records of the ratings, wherever they stand */
+const words = (env: Awaited<ReturnType<typeof library>>) => Object.values(mapTrainingKeys(env.generatorDir)).sort();
+
+test('the bin says of every deleted map how and with how many it went, what comes back with it and which name is free', async t => {
+  quiet(t);
+  const env = await library(t);
+  await env.ask('delete', { mapIds: ['ctf_good'] });
+  await env.ask('delete', { mapIds: ['ctf_bad', 'ctf_plain'] });
+  // Another map has the name by now, and the first number too
+  await env.copies(['ctf_good', 'ctf_good_2']);
+  const maps = Object.fromEntries((await bin(env)).map(({ name, size, together, record, favorite, tags, freeName }) => [name, { size, together, record, favorite, tags, freeName }]));
+  const nothing = { record: undefined, favorite: undefined, tags: undefined, freeName: undefined };
+  const size = (name: string) => fs.statSync(path.join(env.backups, fs.readdirSync(env.backups).find(folder => fs.existsSync(path.join(env.backups, folder, 'Soldat (main)', name + '.pms')))!, 'Soldat (main)', name + '.pms')).size;
+  assert.deepEqual(maps, {
+    ctf_bad: { ...nothing, size: size('ctf_bad'), together: 2, record: { excluded: true } },
+    ctf_plain: { ...nothing, size: size('ctf_plain'), together: 2 },
+    // The favourite mark belongs to the name until the new map gets one of its own
+    ctf_good: { ...nothing, size: size('ctf_good'), together: 1, record: { rating: 4.5, category: 'CTF' }, freeName: 'ctf_good_3' },
+  });
+  const file = (await bin(env)).find(({ name }) => name === 'ctf_good')!.file;
+  const { body } = await env.ask('restore', { files: [file] });
+  assert.deepEqual(body.restored, [{ id: 'ctf_good_3', name: 'ctf_good_3', old: 'ctf_good' }]);
+  assert.equal(env.labels().labels.get('ctf_good_3')?.rating, 4.5);
+});
+
+test('a free name has at most 16 characters, whatever the map was called', async t => {
+  quiet(t);
+  const env = await library(t);
+  await env.copies(['ctf_a_much_too_long_name']);
+  await env.ask('delete', { mapIds: ['ctf_a_much_too_long_name'] });
+  const other = buildSyntheticPms({ props: 4, title: 'other' });
+  fs.writeFileSync(path.join(env.maps, 'ctf_a_much_too_long_name.pms'), other);
+  await env.scanner.scanAsync(true);
+  const [map] = await bin(env);
+  assert.equal(map.freeName, 'ctf_a_much_too_2');
+  assert.deepEqual((await env.ask('restore', { files: [map.file] })).body.restored.map(({ name }: { name: string }) => name), ['ctf_a_much_too_2']);
+});
+
+test('of several maps that come back one is in use and one finds the disk full: both wait whole in the bin, no record is lost', async t => {
+  quiet(t);
+  const env = await library(t), before = words(env);
+  await env.ask('delete', { mapIds: ['ctf_bad', 'ctf_good', 'ctf_plain'] });
+  assert.deepEqual(words(env), before);
+  const files = (await bin(env)).map(({ file }) => file), rename = fs.promises.rename;
+  const refuse = (code: string) => { throw Object.assign(new Error(code), { code }); };
+  const move = t.mock.method(fs.promises, 'rename', async (from: string, to: string) =>
+    /ctf_bad\.pms$/.test(from) ? refuse('EBUSY') : /ctf_good\.pms$/.test(from) ? refuse('ENOSPC') : rename(from, to));
+  const { body } = await env.ask('restore', { files });
+  move.mock.restore();
+  assert.deepEqual([body.restored.map(({ name }: { name: string }) => name), body.failed.map(({ name }: { name: string }) => name).sort()], [['ctf_plain'], ['ctf_bad.pms', 'ctf_good.pms']]);
+  assert.deepEqual([(await bin(env)).map(({ name }) => name).sort(), words(env)], [['ctf_bad', 'ctf_good'], before]);
+  await env.ask('restore', { files: (await bin(env)).map(({ file }) => file) });
+  assert.deepEqual([env.files(), await bin(env), words(env)], [ORIGINAL, [], before]);
+  assert.deepEqual([env.labels().labels.get('ctf_good'), env.userData.get('ctf_good')], [{ mode: 'ctf', category: 'CTF', rating: 4.5 }, { favorite: true, tags: ['fun'] }]);
+});
+
+test('only what is ticked in the bin goes for good; its record and the knowledge of it stay', async t => {
+  quiet(t);
+  const env = await library(t), before = words(env);
+  await env.ask('delete', { mapIds: ['ctf_bad', 'ctf_good'] });
+  await env.ask('duplicates/move', { mapIds: ['ctf_plain_copy'] });
+  const maps = await bin(env), good = maps.find(({ name }) => name === 'ctf_good')!, all = () => fs.readdirSync(env.backups, { recursive: true }).map(String).filter(name => name.endsWith('.pms')).length;
+  assert.equal(all(), 3);
+  const duplicate = fs.readdirSync(env.backups, { recursive: true }).map(name => String(name).replaceAll('\\', '/')).find(name => /^duplicates.*\.pms$/.test(name))!;
+  // A path that is no entry of the bin is not touched: neither a duplicate, nor a map of the game, nor a way out of the folder
+  const strange = await env.ask('removed/purge', { files: [duplicate, 'ctf_plain', '../generator/training-labels.sqlite', good.file.replace('ctf_good', '../../../Soldat/maps/ctf_plain')] });
+  assert.deepEqual([strange.body, all(), env.files()], [{ purged: [], failed: [] }, 3, ['ctf_plain.pms']]);
+  env.setting.on = false;
+  assert.equal((await env.ask('removed/purge', { files: [good.file] })).status, 403);
+  env.setting.on = true;
+  assert.deepEqual((await env.ask('removed/purge', { files: [good.file] })).body, { purged: [good.file], failed: [] });
+  assert.deepEqual([(await bin(env)).map(({ name }) => name), words(env), all()], [['ctf_bad'], before, 2]);
+  assert.ok((await env.removed.list()).some(({ file }) => file === good.key), 'an archive does not bring it back');
+  await env.ask('removed/purge', { files: (await bin(env)).map(({ file }) => file) });
+  assert.deepEqual([(await bin(env)).length, fs.readdirSync(env.backups).filter(name => name.startsWith('deleted-maps-'))], [0, []], 'the empty folder goes too');
+});
+
+test('a map that is in the bin twice goes for good with both files', async t => {
+  quiet(t);
+  const env = await library(t), bytes = fs.readFileSync(path.join(env.maps, 'ctf_plain.pms'));
+  await env.ask('delete', { mapIds: ['ctf_plain'] });
+  fs.writeFileSync(path.join(env.maps, 'ctf_plain.pms'), bytes);
+  await env.scanner.scanAsync(true);
+  await env.ask('delete', { mapIds: ['ctf_plain'] });
+  const [map, ...others] = await bin(env);
+  assert.deepEqual(others, []);
+  await env.ask('removed/purge', { files: [map.file] });
+  assert.deepEqual([await bin(env), fs.readdirSync(env.backups)], [[], []]);
+});
+
+test('the junk key excludes and deletes in one step, which one undo takes back whole', async t => {
+  quiet(t);
+  const env = await library(t), before = words(env), revision = () => { const db = openStore(env.generatorDir); try { return Number(db.prepare('SELECT revision FROM training_state').get()!.revision); } finally { db.close(); } };
+  const key = auditKey(env.scanner.getMapEntry('ctf_good')!), old = revision();
+  // Rated in another window meanwhile: nothing happens
+  assert.deepEqual(await env.ask('delete', { mapIds: ['ctf_good'], junk: { revision: old - 1 } }), { status: 409, body: { error: 'conflict' } });
+  assert.deepEqual([env.files(), words(env)], [ORIGINAL, before]);
+  const { status, body } = await env.ask('delete', { mapIds: ['ctf_good'], files: [['ctf_good', key]], junk: { revision: old } });
+  assert.deepEqual([status, body.moved, body.revision, revision()], [200, 1, old + 1, old + 1]);
+  const [map] = await bin(env);
+  assert.deepEqual([map.name, map.junk, map.together, map.record, env.files().includes('ctf_good.pms')], ['ctf_good', true, 1, { rating: 4.5, excluded: true }, false]);
+  const undone = await env.ask('undo', body.undo);
+  assert.deepEqual([undone.body.restored, undone.body.failed, env.files(), words(env), await bin(env)], [[{ id: 'ctf_good', name: 'ctf_good' }], [], ORIGINAL, before, []]);
+  assert.equal((await env.ask('undo', body.undo)).status, 410);
+});
+
+test('a junk map that is in use stays, and so does what he said of it', async t => {
+  quiet(t);
+  const env = await library(t), before = words(env);
+  const move = t.mock.method(fs.promises, 'rename', async () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); });
+  const { status, body } = await env.ask('delete', { mapIds: ['ctf_good'], junk: {} });
+  move.mock.restore();
+  assert.deepEqual([status, /^ctf_good\.pms: /.test(body.error)], [409, true]);
+  assert.deepEqual([env.files(), words(env), await bin(env)], [ORIGINAL, before, []]);
+  // One he had excluded himself keeps that after the undo
+  const junk = await env.ask('delete', { mapIds: ['ctf_bad'], junk: {} });
+  assert.equal(junk.body.undo.step, undefined);
+  await env.ask('undo', junk.body.undo);
+  assert.deepEqual([env.files(), words(env)], [ORIGINAL, before]);
+});
+
+/** What the program does after a scan */
+const rescan = async (env: Awaited<ReturnType<typeof library>>) => { await env.scanner.scanAsync(true); await env.names.returned(); await env.names.renamedOutside(); };
+const inExplorer = (env: Awaited<ReturnType<typeof library>>, from: string, to: string) => fs.renameSync(path.join(env.maps, from + '.pms'), path.join(env.maps, to + '.pms'));
+
+test('a map renamed in Explorer finds its stars, category, exclusion, mark and tags again, and the window is told once', async t => {
+  quiet(t);
+  const env = await library(t), before = words(env);
+  inExplorer(env, 'ctf_good', 'ctf_better');
+  inExplorer(env, 'ctf_bad', 'dm_bad');
+  await rescan(env);
+  const { labels, excluded, stale } = env.labels();
+  assert.deepEqual([labels.get('ctf_better'), excluded(env.scanner.getMapEntry('dm_bad')!), stale.size, words(env)], [{ mode: 'ctf', category: 'CTF', rating: 4.5 }, true, 0, before]);
+  assert.deepEqual([env.userData.get('ctf_better'), env.userData.get('ctf_good')], [{ favorite: true, tags: ['fun'] }, undefined]);
+  assert.deepEqual((await env.ask('found-again')).body.maps, [{ old: 'ctf_good', name: 'ctf_better' }, { old: 'ctf_bad', name: 'dm_bad' }]);
+  await env.ask('found-again', {});
+  await rescan(env);
+  assert.deepEqual((await env.ask('found-again')).body.maps, []);
+});
+
+test('no record moves when two maps could be meant, when the map was deleted in the program, or while a folder cannot be read', async t => {
+  quiet(t);
+  const env = await library(t), copy = (from: string, to: string) => fs.copyFileSync(path.join(env.maps, from + '.pms'), path.join(env.maps, to + '.pms'));
+  const at = () => Object.keys(mapTrainingKeys(env.generatorDir)).sort();
+  copy('ctf_good', 'ctf_one');
+  inExplorer(env, 'ctf_good', 'ctf_two');
+  await rescan(env);
+  assert.deepEqual(at(), ['ctf_bad', 'ctf_good'], 'two candidates');
+  // Deleted in the program while an identical file has another name
+  copy('ctf_bad', 'dm_same');
+  await env.scanner.scanAsync(true);
+  await env.ask('delete', { mapIds: ['ctf_bad'] });
+  await rescan(env);
+  assert.deepEqual(at(), ['ctf_bad', 'ctf_good']);
+  // For good as well
+  await env.ask('removed/purge', { files: (await bin(env)).map(({ file }) => file) });
+  await rescan(env);
+  assert.deepEqual(at(), ['ctf_bad', 'ctf_good']);
+  // Now only one could be meant, but another folder of maps is not connected
+  fs.rmSync(path.join(env.maps, 'ctf_two.pms'));
+  env.scanner.updateConfig(path.dirname(env.maps), [{ id: 'far', path: path.join(env.base, 'not connected'), label: 'Far', recursive: true, enabled: true }]);
+  await rescan(env);
+  assert.deepEqual(at(), ['ctf_bad', 'ctf_good']);
+  env.scanner.updateConfig(path.dirname(env.maps), []);
+  await rescan(env);
+  assert.deepEqual(at(), ['ctf_bad', 'ctf_one']);
+});
+
+test('a map of which only the letter case was changed in Explorer keeps its stars, and one he rates meanwhile keeps the new ones', async t => {
+  quiet(t);
+  const env = await library(t);
+  inExplorer(env, 'ctf_good', 'CTF_Good');
+  await rescan(env);
+  assert.deepEqual([env.labels().labels.get('CTF_Good')?.rating, env.userData.get('CTF_Good')?.tags, env.labels().stale.size], [4.5, ['fun'], 0]);
+  inExplorer(env, 'CTF_Good', 'ctf_better');
+  await env.scanner.scanAsync(true);
+  const looking = env.names.renamedOutside(), { crc32, fileSize } = env.scanner.getMapEntry('ctf_better')!, db = openStore(env.generatorDir);
+  db.prepare('INSERT INTO training_source(id,crc32,fileSize,categoryId,rating) VALUES(?,?,?,?,?)').run('ctf_better', crc32, fileSize, 1, 2);
+  db.close();
+  await looking;
+  assert.equal(env.labels().labels.get('ctf_better')?.rating, 2);
+});
+
+test('of two identical maps from a folder that is no map folder any more the bin lists both, and only the chosen one goes for good', async t => {
+  quiet(t);
+  const env = await library(t), far = path.join(env.base, 'far'), names = async () => (await bin(env)).map(({ name }) => name).sort();
+  fs.mkdirSync(far);
+  for (const name of ['one', 'two']) fs.copyFileSync(path.join(env.maps, 'ctf_good.pms'), path.join(far, name + '.pms'));
+  env.scanner.updateConfig(path.dirname(env.maps), [{ id: 'far', path: far, label: 'Far', recursive: true, enabled: true }]);
+  await env.scanner.scanAsync(true);
+  await env.ask('delete', { mapIds: ['far:one', 'far:two'] });
+  env.scanner.updateConfig(path.dirname(env.maps), []);
+  await env.scanner.scanAsync(true);
+  assert.deepEqual(await names(), ['one', 'two']);
+  await env.ask('removed/purge', { files: [(await bin(env)).find(({ name }) => name === 'one')!.file] });
+  assert.deepEqual(await names(), ['two']);
+});
+
+test('a map that was deleted, put back and then renamed in Explorer finds its stars; one deleted again by an undo does not', async t => {
+  quiet(t);
+  const env = await library(t);
+  await env.ask('delete', { mapIds: ['ctf_good'] });
+  const restored = await env.ask('restore', { files: (await bin(env)).map(({ file }) => file) });
+  await env.ask('undo', restored.body.undo);
+  fs.copyFileSync(path.join(env.backups, fs.readdirSync(env.backups)[0], 'Soldat (main)', 'ctf_good.pms'), path.join(env.maps, 'dm_same.pms'));
+  await rescan(env);
+  assert.equal(env.labels().labels.get('dm_same'), undefined);
+  fs.rmSync(path.join(env.maps, 'dm_same.pms'));
+  await env.ask('restore', { files: (await bin(env)).map(({ file }) => file) });
+  inExplorer(env, 'ctf_good', 'ctf_better');
+  await rescan(env);
+  assert.equal(env.labels().labels.get('ctf_better')?.rating, 4.5);
+});
+
+test('deleting without a question is a setting beside the one that allows deleting, off at first', async t => {
+  quiet(t);
+  const env = await library(t);
+  assert.deepEqual((await env.ask('manage')).body, { enabled: true, atOnce: false });
+  assert.deepEqual((await env.ask('manage', { atOnce: true }, 'PUT')).body, { enabled: true, atOnce: true });
+  assert.deepEqual((await env.ask('manage', { enabled: false }, 'PUT')).body, { enabled: false, atOnce: true });
+  assert.equal((await env.ask('manage', { atOnce: 1 }, 'PUT')).status, 400);
+});
+
+test('a map in the bin has the small picture it had in the library, and only a map of the bin has one', async t => {
+  quiet(t);
+  const env = await library(t), crc = (env.scanner.getMapEntry('ctf_good')!.crc32 >>> 0).toString(16), before = env.scanner.thumbnailKey(crc, 'ctf_good');
+  await env.ask('delete', { mapIds: ['ctf_good'] });
+  const [{ file }] = await bin(env), backedUp = new BackedUpMaps(env.scanner, env.backups);
+  assert.match(before!, /^[0-9a-f]+-s/);
+  assert.deepEqual([backedUp.thumbnailKey(file, crc), backedUp.thumbnailKey(file, 'abc'), backedUp.thumbnailKey('../Soldat/maps/ctf_bad.pms', crc)], [before, null, null]);
+});
+
+test('the list filters by what the owner said himself, and later pages follow the ratings of the first', async t => {
+  quiet(t);
+  const env = await library(t), training = trainingLabelsRouter(env.generatorDir, env.scanner, () => { throw Error('the AI is not asked'); });
+  const list = (query: MapQueryRequest) => env.scanner.queryMaps({ limit: 1, ...query }, training.listLens(query));
+  const ids = (query: MapQueryRequest) => env.scanner.queryMatchingIds(query, training.listLens(query));
+  assert.deepEqual([ids({ ownWord: 'rated' }), ids({ ownWord: 'excluded' }), ids({ ownWord: 'unrated' })], [['ctf_good'], ['ctf_bad'], ['ctf_plain', 'ctf_plain_copy']]);
+  assert.equal(training.listLens({}), undefined);
+  assert.deepEqual(training.withRatings(env.scanner.queryMaps({}).items).map(({ id, rating, excluded }) => [id, rating, excluded]),
+    [['ctf_bad', undefined, true], ['ctf_good', 4.5, undefined], ['ctf_plain', undefined, undefined], ['ctf_plain_copy', undefined, undefined]]);
+
+  const first = list({ ownWord: 'unrated' });
+  assert.equal(list({ ownWord: 'unrated' }).snapshot, first.snapshot, 'the same list as long as nothing was rated');
+  env.judge('ctf_plain', null, 3);
+  const second = list({ ownWord: 'unrated', offset: 1, snapshot: first.snapshot });
+  assert.deepEqual([first.items[0].id, second.items[0].id, second.totalFiltered], ['ctf_plain', 'ctf_plain_copy', 2], 'no map is passed over');
+  const again = list({ ownWord: 'unrated' });
+  assert.deepEqual([again.items[0].id, again.totalFiltered, again.snapshot === first.snapshot], ['ctf_plain_copy', 1, false]);
+  assert.notEqual(list({ ownWord: 'unrated', offset: 1, snapshot: 1 }).snapshot, 1, 'a list the server no longer knows says so');
+});
+
+test('stars given in the library are taken back without map management, unless the map was judged again since', async t => {
+  quiet(t);
+  const env = await library(t), training = trainingLabelsRouter(env.generatorDir, env.scanner);
+  env.setting.on = false;
+  // An exclusion is an edit like any other
+  const { revision } = training.exclude(env.scanner.getMapEntry('ctf_plain')!);
+  assert.equal(env.labels().labels.get('ctf_plain')?.mode, 'exclude');
+  const undone = await env.ask('undo', { step: revision });
+  assert.deepEqual([undone.status, env.labels().labels.get('ctf_plain'), undone.body.revision > revision], [200, undefined, true]);
+  assert.equal((await env.ask('undo', { step: revision })).status, 410, 'only once');
+  const later = training.exclude(env.scanner.getMapEntry('ctf_plain')!).revision, db = openStore(env.generatorDir);
+  db.exec("UPDATE training_source SET rating=2 WHERE id='ctf_plain'");
+  db.close();
+  const kept = await env.ask('undo', { step: later });
+  assert.deepEqual([kept.status, env.labels().labels.get('ctf_plain')?.rating], [410, 2]);
+});
+
+test('saved views are kept with checked values beside the favourites, one for each name', async t => {
+  const env = await library(t), file = path.join(env.base, 'user-data.json'), names = (body: { views: { name: string }[] }) => body.views.map(({ name }) => name);
+  const filters = { statusFilter: 'nonsense', aiMinStars: 4, ownWord: 'unrated', selectedModeGroupIds: ['climb', 7], extraFilters: { weather: 'x', requireColliders: true } };
+  const { body } = await env.ask('views', { name: '  Climb   4 stars ', filters, sortField: 'rating', evil: 1 });
+  const [{ id, ...view }] = body.views;
+  assert.deepEqual([view.name, view.sortField, view.sortDir, view.evil, view.filters.statusFilter, view.filters.aiMinStars, view.filters.selectedModeGroupIds, view.filters.extraFilters.weather, view.filters.extraFilters.requireColliders],
+    ['Climb 4 stars', 'rating', 'desc', undefined, 'all', 4, ['climb'], 'any', true]);
+  assert.deepEqual(names((await env.ask('views', { name: 'climb 4 STARS', sortField: 'name' })).body), ['climb 4 STARS'], 'the same name replaces it');
+  await env.ask('views', { name: 'Second' });
+  assert.equal((await env.ask('views/' + id, { name: 'second' })).status, 409);
+  assert.equal((await env.ask('views/' + id, { name: ' ' })).status, 400);
+  assert.deepEqual(names((await env.ask('views/' + id, { name: 'First' })).body), ['First', 'Second']);
+
+  // The file holds both, and a change of the one keeps the other
+  env.userData.update('ctf_bad', { favorite: true });
+  const read = new UserDataStore(file);
+  assert.deepEqual([read.views.map(({ name }) => name), read.get('ctf_good'), read.get('ctf_bad')], [['First', 'Second'], { favorite: true, tags: ['fun'] }, { favorite: true }]);
+  assert.deepEqual(names((await env.ask('views/' + id, undefined, 'DELETE')).body), ['Second']);
+  fs.writeFileSync(file, JSON.stringify({ version: 1, maps: { a: { favorite: true } }, views: [null, 3, { name: 'no id' }, { id: 'x', name: 'Good', filters: null }] }));
+  const damaged = new UserDataStore(file);
+  assert.deepEqual([damaged.views.map(({ name }) => name), damaged.get('a')], [['Good'], { favorite: true }]);
 });

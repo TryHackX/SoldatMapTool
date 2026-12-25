@@ -150,7 +150,7 @@ function useSimilaritySearch(mode: 'maps' | 'sceneries', open: boolean, { ids, q
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={againstLibrary} onChange={e => setAgainstLibrary(e.target.checked)}/>
               {t('Also compare with the rest of the library')}</label>}
           <p className="text-zinc-400">{mode === 'sceneries'
-            ? t(compareOutsidePack ? 'Compares scenery from these maps with artwork used across the library.' : 'Finds pairs of scenery files used by these maps, including files inside the same map.')
+            ? t(compareOutsidePack ? 'Compares the scenery of these maps with the pictures of the whole library.' : 'Finds pairs of scenery files used by these maps, including files inside the same map.')
             : t(oneFilteredMap ? 'One map matches this filter. Enable comparison with the rest of the library to find pairs.'
               : compareOutsidePack ? 'Each result includes at least one map from this group.' : soloMap ? 'Compares this map with other maps in the library.'
               : 'Looks for similar pairs within this group. The current filter includes every matching page.')}</p>

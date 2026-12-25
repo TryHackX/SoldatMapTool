@@ -5,7 +5,7 @@ import type { StyleCollection, StyleFold } from '@shared/climbLibrary';
 import { locale, t } from '../../i18n';
 import { ClimbDistributionTable } from './ClimbDistributionTable';
 
-const folds: Record<StyleFold,string> = {all:'All families', reference:'Reference families', holdout:'Held-out families'};
+const folds: Record<StyleFold,string> = {all:'All families', reference:'Map families to compare with', holdout:'Map families set aside for the test'};
 const selectClass = 'block w-full rounded border border-zinc-700 bg-zinc-950 p-1.5 text-zinc-200';
 const count = new Intl.NumberFormat(locale);
 
@@ -16,16 +16,16 @@ function displayKey(key: string, name?: string) {
 }
 
 export function AppliedLibraryProfile({profile}: {profile?: ClimbGeometryProfile}) {
-  if (!profile) return <p>{t('The preview uses the built-in jump profile.')}</p>;
+  if (!profile) return <p>{t('The preview uses the jumps that come with the program.')}</p>;
   const snapshot = profile.library;
   return <>
-    <p className="text-zinc-200">{snapshot ? t('Active profile · {collection} · {fold}', {
+    <p className="text-zinc-200">{snapshot ? t('Profile in use · {collection} · {fold}', {
       collection:displayKey(snapshot.collection,snapshot.collectionLabel), fold:t(folds[snapshot.fold]),
-    }) : t('Active jump profile from local maps')}</p>
-    <p>{snapshot ? t('Families in this collection: {total}. Families with jump pairs in the active profile: {measured}.',{
+    }) : t('Jumps measured on your maps, in use now')}</p>
+    <p>{snapshot ? t('Map families in this collection: {total}. With measured jumps in the profile in use: {measured}.',{
       total:count.format(snapshot.familyCount),measured:count.format(profile.measuredMaps),
-    }) : t('Families with jump pairs: {n}.',{n:count.format(profile.measuredMaps)})}
-      {' '}{t('Ledge pairs: {pairs}. Families with bounce samples: {maps}.', {
+    }) : t('Map families with measured jumps: {n}.',{n:count.format(profile.measuredMaps)})}
+      {' '}{t('Pairs of ledges: {pairs}. Map families with measured bounces: {maps}.', {
         pairs:count.format(profile.pairs),maps:count.format(profile.bounceMaps),
       })}</p>
   </>;
@@ -57,14 +57,14 @@ export function LibraryStyleControls({ settings, setSettings }: {
       setOptions(data.collections);
       setCatalogError(false);
       if (!data.geometry.measuredMaps) {
-        setError(t('No ledge pairs in this selection. Choose another collection or fold.'));
+        setError(t('There are no pairs of ledges in this choice. Choose another collection or set.'));
         return;
       }
       setSettings(s=>({...s,profile:data.geometry,profileSource:'library'}));
-      const messages = [t('Profile applied to the tunnel preview.')];
-      if (data.skipped) messages.push(t('Unreadable or changed maps skipped: {n}',{n:data.skipped}));
+      const messages = [t('The preview of the tunnel uses these measurements.')];
+      if (data.skipped) messages.push(t('Unreadable or changed maps left out: {n}',{n:data.skipped}));
       setStatus(messages.join(' '));
-    } catch { if (!request.signal.aborted) setError(t('Map index unavailable. Try again after scanning.')); }
+    } catch { if (!request.signal.aborted) setError(t('The map list is not available. Try again when the maps have been read.')); }
     finally { if (!request.signal.aborted) setBusy(false); }
   }
 
@@ -90,11 +90,11 @@ export function LibraryStyleControls({ settings, setSettings }: {
 
   return <section className="space-y-2 border-t border-zinc-800 pt-2 text-[11px] text-zinc-400">
     <div role="status"><AppliedLibraryProfile profile={profile}/>
-      {busy && <p>{t('Measuring local climb maps…')}</p>}
+      {busy && <p>{t('Measuring your climb maps…')}</p>}
       {status && <p className="text-cyan-200">{status}</p>}
       {error && <p className="text-amber-300">{error}</p>}
     </div>
-    <details onToggle={e=>setExpanded(e.currentTarget.open)}><summary className="cursor-pointer text-cyan-300">{t('Library style and comparison')}</summary>
+    <details onToggle={e=>setExpanded(e.currentTarget.open)}><summary className="cursor-pointer text-cyan-300">{t('Style of your library and comparison')}</summary>
       {expanded && <div className="mt-2 space-y-2">
         <label className="block">{t('Source collection')}
           <select className={selectClass} value={collection} disabled={busy} onChange={e=>{
@@ -108,8 +108,8 @@ export function LibraryStyleControls({ settings, setSettings }: {
           </select></label>
         {catalogError && <p role="status" className="text-amber-300">{t('Could not load the available collections.')}
           {' '}<button type="button" className="text-cyan-300" onClick={()=>setAttempt(n=>n+1)}>{t('Try again')}</button></p>}
-        <p>{t('Use favourites or add a shared tag to maps in the browser to create a collection.')}</p>
-        <label className="block">{t('Sample for generation')}
+        <p>{t('To make a collection, mark maps as favourites or give them a common tag.')}</p>
+        <label className="block">{t('Maps to take the measurements from')}
           <select className={selectClass} value={fold} disabled={busy} onChange={e=>{
             setFold(e.target.value as StyleFold);setStatus('');setError('');
           }}>
@@ -118,10 +118,10 @@ export function LibraryStyleControls({ settings, setSettings }: {
         {!matches && !busy && <p className="text-zinc-300">{t('Apply this selection to update the preview and its measurements.')}</p>}
         <div className="flex flex-wrap gap-3">
           <button type="button" disabled={busy} className="rounded border border-cyan-800 px-2 py-1 text-cyan-200 disabled:opacity-50"
-            onClick={()=>void loadProfile(collection,fold)}>{t(matches ? 'Refresh active profile' : 'Apply library style')}</button>
+            onClick={()=>void loadProfile(collection,fold)}>{t(matches ? 'Measure the profile in use again' : 'Apply library style')}</button>
           {profile && <button type="button" disabled={busy} className="text-zinc-300" onClick={()=>{
             setError('');setStatus('');setSettings(s=>({...s,profile:undefined,profileSource:'builtin'}));
-          }}>{t('Use built-in profile')}</button>}
+          }}>{t('Use the jumps that come with the program')}</button>}
         </div>
         {snapshot && <ClimbDistributionTable snapshot={snapshot}/>}
       </div>}

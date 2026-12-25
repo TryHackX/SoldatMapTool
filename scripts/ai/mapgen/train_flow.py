@@ -2,7 +2,7 @@
 
   python -B -u scripts/ai/mapgen/train_flow.py DATASET LATENTS_DIR OUT.pt [auto|cpu|cuda]
       [--minutes 120] [--width 128] [--cells 320000] [--checkpoint FILE] [--fingerprint TEXT]
-      [--init TRAINED.pt | --compare TRAINED.pt]
+      [--init TRAINED.pt | --compare TRAINED.pt] [--focus MODE [--lesson EARLIER.pt]]
 
 With --init the network trains on from a trained one (for example the installed flow.pt) at half the
 learning rate. What it starts from stays the result unless the run finds something better. A network
@@ -11,7 +11,14 @@ that cannot be trained on ends the run at once.
 Whole map families are held out. The loss on them is measured with fixed noise at every check, the
 best averaged weights are kept, and training stops early when that loss stops improving. The report
 gives it for every mode as well, and the same for the network of --init or, for a network from
-scratch, the network of --compare: both are scored on the same maps before the training.
+scratch, the network of --compare: both are scored on the same maps before the training. Every check
+also scores, in the same way, as many maps the network learns from: the two curves (`curve`) say
+whether a longer training would help.
+
+--focus gives the network of --init extra lessons in one game mode: maps of all others count a tenth.
+OUT.pt then holds only the weights, in half precision. The held-out maps are those of the mode. They
+choose the weights at every check, so the result is judged on them with other noise and other times,
+beside the network of --init and, with --lesson, beside the one of earlier extra lessons.
 """
 import argparse
 import json
@@ -31,11 +38,13 @@ from data import MARKER_OF_TEAM, MARKERS, MODES, NO_MODE, Library  # noqa: E402
 from flow import LatentBank, MapNet, flow_loss, frame_planes, style_of, update_average  # noqa: E402
 from latents import SIGNATURE  # noqa: E402
 from palette import palette_of  # noqa: E402
-from steps import (Best, Checkpoint, Steps, ahead, in_pieces, looks_every, number, on_device, parameters, per_mode,  # noqa: E402
+from steps import (Best, Checkpoint, Steps, ahead, curve_of, in_pieces, looks_every, number, on_device, parameters, per_mode,  # noqa: E402
                    pinned, rate, shown, trained_enough, twins)
 
 CHECK_EVERY = looks_every(500)  # steps between two looks at the held-out maps
 WIDTH, DEPTH = 128, 2
+# What a map of another mode counts in extra lessons: enough that the network keeps what all modes share.
+ELSEWHERE = .1
 
 
 def marker_shares(library, indices):
@@ -78,6 +87,27 @@ def marker_most(library, indices):
     return most
 
 
+def beside_the_network(bank, library, known, folder):
+    """What the worker reads beside the weights, from the maps `known`."""
+    # Small pictures of the training maps, so the worker can tell a near copy from a new map.
+    signatures = np.load(os.path.join(folder, 'signatures.npy'))
+    if signatures.shape != (len(library), *SIGNATURE) or signatures.dtype != np.uint8:
+        raise SystemExit('The terrain signatures do not belong to this dataset. Encode the library again.')
+    # What sizes and styles maps of each mode have, for "size: automatic" and for the style of a
+    # new map. Training families only. The last number of a row is its place in `styles`.
+    sizes = {}
+    for place_, index in enumerate(known):
+        sizes.setdefault(MODES[bank.mode[index]], []).append(
+            [int(bank.sizes[index][0]), int(bank.sizes[index][1]), int(bank.taste[index]), int(bank.symmetric[index]), place_])
+    return dict(
+        mean=bank.mean, std=bank.std, empty=bank.empty, sizes=sizes,
+        styles=torch.stack([style_of(bank.normalise(bank.grid(index)[None])[0]) for index in known]).to(torch.float16),
+        # The colours of each of those maps, in the order of `styles`: a drawing is brought to the
+        # palette of the map whose style it was given (palette.py).
+        palettes=torch.stack([palette_of(library.planes(index)) for index in known]).float(),
+        markers=marker_shares(library, known), markerMost=marker_most(library, known), signatures=torch.from_numpy(signatures[known]),
+        aspects=torch.tensor([bank.sizes[i][1] / bank.sizes[i][0] for i in known], dtype=torch.float32))
+
 
 def start_from(net, file):
     """Put the weights of the trained network in `file` into `net`."""
@@ -106,7 +136,11 @@ def main():
     parser.add_argument('--fingerprint', default='')
     parser.add_argument('--init', help='a trained map network to train on from')
     parser.add_argument('--compare', help='a trained map network to be scored on the same held-out maps')
+    parser.add_argument('--focus', choices=MODES, help='the game mode the network of --init gets extra lessons in')
+    parser.add_argument('--lesson', help='the weights of earlier extra lessons in that mode')
     args = parser.parse_args()
+    if args.focus and not args.init:
+        parser.error('--focus needs --init')
 
     device = resolve_device(args.device)
     budget = configure(device)
@@ -117,8 +151,13 @@ def main():
     amp = mixed_precision(device)
     library = Library(args.dataset)
     bank = LatentBank(args.latents, library)
+    if args.focus:
+        taught = bank.mode == MODES.index(args.focus)
+        bank.weight = bank.weight * np.where(taught, 1, ELSEWHERE)
     train = bank.buckets(False, args.cells)
     held = bank.buckets(True, args.cells)
+    if args.focus:
+        held = {canvas: (ids[taught[ids]], weights, batch) for canvas, (ids, weights, batch) in held.items() if taught[ids].any()}
     maps = sum(len(ids) for ids, _, _ in train.values())
     if maps < 256 or not held:
         raise SystemExit('Not enough independent map families for the map network')
@@ -141,26 +180,10 @@ def main():
         average.load_state_dict(net.state_dict())
         print('Map network trains on from', args.init, flush=True)
 
-    # Small pictures of the training maps, so the worker can tell a near copy from a new map. Read
-    # now: a missing file must not show after hours of training. A map with weight 0 was excluded since
-    # the export and gives neither its size nor its style nor its colours to a drawing.
+    # A map with weight 0 was excluded since the export and gives neither its size nor its style nor its
+    # colours to a drawing. Read now: a missing file must not show after hours of training.
     known = [i for i in range(len(library)) if not bank.holdout[i] and bank.canvas[i] is not None and bank.weight[i] > 0]
-    signatures = np.load(os.path.join(args.latents, 'signatures.npy'))
-    if signatures.shape != (len(library), *SIGNATURE) or signatures.dtype != np.uint8:
-        raise SystemExit('The terrain signatures do not belong to this dataset. Encode the library again.')
-    signatures = torch.from_numpy(signatures[known])
-    # What sizes and styles maps of each mode have, for "size: automatic" and for the style of a
-    # new map. Training families only. The last number of a row is its place in `styles`.
-    size_rows = {}
-    for place_, index in enumerate(known):
-        size_rows.setdefault(MODES[bank.mode[index]], []).append(
-            [int(bank.sizes[index][0]), int(bank.sizes[index][1]), int(bank.taste[index]), int(bank.symmetric[index]), place_])
-    styles = torch.stack([style_of(bank.normalise(bank.grid(index)[None])[0]) for index in known]).to(torch.float16)
-    aspects = torch.tensor([bank.sizes[i][1] / bank.sizes[i][0] for i in known], dtype=torch.float32)
-    # The colours of each of those maps, in the order of `styles`: a drawing is brought to the
-    # palette of the map whose style it was given (palette.py).
-    palettes = torch.stack([palette_of(library.planes(index)) for index in known]).float()
-    markers, most = marker_shares(library, known), marker_most(library, known)
+    beside = {} if args.focus else beside_the_network(bank, library, known, args.latents)
 
     # Every map is drawn in proportion to its weight: a canvas is picked by the weight it holds per
     # batch. A batch is one step whatever its size, and a batch of large maps is small, so a large
@@ -171,23 +194,18 @@ def main():
     share /= share.sum()
     draws = {c: train[c][1] / train[c][1].sum() for c in canvases}
 
-    # A fixed probe of held-out maps: the same maps, noise and times at every check.
+    # A fixed probe of held-out maps: the same maps, noise and times at every check. (canvas, maps, times)
     probe = []
     probe_rng = np.random.default_rng(seed + 1)
     for canvas, (ids, _, batch) in sorted(held.items()):
-        chosen = probe_rng.permutation(ids)[:min(len(ids), 3 * batch)]
+        chosen = probe_rng.permutation(ids)[:len(ids) if args.focus else min(len(ids), 3 * batch)]
         parts = [chosen[start:start + batch] for start in range(0, len(chosen), batch)]
         probe += [(canvas, part, (torch.arange(len(part)) + .5) / len(part)) for part in parts]
     probe_maps = sum(len(ids) for _, ids, _ in probe)
-    # Beside some of them a map of the same mode and size that is learned from, at the same time.
-    time_of = {int(i): float(t) for _, ids, times in probe for i, t in zip(ids, times)}
-    pairs = twins(list(time_of), known, lambda i: (bank.mode[i], bank.canvas[i]), probe_rng)
-    seen = []
-    for canvas in sorted({bank.canvas[i] for i, _ in pairs}):
-        here, batch = [pair for pair in pairs if bank.canvas[pair[0]] == canvas], held[canvas][2]
-        for start in range(0, len(here), batch):
-            part = here[start:start + batch]
-            seen.append((canvas, np.array([twin for _, twin in part]), torch.tensor([time_of[i] for i, _ in part])))
+    # Beside them maps of the same mode and size that are learned from: each takes the place, and with it
+    # the noise and the time, of its twin. Where there is none, the place stays empty (-1).
+    pairs = dict(twins([int(i) for _, ids, _ in probe for i in ids], known, lambda i: (bank.mode[i], bank.canvas[i]), probe_rng))
+    seen = [(canvas, np.array([pairs.get(int(i), -1) for i in ids]), times) for canvas, ids, times in probe]
 
     @torch.no_grad()
     def losses_of(model, maps, noise_seed):
@@ -196,8 +214,11 @@ def main():
         draw = torch.Generator(device=device).manual_seed(noise_seed)
         rows = []
         for canvas, ids, times in maps:
-            batch, t = bank.batch(canvas, ids, np.zeros(len(ids), bool)), times.to(device)
-            noise = torch.randn((len(ids), 16, *canvas), device=device, generator=draw)
+            noise, there = torch.randn((len(ids), 16, *canvas), device=device, generator=draw), np.where(ids >= 0)[0]
+            if not len(there):
+                continue
+            ids, t, noise = ids[there], times[there].to(device), noise[there]
+            batch = bank.batch(canvas, ids, np.zeros(len(ids), bool))
 
             def losses(part):
                 x, mode, taste, symmetry, sizes, style = on_device(batch, part, device)
@@ -215,6 +236,13 @@ def main():
         rows = losses_of(model, probe, seed + 2)
         return (number(sum(loss for _, loss in rows) / len(rows), 'Map network'),
                 per_mode((bank.mode[i], loss, 1, 1) for i, loss in rows), dict(rows))
+
+    def judged(model):
+        """Mean loss over the probe in four rounds of other noise and other times than those that chose the weights."""
+        times = torch.Generator().manual_seed(seed + 4)
+        rows = [row for k in range(4) for row in losses_of(
+            model, [(canvas, ids, torch.rand(len(ids), generator=times)) for canvas, ids, _ in probe], seed + 5 + k)]
+        return number(sum(loss for _, loss in rows) / len(rows), 'Map network')
 
     clock = Clock()
     budget_seconds = args.minutes * 60
@@ -239,7 +267,7 @@ def main():
         print('Map network starts at held out', round(best.score, 5), flush=True)
     clock.restart()  # these looks are not training time
     identity = '|'.join(map(str, (args.fingerprint, args.width, args.depth, args.cells, args.lr, maps, probe_maps)
-                            + (('on',) if continued else ())))
+                            + (('on',) if continued else ()) + ((args.focus,) if args.focus else ())))
     checkpoint = Checkpoint(args.checkpoint)
     saved = checkpoint.read(identity)
     if saved:
@@ -291,13 +319,13 @@ def main():
         running += loss
         if step % CHECK_EVERY == 0:
             error, modes, loss_of = held_out(average)
-            history.append((step, round(running / CHECK_EVERY, 5), round(error, 5), round(elapsed)))
+            both = () if not pairs else (sum(loss_of[i] for i in pairs) / len(pairs),
+                                         sum(loss for _, loss in losses_of(average, seen, seed + 2)) / len(pairs))
+            history.append((step, round(running / CHECK_EVERY, 5), round(error, 5), round(elapsed), *(round(loss, 5) for loss in both)))
             print('Map network step', step, 'train', history[-1][1], 'held out', history[-1][2], round(elapsed), 's', flush=True)
             print(shown(modes), flush=True)
-            if pairs:
-                print('  %d pairs of like maps: held out %.4f, learned from %.4f' % (
-                    len(pairs), sum(loss_of[i] for i, _ in pairs) / len(pairs),
-                    sum(loss for _, loss in losses_of(average, seen, seed + 3)) / len(pairs)), flush=True)
+            if both:
+                print('  %d pairs of like maps: held out %.4f, learned from %.4f' % (len(pairs), *both), flush=True)
             running = 0.
             progress(min(elapsed, budget_seconds), budget_seconds, 'map network')
             stop = best.look(average, step, error, modes)
@@ -316,11 +344,22 @@ def main():
                       maps=probe_maps, installed=dict(loss=installed[0], perMode=installed[1]),
                       now=dict(loss=best.score, perMode=best.modes)),
                   seconds=round(clock.seconds), hardware=budget.get('name', 'cpu'), peakMiB=peak_mib(device),
-                  train=maps, heldOut=probe_maps, history=history[-40:], continued=continued,
-                  modes={mode: len(rows) for mode, rows in size_rows.items()})
-    torch.save(dict(config=net.config, model=best.weights, mean=bank.mean, std=bank.std, empty=bank.empty,
-                    sizes=size_rows, styles=styles, palettes=palettes, markers=markers, markerMost=most,
-                    signatures=signatures, aspects=aspects, report=report), args.out + '.tmp')
+                  train=maps, heldOut=probe_maps, history=history[-40:], curve=curve_of(history), continued=continued)
+    if args.focus:
+        # Judged is what the worker will draw with: the weights as they are written.
+        best.weights = {k: v.half() for k, v in best.weights.items()}
+        average.load_state_dict(best.weights)
+        lesson = dict(mode=args.focus, maps=probe_maps, now=judged(average))
+        start_from(average, args.init)
+        lesson['shared'] = judged(average)
+        if args.lesson:
+            average.load_state_dict(torch.load(args.lesson, map_location='cpu', weights_only=True)['model'])
+            lesson['earlier'] = judged(average)
+        report['lesson'] = lesson
+        print('Extra lessons', json.dumps(lesson), flush=True)
+    else:
+        report['modes'] = {mode: len(rows) for mode, rows in beside['sizes'].items()}
+    torch.save(dict(config=net.config, model=best.weights, **beside, report=report), args.out + '.tmp')
     os.replace(args.out + '.tmp', args.out)
     with open(os.path.splitext(args.out)[0] + '.json', 'w', encoding='utf-8') as f:
         json.dump(report, f, indent=1)

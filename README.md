@@ -46,32 +46,39 @@ be typed in. Soldat from Steam (Proton, also Flatpak) is found by itself. For Op
 
 ## What it does
 
-- **Library**: an index of tens of thousands of maps by game mode, prefix and category, with a search such as
-  `ctf props>300 tex:ananas`, tags, favourites, stars, missing files, duplicates and maps the game will not load.
+- **Library**: tens of thousands of maps by game mode, prefix and category, with a search such as
+  `ctf props>300 tex:ananas`, tags, favourites, stars, missing files, duplicates and maps the game will not load. A set of filters can be saved
+  under a name, and the keys **1–5** and **X** rate or exclude the open map right in the list. Every scenery picture leads
+  to all maps that have it.
 - **Exact view** (WebGL2): the drawing order, edges, weather and moving pictures of Soldat 1.7.1, with polygon types, spawn
   points, flags, colliders and bot paths on top. Two maps side by side or with a slider, and a list of what differs.
-- **Editor**: polygons, vertices, all 26 polygon types, scenery, spawn points, colliders, bot paths and map settings, with
-  unlimited undo, mirrored decorating, a live check that repairs everything safe with one click, scenery found
-  by what it shows ("wooden bridge"), a picture turned into polygons where it lies on the map, projects and recovery drafts,
-  and the last ten saves of every map to go back to. A soldier walks the map
-  as in the game, and colours show where he can get to. The right button offers what can be done with the object
-  under the pointer, as it does with a map of the list. **F1** lists the keys.
+- **Editor**: polygons and their corners, all 26 polygon types, scenery, spawn points, colliders, bot paths and map settings, with
+  unlimited undo, both halves of a symmetric map edited at once, named groups of objects that are moved, hidden and
+  locked as one thing, a live check that repairs everything safe with one click, scenery found by what it shows ("wooden
+  bridge"), a picture turned into polygons where it lies on the map, projects and recovery drafts, and the last ten saves
+  of every map to go back to. A soldier walks the map as in the game, and colours show where he can get to. Paths for bots
+  are laid on their own, as a start to improve. The right button offers what can be done with the object under the pointer,
+  as it does with a map of the list. **F1** lists the keys.
 - **Ctrl+K** finds every command, in the library also any map by its name. **Settings → Problems** says what is wrong, what
   works on this computer, and restarts the program. **Alt+Shift** and a click correct a text of a translation where it stands.
-- **Map AI**: draws whole maps for a game mode with networks trained on your own library. It needs a trained model: see
+- **Map AI**: draws whole maps for a game mode with networks trained on your own library, one at a time or many over night. It needs a trained model: see
   [MAP-AI.md](MAP-AI.md).
 - **Tunnels**: draws a climb route with obstacles and has a simulated soldier try it.
 - **Map Workshop**: repairs scenery sizes that Soldat 1.7.1 stretches (`_f`), merges hundreds of sceneries into a few layers
   (`_o`), makes an archive with files of its own (`_a`), writes copies without missing scenery (`_m`) and protects walls with
   thin deadly strips (`_g`). One map or a whole list; what gets replaced is backed up first.
-- **Clean-up**: finds the same map under another name, unused scenery and wrong letter case (Linux). Files go into a backup
-  with a list, and **Undo** or **Deleted maps** brings them back.
-- **Packs for a server**: ZIP, folder or `.smap`, without the files every player has, with a map list and checksums. **Make
-  ready for a server** repairs copies of the ticked maps, checks and packs them in one go. Looks
-  into downloaded packs and adds their maps.
+- **Clean-up**: finds the same map under another name and sorts the pairs by what differs, so that the easy ones go in one step
+  (in the comparison **V** swaps the two maps while it is held and **C** goes to the next change), unused scenery and wrong letter case (Linux). Deleted maps lie in the
+  **Bin** with their picture, stars and category; **Undo** or the bin brings them back, and only a click there deletes them for good.
+  **Faults in maps** finds what no picture shows, such as walls players walk through and holes inside walls, and writes repaired copies.
+- **Packs for a server**: the ticked maps or all that a filter shows, as ZIP, folder or `.smap`, without the files every player has, with a map list and checksums. **Make
+  ready for a server** repairs copies of the ticked maps, checks and packs them in one go.
 - **Clean archive**: turns a whole old collection into a tidy copy with everything its maps need: [guide](CLEAN-ARCHIVE.md).
 - **Screenshots**: a whole map at 100 or 200 %, one or all of them, also without its background, many maps on one sheet, short
   films with moving scenery and weather, and copying to paste a picture elsewhere.
+- **New maps**: drop a downloaded ZIP, RAR or 7z on the window and see only the maps you do not have, with pictures; the ones you
+  tick go into the game folder, where nothing is replaced, and one undo takes them out again, for 30 days also from this window. Maps and sceneries you copy into your
+  folders yourself show up without a refresh.
 
 Copies made by the program carry an ending (`_e` for the editor), and an original is only replaced when you agree.
 

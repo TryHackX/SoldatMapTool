@@ -1,3 +1,5 @@
+import type { MirrorAxis } from '@shared/mirrorAxis';
+import { isClosedByGroup, isHiddenByGroup, withoutClosedGroups } from '@shared/objectGroups';
 import { triangleOverlapsBox } from '@shared/pmsCompiler';
 import {
   computePropAabb,
@@ -34,6 +36,9 @@ function walkableCells(minGx: number, maxGx: number, minGy: number, maxGy: numbe
   return Number.isSafeInteger(minGx) && Number.isSafeInteger(maxGx) && Number.isSafeInteger(minGy) &&
     Number.isSafeInteger(maxGy) && (maxGx - minGx + 1) * (maxGy - minGy + 1) <= 4096;
 }
+
+/** The lists of the map that hold each kind of object */
+export const OBJECT_LIST = { polygon: 'polygons', prop: 'props', spawn: 'spawnpoints', collider: 'colliders', waypoint: 'waypoints' } as const satisfies Record<EditorObjectKind, keyof PmsMapData>;
 
 export interface EditorPickHit {
   kind: EditorObjectKind;
@@ -96,7 +101,8 @@ export class EditorSpatialIndex {
   private readonly propAabbs: Array<PmsBounds | null>;
   private soldierGround?: SoldierGround;
 
-  constructor(public readonly map: PmsMapData) {
+  /** `axis`: what is put or dragged catches the axis while both halves are edited, so that they meet there */
+  constructor(public readonly map: PmsMapData, private readonly axis: MirrorAxis | null = null) {
     this.propAabbs = new Array(map.props.length).fill(null);
 
     for (let i = 0; i < map.polygons.length; i++) {
@@ -181,6 +187,16 @@ export class EditorSpatialIndex {
       if (big.right >= left && big.left <= right && big.bottom >= top && big.top <= bottom) seen.add(big.index);
     }
     return Array.from(seen).sort((a, b) => a - b);
+  }
+
+  /** What corners and edges on the map can catch: a hidden group is not there for the eye */
+  private seenPolygons(left: number, top: number, right: number, bottom: number): number[] {
+    return this.queryPolygonCandidates(left, top, right, bottom).filter((i) => !isHiddenByGroup(this.map, this.map.polygons[i]));
+  }
+
+  /** Polygons whose corners can be selected */
+  private openPolygons(left: number, top: number, right: number, bottom: number): number[] {
+    return this.queryPolygonCandidates(left, top, right, bottom).filter((i) => !isClosedByGroup(this.map, this.map.polygons[i]));
   }
 
   public queryPropCandidates(left: number, top: number, right: number, bottom: number): number[] {
@@ -307,7 +323,7 @@ export class EditorSpatialIndex {
       ...polyBack,
       ...oversizedHits
     );
-    return hits;
+    return hits.filter(({ kind, index }) => !isClosedByGroup(this.map, this.map[OBJECT_LIST[kind]][index]));
   }
 
   public pickVerticesAtPoint(
@@ -321,7 +337,7 @@ export class EditorSpatialIndex {
     if (!layers.showPolygons || locks.polygons) return [];
     const radius = 9 / Math.max(0.02, zoom || 0.5);
     const rSq = radius * radius;
-    const candidates = this.queryPolygonCandidates(wx - radius, wy - radius, wx + radius, wy + radius);
+    const candidates = this.openPolygons(wx - radius, wy - radius, wx + radius, wy + radius);
 
     let bestDistSq = rSq;
     let bestPt: { x: number; y: number } | null = null;
@@ -366,7 +382,7 @@ export class EditorSpatialIndex {
     const radius = 8 / Math.max(0.02, zoom || 0.5);
     let bestDistSq = radius * radius;
     let best: { polyIndex: number; edgeIndex: 0 | 1 | 2; x: number; y: number } | null = null;
-    const candidates = this.queryPolygonCandidates(wx - radius, wy - radius, wx + radius, wy + radius);
+    const candidates = this.seenPolygons(wx - radius, wy - radius, wx + radius, wy + radius);
     for (const pi of candidates) {
       const vs = this.map.polygons[pi].vertices;
       for (let ei = 0 as 0 | 1 | 2; ei < 3; ei = (ei + 1) as 0 | 1 | 2) {
@@ -401,7 +417,7 @@ export class EditorSpatialIndex {
     if (vertexMode) {
       const vertices: EditorVertexRef[] = [];
       if (layers.showPolygons && !locks.polygons) {
-        const candidates = this.queryPolygonCandidates(left, top, right, bottom);
+        const candidates = this.openPolygons(left, top, right, bottom);
         for (const pi of candidates) {
           const vs = this.map.polygons[pi].vertices;
           for (let vi = 0 as 0 | 1 | 2; vi < 3; vi = (vi + 1) as 0 | 1 | 2) {
@@ -485,7 +501,7 @@ export class EditorSpatialIndex {
       }
     }
 
-    return { polygons, vertices: [], props, spawns, colliders, waypoints };
+    return withoutClosedGroups(this.map, { polygons, vertices: [], props, spawns, colliders, waypoints });
   }
 
   public selectInLasso(
@@ -512,7 +528,7 @@ export class EditorSpatialIndex {
     if (vertexMode) {
       const vertices: EditorVertexRef[] = [];
       if (layers.showPolygons && !locks.polygons) {
-        const candidates = this.queryPolygonCandidates(left, top, right, bottom);
+        const candidates = this.openPolygons(left, top, right, bottom);
         for (const pi of candidates) {
           const vs = this.map.polygons[pi].vertices;
           for (let vi = 0 as 0 | 1 | 2; vi < 3; vi = (vi + 1) as 0 | 1 | 2) {
@@ -577,7 +593,7 @@ export class EditorSpatialIndex {
       }
     }
 
-    return { polygons, vertices: [], props, spawns, colliders, waypoints };
+    return withoutClosedGroups(this.map, { polygons, vertices: [], props, spawns, colliders, waypoints });
   }
 
   /**
@@ -619,7 +635,7 @@ export class EditorSpatialIndex {
     // 1. Snap to polygon vertices (highest priority)
     if (snap.snapToVertices) {
       let bestDistSq = snapRadiusSq;
-      const candidates = this.queryPolygonCandidates(
+      const candidates = this.seenPolygons(
         x - snapRadius,
         y - snapRadius,
         x + snapRadius,
@@ -641,7 +657,19 @@ export class EditorSpatialIndex {
       if (indicator) return { x: indicator.x, y: indicator.y, indicator, guides };
     }
 
-    // 2. Snap to grid
+    // 2. The axis of both halves; on the grid only where it is nearer than the next line
+    if (this.axis) {
+      const { x: ax, y: ay, kind } = this.axis, g = snap.snapToGrid ? Math.max(1, snap.gridSize || 16) : 0;
+      const onGrid = (v: number) => (g ? Math.round(v / g) * g : v);
+      const caught = (v: number, line: number) => Math.abs(v - line) <= (g ? Math.min(snapRadius, Math.abs(v - onGrid(v))) : snapRadius);
+      const byX = kind !== 'level' && caught(x, ax), byY = kind !== 'upright' && caught(y, ay);
+      if (kind === 'turn' ? byX && byY : byX || byY) {
+        indicator = { x: byX ? ax : onGrid(x), y: byY ? ay : onGrid(y), kind: 'edge' };
+        return { x: indicator.x, y: indicator.y, indicator, guides };
+      }
+    }
+
+    // 3. Snap to grid
     if (snap.snapToGrid) {
       const g = Math.max(1, snap.gridSize || 16);
       x = Math.round(x / g) * g;
@@ -649,10 +677,10 @@ export class EditorSpatialIndex {
       return { x, y, indicator: { x, y, kind: 'grid' }, guides };
     }
 
-    // 3. Snap to polygon edges
+    // 4. Snap to polygon edges
     if (snap.snapToEdges) {
       let bestDistSq = snapRadiusSq * 0.75;
-      const candidates = this.queryPolygonCandidates(
+      const candidates = this.seenPolygons(
         x - snapRadius,
         y - snapRadius,
         x + snapRadius,
@@ -700,7 +728,7 @@ export class EditorSpatialIndex {
         guideY = { coord: 0, refX: 0 };
       }
 
-      const candidates = this.queryPolygonCandidates(x - reach, y - reach, x + reach, y + reach);
+      const candidates = this.seenPolygons(x - reach, y - reach, x + reach, y + reach);
       for (const pi of candidates) {
         if (options?.excludePolys?.has(pi)) continue;
         for (let vi = 0; vi < 3; vi++) {

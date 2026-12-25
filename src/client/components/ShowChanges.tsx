@@ -1,5 +1,6 @@
 import { Diff } from 'lucide-react';
 import { mapChanges, type RecordChanges } from '@shared/mapChanges';
+import { groundFaults } from '@shared/mapFaults';
 import type { MapMove } from '@shared/mapMove';
 import type { PairComparison } from '@shared/nearCopyTypes';
 import { computePropAabb, isPropAabbOnMap, isPropRenderable, type PmsMapData, type PmsPolygon, type PmsProp } from '@shared/pmsParser';
@@ -48,6 +49,12 @@ export type SeenChanges = Record<Kind, KindChanges>;
 const hasArea = ({ vertices }: PmsPolygon) => Math.abs(polygonSignedArea2(...vertices)) > 0.01;
 const isDrawn = (map: PmsMapData) => (p: PmsProp) => isPropRenderable(p, map.scenery.length) && p.alpha > 0 && isPropAabbOnMap(computePropAabb(p));
 
+/** The polygons with a fault of the collision, which a repair makes solid without a change of the picture */
+const faultyGround = (map: PmsMapData): Set<number> => {
+  const { outward, unlisted, gaps } = groundFaults(map);
+  return new Set([...outward, ...unlisted, ...gaps.map(([, polygon]) => polygon)]);
+};
+
 /**
  * What differs between the two maps, as far as it can be seen on them. The server looks at the pictures: a scenery with
  * another one in the right map is marked too, though its record may be the same and the list names only the file.
@@ -67,8 +74,9 @@ export function seenChanges(left: PmsMapData, right: PmsMapData, move: MapMove |
   const scenery = seen(left.props, right.props, { ...found.scenery, changed: [...found.scenery.changed, ...found.scenery.same] }, isDrawn(left), isDrawn(right));
   const pairs = scenery.changed as Array<[PmsProp, PmsProp]>, unlike = new Set(found.scenery.changed.map(([i]): object => left.props[i]));
   const spawns = seen(left.spawnpoints, right.spawnpoints, found.spawns), colliders = seen(left.colliders, right.colliders, found.colliders);
+  const faults = [faultyGround(left), faultyGround(right)], collides = found.polygons.same.filter(([i, j]) => faults[0].has(i) !== faults[1].has(j));
   return {
-    polygons: seen(left.polygons, right.polygons, found.polygons, hasArea),
+    polygons: seen(left.polygons, right.polygons, { ...found.polygons, changed: [...found.polygons.changed, ...collides] }, hasArea),
     scenery: {
       ...scenery,
       changed: pairs.filter((pair) => { const drawn = picture(pair); return drawn ? !drawn.newer : unlike.has(pair[0]); }),

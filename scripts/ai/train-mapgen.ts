@@ -1,11 +1,12 @@
 /** Train the Map AI in resumable stages.
  *
  *   npx tsx scripts/ai/train-mapgen.ts [auto|cpu|cuda] [--fresh] [--clean] [--keep] [--continue] [--stop-after STAGE]
- *       [--autoencoder-minutes 60] [--flow-minutes 360] [--objects-minutes 180] [--force]
+ *       [--autoencoder-minutes 60] [--flow-minutes 360] [--objects-minutes 180] [--beside] [--force]
+ *   npx tsx scripts/ai/train-mapgen.ts --focus MODE [auto|cpu|cuda] [--focus-minutes 20] [--fresh] [--keep]
  *   npx tsx scripts/ai/train-mapgen.ts --resume [auto|cpu|cuda] [--stop-after STAGE] [--keep] [--force]
- *   npx tsx scripts/ai/train-mapgen.ts --accept
+ *   npx tsx scripts/ai/train-mapgen.ts --accept | --install | --decline | --swap
  *
- * Stages: export → autoencoder → encode → flow → objects → publish. Every start is a new training on
+ * Stages: export → autoencoder → encode → flow → objects → drawings → publish. Every start is a new training on
  * today's library, or goes on with one that was stopped, failed or was cut short: `--resume` keeps the
  * library, the options, the finished stages and the checkpoints of that one (run/library.json,
  * run/run.json), whatever changed in the library or in this program since. Only maps excluded since are
@@ -31,10 +32,20 @@
  * maps excluded since taught the model.
  *
  * Every new network is scored beside the installed one on the same held-out maps
- * (mapgen/compare.ts). A model that comes out clearly worse is not installed, and a training whose
- * autoencoder does stops right after it. Nothing is lost then: the run waits in its folder until
- * `--accept` installs it (or goes on with it, after the autoencoder), or `--fresh` or the
- * administration panel throws it away. `--force` installs a worse model without asking.
+ * (mapgen/compare.ts). A training whose autoencoder comes out clearly worse stops right after it. Nothing
+ * is lost then: the run waits in its folder until `--accept` goes on with it, or `--fresh` or the
+ * administration panel throws it away.
+ *
+ * A finished model is not installed at once. Both models draw the same maps (mapgen/side-by-side.ts), and the
+ * new one waits in a folder of its own until the owner takes it (`--install`) or keeps the installed one
+ * (`--decline`), in the administration panel or here. Either way the other one stays, and `--swap` puts it
+ * back. While it waits another training starts only with `--beside`, and its model then takes that place.
+ * Without a question it is installed when it is the first one, with `--force`, and when the owner has chosen
+ * so in the panel (installMapAi in settings.json) and it did not come out clearly worse.
+ *
+ * `--focus` gives the installed map network extra lessons in one mode (`flow-MODE.pt`, train_flow.py). They
+ * are kept only when the held-out maps of that mode come out at least 2 % better than with the shared network, and
+ * end with the next shared one.
  *
  * Publishing copies what is installed to a backup folder first and puts it back when it cannot
  * finish. The work files (several GB) are removed after a successful publish unless `--keep` is
@@ -46,35 +57,43 @@ import { OwnWork } from '../../src/server/ownWork';
 import { changedTrainingKeys, clearTrainingFailure, saveTrainingFailure, type TrainingKeys } from '../../src/server/trainingCheckpoint';
 import { writeFileAtomic } from '../../src/server/safeFileWriter';
 import { trainingLibrary } from '../../src/server/trainingStore';
-import { discardRun, lastingOptions, libraryFile, readRefused, readUnfinished, refusedFile, runBytes } from '../../src/server/mapAiRun';
+import { DECISION, discardRun, installsByItself, lastingOptions, libraryFile, readOther, readRefused, readUnfinished, readWaiting, refusedFile, runBytes } from '../../src/server/mapAiRun';
 import { cancellation, cannotStart, installTrainingLog, lockForTraining, persistent, readOptions, runPython, scriptDigest, sha256, StagedRun, TrainingCancelled } from './pipeline';
 import { DATASET_VERSION, exportDataset, libraryJobs, measurePictures, type DatasetMeta } from './mapgen/export-dataset';
-import { comparisonLines, ENOUGH_MAPS, judgeAutoencoder, judgeNetworks, type EncoderReport, type Judgement, type NetworkReport } from './mapgen/compare';
+import { comparisonLines, ENOUGH_MAPS, judgeAutoencoder, judgeNetworks, keepsLesson, testedModes, type EncoderReport, type Judgement, type LessonReport, type NetworkReport } from './mapgen/compare';
 import { autoencoderRecipe, exportedKeys, readLineage, sameAutoencoder, testOnFewer, type Lineage } from './mapgen/lineage';
-import { LINEAGE_FILE, MODEL_FILES, publishModel, recoverInstall } from './mapgen/publish';
+import { changeLesson, declineWaiting, finishInstall, installFrom, keepWaiting, lessonFile, LINEAGE_FILE, manifestOf, MODEL_FILES, noteTried, otherModel, publishModel, recoverInstall,
+  restoreInterrupted, waitingDir } from './mapgen/publish';
+import { drawSideBySide } from './mapgen/side-by-side';
 import { excludedKeys, exclusionNote, installedEncoderPlan, learnedFromExcluded, leaveOut, nextLineage } from './mapgen/forget';
 import { diskShort, exportInputs, tooFewMaps } from './mapgen/preflight';
 import { barredArtwork } from '../../src/server/sceneryLabels';
-import type { MapAiCompared, MapAiModelInfo, MapAiRefused } from '../../src/shared/mapgen/api';
+import { fill } from '../../src/shared/i18n';
+import { LEARNING_ADVICE, learningTrend } from '../../src/shared/mapgen/learning';
+import { TRAINING_REASONS } from '../../src/shared/trainingReasons';
+import { MAP_AI_LESSON_MAPS, MAP_AI_MODES, type LearningCurve, type MapAiCompared, type MapAiModelInfo, type MapAiPair, type MapAiRefused } from '../../src/shared/mapgen/api';
 
 const STAGES=['export','autoencoder','encode','flow','objects','publish'] as const;
 type Stage=typeof STAGES[number];
 
-const valued=['--stop-after','--autoencoder-minutes','--flow-minutes','--objects-minutes'];
+const valued=['--stop-after','--autoencoder-minutes','--flow-minutes','--objects-minutes','--focus','--focus-minutes'];
+const answers=['--install','--decline','--swap'];
 const given=process.argv.slice(2),accept=given.includes('--accept'),resume=given.includes('--resume');
-readOptions(given,['--fresh','--clean','--keep','--continue','--force','--resume','--accept'],valued);
-if(accept||resume){
+/** What becomes of a finished model. Nothing is trained then. */
+const answer=given.find(arg=>answers.includes(arg));
+readOptions(given,['--fresh','--clean','--keep','--continue','--force','--resume','--accept','--beside',...answers],valued);
+if(accept||resume||answer){
   // How it trains was settled when it began.
-  const allowed=accept?[]:['--resume','--keep','--force','--stop-after'];
-  const other=given.find(arg=>arg.startsWith('--')&&arg!=='--accept'&&!allowed.includes(arg));
-  if(other)cannotStart(other+' cannot be combined with '+(accept?'--accept':'--resume')+': that training keeps the options it was begun with.');
+  const alone=accept?'--accept':answer??'--resume',allowed=alone==='--resume'?['--keep','--force','--stop-after']:[];
+  const other=given.find(arg=>arg.startsWith('--')&&arg!==alone&&!allowed.includes(arg));
+  if(other)cannotStart(other+' cannot be combined with '+alone+(answer?'.':': that training keeps the options it was begun with.'));
 }
 const home=path.resolve('data/generator');
 const install=path.join(home,'mapgen');
 fs.mkdirSync(install,{recursive:true});
 // Before anything is read: what another training is working on is no unfinished one.
 const lock=lockForTraining(home);
-const waiting=readRefused(install),unfinished=readUnfinished(install);
+const waiting=readRefused(install),unfinished=readUnfinished(install),finished=readWaiting(install);
 const args=accept&&waiting?waiting.args:resume&&unfinished?[...given,...unfinished.args]:given;
 const flag=(name:string)=>{
   const at=args.indexOf(name);
@@ -86,6 +105,12 @@ const flag=(name:string)=>{
 const continued=args.includes('--continue');
 const clean=args.includes('--clean');
 if(clean&&continued)cannotStart('--clean starts every network from scratch and cannot be combined with --continue');
+const focus=MAP_AI_MODES.find(mode=>mode===flag('--focus'));
+if(!focus&&args.includes('--focus'))cannotStart('--focus takes one of the modes '+MAP_AI_MODES.join(', '));
+if(focus){
+  const other=['--clean','--continue','--beside',...valued.slice(0,4)].find(arg=>args.includes(arg));
+  if(other)cannotStart(other+' cannot be combined with --focus.');
+}
 const force=args.includes('--force');
 const positional=args.filter((arg,i)=>!arg.startsWith('--')&&!valued.includes(args[i-1]));
 const device=positional[0]??'auto';
@@ -103,16 +128,36 @@ const minutes=(name:string,fallback:number)=>{
 const budget={autoencoder:minutes('--autoencoder-minutes',60)};
 minutes('--flow-minutes',360);
 minutes('--objects-minutes',180);
+const focusMinutes=minutes('--focus-minutes',20);
 if(accept&&!waiting)cannotStart('No training of the Map AI waits for a decision.');
 if(resume&&!unfinished)cannotStart('No unfinished training of the Map AI waits.');
 if(!accept&&!resume&&!given.includes('--fresh')){
-  if(waiting)cannotStart('A training that came out worse than the installed Map AI waits for your decision. '+
-    '--accept takes it anyway, --fresh throws it away and starts a new one.');
+  if(waiting)cannotStart('A training whose first network came out worse than the installed one waits for your decision. '+
+    '--accept goes on with it, --fresh throws it away and starts a new one.');
   if(unfinished)cannotStart('An unfinished training of the Map AI from '+unfinished.at.slice(0,10)+' waits. '+
     '--resume goes on with it, --fresh throws it away and starts a new one.');
 }
+if(answer==='--swap'?finished:!answer&&!accept&&!resume&&finished&&!given.includes('--beside'))
+  cannotStart('A finished Map AI waits for your decision. --install takes it, --decline keeps the installed one.'+
+    (answer||focus?'':' With --beside it waits until the new training is finished, and that one then takes its place.'));
+if(answer&&(answer==='--swap'?!readOther(install):!finished))cannotStart(answer==='--swap'?'There is no other Map AI to put back.':'No finished Map AI waits.');
 
 installTrainingLog(path.resolve('data/logs'),'map-ai');
+if(answer){
+  try {
+    // The installed model is copied to a backup first, and one with a replaced or damaged file could not be.
+    (answer==='--decline'?restoreInterrupted:recoverInstall)(install,line=>console.log(line));
+    if(answer==='--decline')declineWaiting(install);
+    else installFrom(install,answer==='--swap'?otherModel(install)!:waitingDir(install),line=>console.log(line));
+    clearTrainingFailure(home,'mapai');
+    console.log(answer==='--decline'?'The installed Map AI stays. The new one is kept beside it.':'The Map AI of '+manifestOf(install)?.created+' is installed. The one before it is kept beside it.');
+  } catch(error) {
+    console.error(error);
+    saveTrainingFailure(home,'mapai',error);
+    process.exitCode=1;
+  } finally { lock.close(); }
+  process.exit(process.exitCode??0);
+}
 await new OwnWork(path.resolve('data')).beforeTraining();
 const signal=cancellation();
 if(!accept&&!resume)discardRun(install);
@@ -167,20 +212,22 @@ function installReady({at,info,lineage,labelKeys}:Ready) {
   console.log('Map AI published',JSON.stringify(info.scores));
   finishInstalled(at,labelKeys);
 }
-/** The model is installed. What follows is tidying up: when it fails, the training has still
+/** The label snapshot a model saw, to count what the owner changed since. */
+const snapshotOf=(at:number,labelKeys:TrainingKeys)=>Buffer.from(JSON.stringify({trainedAt:at,keys:labelKeys}));
+/** The model is where it belongs. What follows is tidying up: when it fails, the training has still
  * succeeded and must not be reported as failed. */
-function finishInstalled(at:number,labelKeys:TrainingKeys) {
+function tidyUp(last?:()=>void) {
   try {
-    // The label snapshot this model saw, to count what the owner changed since.
-    writeFileAtomic(path.join(home,'trained-mapai.json'),Buffer.from(JSON.stringify({trainedAt:at,keys:labelKeys})));
+    last?.();
     clearTrainingFailure(home,'mapai');
     fs.rmSync(refusedFile(install),{force:true});
     fs.rmSync(libraryFile(install),{force:true});
     if(!args.includes('--keep'))discardRun(install);
   } catch(error) {
-    console.warn('The new Map AI is installed. Tidying up after it failed:',(error as Error).message);
+    console.warn('The training has succeeded. Tidying up after it failed:',(error as Error).message);
   }
 }
+const finishInstalled=(at:number,labelKeys:TrainingKeys)=>tidyUp(()=>finishInstall(install,snapshotOf(at,labelKeys)));
 /** Whether the networks of the run are the installed ones already: the program ended after it had installed them. */
 const alreadyInstalled=()=>!!installed()&&MODEL_FILES.every(name=>sameFile(run.file(name),path.join(install,name)));
 /** A new autoencoder that is worse than the installed one: the stage it came from, and the maps it
@@ -191,13 +238,13 @@ interface Offered { digest:string; recipe:string; clean:boolean; encoder:string[
 interface Begun extends Pick<Awaited<ReturnType<typeof libraryJobs>>,'jobs'|'skipped'|'labelKeys'|'scanned'> {
   version:1; at:string; args:string[]; recipe:string; barred:string[];
 }
-/** Ends a run whose model is worse than the installed one. */
+/** Ends a run whose first network is worse than the installed one. */
 class Refused extends Error {}
-function refuse(stage:MapAiRefused['stage'],{worse,compared}:Judgement):never {
-  const refused:MapAiRefused&{version:1;args:string[]}={version:1,at:new Date().toISOString(),stage,worse,compared,args};
+function refuse({worse,compared}:Judgement):never {
+  const refused:MapAiRefused&{version:1;args:string[]}={version:1,at:new Date().toISOString(),worse,compared,args};
   writeFileAtomic(refusedFile(install),Buffer.from(JSON.stringify(refused)));
-  throw new Refused('The new Map AI is worse than the installed one ('+worse.join(', ')+'). The installed model stays. The new one waits in '+
-    'data/generator/mapgen/run: the administration panel or --accept takes it anyway, the panel or --fresh throws it away.');
+  throw new Refused('The first network of the new Map AI is worse than the installed one ('+worse.join(', ')+'). The training waits in '+
+    'data/generator/mapgen/run: the administration panel or --accept goes on with it, the panel or --fresh throws it away.');
 }
 
 try {
@@ -205,16 +252,16 @@ try {
   // one is put back before anything reads the install, so this run starts from it. A file that is
   // not the described one ends the run: a damaged network must not be trained on.
   recoverInstall(install,line=>console.log(line));
-  const done=(accept&&waiting!.stage==='publish'||resume)&&alreadyInstalled();
-  if(done||accept&&waiting!.stage==='publish'){
-    if(done){
-      console.log('The networks of this training are installed already. Only the tidying up is left.');
-      const {at,labelKeys}=resume?{at:Date.parse(installed()!.created),labelKeys:unfinished!.labelKeys}:readJson<Ready>(run.file('ready.json'));
-      finishInstalled(at,labelKeys);
-    }else installReady(readJson<Ready>(run.file('ready.json')));
+  /** The rest of this script is for another kind of training, or there is nothing left to do. */
+  const end=():never=>{
     progress('ready');
     lock.close();
     process.exit(0);
+  };
+  if(resume&&alreadyInstalled()){
+    console.log('The networks of this training are installed already. Only the tidying up is left.');
+    finishInstalled(Date.parse(installed()!.created),unfinished!.labelKeys);
+    end();
   }
   if(waiting){
     // Going on after the autoencoder is a decision that also holds when this run is cancelled and started again.
@@ -251,7 +298,7 @@ try {
   if(room)throw Error(room);
   /** The digest of a stage. A training that goes on keeps the one the stage was begun with: a new version of
    * this program or a new picture must not cost the hours that are in it. */
-  const stageDigest=(stage:Stage,digest:string,goOn=resume)=>goOn?run.begun(stage)??digest:digest;
+  const stageDigest=(stage:Stage|'lesson',digest:string,goOn=resume)=>goOn?run.begun(stage)??digest:digest;
   // What the pictures depend on.
   const rasterCode=scriptDigest(['../../src/shared/mapgen/raster.ts','../../src/shared/mapgen/sceneryPlanes.ts',
     '../../src/shared/mapgen/texturePlanes.ts','../../src/shared/mapgen/datasetPlanes.ts','../../src/shared/pmsParser.ts','mapgen/export-map.ts','mapgen/export-dataset.ts','scenery-observe.ts']);
@@ -269,17 +316,24 @@ try {
   // Maps excluded since the installed model learned from them: say first whether this run keeps
   // what they taught it.
   const excluded=excludedKeys(today);
-  const fromExcluded=learnedFromExcluded(lineage,excluded);
+  // Extra lessons end with the shared network they were given to.
+  const fromExcluded=learnedFromExcluded(lineage&&{...lineage,lessons:focus&&lineage.lessons},excluded);
   const note=exclusionNote(fromExcluded,{clean,keepEncoder,continued});
   if(note)console.log(note);
+  if(focus&&!keepEncoder)throw Error(TRAINING_REASONS.lessonNeedsModel);
   if(clean)console.log('Clean training: every network starts from scratch on today\'s library, with a new split, new latent scale and a new lineage.');
   // The objects network is only read after the hours of the map network.
   const starts=['flow.pt','objects.pt'].map(name=>path.join(install,name)).filter(file=>fs.existsSync(file));
-  if(continued&&keepEncoder&&wanted('flow')&&starts.length===2)await runPython('mapgen/check.py',[device,...starts],{signal});
+  if((continued&&keepEncoder&&starts.length===2||focus)&&wanted('flow'))await runPython('mapgen/check.py',[device,...starts.slice(0,focus?1:2)],{signal});
   // The networks are tested on one map in twenty and learn from the rest (lineage.ts).
   const split=testOnFewer(keepEncoder?sticky!.jobs:scanned.jobs);
   const library={...scanned,jobs:split.jobs};
   if(split.released)console.log(split.released+' maps of held-out families are learned from now: the Map AI is tested on one map in twenty.');
+  if(focus){
+    // The few maps of a rehearsal leave a handful of each mode for the test.
+    const n=split.jobs.filter(job=>job.holdout&&job.mode===focus).length,needed=process.env.SMS_REHEARSAL?3:MAP_AI_LESSON_MAPS;
+    if(n<needed)throw Error(fill(TRAINING_REASONS.lessonFewMaps,{n,needed}));
+  }
   if(keepEncoder){
     if(sticky!.moved)console.log(sticky!.moved+' maps keep the side of the split they had for the installed Map AI.');
   }else if(current)console.log('The installed autoencoder is trained again: '+
@@ -319,7 +373,7 @@ try {
   const meta=readJson<DatasetMeta>(path.join(dataset,'meta.json'));
   // The objects network, the last of the three, refuses fewer maps than this (train_objects.py).
   // The export already tells whether it can be met: better now than after hours of the others.
-  if(wanted('objects')){
+  if(wanted('objects')&&!focus){
     const short=tooFewMaps(meta);
     if(short){
       discardRun(install);
@@ -369,7 +423,7 @@ try {
     if(judged.worse.length&&!force&&!taken){
       const offered:Offered={digest:autoencoderDigest,recipe:autoencoderRecipe(),clean,encoder:(await exportedKeys(dataset)).training};
       writeFileAtomic(run.file('waiting.json'),Buffer.from(JSON.stringify(offered)));
-      refuse('autoencoder',judged);
+      refuse(judged);
     }
   }
 
@@ -405,6 +459,26 @@ try {
   };
   /** What a stage that trains on depends on besides its usual inputs: the very weights it starts from. */
   const startDigest=(file:string|undefined)=>file?['continue',sha256(fs.readFileSync(file))]:[];
+  if(focus&&wanted('flow')){
+    const start=path.join(install,'flow.pt'),before=current!.lessons?.[focus]&&path.join(install,lessonFile(focus));
+    const lessonDigest=stageDigest('lesson',sha256(encodeDigest,focus,String(focusMinutes),common,mapgen(['flow.py','train_flow.py']),...startDigest(start),...startDigest(before)),resume&&goOn);
+    await run.stage('lesson',lessonDigest,['lesson.pt','lesson.json'],async()=>{
+      await persistent('extra lessons',()=>runPython('mapgen/train_flow.py',[dataset,latents,run.file('lesson.pt'),device,'--focus',focus,
+        '--minutes',String(focusMinutes),'--checkpoint',run.file('lesson.ckpt'),'--fingerprint',lessonDigest,'--init',start,...(before?['--lesson',before]:[])],
+        {signal,progress:report('lesson'),timeoutMs:(focusMinutes+45)*60_000}),{signal,checkpoint:run.file('lesson.ckpt')});
+      fs.rmSync(run.file('lesson.ckpt'),{force:true});
+    },true);
+    const judged=readJson<{lesson:LessonReport}>(run.file('lesson.json')).lesson,{maps,shared,now}=judged,about={at:new Date().toISOString(),maps,shared,now};
+    if(signal.aborted)throw new TrainingCancelled();
+    if(keepsLesson(judged)){
+      const known=new Set(lineage!.networks);
+      changeLesson(install,focus,{weights:run.file('lesson.pt'),about,learned:(await exportedKeys(dataset)).training.filter(key=>!known.has(key))});
+    }else noteTried(install,focus,about);
+    console.log('Extra lessons in '+focus+': '+shared.toFixed(4)+' → '+now.toFixed(4)+' on '+maps+' held-out maps. '+
+      (keepsLesson(judged)?'The Map AI draws this mode with them from now on.':'They brought too little and are not used.'));
+    tidyUp();
+  }
+  if(focus)end();
   const flowStart=startFrom('flow.pt'),objectsStart=startFrom('objects.pt');
   /** The installed network a new one starts from or is compared with, scored on today's held-out maps. */
   const earlier=(name:string)=>{
@@ -438,8 +512,9 @@ try {
   if(wanted('publish')){
     type Scores={kind:number;edge:number;iou:number;colour:number};
     const autoencoder=readJson<{heldOutScores:Scores;seconds:number;hardware:string}>(run.file('autoencoder.json'));
-    const flow=readJson<NetworkReport&{heldOutLoss:number;seconds:number;steps:number;params:number}>(run.file('flow.json'));
-    const objects=readJson<NetworkReport&{heldOutLoss:number;seconds:number;pictures:number;textures:number}>(run.file('objects.json'));
+    type Trained=NetworkReport&{heldOutLoss:number;seconds:number;perMode?:Record<string,{loss:number;maps:number}>;curve?:LearningCurve};
+    const flow=readJson<Trained&{steps:number;params:number}>(run.file('flow.json'));
+    const objects=readJson<Trained&{pictures:number;textures:number}>(run.file('objects.json'));
     const previous=installed();
     const sameEncoder=!!previous&&sameFile(run.file('autoencoder.pt'),installedEncoder);
     // The three networks only make sense together. A new autoencoder changes what the other two
@@ -447,6 +522,11 @@ try {
     const judged=judgeNetworks(flow,objects);
     comparisonLines(judged.compared).forEach(line=>console.log(line));
     compared={...compared,...judged.compared};
+    const curves={terrain:flow.curve,scenery:objects.curve};
+    for(const [part,curve] of Object.entries(curves)){
+      const trend=learningTrend(curve),percent=(share:number)=>(100*share).toFixed(1)+' %';
+      if(trend)console.log('The '+part+' network: '+fill(LEARNING_ADVICE[trend.verdict],{unknown:percent(trend.unknown),known:percent(trend.known)}));
+    }
 
     // What the networks learned from: the held-out families are not among it.
     const modes:MapAiModelInfo['modes']={};
@@ -460,7 +540,7 @@ try {
       pictures:objects.pictures,textures:objects.textures,
       scores:{kind:autoencoder.heldOutScores.kind,edge:autoencoder.heldOutScores.edge,overlap:autoencoder.heldOutScores.iou,
         colour:autoencoder.heldOutScores.colour,flow:flow.heldOutLoss,objects:objects.heldOutLoss},
-      ...(Object.keys(compared).length?{compared}:{}),objectsSeconds:objects.seconds+(objects.continued?learned*60:0),
+      tested:testedModes(flow,objects),curves,...(Object.keys(compared).length?{compared}:{}),objectsSeconds:objects.seconds+(objects.continued?learned*60:0),
       digests:{maps:mapsDigest,labels:labelsDigest,autoencoder:autoencoderRecipe(),flow:flowDigest,objects:objectsDigest},
       reports:{autoencoder,flow,objects,stages:run.summary()}};
     // What this model learned from and is tested on, for the next training (mapgen/lineage.ts).
@@ -475,11 +555,30 @@ try {
     info.excludedLearned=learnedFromExcluded(next,excluded).maps;
     if(info.excludedLearned)console.log(info.excludedLearned+' maps the new Map AI learned from are excluded now; only a clean training (--clean) forgets them.');
     const ready:Ready={at:Date.now(),info,lineage:next,labelKeys:library.labelKeys};
-    if(judged.worse.length&&!force){
-      writeFileAtomic(run.file('ready.json'),Buffer.from(JSON.stringify(ready)));
-      refuse('publish',{worse:judged.worse,compared});
+    if(!previous||force||!judged.worse.length&&installsByItself(home))installReady(ready);
+    else{
+      const question=run.file('question'),drawings=sha256(fileDigest(run.file('flow.pt')),fileDigest(run.file('objects.pt')),previous.created);
+      // What was drawn before the training was stopped here counts, as long as it is of these two models.
+      if(run.begun('drawings')!==drawings)fs.rmSync(question,{recursive:true,force:true});
+      await run.stage('drawings',drawings,['question/'+DECISION],async()=>{
+        let pairs:MapAiPair[]=[];
+        try {
+          pairs=await drawSideBySide({home,device,old:install,fresh:run.dir,out:question,jobs:library.jobs,excluded,barred:new Set(barred),maps:meta.train.byMode,signal,
+            progress:(done,total)=>report('drawings')(done,total,'')});
+        } catch(error) {
+          if(signal.aborted)throw new TrainingCancelled();
+          console.warn('There are no drawings to compare the two models by:',(error as Error).message);
+        }
+        fs.mkdirSync(question,{recursive:true});
+        writeFileAtomic(path.join(question,DECISION),Buffer.from(JSON.stringify({worse:judged.worse,pairs})));
+      },true);
+      if(signal.aborted)throw new TrainingCancelled();
+      keepWaiting(install,{sources:Object.fromEntries(MODEL_FILES.map(name=>[name,run.file(name)])),lineage:Buffer.from(JSON.stringify(next)),info,
+        snapshot:snapshotOf(ready.at,library.labelKeys),question});
+      console.log('The new Map AI is finished and waits beside the installed one'+(judged.worse.length?', which tested better ('+judged.worse.join(', ')+')':'')+
+        '. The administration panel shows drawings of both; there or with --install or --decline you decide.');
+      tidyUp();
     }
-    installReady(ready);
   }
   progress('ready',meta.maps,library.scanned);
 } catch(error) {

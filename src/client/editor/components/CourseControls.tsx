@@ -30,9 +30,9 @@ export function CourseControls({ value, onChange }: {
       if (profile.samples) {
         const current = latest.current;
         current.onChange({ ...current.value, deadly: profile.deadly, hurt: profile.hurt, bounce: profile.bounce, profile: profile.geometry });
-        setStatus(profile.skipped ? t('Unreadable or changed maps skipped: {n}', { n: profile.skipped }) : '');
-      } else setStatus(t('No matching climb maps in the index.'));
-    } catch { if (!request.signal.aborted) setStatus(t('Map index unavailable. Try again after scanning.')); }
+        setStatus(profile.skipped ? t('Unreadable or changed maps left out: {n}', { n: profile.skipped }) : '');
+      } else setStatus(t('No climb map of the library fits.'));
+    } catch { if (!request.signal.aborted) setStatus(t('The map list is not available. Try again when the maps have been read.')); }
     finally { if (!request.signal.aborted) setBusy(false); }
   }, []);
   useEffect(() => {
@@ -56,10 +56,10 @@ export function CourseControls({ value, onChange }: {
     <button type="button" className="text-cyan-300" onClick={() => {
       const cuts = [0, Math.random(), Math.random(), Math.random(), 1].sort((a, b) => a - b).map(n => Math.round(n * 100));
       onChange({ ...value, deadly: cuts[1], hurt: cuts[2] - cuts[1], bounce: cuts[3] - cuts[2] });
-    }}>{t('Randomize surface mix')}</button><p className="text-zinc-400">{t('Weights above 100% are scaled proportionally. Endpoints are safe.')}</p>
-    <button type="button" className="text-cyan-300" onClick={fromLibrary}>{t('Read local climb maps')}</button>
-    <div role="status" className="text-zinc-400">{busy ? t('Measuring local climb maps…') : <>
-      {value.profile && t('{pairs} ledge pairs from {maps} maps. Bounce samples from {bounce} maps.', {
+    }}>{t('Mix the surfaces at random')}</button><p className="text-zinc-400">{t('More than 100% together is brought down evenly. The start and the end are safe.')}</p>
+    <button type="button" className="text-cyan-300" onClick={fromLibrary}>{t('Read your climb maps')}</button>
+    <div role="status" className="text-zinc-400">{busy ? t('Measuring your climb maps…') : <>
+      {value.profile && t('{pairs} pairs of ledges from {maps} maps. Bounces measured on {bounce} maps.', {
         pairs: value.profile.pairs, maps: value.profile.measuredMaps, bounce: value.profile.bounceMaps
       })}
       {' '}{status}

@@ -11,14 +11,17 @@ import type { SoldatMapScanner } from './soldatScanner';
 /** Folders of the backups that hold map files moved out of the library */
 const FOLDER = /^(deleted-maps|duplicates)-[^/\\]+$/;
 
-/** The place itself, or while another file is there the next one with a number. A name the servers take stays short enough for them. */
-function freePlace(place: string): string {
+/** A name with a number behind it, short enough for the servers */
+export function numberedName(name: string, n: number): string {
+  const end = '_' + n;
+  return name.slice(0, LONGEST_SERVER_NAME - end.length) + end;
+}
+
+/** The place itself, or while another file is there the next one with a number */
+export function freePlace(place: string): string {
   const ext = path.extname(place), stem = path.basename(place, ext);
   let free = place;
-  for (let n = 2; fs.existsSync(free); n++) {
-    const end = '_' + n;
-    free = path.join(path.dirname(place), (stem.length > LONGEST_SERVER_NAME ? stem : stem.slice(0, LONGEST_SERVER_NAME - end.length)) + end + ext);
-  }
+  for (let n = 2; fs.existsSync(free); n++) free = path.join(path.dirname(place), numberedName(stem, n) + ext);
   return free;
 }
 
@@ -30,6 +33,9 @@ export interface RestoredMap { id: string; name: string; was: string; file: stri
  * an id has no slash, and in any other folder it starts with the id of the source and a colon.
  */
 export class BackedUpMaps {
+  /** The lists of the folders as they were read last: hundreds of them, which hardly ever change */
+  private readonly lists = new Map<string, { stamp: string; files: string[]; places: Map<string, string> }>();
+
   constructor(private readonly scanner: SoldatMapScanner, private readonly backupsDir: string) {}
 
   /** The file behind such a name, whether it is still there or not; nothing for any other text */
@@ -58,21 +64,31 @@ export class BackedUpMaps {
 
   /** The original places as the list in the folder gives them. Every language names that file its own way, and the
    * program may have been moved since, so of the copy only the path within the folder counts. */
-  public placesIn(folder: string): Map<string, string> {
-    const places = new Map<string, string>(), dir = path.join(this.backupsDir, folder);
-    let lists: string[];
+  public placesIn(folder: string): ReadonlyMap<string, string> {
+    const places = new Map<string, string>(), dir = path.join(this.backupsDir, folder), known = this.lists.get(folder);
+    const stampOf = (files: string[]) => [dir, ...files].map((file) => { const { size, mtimeMs } = fs.statSync(path.resolve(dir, file)); return size + '/' + mtimeMs; }).join();
+    let files: string[], stamp: string;
     try {
-      lists = fs.readdirSync(dir).filter((name) => /\.txt$/i.test(name));
+      if (known && stampOf(known.files) === known.stamp) return known.places;
+      files = fs.readdirSync(dir).filter((name) => /\.txt$/i.test(name));
+      stamp = stampOf(files);
     } catch {
       return places;
     }
-    for (const list of lists) {
+    for (const list of files) {
       for (const line of fs.readFileSync(path.join(dir, list), 'utf-8').split(/\r?\n/)) {
         const [from, copy] = line.split('\t'), parts = copy?.split(/[\\/]/) ?? [], at = parts.lastIndexOf(folder);
         if (at >= 0 && path.isAbsolute(from) && /\.pms$/i.test(from)) places.set(parts.slice(at).join('/'), from);
       }
     }
+    this.lists.set(folder, { stamp, files, places });
     return places;
+  }
+
+  /** Where the maps came from that lie in the backups as exact copies of others */
+  public duplicatesMoved(): string[] {
+    const folders = fs.existsSync(this.backupsDir) ? fs.readdirSync(this.backupsDir).filter((name) => name.startsWith('duplicates-')) : [];
+    return folders.flatMap((folder) => [...this.placesIn(folder)].flatMap(([id, place]) => fs.existsSync(this.fileOf(id) ?? '') ? [place] : []));
   }
 
   /** A file without a line in the list lies in a folder named after its map source */
@@ -89,6 +105,12 @@ export class BackedUpMaps {
     const file = this.fileOf(id);
     if (!file || !fs.existsSync(file)) return undefined;
     return { file, entry: this.scanner.describeAt(this.placeOf(id) ?? path.basename(file), file) };
+  }
+
+  /** The name of the small picture of a map in the backups: the one it had in the library, while its artwork is the same */
+  public thumbnailKey(id: string, hexCrc: string): string | null {
+    const file = this.fileOf(id);
+    return file && fs.existsSync(file) ? this.scanner.thumbnailKeyAt(hexCrc, this.placeOf(id) ?? path.basename(file), file) : null;
   }
 
   /** Puts maps back where they came from; their ids in the library are known after the next scan. Whatever has taken the
@@ -127,6 +149,28 @@ export class BackedUpMaps {
     fs.mkdirSync(path.dirname(copy), { recursive: true });
     if (!this.placesIn(folder).has(id)) listInBackup(path.join(this.backupsDir, folder), from, copy);
     await moveFile(file, copy);
+  }
+
+  /** Deletes the files of deleted maps for good, nothing else and nowhere else */
+  public async purge(ids: readonly string[]): Promise<{ purged: string[]; failed: LibraryRestoreResult['failed'] }> {
+    const purged: string[] = [], failed: LibraryRestoreResult['failed'] = [], emptied = new Set<string>();
+    for (const id of ids) {
+      const [folder] = id.split('/'), file = folder.startsWith('deleted-maps-') ? this.fileOf(id) : undefined;
+      try {
+        // A folder on the way that is a link would lead elsewhere
+        if (!file || path.relative(fs.realpathSync.native(this.backupsDir), fs.realpathSync.native(file)).split(path.sep)[0].toLowerCase() !== folder.toLowerCase()) {
+          throw new LibraryError(t('The file is no longer in the backups.'));
+        }
+        await fs.promises.unlink(file);
+        purged.push(id);
+        emptied.add(folder);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') purged.push(id);
+        else failed.push({ name: path.posix.basename(id), error: errorText(err) });
+      }
+    }
+    for (const folder of emptied) await this.dropEmpty(path.join(this.backupsDir, folder));
+    return { purged, failed };
   }
 
   /** The folder of a deletion goes with its last map: only the list of places that are filled again is left in it */

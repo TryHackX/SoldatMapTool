@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import {
-  AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, Columns2, Equal, History, Loader2, MoreHorizontal, Sparkles, SquareSplitHorizontal,
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, Columns2, Equal, History, Loader2, MoreHorizontal, Sparkles, SquareSplitHorizontal,
   Undo2, X,
 } from 'lucide-react';
 import { LONGEST_SERVER_NAME, nameInAdvance } from '@shared/mapNames';
@@ -17,10 +17,11 @@ import { locale, t, tp } from '../i18n';
 import type { ChangeMarks } from '../renderer/changeMarks';
 import { STAGE_OVERLAYS, type OverlayLayers } from '../renderer/types';
 import { jobRequest } from '../utils/jobRequest';
+import { changeAreas } from '../utils/changeAreas';
 import { afterDecision, firstPair, isPairOf, lastPair, stepPair, type ShownPair } from '../utils/comparePairs';
 import { fetchAndParseMap } from '../utils/mapCache';
 import {
-  movePairView, NEW_PAIR_VIEW, pairCameras, pairFrames, type PairSide, type PairStages, type PairView, type StageBox, type StageCamera, type WorldFrame,
+  cameraAt, movePairView, NEW_PAIR_VIEW, pairCameras, pairFrames, type PairSide, type PairStages, type PairView, type StageBox, type StageCamera, type WorldFrame,
 } from '../utils/stageCamera';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { MenuButton, MenuItem } from './Menu';
@@ -150,22 +151,28 @@ function PaneHead({ member, members, side, selectable, onPick, caution, newer, o
         <div className="flex items-center gap-2"><RecordShown record={member.record} size={15} always/></div>
       </div>}
       <p className="min-w-0 truncate text-zinc-400" title={member.file}>
-        {member.data ? t('not saved yet') : <>{size(member.size)} · {date(member.mtimeMs)}</>} · {t('{n} polygons', { n: member.polygons.toLocaleString(locale) })} · {t('{n} scenery placements', { n: member.props.toLocaleString(locale) })}
+        {member.data ? t('not saved yet') : <>{size(member.size)} · {date(member.mtimeMs)}</>} · {t('{n} polygons', { n: member.polygons.toLocaleString(locale) })} · {t('{n} sceneries placed', { n: member.props.toLocaleString(locale) })}
       </p>
     </div>
   </div>;
 }
 
-function Pane({ map, frame, camera, onCamera, onStage, layers, changes, ...head }: PaneHeadProps & {
-  map: LoadedMap; frame?: WorldFrame; changes?: ChangeMarks;
+/** While the two maps have changed places: how far each picture moves, and whether it is turned over to lie as the other one does */
+interface Swap { x: number; y: number; turned: boolean; by: 'key' | 'pointer' }
+
+function Pane({ map, frame, camera, onCamera, onStage, layers, changes, picture, swap, ...head }: PaneHeadProps & {
+  map: LoadedMap; frame?: WorldFrame; changes?: ChangeMarks; picture: Ref<HTMLDivElement>; swap?: Swap;
   camera: StageCamera; onCamera: (change: CameraChange) => void; onStage: StageReport; layers: OverlayLayers;
 }) {
   // On a wide screen the heading and the picture are cells of the grid around both panes
   return <div className="flex min-h-0 min-w-0 flex-col gap-1.5 lg:contents">
     <PaneHead {...head}/>
-    <div className="min-h-40 flex-1 overflow-hidden rounded-lg border border-zinc-800">
-      {map.data && frame ? <MapStage key={contentOf(head.member)} map={map.data} frame={frame}
-        camera={camera} onCamera={onCamera} onStage={onStage} overlays={layers} changes={changes}/> : noPicture(!!map.failed)}
+    <div ref={picture} className="relative min-h-40 flex-1 overflow-hidden rounded-lg border border-zinc-800" style={swap && { transform: `translate(${swap.x}px, ${swap.y}px)` }}>
+      <div className="h-full" style={swap?.turned ? { transform: 'scaleX(-1)' } : undefined}>
+        {map.data && frame ? <MapStage key={contentOf(head.member)} map={map.data} frame={frame}
+          camera={camera} onCamera={onCamera} onStage={onStage} overlays={layers} changes={changes}/> : noPicture(!!map.failed)}
+      </div>
+      {swap && <span className="pointer-events-none absolute left-2 top-2 max-w-[60%] truncate rounded bg-zinc-950/85 px-1.5 py-0.5 text-[11px] text-zinc-100">{head.member.name}</span>}
     </div>
   </div>;
 }
@@ -176,8 +183,10 @@ function Pane({ map, frame, camera, onCamera, onStage, layers, changes, ...head 
  * mirrored copy is turned over), so dragging the line across a place shows what changes there. The left map
  * takes the mouse; the right one only follows.
  */
-function SplitStage({ left, right, under, over, frames, mirrored, cameras, onCamera, onLeftStage, onRightStage, layers, marks }: {
+function SplitStage({ left, right, under, over, frames, mirrored, swapped, cameras, onCamera, onLeftStage, onRightStage, layers, marks }: {
   left: NearCopyMember; right: NearCopyMember;
+  /** The right map stands on the left of the line and the left one on its right */
+  swapped: boolean;
   under: LoadedMap; over: LoadedMap; frames: { left?: WorldFrame; right?: WorldFrame };
   mirrored: boolean; cameras: PairView; onCamera: (change: CameraChange) => void; onLeftStage: StageReport; onRightStage: StageReport; layers: OverlayLayers;
   marks?: { left: ChangeMarks; right: ChangeMarks };
@@ -198,7 +207,7 @@ function SplitStage({ left, right, under, over, frames, mirrored, cameras, onCam
         overlays={layers} changes={marks?.left} camera={cameras.left} onCamera={onCamera} onStage={onLeftStage}/> : noPicture(!!under.failed || !!over.failed)}
     </div>
     {under.data && over.data && frames.right && <>
-      <div className="pointer-events-none absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
+      <div className="pointer-events-none absolute inset-0" style={{ clipPath: swapped ? `inset(0 ${100 - split}% 0 0)` : `inset(0 0 0 ${split}%)` }}>
         <div className="h-full" style={mirrored ? { transform: 'scaleX(-1)' } : undefined}>
           <MapStage key={contentOf(right)} map={over.data} frame={frames.right} controls={false}
             overlays={layers} changes={marks?.right} flipped={mirrored} camera={cameras.right} onCamera={onCamera} onStage={onRightStage}/>
@@ -206,8 +215,8 @@ function SplitStage({ left, right, under, over, frames, mirrored, cameras, onCam
       </div>
       {layers.showPolyTypes && <TerrainLegend polygons={terrain} counts={false}/>}
       <StageControls camera={cameras.left} onCamera={onCamera}/>
-      <span className={tag + ' left-2 top-2'}>{t('On the left')} · {left.name}</span>
-      <span className={tag + ' right-2 top-11'}>{t('On the right')} · {right.name}</span>
+      <span className={tag + ' left-2 top-2'}>{swapped ? right.name : <>{t('On the left')} · {left.name}</>}</span>
+      <span className={tag + ' right-2 top-11'}>{swapped ? left.name : <>{t('On the right')} · {right.name}</>}</span>
       <div className="absolute inset-y-0 z-10 w-0" style={{ left: split + '%' }}>
         <div className="pointer-events-none absolute inset-y-0 -left-px w-0.5 bg-white/85 shadow-[0_0_6px_rgba(0,0,0,0.8)]"/>
         {/* Not a focusable slider: in this window the arrow keys keep and delete maps */}
@@ -276,10 +285,12 @@ export function usePairComparison(left?: NearCopyMember, right?: NearCopyMember)
  * with a dividing line to drag. Side by side, zooming or dragging one map moves the other the same way, so both always
  * show the same place, until the owner unlinks them. What can be done with the pair is up to the caller.
  */
-export function CompareWindow({ label, left, right, members, fixed, onPick, result: { comparison, problem, settled }, place, actions, hint, onKey, onSeen, onClose }: {
+export function CompareWindow({ label, left, right, members, fixed, marked = false, onPick, result: { comparison, problem, settled }, place, actions, hint, onKey, onSeen, onClose }: {
   label: string; left: ComparedMap; right: ComparedMap;
   /** The maps to choose from for each side, or only for the other one when the map of a side is `fixed` */
   members: NearCopyMember[]; fixed?: PairSide; onPick: (side: PairSide, id: string) => void;
+  /** The changes are marked from the start: without that the two pictures look the same */
+  marked?: boolean;
   result: PairResult;
   /** Where the pair stands among the others and the way to them, at the start of the top row */
   place: ReactNode;
@@ -298,7 +309,7 @@ export function CompareWindow({ label, left, right, members, fixed, onPick, resu
   const [linked, setLinked] = useState(true);
   const [mode, setMode] = useState<CompareMode>(storedMode);
   const [layers, setLayers] = useState<OverlayLayers>(storedLayers);
-  const [shown, setShown] = useState<ChangeChoice>(storedChangeChoice);
+  const [shown, setShown] = useState<ChangeChoice>(() => ({ ...storedChangeChoice(), ...(marked && { on: true }) }));
   // The cameras as they were last set, each with the stage it was set on. The two views have stages of other shapes, and
   // a stage changes with the window: `cameras` finds the same place on the stages that are there now.
   const [view, setView] = useState(NEW_PAIR_VIEW);
@@ -322,6 +333,13 @@ export function CompareWindow({ label, left, right, members, fixed, onPick, resu
   const pictures = comparison?.otherPictures;
   const changes = useMemo(() => settled && maps ? seenChanges(maps.left, maps.right, maps.move, mirrored, pictures) : undefined, [settled, maps, mirrored, pictures]);
   const marks = useMemo(() => shown.on && changes ? changeMarks(changes, shown) : undefined, [changes, shown]);
+  // Also while nothing is marked: the kinds of changes that are switched off are left out
+  const areas = useMemo(() => {
+    const all = changes && changeMarks(changes, { ...shown, on: true });
+    return all && maps && frames.left && frames.right ? changeAreas(maps, all, { left: frames.left, right: frames.right }, mirrored) : [];
+  }, [changes, shown, maps, frames, mirrored]);
+  const [stop, setStop] = useState({ areas, at: -1 });
+  const stopAt = stop.areas === areas ? stop.at : -1;
   // One picture holds both maps, so there they always move as one
   const together = linked || mode === 'split';
   const leftContent = contentOf(left), rightContent = contentOf(right);
@@ -333,6 +351,30 @@ export function CompareWindow({ label, left, right, members, fixed, onPick, resu
   }), [leftContent, rightContent, together, mirrored, stages]);
   const moveLeft = useCallback((change: CameraChange) => move('left', change), [move]);
   const moveRight = useCallback((change: CameraChange) => move('right', change), [move]);
+  /** Both maps go to the next place that differs, after the last one to the first again */
+  function toChange(by: 1 | -1) {
+    const { left: stage } = stages;
+    if (!stage || !areas.length) return;
+    const at = stopAt < 0 ? (by > 0 ? 0 : areas.length - 1) : (stopAt + by + areas.length) % areas.length;
+    setStop({ areas, at });
+    setView((old) => movePairView(pairCameras(old, leftContent, rightContent, together, mirrored, stages), 'left', cameraAt(stage, areas[at]), true, mirrored, stages));
+  }
+
+  // Held, a key or the button puts each map in the place of the other one: what differs blinks
+  const leftPicture = useRef<HTMLDivElement>(null), rightPicture = useRef<HTMLDivElement>(null);
+  const [swap, setSwap] = useState<Swap>();
+  function swapMaps(by: Swap['by']) {
+    // Moved pictures cannot be measured: the first hold counts until it ends
+    if (swap) return;
+    const [a, b] = [leftPicture, rightPicture].map(({ current }) => current?.getBoundingClientRect());
+    setSwap({ x: a && b ? b.left - a.left : 0, y: a && b ? b.top - a.top : 0, turned: mirrored, by });
+  }
+  useEffect(() => {
+    if (!swap) return;
+    const end = () => setSwap(undefined), ends = swap.by === 'key' ? ['keyup', 'blur'] : ['pointerup', 'pointercancel', 'blur'];
+    for (const name of ends) window.addEventListener(name, end);
+    return () => { for (const name of ends) window.removeEventListener(name, end); };
+  }, [swap]);
 
   // Two maps that have little in common play differently as a matter of course
   const caution = settled && comparison?.alike !== false && playsDifferently(left, right, comparison);
@@ -380,7 +422,11 @@ export function CompareWindow({ label, left, right, members, fixed, onPick, resu
       if (e.target instanceof Element && e.target.closest('select,input,textarea')) return;
       // Whoever goes through the buttons with Tab presses them with Space; the arrows go on deciding
       if (e.key === ' ' && e.target instanceof Element && e.target.closest('button')) return;
-      if (onKey(e.key, e.repeat)) e.preventDefault();
+      const key = e.key.toLowerCase();
+      if (key === 'v') { if (!e.repeat) swapMaps('key'); }
+      else if (key === 'c') toChange(e.shiftKey ? -1 : 1);
+      else if (!onKey(e.key, e.repeat)) return;
+      e.preventDefault();
     }}>
     <div className="flex h-[min(95dvh,1100px)] w-full max-w-[1800px] flex-col gap-2 rounded-xl border border-zinc-700 bg-zinc-900 p-3 text-xs text-zinc-200 shadow-2xl">
       <div className="flex flex-wrap items-start gap-2 lg:flex-nowrap">
@@ -402,6 +448,10 @@ export function CompareWindow({ label, left, right, members, fixed, onPick, resu
               title={t('One picture with a line down the middle: the left map on its left, the right map on its right. Drag the line.')}>
               <SquareSplitHorizontal size={15}/>{t('Slider')}</button>
           </div>
+          <button type="button" className={button + ' touch-none select-none'} aria-pressed={!!swap} aria-keyshortcuts="V"
+            title={t('Hold it, or the key V: each map stands in the place of the other one, so what differs blinks.')}
+            onPointerDown={(e) => { if (e.button === 0) swapMaps('pointer'); }}
+            onKeyDown={(e) => { if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); swapMaps('key'); } }}><ArrowLeftRight size={15}/>{t('Swap for a moment')} (V)</button>
           <button type="button" className={button} aria-label={t('Close')} onClick={onClose}><X size={16}/>Esc</button>
         </div>
       </div>
@@ -424,25 +474,31 @@ export function CompareWindow({ label, left, right, members, fixed, onPick, resu
           <PaneHead grow {...leftHead}/>
           <PaneHead grow {...rightHead}/>
         </div>
-        <SplitStage left={left} right={right} under={leftMap} over={rightMap} frames={frames} mirrored={mirrored} cameras={cameras} onCamera={moveLeft}
+        <SplitStage left={left} right={right} under={leftMap} over={rightMap} frames={frames} mirrored={mirrored} swapped={!!swap} cameras={cameras} onCamera={moveLeft}
           onLeftStage={leftStage} onRightStage={rightStage} layers={layers} marks={marks}/>
       </div> : <div className="grid min-h-0 flex-1 grid-rows-2 gap-3 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-y-1.5">
         {/* Both headings share a row, so a longer one moves neither picture: they stand level, in one size, as high as the slider's */}
-        <Pane {...leftHead} map={leftMap} frame={frames.left} camera={cameras.left} onCamera={moveLeft} onStage={leftStage} layers={layers} changes={marks?.left}/>
-        <Pane {...rightHead} map={rightMap} frame={frames.right} camera={cameras.right} onCamera={moveRight} onStage={rightStage} layers={layers} changes={marks?.right}/>
+        <Pane {...leftHead} map={leftMap} frame={frames.left} camera={cameras.left} onCamera={moveLeft} onStage={leftStage} layers={layers} changes={marks?.left} picture={leftPicture} swap={swap}/>
+        <Pane {...rightHead} map={rightMap} frame={frames.right} camera={cameras.right} onCamera={moveRight} onStage={rightStage} layers={layers} changes={marks?.right} picture={rightPicture} swap={swap && { ...swap, x: -swap.x, y: -swap.y }}/>
       </div>}
       <div className={'grid gap-2 ' + (actions ? 'lg:grid-cols-[minmax(20rem,1fr)_auto]' : '')}>
         <div className="rounded-md bg-zinc-950/60 px-2 py-1.5 text-zinc-300" aria-label={t('Differences')}>
           {/* The same row for every pair: its buttons stay where they are */}
           <div className="mb-0.5 flex flex-wrap items-start gap-x-4 gap-y-1">
             <p className="text-[11px] uppercase leading-[26px] tracking-wide text-zinc-400">{t('On the left') + ' → ' + t('On the right')}</p>
+            <div role="group" aria-label={t('Places that differ')} className="flex items-center gap-1 text-[11px]">
+              <button type="button" className={button + ' px-1 py-1'} disabled={!areas.length} aria-label={t('Previous change')} title={t('Previous change') + ' (Shift+C)'} aria-keyshortcuts="Shift+C" onClick={() => toChange(-1)}><ChevronLeft size={14}/></button>
+              <span role="status" className="min-w-20 text-center tabular-nums">{!changes ? '…' : stopAt < 0 ? tp(areas.length, '{n} change', '{n} changes', { n: areas.length.toLocaleString(locale) })
+                : t('{i} of {n}', { i: (stopAt + 1).toLocaleString(locale), n: areas.length.toLocaleString(locale) })}</span>
+              <button type="button" className={button + ' px-1 py-1'} disabled={!areas.length} aria-label={t('Next change')} title={t('Both maps go to the next place that differs.') + ' (C)'} aria-keyshortcuts="C" onClick={() => toChange(1)}><ChevronRight size={14}/></button>
+            </div>
             <ShowChanges choice={shown} seen={changes} onChoice={(next) => { setShown(next); storeChangeChoice(next); }}/>
           </div>
           {comparison ? <PairDifferences comparison={comparison}/> : <span className="text-zinc-500">{problem || t('Comparing…')}</span>}
         </div>
         {actions}
       </div>
-      <p className="text-[11px] text-zinc-500">{hint}</p>
+      <p className="text-[11px] text-zinc-500">{hint} {t('Hold V: the two maps change places. C goes to the next change, Shift+C to the previous one.')}</p>
     </div>
   </div>;
 }
@@ -501,20 +557,23 @@ export function NearCopyCompare({ groups, all = false, start, canDelete, notice,
   /** `at`: the group that was on screen */
   onClose: (at: number) => void;
 }) {
-  const [{ index, shown }, setPlace] = useState<{ index: number; shown?: ShownPair }>({ index: start });
+  const [{ index, shown }, setPlace] = useState<{ index: number; shown?: ShownPair }>(() => ({ index: start, shown: firstPair(groups[start], all) }));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [atEnd, setAtEnd] = useState(false);
   const [seen, setSeen] = useState('');
-  const last = useRef<{ index: number; shown: ShownPair }>(undefined);
+  /** The pairs he decided about here, the last one at the end */
+  const decided = useRef<Array<{ index: number; shown: ShownPair }>>([]);
   useEffect(() => {
-    if (!last.current) return;
-    setPlace(last.current);
+    const last = decided.current.pop();
+    if (!last) return;
+    setPlace(last);
     setAtEnd(false);
-    last.current = undefined;
   }, [undone]);
 
-  const at = Math.min(index, groups.length - 1), group = groups[at], pair = shown && isPairOf(group, shown) ? shown : firstPair(group, all);
+  // While a filter is on, groups still come to the list: the pair stays on the screen wherever its group stands by now
+  const own = shown ? groups.findIndex((g) => isPairOf(g, shown)) : -1;
+  const at = own < 0 ? Math.min(index, groups.length - 1) : own, group = groups[at], pair = shown && own >= 0 ? shown : firstPair(group, all);
   const [left, right] = [pair.left, pair.right].map((id) => group.members.find((m) => m.id === id)!);
   const result = usePairComparison(left, right), content = contentOf(left) + '|' + contentOf(right);
   const ready = !busy && result.settled && seen === content;
@@ -523,7 +582,7 @@ export function NearCopyCompare({ groups, all = false, start, canDelete, notice,
   function go(next: { index: number; shown?: ShownPair }) {
     setAtEnd(next.index >= groups.length);
     if (next.index < 0 || next.index >= groups.length) return;
-    setPlace(next);
+    setPlace({ index: next.index, shown: next.shown ?? firstPair(groups[next.index], all) });
     setProblem('');
   }
   async function decide(work: () => Promise<Decided | undefined>, held: PairSide, stay = false) {
@@ -532,7 +591,7 @@ export function NearCopyCompare({ groups, all = false, start, canDelete, notice,
     try {
       const done = await work();
       if (!done) return;
-      if (!stay) last.current = { index: at, shown: pair };
+      if (!stay) decided.current.push({ index: at, shown: pair });
       const next = stay ? { index: at, shown: pair } : afterDecision(done.groups, at, group, pair, done.stays, held, all);
       setPlace(next);
       setAtEnd(next.index >= done.groups.length);

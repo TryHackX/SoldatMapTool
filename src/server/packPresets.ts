@@ -34,13 +34,13 @@ export class PackPresetStore {
 
   public save(rawName: unknown, rawOptions: unknown): PackPreset[] {
     const name = sanitizePresetName(rawName);
-    if (!name) throw new Error(t('Enter a preset name.'));
+    if (!name) throw new Error(t('Enter a name for the options.'));
     const preset: PackPreset = { name, options: sanitizePresetOptions(rawOptions), updatedAt: Date.now() };
     const idx = this.presets.findIndex((p) => p.name.toLowerCase() === name.toLowerCase());
     const next = this.presets.slice();
     if (idx >= 0) next[idx] = preset;
     else {
-      if (this.presets.length >= MAX_PRESETS) throw new Error(t('You can save at most {max} presets.', { max: MAX_PRESETS }));
+      if (this.presets.length >= MAX_PRESETS) throw new Error(t('You can save at most {max} sets of options.', { max: MAX_PRESETS }));
       next.push(preset);
     }
     this.persist(next);

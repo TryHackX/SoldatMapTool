@@ -4,14 +4,15 @@
 import { compileMapSectors, computeMapBounds } from '../pmsCompiler';
 import {
   computePropCorners, serializePms, soldatCrc32, SOLDAT_MAP_LIMITS,
-  type PmsCollider, type PmsMapData, type PmsProp, type PmsSceneryDef, type PmsSpawnpoint,
+  type PmsCollider, type PmsMapData, type PmsPolygon, type PmsProp, type PmsSceneryDef, type PmsSpawnpoint,
 } from '../pmsParser';
-import { PLANE, PLANE_COUNT, UNITS_PER_PIXEL, visualType, type MapRaster } from './raster';
+import { PLANE, PLANE_COUNT, UNITS_PER_PIXEL, visualType, type MapRaster, type RasterFrame } from './raster';
 import { DRAWN_PLANE_COUNT, TEXTURE_PLANE_AT } from './datasetPlanes';
 import { DRAWN_TEXTURE_PLANES, bentPlainGround, drawnTextureField, smearedGround, textureDisplacement, type TextureShift } from './textureLayout';
 import { frameOffset, texturePlanes } from './texturePlanes';
 import { vectorisePlanes, type VectoriseReport } from './vectorise';
 import { groundField, solidPixels, type Side } from './surface';
+import { groundColour, lightFactor, relight, type MapLight } from './light';
 import { placeProp, propPose, type PropPose } from './propPose';
 
 interface Picture {
@@ -50,6 +51,7 @@ export interface DrawnMap {
   colliders:[number,number,number][];
   globals:DrawnGlobals|null;
 }
+type DrawnPlanes=Pick<DrawnMap,'left'|'top'|'width'|'height'|'planes'>;
 export interface AssembleOptions {
   maxPolygons?:number;
   /** Few polygons, for a map that is worked on by hand. */
@@ -64,6 +66,8 @@ export interface AssembleOptions {
   omitted?:(prop:DrawnProp,reason:'unsupported'|'undrawn'|'covering')=>void;
   /** Coverage at the final pose, in bytes. Undefined when too little is in the frame. */
   coverage?:(prop:DrawnProp,mean:number|undefined,pose:PropPose)=>void;
+  /** How bright the ground of such a map is at least. A darker drawing gets lighter colours. */
+  light?:MapLight;
 }
 export interface AssembleReport extends VectoriseReport {
   /** Players' start points, Alpha and Bravo flags (0 to 2), the yellow flag of Hold the Flag (0 or
@@ -90,6 +94,8 @@ export interface AssembleReport extends VectoriseReport {
   plainBent:number;
   /** Share of the ground on which the finished polygons pull the texture into stripes. */
   smeared:number;
+  /** What the colours of the polygons were multiplied by to suit the texture. Absent when they stay as drawn. */
+  light?:number;
 }
 
 /** Alpha, Bravo and the yellow flag: a map has one of each at most. */
@@ -131,6 +137,10 @@ const FRONT_COVER=.1;
 const DRAWN_SHARE=.1;
 const JUDGED_SIZE=64;
 export const PAINTED=.04;
+/** The widest collider a prop brings along, in world units. The network writes it as a share of its picture, a
+ * quarter at least (collider_bin in objects.py), and on a house that is a wall nobody sees. Of 14 900 colliders on maps rated four
+ * stars and more, 99 % are 32 units wide or less. */
+const WIDEST_COLLIDER=32;
 
 /** Ground of this opacity (of 255) and more is meant to be opaque: the decoder gives opacity as a
  * free number, and sky and back scenery would shine through. Nearly all ground of library maps is
@@ -140,7 +150,7 @@ const OPAQUE=200;
  * colour kept. A slit of air one or two pixels wide between ground and a visual polygon goes to
  * the visual polygon: a mapper lets haze overlap the ground, but a drawing has one label per
  * pixel, and the sky would show in the slit as a bright line. */
-function settle({width:w,height:h,planes}:MapRaster,shift:TextureShift=[]){
+export function settle({width:w,height:h,planes}:MapRaster,shift:TextureShift=[]){
   const n=w*h,kind=planes.subarray(PLANE.kind*n,(PLANE.kind+1)*n),decor=planes.subarray(PLANE.decor*n,(PLANE.decor+1)*n);
   const alpha=planes.subarray(PLANE.alpha*n,(PLANE.alpha+1)*n);
   for(let i=0;i<n;i++)if(kind[i]&&alpha[i]>=OPAQUE&&alpha[i]<255){
@@ -190,7 +200,7 @@ function clip(points:Point[],axis:0|1,edge:number,sign:number):Point[]{
 
 /** Mean in bytes at pixel centres inside the visible quad, as in sceneryPlanes.ts.
  * With less than a quarter in frame, or no samples, the drawing cannot judge it. */
-export function sceneryMean(drawn:DrawnMap,level:number,pose:PropPose):number|undefined {
+export function sceneryMean(drawn:DrawnPlanes,level:number,pose:PropPose):number|undefined {
   const {width,height,left,top,planes}=drawn,{head,base,right,breadth,length}=pose;
   if(!(breadth>0&&length>0))return;
   const corner=([x,y]:Point,d:number):Point=>[(x+d*right[0]-left)/UNITS_PER_PIXEL,(y+d*right[1]-top)/UNITS_PER_PIXEL];
@@ -227,7 +237,7 @@ export function sceneryMean(drawn:DrawnMap,level:number,pose:PropPose):number|un
 
 /** Whether the drawing shows scenery of a layer within two pixels of a place, or nothing when the
  * place is outside the drawing. The same rule as the painted places of objects.py. */
-function sceneryNear(drawn:DrawnMap,level:number,x:number,y:number):boolean|undefined {
+function sceneryNear(drawn:DrawnPlanes,level:number,x:number,y:number):boolean|undefined {
   const {width,height,left,top,planes}=drawn;
   const cx=Math.floor((x-left)/UNITS_PER_PIXEL),cy=Math.floor((y-top)/UNITS_PER_PIXEL);
   if(cx<0||cy<0||cx>=width||cy>=height)return;
@@ -237,62 +247,19 @@ function sceneryNear(drawn:DrawnMap,level:number,x:number,y:number):boolean|unde
   return false;
 }
 
-export function assembleMap(drawn:DrawnMap,options:AssembleOptions):{map:PmsMapData;report:AssembleReport} {
+interface PlacedScenery {
+  scenery:PmsSceneryDef[]; props:PmsProp[]; colliders:PmsCollider[];
+  /** The index of the prop that each collider travels with, or -1. */
+  owners:number[];
+  left:Required<Pick<AssembleReport,'missingPictures'|'barredProps'|'unsupportedProps'|'undrawnProps'|'coveringProps'>>;
+}
+/** Set the written scenery on the ground of a finished map: every picture where it stands, hangs or floats, with the
+ * collider that belongs to it. `kind`: the polygon kind of every pixel of the drawing's frame. */
+export function placeScenery(drawn:DrawnPlanes&Pick<DrawnMap,'props'|'colliders'>,polygons:readonly PmsPolygon[],
+  kind:Uint8Array,options:Pick<AssembleOptions,'pictureSize'|'barred'|'omitted'|'coverage'>):PlacedScenery {
   const {left,top,width,height}=drawn,area=width*height;
-  if(drawn.planes.length<PLANE_COUNT*area)throw Error('Incomplete planes');
-  const globals=drawn.globals;
-  const scales:[number,number]=[globals?.uvScaleX??128,globals?.uvScaleY??128];
-  const corner=frameOffset({left,top},scales);
-  const raster:MapRaster={left,top,width,height,planes:drawn.planes.subarray(0,PLANE_COUNT*area),
-    uvScale:scales[0],uvScaleY:scales[1],uvOffset:[corner[0]+(globals?.uvOffsetX??0),corner[1]+(globals?.uvOffsetY??0)]};
-  const at=TEXTURE_PLANE_AT*area;
-  const drawnTexture=drawn.planes.length>=DRAWN_PLANE_COUNT*area?
-    drawnTextureField(drawn.planes.subarray(at,at+DRAWN_TEXTURE_PLANES*area),width,height):undefined;
-  const layout=drawnTexture&&textureDisplacement(raster,drawnTexture);
-  settle(raster,layout?.shift);
-  const {polygons,report}=vectorisePlanes(raster,{maxPolygons:options.maxPolygons,byHand:options.byHand,shift:layout?.shift});
-  const kind=raster.planes.subarray(PLANE.kind*area,(PLANE.kind+1)*area);
   const column=(x:number)=>Math.max(0,Math.min(width-1,Math.floor((x-left)/UNITS_PER_PIXEL)));
   const row=(y:number)=>Math.max(0,Math.min(height-1,Math.floor((y-top)/UNITS_PER_PIXEL)));
-  // What collides in the finished map. Vectorising repairs and simplifies the drawing, so rock can
-  // end up where the planes show air (a pocket of one pixel is filled, an outline is straightened):
-  // a start is tested against both.
-  const rock=polygons.filter(p=>!visualType(p.polyType)).map(({vertices:[a,b,c]})=>({a,b,c,
-    x0:Math.min(a.x,b.x,c.x),x1:Math.max(a.x,b.x,c.x),y0:Math.min(a.y,b.y,c.y),y1:Math.max(a.y,b.y,c.y)}));
-  const covered=(x:number,y:number)=>rock.some(({a,b,c,x0,x1,y0,y1})=>{
-    if(x<=x0||x>=x1||y<=y0||y>=y1)return false;
-    const d1=(x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x),d2=(x-b.x)*(c.y-b.y)-(y-b.y)*(c.x-b.x),d3=(x-c.x)*(a.y-c.y)-(y-c.y)*(a.x-c.x);
-    return d1>0&&d2>0&&d3>0||d1<0&&d2<0&&d3<0;
-  });
-  const solid=(x:number,y:number)=>x>=left&&y>=top&&x<left+width*UNITS_PER_PIXEL&&y<top+height*UNITS_PER_PIXEL&&
-    kind[row(y)*width+column(x)]>0||covered(x,y);
-
-  // A start inside rock would kill or trap the player. Lift it into the air above, or leave it out.
-  const spawnpoints:PmsSpawnpoint[]=[];
-  let movedSpawns=0,droppedSpawns=0;
-  const flags=new Set<number>();
-  for(const [team,drawnX,drawnY] of drawn.spawns){
-    if(spawnpoints.length>=SOLDAT_MAP_LIMITS.maxSpawnpoints)break;
-    if(FLAG_TEAMS.has(team)){
-      if(flags.has(team))continue;
-      flags.add(team);
-    }
-    // The file stores whole units: test the place the start will really have.
-    const x=Math.round(drawnX),rawY=Math.round(drawnY);
-    let y=rawY;
-    if(solid(x,y)){
-      let lifted=false;
-      for(let up=UNITS_PER_PIXEL;up<=72;up+=UNITS_PER_PIXEL){
-        // Free where the start lands as well: a thin gap under a ceiling is no place to stand.
-        if(solid(x,rawY-up)||solid(x,rawY-up-HEADROOM))continue;
-        y=rawY-up-HEADROOM;lifted=true;break;
-      }
-      if(!lifted){droppedSpawns++;if(FLAG_TEAMS.has(team))flags.delete(team);continue;}
-      movedSpawns++;
-    }
-    spawnpoints.push({index:spawnpoints.length,active:true,x,y,team});
-  }
-
   /** The first surface within reach of a point, looking down then up: where air above meets rock
    * below (floor) or rock above meets air below (ceiling). Returns the world y of the surface. */
   const surface=(x:number,y:number,ceiling:boolean)=>{
@@ -310,6 +277,7 @@ export function assembleMap(drawn:DrawnMap,options:AssembleOptions):{map:PmsMapD
   const props:PmsProp[]=[];
   const colliders:PmsCollider[]=drawn.colliders.slice(0,SOLDAT_MAP_LIMITS.maxColliders)
     .map(([x,y,radius],index)=>({index,active:true,x,y,radius:Math.max(8,Math.min(256,radius))}));
+  const owners=colliders.map(()=>-1);
   let field:ReturnType<typeof groundField>|undefined;
   let missingPictures=0,unsupportedProps=0,undrawnProps=0,barredProps=0,coveringProps=0;
   // Ground pixels above and to the left of every pixel, so that a box is counted in four reads.
@@ -399,11 +367,81 @@ export function assembleMap(drawn:DrawnMap,options:AssembleOptions):{map:PmsMapD
       const [du,dv,ratio]=p.collider,{centre,right,down,breadth,length}=pose;
       const along=(i:number)=>centre[i]+du*breadth*right[i]+dv*length*down[i];
       const radius=ratio*Math.max(4,Math.min(breadth,length));
-      colliders.push({index:colliders.length,active:true,x:along(0),y:along(1),radius:Math.max(8,Math.min(256,radius))});
+      colliders.push({index:colliders.length,active:true,x:along(0),y:along(1),radius:Math.max(8,Math.min(WIDEST_COLLIDER,radius))});
+      owners.push(props.length-1);
     }
   }
+  return {scenery,props,colliders,owners,left:{missingPictures,barredProps,unsupportedProps,undrawnProps,coveringProps}};
+}
+
+/** Set spawn points where a player can stand. `kind`: the polygon kind of every pixel of the frame. */
+export function standSpawns(spawns:DrawnMap['spawns'],polygons:readonly PmsPolygon[],{left,top,width,height}:RasterFrame,kind:Uint8Array) {
+  const column=(x:number)=>Math.max(0,Math.min(width-1,Math.floor((x-left)/UNITS_PER_PIXEL)));
+  const row=(y:number)=>Math.max(0,Math.min(height-1,Math.floor((y-top)/UNITS_PER_PIXEL)));
+  // What collides in the finished map. Vectorising repairs and simplifies the drawing, so rock can
+  // end up where the planes show air (a pocket of one pixel is filled, an outline is straightened):
+  // a start is tested against both.
+  const rock=polygons.filter(p=>!visualType(p.polyType)).map(({vertices:[a,b,c]})=>({a,b,c,
+    x0:Math.min(a.x,b.x,c.x),x1:Math.max(a.x,b.x,c.x),y0:Math.min(a.y,b.y,c.y),y1:Math.max(a.y,b.y,c.y)}));
+  const covered=(x:number,y:number)=>rock.some(({a,b,c,x0,x1,y0,y1})=>{
+    if(x<=x0||x>=x1||y<=y0||y>=y1)return false;
+    const d1=(x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x),d2=(x-b.x)*(c.y-b.y)-(y-b.y)*(c.x-b.x),d3=(x-c.x)*(a.y-c.y)-(y-c.y)*(a.x-c.x);
+    return d1>0&&d2>0&&d3>0||d1<0&&d2<0&&d3<0;
+  });
+  const solid=(x:number,y:number)=>x>=left&&y>=top&&x<left+width*UNITS_PER_PIXEL&&y<top+height*UNITS_PER_PIXEL&&
+    kind[row(y)*width+column(x)]>0||covered(x,y);
+
+  // A start inside rock would kill or trap the player. Lift it into the air above, or leave it out.
+  const spawnpoints:PmsSpawnpoint[]=[];
+  let movedSpawns=0,droppedSpawns=0;
+  const flags=new Set<number>();
+  for(const [team,drawnX,drawnY] of spawns){
+    if(spawnpoints.length>=SOLDAT_MAP_LIMITS.maxSpawnpoints)break;
+    if(FLAG_TEAMS.has(team)){
+      if(flags.has(team))continue;
+      flags.add(team);
+    }
+    // The file stores whole units: test the place the start will really have.
+    const x=Math.round(drawnX),rawY=Math.round(drawnY);
+    let y=rawY;
+    if(solid(x,y)){
+      let lifted=false;
+      for(let up=UNITS_PER_PIXEL;up<=72;up+=UNITS_PER_PIXEL){
+        // Free where the start lands as well: a thin gap under a ceiling is no place to stand.
+        if(solid(x,rawY-up)||solid(x,rawY-up-HEADROOM))continue;
+        y=rawY-up-HEADROOM;lifted=true;break;
+      }
+      if(!lifted){droppedSpawns++;if(FLAG_TEAMS.has(team))flags.delete(team);continue;}
+      movedSpawns++;
+    }
+    spawnpoints.push({index:spawnpoints.length,active:true,x,y,team});
+  }
+  return {spawnpoints,movedSpawns,droppedSpawns};
+}
+
+export function assembleMap(drawn:DrawnMap,options:AssembleOptions):{map:PmsMapData;report:AssembleReport} {
+  const {left,top,width,height}=drawn,area=width*height;
+  if(drawn.planes.length<PLANE_COUNT*area)throw Error('Incomplete planes');
+  const globals=drawn.globals;
+  const scales:[number,number]=[globals?.uvScaleX??128,globals?.uvScaleY??128];
+  const corner=frameOffset({left,top},scales);
+  const raster:MapRaster={left,top,width,height,planes:drawn.planes.subarray(0,PLANE_COUNT*area),
+    uvScale:scales[0],uvScaleY:scales[1],uvOffset:[corner[0]+(globals?.uvOffsetX??0),corner[1]+(globals?.uvOffsetY??0)]};
+  const at=TEXTURE_PLANE_AT*area;
+  const drawnTexture=drawn.planes.length>=DRAWN_PLANE_COUNT*area?
+    drawnTextureField(drawn.planes.subarray(at,at+DRAWN_TEXTURE_PLANES*area),width,height):undefined;
+  const layout=drawnTexture&&textureDisplacement(raster,drawnTexture);
+  settle(raster,layout?.shift);
+  const {polygons,report}=vectorisePlanes(raster,{maxPolygons:options.maxPolygons,byHand:options.byHand,shift:layout?.shift});
+  const kind=raster.planes.subarray(PLANE.kind*area,(PLANE.kind+1)*area);
+  const {spawnpoints,movedSpawns,droppedSpawns}=standSpawns(drawn.spawns,polygons,drawn,kind);
+
+  const placed=placeScenery(drawn,polygons,kind,options);
+  const {scenery,props,colliders}=placed;
 
   const texture=globals?.texture&&(options.hasTexture?.(globals.texture)??true)?globals.texture:'default.bmp';
+  const tone=options.light?.texture(texture),seen=tone&&groundColour({polygons}),light=seen?lightFactor(seen,tone,options.light!.least):1;
+  if(light!==1)relight({polygons},light);
   const sectors=compileMapSectors(polygons,{sectorsNum:25});
   const bounds=computeMapBounds({polygons,props,scenery,spawnpoints});
   const sky=(c:[number,number,number]|undefined,fallback:[number,number,number])=>{
@@ -425,13 +463,13 @@ export function assembleMap(drawn:DrawnMap,options:AssembleOptions):{map:PmsMapD
   // The same drawing gives the same file, byte for byte: the map's id comes from its content.
   map.randomId=soldatCrc32(serializePms(map))&0x7fffffff;
   map.crc32=soldatCrc32(serializePms(map));
-  const starts=spawnpoints.filter(s=>s.team<=4).length;
+  const starts=spawnpoints.filter(s=>s.team<=4).length,has=(team:number)=>spawnpoints.some(s=>s.team===team);
   const made=drawnTexture&&texturePlanes({polygons},raster,scales);
-  return {map,report:{...report,starts,flags:[5,6].filter(team=>flags.has(team)).length,yellowFlags:flags.has(14)?1:0,
+  return {map,report:{...report,starts,flags:[5,6].filter(has).length,yellowFlags:has(14)?1:0,
     pickups:spawnpoints.filter(s=>s.team>=7&&s.team!==14).length,
     props:props.length,scenery:scenery.length,
-    colliders:colliders.length,missingPictures,barredProps,unsupportedProps,undrawnProps,coveringProps,movedSpawns,droppedSpawns,texture,
+    colliders:colliders.length,...placed.left,movedSpawns,droppedSpawns,texture,
     textureBend:Math.round((layout?.strength??0)*1000)/1000,texturePlaced:Math.round((layout?.anchored??0)*100)/100,
     plainBent:made?Math.round(bentPlainGround(made,raster,drawnTexture!)*1000)/1000:0,
-    smeared:made?Math.round(smearedGround(made,raster)*1000)/1000:0}};
+    smeared:made?Math.round(smearedGround(made,raster)*1000)/1000:0,...(light===1?{}:{light:Math.round(light*100)/100})}};
 }

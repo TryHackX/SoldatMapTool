@@ -1,3 +1,4 @@
+import { restoreGroups, storedGroups } from '@shared/objectGroups';
 import { parsePmsFull, serializePms, soldatCrc32, type PmsMapData } from '@shared/pmsParser';
 import { readStudioProjectData, type StudioProjectData } from '@shared/studioProjectData';
 import { t } from '../i18n';
@@ -23,26 +24,27 @@ function validBaseName(value: unknown): value is string {
 
 function checkSize(total: number, manifestSize: number) {
   if (total > MAX_FILE_BYTES || manifestSize > MAX_MANIFEST_BYTES) {
-    throw new Error(t('This project exceeds the supported file size.'));
+    throw new Error(t('The project file is too large.'));
   }
 }
 
 function projectMetadata(source: Parameters<typeof readStudioProjectData>[0]) {
   const data = readStudioProjectData(source);
-  if (!data) throw new Error(t('The tunnel editing data in this project is invalid.'));
+  if (!data) throw new Error(t('The tunnel stored in this project is damaged.'));
   return data;
 }
 
-/** What the open map holds beside the .pms, the same in a project file and in a recovery draft */
+/** What the open map holds beside the .pms, the same in a project file and in a recovery draft. `map` is the one that is
+ * written: the groups name the places of their objects in it. */
 export function projectDataOf(map: PmsMapData): StudioProjectData {
-  return { tunnels: map.editorTunnels, sketch: map.editorSketch, assetMapId: mapAssetOriginId(map) };
+  return { tunnels: map.editorTunnels, sketch: map.editorSketch, groups: storedGroups(map), assetMapId: mapAssetOriginId(map) };
 }
 
 function attachProjectMetadata(map:PmsMapData, data:StudioProjectData) {
   if (data.tunnels?.length) map.editorTunnels = data.tunnels;
   if (data.sketch) map.editorSketch = data.sketch;
   if (data.assetMapId) rememberAssetOrigin(map,data.assetMapId);
-  return map;
+  return restoreGroups(map, data.groups);
 }
 
 export function decodeDraftMap(bytes:Uint8Array, draft:StudioProjectData) {
@@ -76,7 +78,7 @@ export function decodeProjectFile(bytes: Uint8Array): OpenedStudioProject {
   if (bytes.length < HEADER_SIZE) throw new Error(t('Choose a Soldat Map Studio project (.smaproj).'));
   const header = new DataView(bytes.buffer, bytes.byteOffset, HEADER_SIZE);
   if (header.getUint32(0, true) !== MAGIC) throw new Error(t('Choose a Soldat Map Studio project (.smaproj).'));
-  if (header.getUint32(4, true) !== VERSION) throw new Error(t('This project uses an unsupported file version.'));
+  if (header.getUint32(4, true) !== VERSION) throw new Error(t('This version of the program cannot open such a project file.'));
   const manifestSize = header.getUint32(8, true);
   const pmsSize = header.getUint32(12, true);
   checkSize(bytes.length, manifestSize);
@@ -104,8 +106,7 @@ export function decodeProjectFile(bytes: Uint8Array): OpenedStudioProject {
   } catch {
     throw new Error(t('The map stored inside the project is damaged.'));
   }
-  attachProjectMetadata(map,data);
-  return { baseName: manifest.baseName, map };
+  return { baseName: manifest.baseName, map: attachProjectMetadata(map,data) };
 }
 
 export async function readProjectFile(file: File): Promise<OpenedStudioProject> {

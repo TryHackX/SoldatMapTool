@@ -34,7 +34,7 @@ from clock import Clock  # noqa: E402
 from data import Library  # noqa: E402
 from flow import LatentBank  # noqa: E402
 from objects import VOCABULARY_VERSION, ObjectsNet, Vocabulary, build_vocabulary, known_tokens, tokenise, train_on  # noqa: E402
-from steps import (Best, Checkpoint, Steps, ahead, in_pieces, looks_every, number, on_device, parameters, per_mode,  # noqa: E402
+from steps import (Best, Checkpoint, Steps, ahead, curve_of, in_pieces, looks_every, number, on_device, parameters, per_mode,  # noqa: E402
                    pinned, rate, shown, trained_enough, twins)
 
 CHECK_EVERY = looks_every(400)  # steps between two looks at the held-out maps
@@ -363,14 +363,14 @@ def main():
                 running = 0.
                 continue
             error, per_field, modes, rows = checked
-            history.append((step, round(running / CHECK_EVERY, 4), round(error, 4), round(elapsed)))
+            beside = held_out(net, seen) if paired else None
+            curves = (mean(rows[:paired]), beside[0]) if beside else ()
+            history.append((step, round(running / CHECK_EVERY, 4), round(error, 4), round(elapsed), *(round(loss, 5) for loss in curves)))
             print('Objects step', step, 'train', history[-1][1], 'held out', history[-1][2], round(elapsed), 's', flush=True)
             print('  ', ' '.join('%s %.2f' % (name, value) for name, value in per_field.items()), flush=True)
             print(shown(modes), flush=True)
-            beside = held_out(net, seen) if paired else None
-            if beside:
-                print('  %d pairs of like maps: held out %.4f, learned from %.4f' % (
-                    len(pairs), mean(rows[:paired]), beside[0]), flush=True)
+            if curves:
+                print('  %d pairs of like maps: held out %.4f, learned from %.4f' % (len(pairs), *curves), flush=True)
             running = 0.
             progress(min(elapsed, budget_seconds), budget_seconds, 'objects network')
             stop = best.look(net, step, error)
@@ -403,7 +403,7 @@ def main():
                   perMode=modes, compared=compared,
                   seconds=round(clock.seconds), hardware=budget.get('name', 'cpu'), peakMiB=peak_mib(device),
                   train=len(train), heldOut=probe_maps, heldOutAll=len(held), pictures=len(vocab.assets),
-                  textures=len(vocab.textures), history=history[-40:], continued=continued, migrated=migrated)
+                  textures=len(vocab.textures), history=history[-40:], curve=curve_of(history), continued=continued, migrated=migrated)
     torch.save(dict(config=net.config, model=best.weights, vocabulary=vocab.to_json(), report=report), args.out + '.tmp')
     os.replace(args.out + '.tmp', args.out)
     with open(os.path.splitext(args.out)[0] + '.json', 'w', encoding='utf-8') as f:

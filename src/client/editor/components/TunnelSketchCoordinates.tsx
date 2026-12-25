@@ -27,13 +27,13 @@ export function TunnelSketchCoordinates({points,onChange}:{points:TunnelPoint[];
     const result=parseSketchCoordinates(input);
     if('error' in result){
       setFeedback(result.error==='invalid' ? t('Check X and Y on line {n}.',{n:result.line!}) :
-        t(result.error==='short'?'Enter at least two different points.':'The sketch exceeds 24,000 points.'));
+        t(result.error==='short'?'Enter at least two different points.':'The sketch has more than 24,000 points.'));
       return;
     }
     onChange(result.points);setFeedback(t('Sketch updated.'));
   }
   return <details className="rounded border border-zinc-800 px-2 py-1.5 text-xs">
-    <summary className="cursor-pointer text-cyan-300">{t('Edit sketch coordinates')}</summary>
+    <summary className="cursor-pointer text-cyan-300">{t('Edit X and Y of the sketch')}</summary>
     <label className="mt-2 block space-y-1"><span>{t('X and Y in map units, one point per line')}</span>
       <textarea value={input} rows={5} aria-describedby={id} autoCapitalize="off" spellCheck={false}
         placeholder={'0 0\n180 -30\n360 40'} onChange={e=>{setInput(e.target.value);setFeedback('');}}

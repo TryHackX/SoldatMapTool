@@ -4,10 +4,10 @@ import { computePropAabb, type PmsMapData } from '@shared/pmsParser';
 import { terrainKey } from '@shared/terrainKey';
 import { lessonModes, point, type LessonMode } from '../choiceHistory';
 import type { useEditorLesson } from '../useEditorLesson';
+import { MODE_NAMES } from '@shared/trainingLabels';
 import { t } from '../../i18n';
-import { mapAssetSource } from '../../renderer/mapAssetSource';
+import { sceneryPictureUrl } from '../../renderer/mapAssetSource';
 
-const modes:Record<LessonMode,string>={symmetric:'DM',ctf:'CTF',trenchwars:'TW',climb:'Climb',rscs:'RSCS',other:'Other'};
 const reasons={choice:'Your edits',near:'Nearby art',mate:'Often together',role:'Similar use',texture:'Texture match',mode:'Game mode'};
 type Suggestion={name:string;reason:keyof typeof reasons};
 const action='flex items-center justify-center gap-1 rounded border border-zinc-700 px-1.5 py-1.5 text-[11px] font-medium hover:bg-zinc-800 disabled:opacity-40';
@@ -26,7 +26,6 @@ export function SceneryAssistant({lesson,map,props,replace,onChange,onPick,onCho
   const [confirm,setConfirm]=useState(false);
   const first=map.props[props[0]];
   const name=first?map.scenery[first.style-1]?.filename:undefined;
-  const source=mapAssetSource(map);
   const query=useMemo(()=>{
     const centre=first&&point(map,first,map.polyBounds);
     const spot=centre??{file:'',x:.5,y:.5,width:64,height:64,angle:0,level:0,flip:false};
@@ -66,7 +65,7 @@ export function SceneryAssistant({lesson,map,props,replace,onChange,onPick,onCho
         </label>
         <select aria-label={t('Game mode')} className="max-w-20 rounded border border-zinc-700 bg-zinc-900 p-1"
           value={mode} onChange={e=>setMode(e.target.value as LessonMode)}>
-          {lessonModes.map(m=><option key={m} value={m}>{m==='other'?t('Other'):modes[m]}</option>)}
+          {lessonModes.map(m=><option key={m} value={m}>{t(MODE_NAMES[m])}</option>)}
         </select>
       </div>
       {active?<div className="space-y-1">
@@ -75,13 +74,13 @@ export function SceneryAssistant({lesson,map,props,replace,onChange,onPick,onCho
           <span>{t('Added')} · {counts.added}</span><span>{t('Removed')} · {counts.removed}</span>
           <span>{t('Replaced')} · {counts.replaced}</span>
         </div>
-        {!!lesson.skipped&&<p className="text-amber-300">{t('Invalid objects omitted · {n}',{n:lesson.skipped})}</p>}
+        {!!lesson.skipped&&<p className="text-amber-300">{t('Faulty objects left out · {n}',{n:lesson.skipped})}</p>}
         <div className="flex items-center justify-between gap-1">
           <span role="status" className={status==='error'?'text-amber-300':'text-emerald-300'}>
             {status==='pending'?t('Saving…'):status==='saved'?t('AI updated'):status==='error'?t('Lesson not saved'):t('Ready to learn')}
           </span>
           {status==='error'?<button className="underline" onClick={lesson.retry}>{t('Retry')}</button>:
-            !!total&&!confirm&&<button type="button" className="text-zinc-400 hover:text-white" onClick={()=>setConfirm(true)}>{t('Forget session')}</button>}
+            !!total&&!confirm&&<button type="button" className="text-zinc-400 hover:text-white" onClick={()=>setConfirm(true)}>{t('Take back the lessons')}</button>}
         </div>
         {confirm&&<div className="flex flex-wrap gap-2 text-amber-200">
           <p>{t('Withdraw these lessons and keep your map edits?')}</p>
@@ -124,8 +123,7 @@ export function SceneryAssistant({lesson,map,props,replace,onChange,onPick,onCho
           <button type="button" key={item.name} title={item.name+' · '+t(reasons[item.reason])} disabled={replace&&locked}
             className="group min-w-0 overflow-hidden rounded border border-zinc-700 bg-zinc-800/80 hover:border-cyan-400 disabled:opacity-40"
             onClick={()=>onPick(item.name)}>
-            <img className="h-12 w-full object-contain p-1" src={'/api/assets?category=scenery-gfx&name='+encodeURIComponent(item.name)+'&convert=png&colorkey=1'+
-              (source?'&mapId='+encodeURIComponent(source.mapId)+'&scope='+encodeURIComponent(source.key):'')} alt={item.name}/>
+            <img className="h-12 w-full object-contain p-1" src={sceneryPictureUrl(map,item.name)} alt={item.name}/>
             <span className="block truncate bg-zinc-950 px-0.5 py-1 text-[10px] text-zinc-300 group-hover:text-cyan-200">{t(reasons[item.reason])}</span>
           </button>)}</div>}
     </div>

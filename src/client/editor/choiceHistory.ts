@@ -35,6 +35,12 @@ export function point(map:PmsMapData,p:PmsProp,b:PmsMapData['polyBounds']):Choic
     flip:(p.scaleX<0)!==(p.scaleY<0),level:p.level};
 }
 
+/** The step in the history when a proposal of the Map AI is taken (decoration.ts), and the identity of the scenery it added:
+ * the owner chose none of it piece by piece, so no lesson learns it. */
+export const DECORATED='Decorate with the Map AI';
+/** The same for a part of the map that was drawn again (usePartRedraw.ts), which also takes scenery away. */
+export const REDRAWN='Draw a part again';
+const NOT_CHOSEN=-2;
 export function lessonStart(doc:EditorDocumentSnapshot) {
   return Math.max(doc.undoStack.at(-1)?.id??0,doc.redoStack[0]?.id??0);
 }
@@ -44,17 +50,19 @@ export function lessonStart(doc:EditorDocumentSnapshot) {
 export function advance(ids:number[],step:Pick<EditorHistoryEntry,'label'|'beforeMap'|'afterMap'|'beforeSelection'|'afterSelection'|'propOrigins'>){
   const before=step.beforeMap.props,after=step.afterMap.props;
   if(before===after)return ids;
-  // Mirrored decorating rebuilds the props: the step itself records where each one came from.
-  if(step.propOrigins?.length===after.length)return step.propOrigins.map(origin=>origin<0?-1:ids[origin]??-1);
+  const redrawn=step.label===REDRAWN,fresh=step.label===DECORATED||redrawn?NOT_CHOSEN:-1;
+  // An edit of both halves puts images between the props: the step itself records where each one came from.
+  if(step.propOrigins?.length===after.length)return step.propOrigins.map(origin=>origin<0?fresh:ids[origin]??-1);
   if(step.label.startsWith('Scenery order:')){
     const old=new Set(step.beforeSelection.props),next=new Set(step.afterSelection.props);
     const chosen=ids.filter((_,i)=>old.has(i)),rest=ids.filter((_,i)=>!old.has(i));
     let i=0,j=0;
     return after.map((_,k)=>next.has(k)?chosen[i++]:rest[j++]);
   }
-  if(after.length<before.length){
+  // What was drawn again comes after all that stayed.
+  if(after.length<before.length||redrawn){
     const removed=new Set(step.beforeSelection.props);
-    if(before.length-removed.size===after.length)
+    if(!redrawn&&before.length-removed.size===after.length)
       return ids.filter((_,i)=>!removed.has(i));
     // Bulk cleanup can remove invalid entries outside of the selection.
     let cursor=0;
@@ -63,11 +71,11 @@ export function advance(ids:number[],step:Pick<EditorHistoryEntry,'label'|'befor
         const index=cursor++,q=before[index];
         if(p.x===q.x&&p.y===q.y&&p.rotation===q.rotation&&p.scaleX===q.scaleX&&p.scaleY===q.scaleY)return ids[index];
       }
-      return -1;
+      return fresh;
     });
   }
   if(after.length===before.length)return ids;
-  return ids.concat(Array(after.length-before.length).fill(-1));
+  return ids.concat(Array(after.length-before.length).fill(fresh));
 }
 function same(a:ChoicePoint,b:ChoicePoint){
   return a.file.toLowerCase()===b.file.toLowerCase()&&a.level===b.level&&a.flip===b.flip&&Math.abs(a.x-b.x)<1e-7&&Math.abs(a.y-b.y)<1e-7&&
@@ -84,8 +92,14 @@ export function collectChoices(history:EditorHistoryEntry[],start:number,mode:st
   let skipped=0;
   if(!steps.length)return {examples,skipped};
   const base=steps[0].beforeMap,final=steps[steps.length-1].afterMap;
-  const ids=steps.reduce(advance,base.props.map((_,i)=>i));
-  const seen=new Set(ids);
+  // What a redrawn part took away was not taken out by the owner.
+  const seen=new Set<number>();
+  const ids=steps.reduce((now,step)=>{
+    const next=advance(now,step),left=new Set(next);
+    if(step.label===REDRAWN)for(const id of now)if(!left.has(id))seen.add(id);
+    return next;
+  },base.props.map((_,i)=>i));
+  for(const id of ids)seen.add(id);
   const texture=usable(final.texture,24)?final.texture:'';
   const terrain=terrainKey(final);
   function emit(p?:PmsProp,q?:PmsProp){
@@ -96,7 +110,7 @@ export function collectChoices(history:EditorHistoryEntry[],start:number,mode:st
     examples.push({terrain,mode,texture,before,after});
   }
   base.props.forEach((p,i)=>{if(!seen.has(i))emit(p);});
-  final.props.forEach((q,i)=>emit(base.props[ids[i]],q));
+  final.props.forEach((q,i)=>{if(ids[i]!==NOT_CHOSEN)emit(base.props[ids[i]],q);});
   return {examples,skipped};
 }
 

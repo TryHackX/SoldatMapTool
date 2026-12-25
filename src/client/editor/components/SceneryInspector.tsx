@@ -1,5 +1,6 @@
 import { ArrowDown,ArrowDownToLine,ArrowUp,ArrowUpToLine,RotateCcw } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
+import { finishDrawing } from '@shared/mapgen/drawingCheck';
 import type { PmsProp } from '@shared/pmsParser';
 import { t } from '../../i18n';
 import { loadSoldatAssetImage } from '../../renderer/assetLoader';
@@ -8,7 +9,7 @@ import { emptySelection } from '../EditorDocument';
 import { propDegrees, replacePropsScenery, setPropsAlpha, setPropsLevel, setPropSize, setPropsRotation } from '../sceneryOps';
 import { sampleStamp } from '../sceneryStamp';
 import { NeverUsePicture } from '../../components/NeverUsePicture';
-import { assembleMapAiDrawing, decodeMapAiPms } from '../mapAiClient';
+import { assembleMapAiDrawing, checkMapAiDrawing, decodeMapAiPms } from '../mapAiClient';
 import { NumberInput,CommitTextInput } from './EditorFields';
 import { PanelCard } from './EditorPanelCard';
 import { SceneryColorTools,SceneryGradientTools,SceneryMirrorTools,SceneryScaleTools,SceneryVariationTools } from './EditorSceneryTools';
@@ -26,9 +27,10 @@ export function SceneryInspector({snapshot,onPropDrawOrder,onCommitMutation,plac
   const {drawing}=snapshot;
   /** The map of the drawing as it is made now, as one step of the editor. */
   const remake=drawing?async()=>{
-    const made=decodeMapAiPms((await assembleMapAiDrawing(drawing)).pmsBase64);
+    const {pmsBase64,detail}=await assembleMapAiDrawing(drawing);
+    const made=finishDrawing(decodeMapAiPms(pmsBase64),await checkMapAiDrawing({id:drawing,detail}),map.waypoints.length>0);
     if(current.current!==snapshot)return t('The map was changed meanwhile. Press again.');
-    onCommitMutation('Make the map again',{...made,mapName:map.mapName},emptySelection());
+    onCommitMutation('Make the map again',{...made,mapName:map.mapName},emptySelection(),undefined,{alone:true});
   }:undefined;
   return <>
     {selectedProps.length > 0 && (
@@ -87,7 +89,7 @@ export function SceneryInspector({snapshot,onPropDrawOrder,onCommitMutation,plac
           {(
             [
               [0, t('Back (0)')],
-              [1, t('Mid (1)')],
+              [1, t('Middle (1)')],
               [2, t('Front (2)')],
             ] as const
           ).map(([lvl, lbl]) => (
@@ -181,7 +183,7 @@ export function SceneryInspector({snapshot,onPropDrawOrder,onCommitMutation,plac
               type="range"
               min={0}
               max={255}
-              aria-label={t('Opacity (alpha)')}
+              aria-label={t('Opacity')}
               value={selectedProps[0].alpha}
               onChange={(e) => onCommitMutation('Set scenery opacity', setPropsAlpha(map, selection.props, Number(e.target.value)), undefined, 'prop_alpha')}
               className="flex-1 accent-cyan-400"
@@ -189,7 +191,7 @@ export function SceneryInspector({snapshot,onPropDrawOrder,onCommitMutation,plac
             <NumberInput
               min={0}
               max={255}
-              aria-label={t('Opacity (alpha)')}
+              aria-label={t('Opacity')}
               value={selectedProps[0].alpha}
               mixed={mixedOpacity}
               onChange={(e) => onCommitMutation('Set scenery opacity', setPropsAlpha(map, selection.props, Number(e.target.value)))}
@@ -225,7 +227,7 @@ export function SceneryInspector({snapshot,onPropDrawOrder,onCommitMutation,plac
                 onCommitMutation('Reset scenery image size', { ...map, props: nextProps });
               }
             }}
-            title={t('Reset PMS width & height to image dimensions')}
+            title={t('Give the scenery the width and height of its picture again')}
             className="w-full py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -244,7 +246,7 @@ export function SceneryInspector({snapshot,onPropDrawOrder,onCommitMutation,plac
             onClick={() => onChangePlacement(sampleStamp(placement, map, selectedProps[0]))}
             className="w-full py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10px] font-medium cursor-pointer"
           >
-            {t('Copy Style to Scenery Stamp')}
+            {t('Copy the style to the scenery stamp')}
           </button>
         </div>
       </PanelCard>

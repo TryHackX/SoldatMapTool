@@ -11,7 +11,7 @@ export async function wallExporter(run:string,maxLength:number) {
   const version=await fetch(route,{cache:'no-store'});
   if (!version.ok && version.status!==404) throw Error(version.statusText);
   // A page built while the program was running can meet a server that plans the walls differently
-  if (!version.ok || (await version.json()).version!==WALL_PLAN_VERSION) throw Error(t('Restart Map Studio, then export again.'));
+  if (!version.ok || (await version.json()).version!==WALL_PLAN_VERSION) throw Error(t('Start the program again, then save the copies again.'));
   return (entry:Entry,settings:WallSettings)=>
     postJob<Result>(route+'/'+encodeURIComponent(entry.id),{run,crc:entry.crc32,maxLength,settings});
 }

@@ -80,6 +80,9 @@ export interface ReachRequest {
   known?: SoldierReach;
   /** Asked after each search; a finer one follows only while the answer is no */
   enough?: (reach: SoldierReach) => boolean;
+  /** Flags he is to take: what seems the quickest way there is followed first, and the search ends when he has one. It is
+   * a quick look that can miss a way (see `wayToFlag`). */
+  to?: readonly Point[];
   /** Ends the first search early, and `complete` is then false; each finer one gets a third of it */
   maxTicks?: number;
 }
@@ -91,6 +94,8 @@ export class SoldierReach {
   complete = true;
   ticks = 0;
   joined?: SoldierReach;
+  /** The way to the flag he was sent `to`, when he got there */
+  arrived?: ReachStep[];
   /** The starts and the cells in which soldiers who do nothing come to rest there, -1 when one does not or falls far */
   readonly landings: Array<Point & { cell: number }> = [];
 
@@ -157,7 +162,8 @@ function searchArea({ map }: SoldierGround) {
   for (const p of map.polygons) if (SOLDIER_COLLIDABLE_TYPES.has(p.polyType)) p.vertices.forEach(include);
   starts.forEach(include);
   if (left > right) return { left: 0, top: 0, right: 0, bottom: 0 };
-  const middle = (axis: 'x' | 'y') => starts.reduce((sum, s) => sum + s[axis], 0) / (starts.length || 1);
+  // The one in the middle of the list: a single point far off the map must not move the search away from it
+  const middle = (axis: 'x' | 'y') => starts.map((s) => s[axis]).sort((a, b) => a - b)[starts.length >> 1] ?? 0;
   if (right - left > LARGEST) {
     left = Math.max(left, middle('x') - LARGEST / 2);
     right = left + LARGEST;
@@ -178,8 +184,9 @@ class StepList {
   ticks = new Uint16Array(1 << 14);
   key = new Int32Array(1 << 14);
   worth = new Float32Array(1 << 14);
+  cost = new Float32Array(1 << 14);
 
-  add(body: SoldierBody, parent: number, action: number, ticks: number, key: number, worth: number): number {
+  add(body: SoldierBody, parent: number, action: number, ticks: number, key: number, worth: number, cost = 0): number {
     const i = this.length++;
     if (i === this.parent.length) {
       const larger = <T extends Float64Array | Float32Array | Int32Array | Uint16Array | Uint8Array>(a: T): T => {
@@ -193,6 +200,7 @@ class StepList {
       this.ticks = larger(this.ticks);
       this.key = larger(this.key);
       this.worth = larger(this.worth);
+      this.cost = larger(this.cost);
     }
     const s = i * 5;
     this.state[s] = body.x;
@@ -205,6 +213,7 @@ class StepList {
     this.ticks[i] = ticks;
     this.key[i] = key;
     this.worth[i] = worth;
+    this.cost[i] = cost;
     return i;
   }
 
@@ -272,6 +281,12 @@ class BestSteps {
 }
 
 const HEAPS = 512;
+/** On the way to a flag states wait by the time in which he could be there, so many ticks to a heap */
+const WAY_HEAPS = 4096, WAY_TICKS = 8;
+/** The most a soldier runs or flies to the side in one tick */
+const TOP_SPEED = 3;
+/** What a tick of thrust costs more than one on foot, a jump, and each change of the keys: the way is to be a plain one */
+const THRUST_COST = 0.5, JUMP_COST = 40, CHANGE_COST = 10;
 /** A start higher above the ground than this leads to more places than the ground below it */
 const NEAR_GROUND = 40;
 
@@ -280,7 +295,7 @@ const NEAR_GROUND = 40;
  * speed are joined, and the one that can climb higher goes on. What is found is therefore certain, a way that needs
  * very exact steps can be missed.
  */
-export function exploreReach({ ground, team, starts, carryingFlag = false, known, enough, maxTicks = 3.6e7 }: ReachRequest): SoldierReach {
+export function exploreReach({ ground, team, starts, carryingFlag = false, known, enough, to, maxTicks = 3.6e7 }: ReachRequest): SoldierReach {
   const touch = touchTable(team, carryingFlag), fuel = Math.max(0, ground.map.startJetGame), edges = searchArea(ground), { left, top } = edges;
   const steps = new StepList(), best = new BestSteps(), columns = Math.ceil((edges.right - left) / REACH_CELL);
   const reach = new SoldierReach(left, top, columns, Math.ceil((edges.bottom - top) / REACH_CELL), stepsTo);
@@ -297,7 +312,10 @@ export function exploreReach({ ground, team, starts, carryingFlag = false, known
   };
 
   // States wait in heaps by how high they can still climb; the highest goes first
-  const highest = climbLeft(5, fuel) + 200, heaps: number[][] = Array.from({ length: HEAPS }, () => []);
+  const highest = climbLeft(5, fuel) + 200, heaps: number[][] = Array.from({ length: to ? WAY_HEAPS : HEAPS }, () => []);
+  const goal = to && new Uint8Array(cells.length);
+  for (const flag of to ?? []) for (const cell of flagCells(reach, ground, flag)) goal![cell] = 1;
+  let arrivedIn = -1;
   let heap = 0;
 
   /** Keeps the state when it is better than the others of its kind, and answers the best one */
@@ -311,9 +329,15 @@ export function exploreReach({ ground, team, starts, carryingFlag = false, known
     const key = (((row * Math.ceil((edges.right - left) / detail.near) + column) * (SPEEDS.length + 1) + speed) * 4 + kind) | 0;
     const worth = climbLeft(-body.vy, body.jetFuel) + SPEED_WORTH * Math.abs(body.vx), before = best.get(key);
     if (before >= 0 && worth <= steps.worth[before] + detail.near / 4 + 1) return before;
-    const step = steps.add(body, parent, action, ticks, key, worth);
+    let cost = 0, h = Math.max(0, Math.min(HEAPS - 1, Math.floor(((worth + 200) / (highest + 200)) * HEAPS)));
+    if (to) {
+      if (parent >= 0) cost = steps.cost[parent] + ticks * (ACTIONS[action].jetpack ? 1 + THRUST_COST : 1) + (ACTIONS[action].jump ? JUMP_COST : 0) +
+        ((steps.action[parent] & 31) === action ? 0 : CHANGE_COST);
+      const rest = Math.min(...to.map((flag) => Math.hypot(flag.x - body.x, flag.y - body.y))) / TOP_SPEED;
+      h = Math.max(0, WAY_HEAPS - 1 - Math.floor((cost + rest) / WAY_TICKS));
+    }
+    const step = steps.add(body, parent, action, ticks, key, worth, cost);
     best.set(key, step);
-    const h = Math.max(0, Math.min(HEAPS - 1, Math.floor(((worth + 200) / (highest + 200)) * HEAPS)));
     heaps[h].push(step);
     heap = Math.max(heap, h);
     return step;
@@ -331,6 +355,7 @@ export function exploreReach({ ground, team, starts, carryingFlag = false, known
       held[cell] = action;
       found++;
     }
+    if (goal?.[cell]) arrivedIn = cell;
     if (effect === HURTS) hurt = true;
     if (body.grounded && missing?.includes(cell)) missing = missing.filter((to) => to !== cell);
     return true;
@@ -390,9 +415,13 @@ export function exploreReach({ ground, team, starts, carryingFlag = false, known
   }
 
   for (let search = 0, limit = maxTicks; ; ) {
+    if (arrivedIn >= 0) {
+      reach.arrived = stepsTo(arrivedIn);
+      return reach;
+    }
     while (heap >= 0 && !heaps[heap].length) heap--;
     if (heap < 0) {
-      if (++search === searches.length || enough?.(reach)) break;
+      if (++search === searches.length || to || enough?.(reach)) break;
       detail = searches[search];
       limit = reach.ticks + maxTicks / 3;
       best.clear();
@@ -479,16 +508,42 @@ const STOPS_FLAGS = new Set([0, 4, 5, 6, 7, 8, 9, 18, 19, 20, 23]);
 /** Distance from the middle of the body at which a flag is taken */
 const FLAG_GRIP = 14;
 
-/** Can he take this flag, where it stands or anywhere on its fall to the ground? */
-export function getsFlag(reach: SoldierReach, { map }: SoldierGround, flag: Point): boolean {
+/** The cells from which this flag is taken, where it stands or anywhere on its fall to the ground */
+function* flagCells(reach: SoldierReach, { map }: SoldierGround, flag: Point): Generator<number> {
   const below = map.polygons.filter((p) => STOPS_FLAGS.has(p.polyType) && Math.max(...p.vertices.map((v) => v.y)) >= flag.y &&
     Math.min(...p.vertices.map((v) => v.x)) <= flag.x && Math.max(...p.vertices.map((v) => v.x)) >= flag.x);
   const floor = reach.top + reach.rows * REACH_CELL;
   for (let y = flag.y; y < floor; y += REACH_CELL / 2) {
-    if (reach.has(flag.x, y, FLAG_GRIP)) return true;
-    if (y > flag.y && below.some((p) => pointInTriInclusive(flag.x, y, ...p.vertices))) return false;
+    for (let dy = -FLAG_GRIP; dy <= FLAG_GRIP; dy += REACH_CELL / 2) {
+      for (let dx = -FLAG_GRIP; dx <= FLAG_GRIP; dx += REACH_CELL / 2) {
+        const cell = Math.hypot(dx, dy) <= FLAG_GRIP ? reach.cellAt(flag.x + dx, y + dy) : -1;
+        if (cell >= 0) yield cell;
+      }
+    }
+    if (y > flag.y && below.some((p) => pointInTriInclusive(flag.x, y, ...p.vertices))) return;
   }
+}
+
+/** Can he take this flag? */
+export function getsFlag(reach: SoldierReach, ground: SoldierGround, flag: Point): boolean {
+  for (const cell of flagCells(reach, ground, flag)) if (reach.cells[cell] >= 0 || reach.joined?.cells[cell]! >= 0) return true;
   return false;
+}
+
+/** The way to one of these flags, or to a start from which others get there (`joined`): first a quick look, then
+ * everything he can do */
+export function wayToFlag(request: ReachRequest & { to: readonly Point[] }): SoldierReach {
+  const { ground, to } = request, quick = exploreReach(request);
+  if (quick.arrived || quick.joined) return quick;
+  const all = exploreReach({ ...request, to: undefined, enough: (found) => to.some((flag) => getsFlag(found, ground, flag)) });
+  for (const flag of to) {
+    for (const cell of flagCells(all, ground, flag)) {
+      if (all.cells[cell] < 0) continue;
+      all.arrived = all.way(all.left + ((cell % all.columns) + 0.5) * REACH_CELL, all.top + (Math.floor(cell / all.columns) + 0.5) * REACH_CELL);
+      return all;
+    }
+  }
+  return all;
 }
 
 export interface TeamReach {

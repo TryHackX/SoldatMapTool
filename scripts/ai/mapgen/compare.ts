@@ -1,6 +1,6 @@
 /** Whether a new Map AI is worse than the installed one. The trainers score both networks on the same
  * maps, which neither has learned from; a number stored with a model was measured on other maps. */
-import type { MapAiCompared, MapAiComparison, MapAiPart } from '../../../src/shared/mapgen/api';
+import { MAP_AI_LESSON_BETTER, type MapAiCompared, type MapAiComparison, type MapAiMode, type MapAiModelInfo, type MapAiPart } from '../../../src/shared/mapgen/api';
 
 interface Beside<T> { maps:number; installed:T; now:T }
 export type EncoderReport={compared?:Beside<{edge:number;colour:number}>|null};
@@ -34,6 +34,17 @@ export function judgeNetworks(flow:NetworkReport,objects:NetworkReport):Judgemen
   if(terrain&&!flow.continued&&terrain.now>terrain.installed*1.05)worse.push('terrain');
   if(scenery&&!objects.continued&&scenery.now>scenery.installed*1.03)worse.push('scenery');
   return {compared:{...(terrain?{terrain}:{}),...(scenery?{scenery}:{})},worse};
+}
+
+/** Extra lessons in one mode as train_flow.py judged them on the held-out maps of that mode, beside the shared
+ * network and the lessons it had there before. */
+export interface LessonReport { mode:MapAiMode; maps:number; now:number; shared:number; earlier?:number }
+export const keepsLesson=({now,shared,earlier}:LessonReport)=>now<=MAP_AI_LESSON_BETTER*shared&&(earlier===undefined||now<earlier);
+
+type Tested=Record<string,{loss:number;maps:number}>;
+/** The held-out scores of both long networks for every mode. The map network is tested on the most maps. */
+export function testedModes(flow:{perMode?:Tested},objects:{perMode?:Tested}):MapAiModelInfo['tested'] {
+  return Object.fromEntries(Object.entries(flow.perMode??{}).map(([mode,{loss,maps}])=>[mode,{maps,terrain:loss,scenery:objects.perMode?.[mode]?.loss}]));
 }
 
 /** Lines for the log: every part as installed → new, and the modes behind it. */

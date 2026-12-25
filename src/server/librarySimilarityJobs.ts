@@ -18,7 +18,7 @@ export function createLibrarySimilarityRouter(scanner:SoldatMapScanner,
   const snapshot=(job:SearchJob)=>({id:job.id,status:job.status,done:job.done,total:job.total,resultCount:job.results.length,
     approximate:job.approximate,truncated:job.truncated,error:job.error});
   router.post('/jobs',(req,res)=>{
-    if(!scanner.isIndexReady()){res.status(409).json({error:'The map library is still indexing.'});return;}
+    if(!scanner.isIndexReady()){res.status(409).json({error:'The map library is still being read.'});return;}
     const body=req.body??{};
     const draftFilter:DraftFilter=body.draftFilter??'all';
     if(!['all','only','exclude'].includes(draftFilter)){
@@ -38,7 +38,7 @@ export function createLibrarySimilarityRouter(scanner:SoldatMapScanner,
         ids=Array.from(new Set<string>(body.ids));
       }else if(body.query && typeof body.query==='object' && !Array.isArray(body.query))ids=scanner.queryMatchingIds(body.query,lens?.(body.query));
       else {res.status(400).json({error:'Choose maps or the current library filter.'});return;}
-    }catch {res.status(400).json({error:'Invalid map selection.'});return;}
+    }catch {res.status(400).json({error:'The choice of maps is not valid.'});return;}
     if(!ids.length){res.status(400).json({error:'No maps in this selection.'});return;}
     const selected=ids.map(id=>scanner.getMapEntry(id)).filter(m=>m!==null);
     if(selected.length!==ids.length){res.status(409).json({error:'The selection changed. Refresh the library.'});return;}

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { installDecoder } from '../scripts/ai/mapgen/install-decoder';
-import { completeSet, publishModel, recoverInstall } from '../scripts/ai/mapgen/publish';
+import { changeLesson, completeSet, installFrom, keepWaiting, learnedKeys, manifestOf, noteTried, publishModel, recoverInstall, waitingDir } from '../scripts/ai/mapgen/publish';
 import { repairInstall } from '../src/server/mapAiRun';
 import { acquireTrainingLock } from '../src/server/trainingCheckpoint';
 
@@ -252,4 +252,58 @@ test('recovery leaves a complete install alone and says so when there is nothing
     assert.equal(recoverInstall(empty,quiet),undefined);
     assert.equal(fs.existsSync(path.join(empty,'model.json')),false);
   } finally { fs.rmSync(root,{recursive:true,force:true}); }
+});
+
+test('extra lessons come and go without touching the shared networks, and one cut short leaves a complete model',t=>{
+  const root=temp(),install=path.join(root,'mapgen');
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  writeSet(install,'old');
+  const lineageFile=path.join(install,'lineage.json'),weights=path.join(root,'lesson.pt'),about={at:'2026-12-27T06:00:00.000Z',maps:131,shared:.4,now:.38};
+  fs.writeFileSync(lineageFile,JSON.stringify({version:1,encoder:['a'],networks:['a','b'],held:['c'],mean:[0],std:[1],empty:[0]}));
+  fs.writeFileSync(weights,'lessons in ctf');
+  const model=()=>manifestOf(install)!,file=path.join(install,'flow-ctf.pt'),learned=()=>[...learnedKeys(JSON.parse(fs.readFileSync(lineageFile,'utf8')))].sort();
+  changeLesson(install,'ctf',{weights,about,learned:['new']});
+  assert.ok(completeSet(install,true));
+  assert.deepEqual([model().lessons,learned(),fs.readFileSync(file,'utf8')],[{ctf:about},['a','b','new'],'lessons in ctf']);
+  noteTried(install,'climb',{...about,now:.399});
+  assert.deepEqual([model().lessons,Object.keys(model().tried!)],[{ctf:about},['climb']]);
+  // A backup has them, a new shared model does not, and an interrupted installation brings them back.
+  const next=trained(root,'new');
+  assert.throws(()=>publishModel({install,sources:sources(next),lineage:lineage('new'),info:info('new'),log:quiet,step:name=>{if(name==='lineage')throw Error('no room');}}),/The previous one was put back/);
+  assert.equal(fs.readFileSync(file,'utf8'),'lessons in ctf');
+  assert.ok(completeSet(install,true));
+  publishModel({install,sources:sources(next),lineage:lineage('new'),info:info('new'),log:quiet});
+  assert.equal(fs.existsSync(file),false);
+  assert.equal(fs.readFileSync(path.join(backups(install)[0],'flow-ctf.pt'),'utf8'),'lessons in ctf');
+  installFrom(install,backups(install)[0],quiet);
+  assert.ok(completeSet(install,true));
+  assert.deepEqual(model().lessons,{ctf:about});
+
+  // The program ends at any point of the change: the model is whole, and what nothing describes goes.
+  const rename=fs.renameSync;
+  for(let stop=1;stop<=4;stop++){
+    let done=0;
+    const broken=t.mock.method(fs,'renameSync',(from:string,to:string)=>{if(++done===stop)throw Error('gone');return rename(from,to);});
+    assert.throws(()=>changeLesson(install,'climb',{weights,about,learned:['x']}),/gone/,'step '+stop);
+    broken.mock.restore();
+    recoverInstall(install,quiet);
+    assert.ok(completeSet(install,true),'step '+stop);
+    assert.equal(fs.existsSync(path.join(install,'flow-climb.pt')),false,'step '+stop);
+    assert.deepEqual(model().lessons,{ctf:about});
+  }
+  for(const mode of ['climb','ctf'] as const)changeLesson(install,mode);
+  assert.ok(completeSet(install,true));
+  assert.deepEqual([fs.existsSync(file),learned()],[false,['a','b']]);
+});
+
+test('a waiting model that is damaged is not installed',t=>{
+  const root=temp(),install=path.join(root,'mapgen'),question=path.join(root,'question');
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  writeSet(install,'old');
+  fs.mkdirSync(question);
+  keepWaiting(install,{sources:sources(trained(root,'new')),lineage:lineage('new'),info:info('new'),snapshot:Buffer.from('{}'),question});
+  fs.writeFileSync(path.join(waitingDir(install),'flow.pt'),'xxx:flow.pt');
+  assert.throws(()=>installFrom(install,waitingDir(install),quiet),/flow\.pt of the model in .* is damaged\. Nothing was installed/);
+  assert.equal(tagOf(install),'old');
+  assert.deepEqual(backups(install),[]);
 });

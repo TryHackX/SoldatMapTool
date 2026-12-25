@@ -96,7 +96,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
           drawing: snapState.drawing,
           baseName: snapState.currentBaseName,
           pmsBase64,
-          ...projectDataOf(snapState.map),
+          ...projectDataOf(prepared),
           projectFile: snapState.projectFile,
         }),
       });
@@ -208,7 +208,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
       const damaged = writeIssues.filter((issue) => issue.id === 'damaged_source_section');
       if (damaged.length && !window.confirm([
         ...damaged.map(issueText),
-        t('Save anyway? The original file is not changed unless you overwrite it.'),
+        t('Save anyway? The original file is not changed unless you replace it.'),
       ].join('\n\n'))) {
         throw new Error(t('Saving was cancelled.'));
       }
@@ -291,7 +291,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
   /** Another state of the map takes the place of the open one as a step that can be undone. */
   const replaceMap = useCallback((doc: EditorDocument, label: string, map: PmsMapData) => {
     cancelSection();
-    doc.setSceneryMirror(null);
+    doc.setMirror(null);
     return doc.commit({ label, nextMap: map, nextSelection: emptySelection() });
   }, [cancelSection]);
 
@@ -321,6 +321,12 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
       setSaves((n) => n + 1);
       const st = doc.getSnapshot();
       if (docRef.current === doc && version.own && !isEditableProject(st)) {
+        // The map counts as saved from here on, so nobody asks about these changes when the editor is left
+        if (doc.isDirty()) {
+          await writeDraft(doc);
+          await draftAutosave.clear(draftId, true);
+          setSaves((n) => n + 1);
+        }
         const { map: now } = replaceMap(doc, 'Put back an earlier save', map);
         if (lastSaveTargetRef.current) lastSaveTargetRef.current.expectedCrc32 = saved.crc32;
         setSnapshot(doc.markSaved(now, st.currentBaseName, saved.newMapId, now));
@@ -334,7 +340,7 @@ export function useEditorSaving({ docRef, snapshot, setSnapshot, notify }: Edito
     } finally {
       savingRef.current = false;
     }
-  }, [replaceMap, notify, onMetaUpdated, onSavedToLibrary]);
+  }, [replaceMap, writeDraft, draftAutosave, notify, onMetaUpdated, onSavedToLibrary]);
 
   const target = lastSaveTargetRef.current;
   /** Asks for the earlier saves of the file this map is saved to, and of the library map it was opened from */

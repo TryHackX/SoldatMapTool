@@ -10,6 +10,7 @@ import {
 } from '../shared/trainingLabels';
 import { isDamaged } from './cacheFile';
 import { auditKey, fileOfKey } from './climbCollections';
+import { drawnGrounds } from './drawnGrounds';
 import { t } from './i18n';
 import { writeFileAtomic } from './safeFileWriter';
 import type { UserDataStore } from './userDataStore';
@@ -91,6 +92,9 @@ export function freeCategoryName(db: DatabaseSync, base: string) {
  * without when that is not known. No map can have it. */
 export const asideId = (id: string, file = '') => `removed|${file}|${id}`;
 const ASIDE = /^removed\|([^|]*)\|(.+)$/;
+
+/** Whether a record stands under the id of a map, not under one of the ids above or below */
+export const isMapId = (id: string) => !/^(?:removed|excluded)\|/.test(id);
 
 /** The id under which the record of a deleted map is found: its own, or the one where it waits. `file` is the key of its file. */
 export const idOfRemoved = (keys: TrainingKeys, id: string, file: string): string | undefined =>
@@ -341,15 +345,18 @@ export function handOver(dir: string, pairs: Array<{ from: Pick<TrainingRef, 'id
   }) ?? { taken: [] };
 }
 
-/** Takes back what the maps of one hand-over have from it, whatever came after it. False when the step is no longer kept. */
-export function takeBack(dir: string, step: number, inLibrary: (id: string) => boolean): boolean {
-  let dropped = false;
+/** Takes back what the maps of one hand-over have from it, whatever came after it. Nothing when the step is no longer kept. */
+export function takeBack(dir: string, step: number, inLibrary: (id: string) => boolean): { count: number; left: number } | undefined {
+  let dropped = false, done: { count: number; left: number } | undefined;
   changeStore(dir, db => {
     dropped = stepDropped(db, step);
-    return undoEarlierStep(db, step, inLibrary);
+    return done = undoEarlierStep(db, step, inLibrary);
   });
-  return !dropped;
+  return dropped ? undefined : done ?? { count: 0, left: 0 };
 }
+
+/** The revision of the ratings, which every edit names it was made on */
+export const storeRevision = (dir: string): number => reading(dir, 0, revisionOf);
 
 /** The mode of a record's category, as SQL. */
 export const MODE_COLUMN = "COALESCE(replace(c.specialMode,'-base',''),CASE WHEN c.recognition IS NOT NULL THEN 'rscs' ELSE c.mode END)";
@@ -455,11 +462,15 @@ export function labelledLibrary(dir: string, entries?: Iterable<TrainingRef>): L
 }
 
 /** The same for a trainer. Refuses also when many of the ratings the last training knew are gone: it would learn
- * from maps the owner excluded, and then replace the last file that still remembers them. */
-export function trainingLibrary(dir: string, entries: Iterable<TrainingRef>): LabelledLibrary {
+ * from maps the owner excluded, and then replace the last file that still remembers them. Saved drawings of the Map AI
+ * count as excluded, whatever stars they have. */
+export function trainingLibrary(dir: string, entries: Iterable<TrainingRef & { ground?: string }>): LabelledLibrary & { drawn: Excluded } {
   const store = readStore(dir);
   refuse(missingFrom(dir, store));
-  return libraryOf(store.records, entries);
+  const library = libraryOf(store.records, entries), grounds = drawnGrounds(dir), keys = new Set<string>();
+  for (const entry of entries) if (entry.ground && grounds.has(entry.ground)) keys.add(auditKey(entry));
+  const drawn: Excluded = map => keys.has(auditKey(map));
+  return { ...library, drawn, excluded: map => library.excluded(map) || drawn(map) };
 }
 
 /** The ratings and categories of the last training are not in the store any more. */

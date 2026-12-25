@@ -22,13 +22,24 @@ export type AssetCategory =
   | 'interface-gfx'
   | 'weapons-gfx';
 
+/** Looks at many files, a few at a time beside the other work. After the computer was switched on every look waits for the disk;
+ * what reads the files one after the other then finds them in memory. */
+export async function lookAhead(files: Iterable<string>): Promise<void> {
+  const next = files[Symbol.iterator]();
+  await Promise.all(Array.from({ length: 32 }, async () => {
+    for (let one = next.next(); !one.done; one = next.next()) await fs.promises.stat(one.value).catch(() => undefined);
+  }));
+}
+
 export class SoldatAssetResolver {
   private soldatRoot: string;
   private extraSources: ExtraMapSource[];
   private readonlyExact = new Set<string>();      // e.g. "textures/ananas.bmp"
   private readonlyPngBmpStem = new Set<string>(); // e.g. "textures/ananas" (for .bmp <-> .png vanilla parity)
 
-  private dirIndexes = new Map<string, Map<string, DirFileEntry>>();
+  private readonly indexes = new Map<string, Map<string, DirFileEntry>>();
+  private read = false;
+  private preparing?: Promise<void>;
   private packageIndexes = new Map<string, Map<string, Map<string, DirFileEntry>>>();
   private packageKeys = new Map<string,string>();
   private lostFileAt = -Infinity;
@@ -41,7 +52,24 @@ export class SoldatAssetResolver {
     private readonly mode: 'full' | 'dependency-check' = 'full') {
     this.soldatRoot = soldatRoot;
     this.extraSources = extraSources;
-    this.reload();
+    if (mode === 'dependency-check') this.reload();
+  }
+
+  /** The files of the folders by category. They are read when they are needed first, so that the program can start before. */
+  private get dirIndexes(): Map<string, Map<string, DirFileEntry>> {
+    if (!this.read) this.reload();
+    return this.indexes;
+  }
+
+  /** Before the folders are read for the first time: the reading itself then takes a second and not half a minute */
+  public async prepare(): Promise<void> {
+    if (this.read) return;
+    await (this.preparing ??= (async () => {
+      for (const [, dir] of this.folders()) {
+        const names = await fs.promises.readdir(dir).catch(() => []);
+        await lookAhead(names.map((name) => path.join(dir, name)));
+      }
+    })());
   }
 
   public getRoot(): string {
@@ -55,9 +83,10 @@ export class SoldatAssetResolver {
   }
 
   public reload(): void {
+    this.read = true;
     this.readonlyExact.clear();
     this.readonlyPngBmpStem.clear();
-    this.dirIndexes.clear();
+    this.indexes.clear();
     this.packageIndexes.clear();
     this.packageKeys.clear();
 
@@ -76,6 +105,13 @@ export class SoldatAssetResolver {
       }
     }
 
+    for (const [category, dir, priority] of this.folders()) this.indexDirectoryIntoCategory(category, dir, priority);
+    this.compareWithLastReload();
+  }
+
+  /** The folders with pictures and the maps of the game, with their category and their place in the search */
+  private folders(): Array<[category: string, dir: string, priority: number]> {
+    const found: Array<[string, string, number]> = [];
     // Workshop reviews check current filenames, never stale scan results. They need no metadata
     // or render assets, and an unreadable directory must not pass for an empty one.
     const coreCategories = this.mode === 'dependency-check' ? ['textures', 'scenery-gfx'] : [
@@ -94,20 +130,12 @@ export class SoldatAssetResolver {
     ];
 
     for (const relDir of coreCategories) {
-      this.indexDirectoryIntoCategory(
-        relDir,
-        path.join(this.soldatRoot, ...relDir.split('/')),
-        0
-      );
+      found.push([relDir, path.join(this.soldatRoot, ...relDir.split('/')), 0]);
     }
 
     // Also index Soldat 1.7+ downloads/ subfolders as fallback (priority 1)
     for (const dlSub of ['textures', 'textures/edges', 'scenery-gfx']) {
-      this.indexDirectoryIntoCategory(
-        dlSub,
-        path.join(this.soldatRoot, 'downloads', ...dlSub.split('/')),
-        1
-      );
+      found.push([dlSub, path.join(this.soldatRoot, 'downloads', ...dlSub.split('/')), 1]);
     }
 
     // Index sibling/root textures & scenery-gfx from any extra map archive folders (priority 2+)
@@ -124,18 +152,30 @@ export class SoldatAssetResolver {
         const hasScen = fs.existsSync(path.join(candRoot, 'scenery-gfx'));
         if (this.mode === 'dependency-check' || hasTex || hasScen) {
           checkedRoots.add(normKey);
-          this.indexDirectoryIntoCategory('textures', path.join(candRoot, 'textures'), prio);
-          this.indexDirectoryIntoCategory(
-            'textures/edges',
-            path.join(candRoot, 'textures', 'edges'),
-            prio
-          );
-          this.indexDirectoryIntoCategory('scenery-gfx', path.join(candRoot, 'scenery-gfx'), prio);
+          found.push(['textures', path.join(candRoot, 'textures'), prio], ['textures/edges', path.join(candRoot, 'textures', 'edges'), prio],
+            ['scenery-gfx', path.join(candRoot, 'scenery-gfx'), prio]);
           prio++;
         }
       }
     }
-    this.compareWithLastReload();
+    return found;
+  }
+
+  /** Whether this picture file is known in this state; without `stat` whether it is known at all */
+  public knows(file: string, stat?: fs.Stats): boolean {
+    const key = diskPathKey(file), exact = '\0' + path.basename(file);
+    for (const files of [this.dirIndexes, ...this.packageIndexes.values()].flatMap((indexes) => [...indexes.values()])) {
+      const found = files.get(exact);
+      if (found && diskPathKey(found.fullPath) === key) return !stat || (found.size === stat.size && found.mtimeMs === stat.mtimeMs);
+    }
+    return false;
+  }
+
+  /** The folders in which the game and the map folders keep their pictures, whether they are there or not */
+  public pictureFolders(): string[] {
+    const roots = [this.soldatRoot, path.join(this.soldatRoot, 'downloads'), ...this.extraSources.filter(({ enabled, path: dir }) => enabled && dir)
+      .flatMap(({ path: dir }) => [path.resolve(dir), path.resolve(dir, '..')])];
+    return roots.flatMap((root) => [path.join(root, 'scenery-gfx'), path.join(root, 'textures')]);
   }
 
   private compareWithLastReload(): void {
@@ -150,7 +190,7 @@ export class SoldatAssetResolver {
     this.pictures = pictures;
   }
 
-  private indexDirectoryIntoCategory(categoryKey: string, absDir: string, priority: number, indexes=this.dirIndexes): void {
+  private indexDirectoryIntoCategory(categoryKey: string, absDir: string, priority: number, indexes=this.indexes): void {
     if (this.mode === 'dependency-check' && categoryKey === 'textures/edges') return;
     let map = indexes.get(categoryKey);
     if (!map) {
@@ -185,6 +225,7 @@ export class SoldatAssetResolver {
   }
 
   public isVanillaMap(mapFileName: string): boolean {
+    if (!this.read) this.reload();
     const norm = `maps/${mapFileName.toLowerCase()}`;
     return this.readonlyExact.has(norm);
   }
@@ -233,6 +274,7 @@ export class SoldatAssetResolver {
   }
 
   public isVanillaAsset(category: 'textures' | 'textures/edges' | 'scenery-gfx', filename: string): boolean {
+    if (!this.read) this.reload();
     const clean = filename.trim().replace(/\\/g, '/').toLowerCase();
     const fullRel = `${category}/${clean}`;
     if (this.readonlyExact.has(fullRel)) return true;

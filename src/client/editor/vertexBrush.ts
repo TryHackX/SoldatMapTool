@@ -1,3 +1,4 @@
+import { isClosedByGroup } from '@shared/objectGroups';
 import { computePropCorners, type PmsMapData, type PmsPolygon, type PmsProp } from '@shared/pmsParser';
 import type { RgbaColor } from '@shared/soldatConstants';
 import type { RenderLayerVisibility } from '../renderer/types';
@@ -9,7 +10,7 @@ const mixed = (from: number, to: number, share: number) => Math.round(from + (to
 
 /**
  * What a brush stroke may recolour. "Selected only" means exactly the selection, so with no polygon selected no
- * polygon is painted (and likewise for props); hidden or locked layers are never painted, as with selecting.
+ * polygon is painted (and likewise for props); hidden or locked layers and groups are never painted, as with selecting.
  */
 export function brushTargets(
   map: PmsMapData,
@@ -21,8 +22,8 @@ export function brushTargets(
   const polygons = affectSelectedOnly ? new Set(selection.polygons) : null;
   const props = affectSelectedOnly ? new Set(selection.props) : null;
   return {
-    polygon: (i) => layers.showPolygons && !locks.polygons && (!polygons || polygons.has(i)),
-    prop: (i) => isPropVisibleAndUnlocked(map.props[i]?.level ?? -1, layers, locks) && (!props || props.has(i)),
+    polygon: (i) => layers.showPolygons && !locks.polygons && !isClosedByGroup(map, map.polygons[i]) && (!polygons || polygons.has(i)),
+    prop: (i) => isPropVisibleAndUnlocked(map.props[i]?.level ?? -1, layers, locks) && !isClosedByGroup(map, map.props[i]) && (!props || props.has(i)),
   };
 }
 

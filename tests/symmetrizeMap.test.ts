@@ -4,6 +4,7 @@ import { createEmptyMap } from '../src/shared/emptyMap';
 import { prepareMapForSave } from '../src/shared/pmsCompiler';
 import { makeQuadPolys } from '../src/shared/emptyMap';
 import { computePropAabb, parsePmsFull, serializePms, type PmsMapData, type PmsWaypoint } from '../src/shared/pmsParser';
+import { uprightAxis } from '../src/shared/mirrorAxis';
 import { clipPolygon, keepHalf, symmetrizeMap } from '../src/shared/symmetrizeMap';
 
 /** True when the solid terrain is its own mirror image about x = 0 (background polygons do not count) */
@@ -34,10 +35,10 @@ function lopsided():PmsMapData {
 const area=(m:PmsMapData)=>m.polygons.reduce((sum,{vertices:[a,b,c]})=>sum+Math.abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2,0);
 
 test('clipping keeps the area on the kept side and interpolates along the cut',()=>{
-  const map=lopsided(),axis=-50;
+  const map=lopsided(),axis=uprightAxis(-50);
   const left=keepHalf(map,axis,'left'),right=keepHalf(map,axis,'right');
   assert.ok(Math.abs(area(left)+area(right)-area(map))<1e-3);
-  assert.ok(left.polygons.every(p=>p.vertices.every(v=>v.x<=axis+1e-6)));
+  assert.ok(left.polygons.every(p=>p.vertices.every(v=>v.x<=axis.x+1e-6)));
   assert.equal(left.props.length,1);
   assert.deepEqual(left.spawnpoints.map(s=>s.team),[1,5]);
   // A triangle that only touches the other side comes back unchanged, one fully beyond it not at all.
@@ -91,7 +92,7 @@ const walks=(map:PmsMapData)=>map.waypoints.flatMap(w=>w.connections.map(c=>`${w
 const point=(x:number,connections:number[],more:Partial<PmsWaypoint>={}):PmsWaypoint=>({index:0,id:0,active:true,x,y:0,left:false,right:false,
   up:false,down:false,jetpack:false,pathNum:0,action:0,connections,...more});
 const paths=(waypoints:PmsWaypoint[],side:'left'|'right',swapTeams=true)=>{
-  const {map}=symmetrizeMap({...lopsided(),waypoints:waypoints.map((w,i)=>({...w,index:i+1,id:i+1}))},{axisX:0,side,swapTeams})!;
+  const {map}=symmetrizeMap({...lopsided(),waypoints:waypoints.map((w,i)=>({...w,index:i+1,id:i+1}))},{axis:uprightAxis(0),side,swapTeams})!;
   assert.ok(map.waypoints.every((w,i)=>w.id===i+1&&!w.connections.includes(i+1)&&new Set(w.connections).size===w.connections.length));
   return parsePmsFull(serializePms(map));
 };

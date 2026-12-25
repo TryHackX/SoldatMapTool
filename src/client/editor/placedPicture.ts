@@ -41,8 +41,9 @@ export interface PicturePlace { x: number; y: number; width: number; height: num
 /** `set`: it was put down and no longer follows the pointer */
 export interface PlacedPicture extends PicturePlace { source: PictureSource; set: boolean }
 
-/** The corner held, as signs from the middle; null holds the picture itself */
-export interface PictureDrag { kind: 'picture'; start: PlacedPicture; fromX: number; fromY: number; corner: [number, number] | null }
+/** The corner held, as signs from the middle; null holds the whole */
+export interface PlaceDrag<T extends PicturePlace> { start: T; fromX: number; fromY: number; corner: [number, number] | null }
+export type PictureDrag = PlaceDrag<PlacedPicture> & { kind: 'picture' };
 
 export const PICTURE_CORNERS: ReadonlyArray<[number, number]> = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 const MIN_SIZE = 8;
@@ -91,16 +92,16 @@ export function polygonsOnMap(traced: readonly PmsPolygon[], picture: PlacedPict
   });
 }
 
-/** What a press on the map takes hold of; undefined beside the picture */
-export function grabPicture(picture: PlacedPicture, x: number, y: number, zoom: number): PictureDrag | undefined {
+/** What a press on the map takes hold of; undefined beside the picture, or whatever else has such a place */
+export function grabPlace<T extends PicturePlace>(picture: T, x: number, y: number, zoom: number): PlaceDrag<T> | undefined {
   const corner = PICTURE_CORNERS.find(([cx, cy]) =>
     Math.max(Math.abs(x - picture.x - cx * picture.width / 2), Math.abs(y - picture.y - cy * picture.height / 2)) * zoom <= CORNER_REACH_PX);
   const inside = Math.abs(x - picture.x) <= picture.width / 2 && Math.abs(y - picture.y) <= picture.height / 2;
-  return corner || inside ? { kind: 'picture', start: picture, fromX: x, fromY: y, corner: corner ?? null } : undefined;
+  return corner || inside ? { start: picture, fromX: x, fromY: y, corner: corner ?? null } : undefined;
 }
 
-/** The picture while it is dragged. A corner moves against the opposite one, which stays; the picture keeps its proportions unless it is `free`. */
-export function dragPicture({ start, fromX, fromY, corner }: PictureDrag, x: number, y: number, free: boolean): PlacedPicture {
+/** The place while it is dragged. A corner moves against the opposite one, which stays; the proportions stay unless it is `free`. */
+export function dragPlace<T extends PicturePlace>({ start, fromX, fromY, corner }: PlaceDrag<T>, x: number, y: number, free: boolean): T {
   if (!corner) return { ...start, x: start.x + x - fromX, y: start.y + y - fromY };
   const [cx, cy] = corner;
   let width = Math.max(MIN_SIZE, start.width + cx * (x - fromX)), height = Math.max(MIN_SIZE, start.height + cy * (y - fromY));

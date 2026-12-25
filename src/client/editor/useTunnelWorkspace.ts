@@ -4,6 +4,7 @@ import { SOLDAT_MAP_LIMITS, type PmsMapData } from '@shared/pmsParser';
 import { rebuildTunnelSection, tunnelSectionPolygonIndices, type TunnelProject, type TunnelSectionChange } from '@shared/tunnelProject';
 import type { TunnelSketch } from '@shared/tunnelSketch';
 import { EditorDocument, emptySelection, hasTunnelDraft, type EditorDocumentSnapshot } from './EditorDocument';
+import type { EditorCore } from './useEditorCore';
 import type { SectionVariantReport } from './sectionVariantTrials';
 import { useDraftRun } from './useDraftRun';
 import { useStopRepairs } from './useStopRepairs';
@@ -46,7 +47,7 @@ function useRested<T>(value: T, delay: number) {
 export type TunnelWorkspace = ReturnType<typeof useTunnelWorkspace>;
 
 export function useTunnelWorkspace(docRef: RefObject<EditorDocument | null>, snapshot: EditorDocumentSnapshot | null,
-  setSnapshot: (state: EditorDocumentSnapshot) => void, active: boolean) {
+  setSnapshot: (state: EditorDocumentSnapshot) => void, commitMutation: EditorCore['commitMutation'], active: boolean) {
   const [chosen, setChosen] = useState<number | null>(0);
   const [selectedKnot, setKnot] = useState(1);
   const [work, setWork] = useState<SectionEdit | SectionComparison | null>(null);
@@ -223,14 +224,14 @@ export function useTunnelWorkspace(docRef: RefObject<EditorDocument | null>, sna
     if (comparing && (!candidate || candidate !== variant)) return;
     if (candidate && !comparing) return;
     const updatedTunnels = map.editorTunnels!.map((item,i)=>i===index ? preview.project : item);
-    const next = doc.commit({label:candidate ? 'Apply section variant' : 'Rebuild tunnel section',
-      nextMap:{...preview.map,editorTunnels:updatedTunnels},nextSelection:emptySelection()});
-    setSnapshot(next);
+    const next = commitMutation(candidate ? 'Apply section variant' : 'Rebuild tunnel section',
+      {...preview.map,editorTunnels:updatedTunnels},emptySelection(),undefined,{alone:true});
+    if (!next) return;
     // The run through the preview went over exactly this terrain
     if (modified && fullRun.report) rememberRun(next.map,updatedTunnels[index],fullRun.report);
     else measureRun(next.map,updatedTunnels[index],unedited);
     cancel();
-  },[docRef,map,index,preview,project,setSnapshot,comparing,variant,cancel,modified,fullRun.report,rememberRun,measureRun,unedited]);
+  },[docRef,map,index,preview,project,commitMutation,comparing,variant,cancel,modified,fullRun.report,rememberRun,measureRun,unedited]);
 
   const section = fullRun.section?.knot===knotIndex ? fullRun.section : null;
   const shownRun = project ? variant?.trial ?? section?.trial ?? fullRun.report?.trial : draftRun.trial;

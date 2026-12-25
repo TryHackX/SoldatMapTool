@@ -136,12 +136,12 @@ test('the map before stays whole until the next one is drawn, and a load that fa
   await settle(40);
   assert.deepEqual([picture(), /ctf_A/.test(text()), /ctf_B/.test(text())], ['visible', true, false]);
   assert.equal(await place(400), old, 'the camera stays with the map that is seen');
-  assert.match(text(), /Loading the map and textures/);
+  assert.match(text(), /Loading the map and its textures/);
   await act(async () => { arrive[0].done(); });
   await settle(40);
   assert.deepEqual([picture(), /ctf_A/.test(text()), /ctf_B/.test(text())], ['visible', false, true]);
   assert.equal(await place(400) - old, 5000);
-  assert.doesNotMatch(text(), /Loading the map and textures/);
+  assert.doesNotMatch(text(), /Loading the map and its textures/);
 
   // Back before the one after it had arrived: nothing goes dark
   await library.show({ mapEntry: named('ctf_C'), mapKey: 'map-c', mapData: triangleMap() });
@@ -152,7 +152,7 @@ test('the map before stays whole until the next one is drawn, and a load that fa
   await library.show({ mapEntry: named('ctf_D'), mapKey: 'map-d', mapData: triangleMap() });
   await act(async () => { arrive.at(-1)!.fail(); });
   assert.deepEqual([picture(), /ctf_D/.test(text())], ['hidden', true]);
-  assert.match(text(), /could not be loaded onto the GPU/);
+  assert.match(text(), /could not be shown/);
 });
 
 test('moving the mouse over a map draws nothing again, in the library and in the editor', async t => {
@@ -321,7 +321,7 @@ test('the bar above the map is one row of eight things, and its lists hold every
     await press('Escape');
     return names;
   };
-  assert.deepEqual((await list('Layers')).slice(0, 10), ['Background', 'Polygons', 'Edges', 'Back scenery', 'Mid scenery', 'Front scenery', 'Front scenery see-through', 'GIFs', 'Old pictures (BMP)', 'Pixels']);
+  assert.deepEqual((await list('Layers')).slice(0, 10), ['Background', 'Polygons', 'Edges', 'Back scenery', 'Middle scenery', 'Front scenery', 'Front scenery see-through', 'GIFs', 'Old pictures (BMP)', 'Pixels']);
   assert.deepEqual(await list('Choose the objects'), ['Flags', 'Spawn points', 'Bonuses', 'Colliders', 'Bots']);
   assert.deepEqual(await list('More'), ['Copy this view as a picture', 'Wireframe', 'Sectors', '1.7.1 issues']);
   assert.deepEqual(await list('Compare'), ['ctf_Other']);
@@ -400,7 +400,7 @@ test('100% is one pixel for a unit, and the game scale stands beside it', async 
   assert.equal(get('button', '100%').title, 'One map unit = one pixel');
   await click(get('button', 'Game scale'));
   assert.equal(zoom(), Math.round(225 / window.devicePixelRatio) + '%');
-  assert.deepEqual(all('button', 'Center on point (0, 0)'), []);
+  assert.deepEqual(all('button', 'Centre on point (0, 0)'), []);
 });
 
 test('a new outline colour is drawn at once', async t => {
@@ -470,7 +470,7 @@ test('in the editor every layer has one switch, and the bar over the map holds t
   await settle(300);
   const bar = document.querySelector('main')!.firstElementChild!;
   assert.deepEqual(all('button', undefined, bar).map(nameOf), ['View', 'Polygon types', 'Outline', 'Screenshot']);
-  for (const name of ['Polygons', 'Back Scenery (0)', 'Middle Scenery (1)', 'Front Scenery (2)', 'Flags', 'Spawn points', 'Bonuses', 'Colliders', 'Bot waypoints']) {
+  for (const name of ['Polygons', 'Back scenery (0)', 'Middle scenery (1)', 'Front scenery (2)', 'Flags', 'Spawn points', 'Bonuses', 'Colliders', 'Bot waypoints']) {
     assert.equal(all('button').filter(one => one.getAttribute('aria-label')?.startsWith(name + ': ') && /(Hide|Show) layer$/.test(nameOf(one))).length, 1, name);
   }
   const stored = () => JSON.parse(localStorage.getItem('soldat-map-studio.ui.v1')!).editorLayers;
@@ -519,7 +519,7 @@ test('a large selection is painted in few strokes, and only where it can be seen
     renderEditorOverlay(ctx, 1200, 900, map, bounds, {
       activeTool: tool, selection, selectionSummary: computeSelectionSummary(map, selection), gridSize: 16, showEditorGrid: false, cursorWorld: null,
       snapIndicator: null, smartGuides: [], marqueeBox: null, lassoPoints: null, laserPoints: null, laserPreview: [], draftPoints: [], brushRadius: null,
-      symmetryAxisX: null, validationFocus: null, ghostBounds: null, blueprint: null, playtest: null,
+      axis: null, bothHalves: false, validationFocus: null, ghostBounds: null, blueprint: null, playtest: null,
     });
     return calls;
   };
@@ -580,14 +580,14 @@ test('in the whole program a typed stamp scale counts for the next click, and a 
   assert.match(document.body.textContent!, /Sceneries \(1\)/);
   assert.ok(size().length > 0, 'three times as large');
 
-  const row = [...document.querySelectorAll('button[title^="Lock layer"]')].find(button => button.parentElement!.parentElement!.textContent!.includes('Middle Scenery'))!;
+  const row = [...document.querySelectorAll('button[title^="Lock layer"]')].find(button => button.parentElement!.parentElement!.textContent!.includes('Middle scenery'))!;
   await click(row);
   await settle(60);
   assert.doesNotMatch(document.body.textContent!, /Sceneries \(1\)/);
   await mouse('mousedown', 600, 300, { buttons: 1 });
   await mouse('mouseup', 600, 300, { on: document.body });
   await settle(60);
-  assert.match(all('any').filter(element => element.getAttribute('role') === 'status').map(element => element.textContent).join(' '), /Unlock the layer first: Middle Scenery \(1\)\./);
+  assert.match(all('any').filter(element => element.getAttribute('role') === 'status').map(element => element.textContent).join(' '), /Unlock the layer first: Middle scenery \(1\)\./);
 });
 
 test('the text at the pointer names only markers that are shown', async t => {
@@ -641,6 +641,20 @@ test('the inspector names the type of a polygon in the chosen language', async t
   const { type, name } = { type: POLISH.Type, name: polyTypeName(POLY_TYPES[0]) };
   assert.notEqual(name, POLY_TYPES[0].nameEn);
   assert.ok(pane().parentElement!.textContent!.includes(`${type}0 (${name})`), pane().parentElement!.textContent!.slice(0, 400));
+});
+
+test('the inspector says how many maps have the scenery picture under the pointer and opens their list', async t => {
+  graphics(t);
+  const { calls, restore } = serve({ '/api/library/picture-use': { maps: { 'tree.png': 12 } } });
+  t.after(restore);
+  const scenery = [{ index: 1, filename: 'tree.png', date: 0, usedCount: 1 }], opened: string[] = [];
+  const props = [{ index: 0, active: true, style: 1, width: 800, height: 800, x: -400, y: -400, rotation: 0, scaleX: 2, scaleY: 2, alpha: 255, color: { r: 255, g: 255, b: 255, a: 255 }, level: 2 }];
+  await openLibrary({ mapData: { ...triangleMap(), scenery, props }, onPicture: (file) => opened.push(file) });
+  await mouse('mousedown', 400, 280, { buttons: 1 });
+  await mouse('mouseup', 400, 280);
+  await settle(20);
+  await click(get('button', 'Maps with this picture (12)'));
+  assert.deepEqual([opened, calls.filter(({ path }) => path === '/api/library/picture-use').map(({ body }) => body)], [['tree.png'], [{ files: ['tree.png'] }]]);
 });
 
 test('a double click fits the map and leaves no inspector over it', async t => {
@@ -715,7 +729,7 @@ test('the sidebar is drawn again for its own news only, and calls what is curren
   const none: never[] = [], extra = {}, view = savedSidebar(undefined, {}), called: string[] = [];
   const sidebar = (who: string, more: object = {}) => createElement(PrefixSidebar, {
     totalMaps: 3, customMapsCount: 0, vanillaMapsCount: 3, brokenMapsCount: 0, duplicateMapsCount: 0, incompatibleMapsCount: 0, favoriteMapsCount: 0, userTags: none, onSearchTag() {},
-    caseMismatchMapsCount: 0, selectedCount: 0, modeGroups: groups, sources: none, unavailableSources: none, selectedModeGroupIds: none, selectedPrefixes: none,
+    caseMismatchMapsCount: 0, selectedCount: 0, views: none, modeGroups: groups, sources: none, unavailableSources: none, selectedModeGroupIds: none, selectedPrefixes: none,
     selectedSourceIds: none, onToggleModeGroup: () => { called.push(who); }, onTogglePrefix() {}, onToggleSource() {},
     onClearCategories() {}, onSelectMaps() {}, onOpenPrefixStudio() {}, onOpenCaseTools() {}, statusFilter: 'all', onChangeStatusFilter() {},
     extraFilters: extra, onChangeExtraFilters() {}, aiCategories: none, onToggleAiCategory() {}, aiMinStars: 0, onChangeAiMinStars() {}, aiRefreshKey: 1, view, onChangeView() {}, ...more,

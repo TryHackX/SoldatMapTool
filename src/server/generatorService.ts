@@ -12,7 +12,7 @@ import { nextTraining, TrainingSchedule } from './trainingSchedule';
 import { sceneryTrainingKeys } from './sceneryLabels';
 import {
   acquireTrainingLock, changedTrainingKeys, clearTrainingFailure, excludedFiles, readTrainingCheckpoint, readTrainingFailure,
-  saveTrainingFailure, trainingLocked, type TrainingKeys, type TrainingKind,
+  saveTrainingFailure, takeBackLock, trainingLocked, type TrainingKeys, type TrainingKind,
 } from './trainingCheckpoint';
 import { mapTrainingKeys } from './trainingStore';
 import { recogniser } from './trainingSuggestions';
@@ -22,8 +22,9 @@ import type { PythonCheck } from './pythonCheck';
 import { writeFileAtomic } from './safeFileWriter';
 import { readVisual } from './visualService';
 import { readMapAiModel, releaseMapAiWorkers } from './mapAi';
-import { discardRun, readRefused, readUnfinished, runBytes } from './mapAiRun';
-import type { MapAiRun } from '../shared/mapgen/api';
+import { discardRun, readOther, readRefused, readUnfinished, readWaiting, runBytes } from './mapAiRun';
+import { changeLesson, declineWaiting, learnedKeys, manifestOf } from '../../scripts/ai/mapgen/publish';
+import type { MapAiJob, MapAiMode } from '../shared/mapgen/api';
 
 /** Written when a Map AI training starts and taken back when it ends, however it ends: it is still there only when nothing could end it. */
 export const CUT_SHORT='The program was closed or restarted, or the computer was switched off, while it trained.';
@@ -31,7 +32,7 @@ export const CUT_SHORT='The program was closed or restarted, or the computer was
 function validConfig(value: unknown): value is GeneratorConfig {
   const cfg = value as GeneratorConfig;
   return !!cfg && ['auto','cpu','cuda'].includes(cfg.device) &&
-    (cfg.automatic===undefined||validAutomaticTraining(cfg.automatic));
+    (cfg.automatic===undefined||validAutomaticTraining(cfg.automatic))&&(cfg.installMapAi===undefined||typeof cfg.installMapAi==='boolean');
 }
 
 // Training jobs and the admin panel must use the same validated settings.
@@ -92,9 +93,9 @@ export class GeneratorService {
 
   private readConfig(): Required<GeneratorConfig> {
     const cfg=readGeneratorConfig(this.dir);
-    if(cfg)return {device:cfg.device,automatic:cfg.automatic??DEFAULT_AUTOMATIC_TRAINING};
+    if(cfg)return {device:cfg.device,automatic:cfg.automatic??DEFAULT_AUTOMATIC_TRAINING,installMapAi:!!cfg.installMapAi};
     // Fail closed on damaged settings. Do not silently override an opt-out.
-    return {device:'auto',automatic:{...DEFAULT_AUTOMATIC_TRAINING,enabled:!fs.existsSync(path.join(this.dir,'settings.json'))}};
+    return {device:'auto',automatic:{...DEFAULT_AUTOMATIC_TRAINING,enabled:!fs.existsSync(path.join(this.dir,'settings.json'))},installMapAi:false};
   }
 
   private model() {
@@ -122,17 +123,17 @@ export class GeneratorService {
 
   private refusedMapAi():GeneratorStatus['mapAiRefused'] {
     const refused=readRefused(path.join(this.dir,'mapgen'));
-    if(refused)return {at:refused.at,stage:refused.stage,worse:refused.worse,compared:refused.compared};
+    if(refused)return {at:refused.at,worse:refused.worse,compared:refused.compared};
   }
 
   private unfinishedMapAi():GeneratorStatus['mapAiUnfinished'] {
     const models=path.join(this.dir,'mapgen'),found=readUnfinished(models);
     if(!found)return;
-    const {at,run,step,labelKeys}=found;
+    const {at,run,lesson,step,labelKeys}=found;
     let changed:number|undefined;
     try { changed=changedTrainingKeys(mapTrainingKeys(this.dir),labelKeys,'maps'); }
     catch { /* The ratings are missing or busy, which the panel says elsewhere. */ }
-    return {at,run,step,changed,bytes:runBytes(models)};
+    return {at,run,...(lesson?{lesson}:{}),step,changed,bytes:runBytes(models)};
   }
 
   /** The note of the pause script counts only for a training that is there: a power cut leaves it behind, and
@@ -151,8 +152,7 @@ export class GeneratorService {
     const file=path.join(this.dir,'mapgen','lineage.json'),stamp=fs.statSync(file,{throwIfNoEntry:false})?.mtimeMs;
     if(stamp===undefined)return new Set<string>();
     if(this.learned?.stamp!==stamp){
-      const {encoder,networks}=JSON.parse(fs.readFileSync(file,'utf8'));
-      this.learned={stamp,files:new Set([...encoder,...networks])};
+      this.learned={stamp,files:learnedKeys(JSON.parse(fs.readFileSync(file,'utf8')))};
     }
     return this.learned.files;
   }
@@ -178,8 +178,8 @@ export class GeneratorService {
   }
 
   status(includeQueue=false): GeneratorStatus {
-    const cfg=this.readConfig();
-    const mapAi=readMapAiModel(path.join(this.dir,'mapgen'));
+    const cfg=this.readConfig(),models=path.join(this.dir,'mapgen');
+    const mapAi=readMapAiModel(models);
     const queue=includeQueue?{...this.schedule.inspectQueue(cfg.automatic,this.active()),automatic:this.running&&this.automatic}:undefined;
     const busy=this.running&&this.trainingMapAi||queue?.external;
     return {...cfg,queue,model:this.model(),stage:this.stage,done:this.done,total:this.total,
@@ -189,6 +189,8 @@ export class GeneratorService {
       remembered:queue&&!queue.missing?this.remembered():undefined,
       mapAiRefused:busy?undefined:this.refusedMapAi(),
       mapAiUnfinished:busy||!queue?undefined:this.unfinishedMapAi(),
+      mapAiWaiting:busy||!queue?undefined:readWaiting(models),
+      mapAiOther:busy||!queue?undefined:readOther(models),
       mapAiFailure:busy?undefined:readTrainingFailure(this.dir,'mapai',Date.parse(mapAi?.created??'')||0)?.message,
       visual:readVisual(this.dir)?.report,trainingVisual:this.trainingVisual};
   }
@@ -196,8 +198,8 @@ export class GeneratorService {
   configure(value: unknown) {
     if (!validConfig(value)) return false;
     fs.mkdirSync(this.dir,{recursive:true});
-    const {device,automatic=this.readConfig().automatic}=value;
-    writeFileAtomic(path.join(this.dir,'settings.json'), Buffer.from(JSON.stringify({device,automatic})));
+    const {device,automatic,installMapAi}={...this.readConfig(),...value};
+    writeFileAtomic(path.join(this.dir,'settings.json'), Buffer.from(JSON.stringify({device,automatic,installMapAi})));
     return true;
   }
 
@@ -221,8 +223,8 @@ export class GeneratorService {
 
   /** All three drivers share the same cancellation channel. */
   private cancellable() {
-    // A frozen trainer cannot answer, and what it has started would stay behind.
-    return this.running&&!!this.job&&!this.cancelRequested&&!this.paused(false);
+    // A frozen trainer cannot answer, and what it has started would stay behind. An installation is over in seconds.
+    return this.running&&!!this.job&&!this.cancelRequested&&this.step?.name!=='install'&&!this.paused(false);
   }
 
   /** The training that ends when the server does, for the question before a restart. */
@@ -263,34 +265,63 @@ export class GeneratorService {
     return true;
   }
 
-  /** Throw away a Map AI that came out worse than the installed one or was not finished, with all files of its training. */
-  discardMapAi() {
+  /** A change of the installed model that takes a moment, as nobody else works with it. */
+  private changeModels(possible:(models:string)=>unknown,work:(models:string)=>void) {
     const models=path.join(this.dir,'mapgen');
-    if(this.running||!readRefused(models)&&!readUnfinished(models)||trainingLocked(this.dir))return false;
+    if(this.running||!possible(models)||trainingLocked(this.dir))return false;
     const lock=acquireTrainingLock(this.dir);
-    try { discardRun(models); }
+    try { work(models); }
     finally { lock.close(); }
-    clearTrainingFailure(this.dir,'mapai');
     return true;
   }
 
-  /** `mapAiRun`: how a new Map AI starts, `resume` goes on with the unfinished one, `accept` takes the one that
-   * came out worse. While one of the two waits, nothing else starts. */
-  start(visual=false,automatic=false,mapAi=false,mapAiRun:MapAiRun|'resume'|'accept'='full') {
-    if (this.running||trainingLocked(this.dir)||this.schedule.missing()) return false;
+  /** Throw away a training of the Map AI that was not finished or whose first network came out worse, with all its files. */
+  discardMapAi() {
+    const done=this.changeModels(models=>readRefused(models)||readUnfinished(models),discardRun);
+    if(done)clearTrainingFailure(this.dir,'mapai');
+    return done;
+  }
+
+  /** The owner keeps the installed Map AI. The finished one stays beside it. */
+  declineMapAi() { return this.changeModels(readWaiting,declineWaiting); }
+
+  /** The Map AI draws this mode with the shared network again. */
+  dropLesson(mode:MapAiMode) {
+    return this.changeModels(models=>manifestOf(models)?.lessons?.[mode],models=>{
+      releaseMapAiWorkers();
+      changeLesson(models,mode);
+    });
+  }
+
+  /** What becomes of the Map AI: how a new one starts, or the answer about one that waits. While a training waits to
+   * go on, nothing else starts. While a finished model waits, another training needs the owner's word (`beside`). */
+  private mapAiAllows(job:MapAiJob,mode:MapAiMode|undefined,beside:boolean) {
     const models=path.join(this.dir,'mapgen'),answer=readRefused(models)?'accept':readUnfinished(models)?'resume':undefined;
-    if (mapAi&&(answer?mapAiRun!==answer:mapAiRun==='accept'||mapAiRun==='resume')) return false;
+    if(answer||job==='accept'||job==='resume')return job===answer;
+    const waits=!!readWaiting(models);
+    if(job==='install')return waits;
+    if(job==='swap')return !waits&&!!readOther(models);
+    if(job==='lesson')return !waits&&!!mode&&!!manifestOf(models);
+    return !waits||beside;
+  }
+
+  start(visual=false,automatic=false,mapAi=false,mapAiJob:MapAiJob='full',{mode,beside=false}:{mode?:MapAiMode;beside?:boolean}={}) {
+    if (this.running||trainingLocked(this.dir)||this.schedule.missing()) return false;
+    if (mapAi&&!this.mapAiAllows(mapAiJob,mode,beside)) return false;
+    const models=path.join(this.dir,'mapgen');
     const kind=visual?'scenery':'maps';
     const started=Date.now();
     const scheduled=!mapAi;
     if(scheduled)this.schedule.attempted(kind,started);
     this.automatic=automatic;
     this.trainingVisual=visual;
-    // The trainer needs the graphics card to itself: a Map AI worker gives up its share.
+    // The trainer needs the graphics card to itself: a Map AI worker gives up its share, and a drawing of the gallery its lock.
+    takeBackLock(this.dir);
     releaseMapAiWorkers();
     const target=mapAi?'../../scripts/ai/train-mapgen.ts':
       visual?'../../scripts/ai/train-visual.ts':'../../scripts/ai/train-generator.ts';
-    const job = this.launch(new URL(target,import.meta.url), [this.readConfig().device,...(mapAi&&mapAiRun!=='full'?['--'+mapAiRun]:[])], {
+    const options=!mapAi?[]:[...(mapAiJob==='full'?[]:mapAiJob==='lesson'?['--focus',mode!]:['--'+mapAiJob]),...(beside?['--beside']:[])];
+    const job = this.launch(new URL(target,import.meta.url), [this.readConfig().device,...options], {
       cwd:path.resolve(this.dir,'../..'),
       execArgv:TSX_ARGS, windowsHide:true, stdio:['ignore','inherit','pipe','ipc'],
       env:{...process.env,SMS_TRAINING_AUTOMATIC:automatic?'1':''},
@@ -305,10 +336,12 @@ export class GeneratorService {
     this.running = true;
     this.trainingMapAi=mapAi;
     this.job = job;
-    this.step = undefined;
+    // Trading places takes some seconds and reads no maps.
+    const installs=mapAi&&(mapAiJob==='install'||mapAiJob==='swap');
+    this.step = installs?{name:'install',done:0,total:1}:undefined;
     this.cancelRequested = this.cancelled = false;
     this.done = this.total = 0;
-    this.stage = 'scan';
+    this.stage = installs?'train':'scan';
     job.on('message', (message: Pick<GeneratorStatus,'stage'|'done'|'total'|'step'>) => {
       if (message.stage === 'ready') return;
       this.stage = message.stage;
@@ -322,9 +355,9 @@ export class GeneratorService {
       // An old, valid model on disk alone is not proof this attempt completed.
       this.stage='failed';
       try {
-        // One that was installed when the program ended only had to tidy up when it went on.
-        const complete=mapAi?Date.parse(readMapAiModel(models)?.created??'')>=started||
-            answer!==undefined&&!readRefused(models)&&!readUnfinished(models):
+        // A Map AI has come to its end when nothing of its training waits to go on: it is installed or lies beside
+        // the installed one, or the extra lessons are judged.
+        const complete=mapAi?!!readMapAiModel(models)&&!readRefused(models)&&!readUnfinished(models):
           readTrainingCheckpoint(this.dir,kind).trainedAt>=started && (visual?readVisual(this.dir):this.model());
         if(code===0&&complete)this.stage='ready';
       } catch(error) { console.error('[generator] Cannot verify training checkpoint',error); }

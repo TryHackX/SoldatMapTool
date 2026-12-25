@@ -596,7 +596,7 @@ export function crcManifestEntries(
  */
 export function generateCrcManifestContent(packName: string, entries: CrcManifestEntry[]): string {
   const lines = [
-    `# ${t('Soldat Map Studio v{version} — map checksums for pack "{pack}"', { version: APP_VERSION, pack: packName })}`,
+    `# ${t('Soldat Map Studio v{version} — checksums of the maps in the pack "{pack}"', { version: APP_VERSION, pack: packName })}`,
     `# ${t('Generated: {date} UTC', { date: new Date().toISOString().replace('T', ' ').slice(0, 19) })}`,
     `# ${t('CRC32 in OpenSoldat format (the same checksum the game uses to compare map versions)')}`,
     `# ${t('map;crc32;size_bytes;file')}`,
@@ -792,7 +792,7 @@ export async function packPreparedMaps(
 /** The game looks for a map with the name of its .smap, so that file cannot get a number: the owner has to agree to replace it */
 export class PackExistsError extends WorkshopError {
   constructor(public readonly file: string) {
-    super(t('File {file} already exists in the target folder. Confirm the overwrite to continue.', { file: path.basename(file) }), 409);
+    super(t('File {file} is already in that folder. Confirm that it may be replaced.', { file: path.basename(file) }), 409);
   }
 }
 

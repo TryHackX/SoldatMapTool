@@ -122,7 +122,7 @@ export const EditorDraftRecoveryBanner: React.FC<EditorDraftRecoveryBannerProps>
         </select>}
         <span className="truncate">
           {inUse ? t('{name} is being edited in another tab. Its recovery draft stays there.', { name: selected.baseName })
-          : t('Unsaved Map Editor draft found: {name}.pms ({polys} polys, {time})', {
+          : t('There is an unsaved map from the editor: {name}.pms ({polys} polygons, {time})', {
             name: selected.baseName,
             polys: selected.polygonCount,
             time: new Date(selected.updatedAt).toLocaleString(locale, {
@@ -159,9 +159,9 @@ export const EditorDraftRecoveryBanner: React.FC<EditorDraftRecoveryBannerProps>
         <button
           type="button"
           disabled={busyId!==null}
-          aria-label={t('Hide banner for this session')}
+          aria-label={t('Hide this bar for now')}
           onClick={() => setDismissed(true)}
-          title={t('Hide banner for this session')}
+          title={t('Hide this bar for now')}
           className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300/70 hover:text-amber-100 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />

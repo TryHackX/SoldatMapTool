@@ -8,6 +8,8 @@ import { reasonOf } from '../utils/mapCache';
 const URL_BASE = '/api/editor/scenery-labels/picture';
 const BUTTON = 'flex items-center justify-center gap-1.5 rounded bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 disabled:opacity-60 cursor-pointer';
 
+export const barPicture = (file: string, barred: boolean, undo?: PictureUse['undo']) => postJob<PictureUse>(URL_BASE, { file, barred, undo });
+
 /** Keeps a scenery picture out of generated maps, wherever the owner sees it on a map. `file` is the name the map gives it.
  * `onRemake`: makes the open map again, for a map of the Map AI; it answers why that did not work. */
 export function NeverUsePicture({ file, onRemake }: { file: string; onRemake?: () => Promise<string | void> }) {
@@ -30,7 +32,7 @@ export function NeverUsePicture({ file, onRemake }: { file: string; onRemake?: (
     try { await work(); } catch (failure) { setError(reasonOf(failure)); } finally { setBusy(false); }
   };
   const say = (barred: boolean, undo?: PictureUse['undo']) => run(async () => {
-    setState({ file, use: await postJob<PictureUse>(URL_BASE, { file, barred, undo }) });
+    setState({ file, use: await barPicture(file, barred, undo) });
   });
 
   const undo = use?.undo;

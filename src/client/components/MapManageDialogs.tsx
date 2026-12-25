@@ -102,7 +102,7 @@ export function MapManageDialog({ action, onClose, onRename, onDelete }: {
         ) : (
           <>
             <p>
-              {tr('{name} moves to the backup folder {folder}. “Undo” brings it back at once, and later you find it in Collection clean-up → More → Deleted maps.', {
+              {tr('{name} moves to the backup folder {folder}. “Undo” brings it back at once, and later you find it in Clean-up → Bin.', {
                 name: <strong className="font-mono text-zinc-100">{map.fileName}</strong>,
                 folder: <span className="font-mono text-zinc-200">data\backups\deleted-maps-…</span>,
               })}
@@ -212,7 +212,7 @@ export function MapBulkDeleteDialog({ ids, onClose, onDelete }: {
         ) : (
           <>
             <p>
-              {tr('These files move to the backup folder {folder}. “Undo” brings them back at once, and later you find them in Collection clean-up → More → Deleted maps.', {
+              {tr('These files move to the backup folder {folder}. “Undo” brings them back at once, and later you find them in Clean-up → Bin.', {
                 folder: <span className="font-mono text-zinc-200">data\backups\deleted-maps-…</span>,
               })}
             </p>

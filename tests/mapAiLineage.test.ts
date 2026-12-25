@@ -188,8 +188,8 @@ test('a clean training keeps nothing of the installed model, an ordinary one kee
 test('the export can be checked against what the objects network needs before the long stages',()=>{
   assert.equal(tooFewMaps({train:{maps:256},heldOut:16}),undefined);
   assert.equal(tooFewMaps({train:{maps:258},heldOut:14}),
-    'Too few maps for the Map AI: the export has 258 training maps and 14 held-out maps, and the objects network needs at least 256 and 16. Add maps of more families or exclude fewer.');
-  assert.match(tooFewMaps({train:{maps:255},heldOut:40})!,/255 training maps and 40 held-out maps/);
+    'Too few maps for the Map AI: 258 to learn from and 14 set aside for the test. The objects network needs at least 256 and 16. Add maps of more families or exclude fewer.');
+  assert.match(tooFewMaps({train:{maps:255},heldOut:40})!,/255 to learn from and 40 set aside/);
   assert.deepEqual(OBJECTS_MIN,{train:256,held:16});
 });
 

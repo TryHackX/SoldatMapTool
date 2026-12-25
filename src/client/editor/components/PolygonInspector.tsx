@@ -60,7 +60,7 @@ export function usePolygonColorInspector(map:PmsMapData, selection:EditorSelecti
       // Colour / texture-only edit: keeping `raw` keeps the file's collision normals (see prepareMapForSave)
       nextPolygons[pi] = { ...orig, vertices: nextVerts };
     }
-    onCommitMutation('Apply vertex color gradient', { ...map, polygons: nextPolygons });
+    onCommitMutation('Colour gradient over the corners', { ...map, polygons: nextPolygons });
   };
 
   const applyVertexColorToSelection = (nextColor: Partial<RgbaColor>) => {
@@ -92,7 +92,7 @@ export function usePolygonColorInspector(map:PmsMapData, selection:EditorSelecti
       // Colour / texture-only edit: keeping `raw` keeps the file's collision normals (see prepareMapForSave)
       nextPolygons[pi] = { ...orig, vertices: nextVerts };
     }
-    onCommitMutation('Set vertex color', { ...map, polygons: nextPolygons }, undefined, 'prop_vcolor');
+    onCommitMutation('Set the colour of the corners', { ...map, polygons: nextPolygons }, undefined, 'prop_vcolor');
   };
 
   return {gradStartHex,setGradStartHex,gradEndHex,setGradEndHex,gradDir,setGradDir,applyLinearGradient,applyVertexColorToSelection};
@@ -111,7 +111,7 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
         title={
           selectedPolys.length > 0
             ? t('Polygons ({count})', { count: selectedPolys.length })
-            : t('Vertices ({count})', { count: selection.vertices.length })
+            : t('Corners ({count})', { count: selection.vertices.length })
         }
       >
         {selectedPolys.length > 0 && (
@@ -185,10 +185,10 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
             selection.vertices.some((r) => (map.polygons[r.polyIndex]?.vertices[r.vertexIndex] ?? sampleVert).color.a !== sampleVert.color.a);
           return (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-400 text-[11px]">{t('Vertex color & alpha')}</span>
+              <span className="text-zinc-400 text-[11px]">{t('Colour and opacity of the corners')}</span>
               <div className="flex items-center gap-1.5">
                 <EditorColorInput
-                  aria-label={t('Color')}
+                  aria-label={t('Colour')}
                   value={rgbToHex(sampleVert.color)}
                   onChange={(e) => {
                     const rgb = hexToRgb(e.target.value, sampleVert.color.a);
@@ -199,7 +199,7 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
                 <NumberInput
                   min={0}
                   max={255}
-                  aria-label={t('Opacity (alpha)')}
+                  aria-label={t('Opacity')}
                   value={sampleVert.color.a}
                   mixed={mixedAlpha}
                   onChange={(e) =>
@@ -245,7 +245,7 @@ export function PolygonInspector({snapshot,colors,onCommitMutation,onPolygonDraw
 /** Colours across the selected polygons or corners */
 export function PolygonGradient({colors}:Colors) {
   const {gradStartHex,setGradStartHex,gradEndHex,setGradEndHex,gradDir,setGradDir,applyLinearGradient}=colors;
-  return <FoldSection card title={t('Color gradient')}>
+  return <FoldSection card title={t('Colour gradient')}>
     <div className="flex items-center gap-1.5">
       <input
         type="color"
@@ -268,10 +268,10 @@ export function PolygonGradient({colors}:Colors) {
         onChange={(e) => setGradDir(e.target.value as 'tb' | 'bt' | 'lr' | 'rl')}
         className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-[11px] text-zinc-100"
       >
-        <option value="tb">{t('Top → Bottom')}</option>
-        <option value="bt">{t('Bottom → Top')}</option>
-        <option value="lr">{t('Left → Right')}</option>
-        <option value="rl">{t('Right → Left')}</option>
+        <option value="tb">{t('Top → bottom')}</option>
+        <option value="bt">{t('Bottom → top')}</option>
+        <option value="lr">{t('Left → right')}</option>
+        <option value="rl">{t('Right → left')}</option>
       </select>
       <button
         type="button"
@@ -295,7 +295,7 @@ export function PolygonTexture({snapshot,onCommitMutation,onResetPolygonUv,onFli
         onClick={onResetPolygonUv}
         className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] cursor-pointer"
       >
-        {t('World-align UVs')}
+        {t('Align the texture to the map')}
       </button>
       <button
         type="button"
@@ -309,14 +309,14 @@ export function PolygonTexture({snapshot,onCommitMutation,onResetPolygonUv,onFli
     {selectedPolys.length === 1 && (
       <div className="space-y-1 pt-1">
         <div className="text-[10px] text-zinc-500">
-          {t('Per-vertex UV coordinates')}
+          {t('Place of the texture at each corner (UV)')}
         </div>
         {selectedPolys[0].vertices.map((vert, vi) => (
           <div key={vi} className="grid grid-cols-5 items-center gap-1 font-mono text-[10px]">
             <span className="text-zinc-500">V{vi + 1}</span>
             <NumberInput
               step={0.05}
-              aria-label={t('Texture U of vertex {n}', { n: vi + 1 })}
+              aria-label={t('Texture U of corner {n}', { n: vi + 1 })}
               value={Number(vert.u.toFixed(3))}
               onChange={(e) => {
                 const pi = selection.polygons[0];
@@ -325,13 +325,13 @@ export function PolygonTexture({snapshot,onCommitMutation,onResetPolygonUv,onFli
                 nextVerts[vi] = { ...vert, u: Number(e.target.value) };
                 const nextPolys = [...map.polygons];
                 nextPolys[pi] = { ...poly, vertices: nextVerts }; // keeps the collision record
-                onCommitMutation('Edit vertex UV', { ...map, polygons: nextPolys });
+                onCommitMutation('Move the texture at a corner', { ...map, polygons: nextPolys });
               }}
               className="col-span-2 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 text-zinc-100"
             />
             <NumberInput
               step={0.05}
-              aria-label={t('Texture V of vertex {n}', { n: vi + 1 })}
+              aria-label={t('Texture V of corner {n}', { n: vi + 1 })}
               value={Number(vert.v.toFixed(3))}
               onChange={(e) => {
                 const pi = selection.polygons[0];
@@ -340,7 +340,7 @@ export function PolygonTexture({snapshot,onCommitMutation,onResetPolygonUv,onFli
                 nextVerts[vi] = { ...vert, v: Number(e.target.value) };
                 const nextPolys = [...map.polygons];
                 nextPolys[pi] = { ...poly, vertices: nextVerts }; // keeps the collision record
-                onCommitMutation('Edit vertex UV', { ...map, polygons: nextPolys });
+                onCommitMutation('Move the texture at a corner', { ...map, polygons: nextPolys });
               }}
               className="col-span-2 bg-zinc-900 border border-zinc-700 rounded px-1 py-0.5 text-zinc-100"
             />

@@ -133,6 +133,28 @@ test('built-in prefix edits update the sidebar, search and startup classificatio
   assert.equal(restarted.getMapEntry('Arena')?.modeGroupId,'dm');
 });
 
+test('the program starts before the pictures are looked at, and looks at many of them at a time', async (t) => {
+  const env = makeTempSoldat(Array.from({ length: 40 }, (_, i) => 'ctf_' + i)), folder = path.join(env.root, 'scenery-gfx');
+  fs.mkdirSync(folder);
+  for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(folder, `tree${i}.png`), 'tree');
+  // A disk that takes 10 ms for each file nobody has looked at yet
+  const seen = new Set<string>(), alone: string[] = [], stat = fs.promises.stat, statSync = fs.statSync;
+  t.mock.method(fs.promises, 'stat', async (file: string) => { await new Promise((done) => setTimeout(done, 10)); seen.add(String(file)); return stat(file); });
+  t.mock.method(fs, 'statSync', (file: string, ...rest: never[]) => { if (/\.(png|pms)$/.test(String(file)) && !seen.has(String(file))) alone.push(String(file)); return statSync(file, ...rest); });
+  const scanner = openScanner(env.root, [], [], env.cache, env.thumbs), start = performance.now();
+  let turns = 0;
+  const beat = setInterval(() => { turns++; }, 5);
+  t.after(() => clearInterval(beat));
+  const meta = await scanner.scanAsync(true), took = performance.now() - start;
+  assert.deepEqual([meta.totalMaps, alone, seen.size], [40, [], 140]);
+  assert.ok(took < 1000, `${took} ms`);
+  assert.ok(turns >= 3, 'others get their turn meanwhile');
+  await scanner.scanAsync(true);
+  assert.equal(seen.size, 140);
+  // Whoever needs a picture before the first scan gets it all the same
+  assert.equal(openScanner(env.root, [], [], env.cache, env.thumbs).getResolver().findBestRenderFile('scenery-gfx', 'tree7.bmp')?.diskName, 'tree7.png');
+});
+
 test('a picture deleted outside the application is replaced by its other variant at once', async () => {
   const env = makeTempSoldat([]);
   const folder = path.join(env.root, 'scenery-gfx'), put = (name: string) => fs.writeFileSync(path.join(folder, name), name);

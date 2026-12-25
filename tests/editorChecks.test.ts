@@ -12,7 +12,14 @@ import { mapOf, triangle } from './openEditor';
 import type { MapValidationIssue } from '../src/shared/mapValidator';
 import type { PmsMapData } from '../src/shared/pmsParser';
 
-const DELAY = 40;
+/** A check is due when the test says so, however slow the computer is */
+const DELAY = 4321, due = new Map<number, () => void>(), { setTimeout: later, clearTimeout: never } = window;
+window.setTimeout = ((work: () => void, ms?: number) => {
+  if (ms !== DELAY) return later.call(window, work, ms);
+  due.set(-due.size - 1, work);
+  return -due.size;
+}) as typeof window.setTimeout;
+window.clearTimeout = ((id: never) => { if (!due.delete(id)) never.call(window, id); }) as typeof window.clearTimeout;
 const OPTIONS = { knownTexturesLower: null, knownSceneriesLower: null, mapBaseName: 'test', climb: false, includeHints: false };
 
 /** The badge of the top bar and the Checks panel as the App shows them for a map */
@@ -36,7 +43,7 @@ async function openChecks(map: PmsMapData) {
   return {
     marks, opened, fixed, get pending() { return result.pending; },
     show: (more: Partial<Parameters<typeof Screen>[0]>) => page.rerender(createElement(Screen, Object.assign(props, more))),
-    checked: () => act(async () => { await new Promise(done => setTimeout(done, DELAY + 30)); }),
+    checked: () => act(() => { for (const [id, work] of [...due]) { due.delete(id); work(); } }),
   };
 }
 const broken = (title: string): PmsMapData => ({ ...createEmptyMap(), mapName: title });
@@ -46,7 +53,7 @@ test('while a map is checked again the last problems stay, cannot be used and no
   const checks = await openChecks(broken(LONG));
   get('button', 'Checking…');
   assert.equal(all('button', 'Valid').length, 0);
-  assert.ok(!document.body.textContent!.includes('All validation checks passed'));
+  assert.ok(!document.body.textContent!.includes('The check found nothing wrong'));
   await checks.checked();
   const errors = /^\d+ errors?$/;
   const row = get('button', 'limit_title');

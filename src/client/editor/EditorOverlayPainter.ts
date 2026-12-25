@@ -1,4 +1,6 @@
 import { earClipTriangulate } from '@shared/pmsCompiler';
+import { imagePoint, type MirrorAxis } from '@shared/mirrorAxis';
+import { isHiddenByGroup } from '@shared/objectGroups';
 import { computePropCorners, PmsBounds, PmsMapData, PmsPolygon } from '@shared/pmsParser';
 import { PICTURE_CORNERS, type PlacedPicture } from './placedPicture';
 import { SoldierPlaytestState } from './soldierPlaytest';
@@ -7,7 +9,9 @@ import type { tunnelGateAt } from '@shared/tunnelSectionGates';
 import { t } from '../i18n';
 import { sectionWidthMask } from './sectionWidthMask';
 import type { TunnelTrialResult } from './tunnelTrial';
+import type { PartOverlay } from './usePartRedraw';
 import type { ReachOverlay } from './useReach';
+import type { DecorationOutlines } from './decoration';
 import {
   EditorBlueprintOverlay,
   EditorSelection,
@@ -48,7 +52,10 @@ export interface EditorOverlayRenderState {
   /** The way of the simulated soldier through the tunnel, and where he stopped. */
   tunnelRun?: { trial: TunnelTrialResult; stop?: Corner };
   brushRadius: number | null;
-  symmetryAxisX: number | null;
+  /** The axis the halves are mirrored about, while it is chosen and while both halves are edited */
+  axis: MirrorAxis | null;
+  /** Both halves are edited: what is being drawn is shown on the other half too */
+  bothHalves: boolean;
   validationFocus: { x: number; y: number; radius?: number } | null;
   ghostBounds: PmsBounds | null;
   ghostPropQuad?: [number, number, number, number, number, number, number, number] | null;
@@ -56,8 +63,14 @@ export interface EditorOverlayRenderState {
   /** The picture that becomes polygons, with what it becomes; `place` says where a corner of them lies on the map */
   picture?: { picture: PlacedPicture; polygons: readonly PmsPolygon[]; place: (corner: Corner) => Corner } | null;
   playtest: SoldierPlaytestState | null;
+  /** The group he works in, with the box around its objects */
+  openGroup?: { name: string; bounds: PmsBounds } | null;
   /** Colours of the places soldiers get to, one pixel for each cell */
   reach?: ReachOverlay | null;
+  /** What the Map AI proposes; the map that is shown holds the pieces themselves */
+  decoration?: DecorationOutlines | null;
+  /** The part of the map that is drawn again */
+  part?: PartOverlay | null;
 }
 
 type Corner = { x: number; y: number };
@@ -189,16 +202,24 @@ export function renderEditorOverlay(
     ctx.restore();
   }
 
-  // 2. Symmetry axis preview
-  if (state.symmetryAxisX !== null) {
-    const ax = sx(state.symmetryAxisX);
+  // 2. The axis of the two halves; a turn by 180° has a point, and the line that divides its halves is only faint
+  if (state.axis) {
+    const ax = sx(state.axis.x), ay = sy(state.axis.y), turned = state.axis.kind === 'turn';
     ctx.save();
     ctx.strokeStyle = 'rgba(244, 114, 182, 0.85)';
     ctx.lineWidth = 1.5;
+    if (turned) {
+      ctx.beginPath();
+      ctx.arc(ax, ay, 9, 0, Math.PI * 2);
+      ctx.moveTo(ax - 14, ay);
+      ctx.lineTo(ax + 14, ay);
+      ctx.stroke();
+      ctx.globalAlpha = 0.45;
+    }
     ctx.setLineDash([8, 5]);
     ctx.beginPath();
-    ctx.moveTo(ax, 0);
-    ctx.lineTo(ax, canvasHeight);
+    ctx.moveTo(state.axis.kind === 'level' ? 0 : ax, state.axis.kind === 'level' ? ay : 0);
+    ctx.lineTo(state.axis.kind === 'level' ? canvasWidth : ax, state.axis.kind === 'level' ? ay : canvasHeight);
     ctx.stroke();
     ctx.restore();
   }
@@ -226,8 +247,9 @@ export function renderEditorOverlay(
     };
     const known = new Set<number>();
     const sides: Array<[Corner, Corner]> = [];
-    for (const { vertices } of map.polygons) {
-      if (!inView(vertices)) continue;
+    for (const poly of map.polygons) {
+      const { vertices } = poly;
+      if (!inView(vertices) || isHiddenByGroup(map, poly)) continue;
       const ids = vertices.map(cornerAt);
       for (let e = 0; e < 3; e++) {
         const a = ids[e];
@@ -245,6 +267,22 @@ export function renderEditorOverlay(
     for (const { x, y } of squares) {
       if (x >= 0 && x <= canvasWidth && y >= 0 && y <= canvasHeight) ctx.fillRect(x - 2.5, y - 2.5, 5, 5);
     }
+  }
+
+  // 3b. The open group
+  if (state.openGroup) {
+    const { name, bounds: box } = state.openGroup, margin = 10;
+    const left = sx(box.left) - margin, top = sy(box.top) - margin;
+    ctx.save();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(left, top, box.width * pxPerX + 2 * margin, box.height * pxPerY + 2 * margin);
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(name, Math.max(4, left), Math.max(16, top - 4));
+    ctx.restore();
   }
 
   // 4. Selected Polygons
@@ -527,6 +565,15 @@ export function renderEditorOverlay(
       ctx.arc(sx(p.x), sy(p.y), 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (state.bothHalves && state.axis) {
+      const images = pts.map((p) => imagePoint(state.axis!, p));
+      ctx.globalAlpha = 0.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      images.forEach((p, i) => (i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y))));
+      if (images.length > 2) ctx.closePath();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -584,7 +631,48 @@ export function renderEditorOverlay(
     ctx.restore();
   }
 
-  // 14b. The picture that becomes polygons
+  // 14a. The pieces of a proposal, and faintly those that were taken out
+  if (state.decoration) {
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (const taken of [false, true]) {
+      ctx.strokeStyle = taken ? 'rgba(232, 121, 249, 0.65)' : 'rgba(212, 212, 216, 0.55)';
+      ctx.setLineDash(taken ? [] : [3, 4]);
+      inShortPaths(state.decoration.frames.filter((frame) => frame.taken === taken && inView(frame.corners)), ({ corners }) => {
+        corners.forEach((p, i) => (i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y))));
+        ctx.closePath();
+      }, () => ctx.stroke());
+      for (const ring of state.decoration.rings) {
+        if (ring.taken !== taken || !inView([ring])) continue;
+        ctx.beginPath();
+        ctx.arc(sx(ring.x), sy(ring.y), ring.radius ? ring.radius * zoom : 13, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 14b. The part that is drawn again
+  if (state.part) {
+    const { outline, image, frame, faint, closed } = state.part;
+    ctx.save();
+    ctx.lineWidth = faint ? 1 : 1.75;
+    ctx.setLineDash([7, 4]);
+    for (const [ring, alpha] of [[outline, faint ? 0.35 : 1], [image, faint ? 0.2 : 0.45]] as const) {
+      if (!ring) continue;
+      ctx.strokeStyle = `rgba(250, 204, 21, ${alpha})`;
+      ctx.beginPath();
+      ring.forEach((p, i) => (i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y))));
+      if (closed) ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#facc15';
+    if (frame) for (const [cx, cy] of PICTURE_CORNERS) ctx.fillRect(sx(frame.x + cx * frame.width / 2) - 4, sy(frame.y + cy * frame.height / 2) - 4, 8, 8);
+    ctx.restore();
+  }
+
+  // 14c. The picture that becomes polygons
   if (state.picture) {
     const { picture, polygons, place } = state.picture;
     const left = sx(picture.x - picture.width / 2), top = sy(picture.y - picture.height / 2);

@@ -10,8 +10,10 @@ import { polyTypeName, spawnTypeName, t, tr, tText } from '../i18n';
 import { memoIgnoringCallbacks } from '../editor/memoIgnoringCallbacks';
 import { FoldSection } from '../editor/components/EditorPanelCard';
 import { CopiesOfMap } from './CopiesOfMap';
+import type { useOwnWords } from '../utils/ownWords';
 import { MapJudgement } from './MapJudgement';
 import { MenuButton, MenuItem } from './Menu';
+import { PictureMapsButton, usePictureUse } from './PictureMaps';
 import { formatBytes, openPathInExplorer } from '../utils/mapCache';
 import {
   AlertTriangle,
@@ -38,8 +40,9 @@ interface MapInspectorDrawerProps {
   detailsError?: string | null;
   /** Change with the library and with the owner's ratings, so that both are read again */
   libraryRevision: number;
-  ratingsRevision: number;
-  onRated: () => void;
+  ratingsRevision: string;
+  /** His stars, categories and exclusions, given anywhere in the library */
+  ownWords: ReturnType<typeof useOwnWords>;
   onSelectMapById: (mapId: string) => void;
   onCompareWith: (mapId: string) => void;
   /** Without a tab the Workshop opens on what the map needs */
@@ -51,10 +54,13 @@ interface MapInspectorDrawerProps {
   onRenameMap?: () => void;
   onDeleteMap?: () => void;
   onUpdateUserData: (mapId: string, patch: MapUserDataPatch) => void;
+  /** Shows the maps with this scenery picture */
+  onPicture: (file: string) => void;
   knownTags: string[];
 }
 
 const NO_COPIES: string[] = [];
+const NO_PICTURES: string[] = [];
 const ACTION = 'py-1 px-2 rounded-md border text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer';
 
 export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDrawer({
@@ -64,7 +70,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
   detailsError,
   libraryRevision,
   ratingsRevision,
-  onRated,
+  ownWords,
   onSelectMapById,
   onCompareWith,
   onOpenWorkshop,
@@ -73,6 +79,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
   onRenameMap,
   onDeleteMap,
   onUpdateUserData,
+  onPicture,
   knownTags,
 }: MapInspectorDrawerProps) {
   const [tab, setTab] = useState<'stats' | 'assets'>('stats');
@@ -114,6 +121,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
       return b.usedCount - a.usedCount;
     });
   }, [map, hideUnusedScenery]);
+  const pictureUse = usePictureUse(tab === 'assets' ? uniqueSceneryAssets.map((asset) => asset.referencedName) : NO_PICTURES, libraryRevision);
 
   if (!map) {
     return (
@@ -123,7 +131,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
         ) : loadingDetails ? (
           t('Loading map details...')
         ) : (
-          t('Select a map from the list on the left to see its details and dependencies.')
+          t('Choose a map from the list on the left to see its details and files.')
         )}
       </aside>
     );
@@ -148,10 +156,10 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
           <div className="min-w-0">
             <h2 className="flex items-center gap-1.5 font-mono text-sm font-bold text-zinc-100">
               <span className="truncate" title={map.baseName}>{map.baseName}</span>
-              {map.favorite && <Star className="w-3.5 h-3.5 shrink-0 text-yellow-400" fill="currentColor" role="img" aria-label={t('Favorite')} />}
+              {map.favorite && <Star className="w-3.5 h-3.5 shrink-0 text-yellow-400" fill="currentColor" role="img" aria-label={t('Favourite')} />}
             </h2>
             <p className="text-[11px] text-zinc-400 truncate">
-              {map.title || t('No description in the PMS header')}
+              {map.title || t('The map has no description')}
             </p>
             <div className="flex items-center gap-1.5 mt-1 text-[10px]">
               <span
@@ -172,11 +180,11 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                 : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
             }`}
           >
-            {map.isVanillaMap ? t('Vanilla') : t('Custom')}
+            {map.isVanillaMap ? t('From the game') : t('Custom')}
           </span>
         </div>
 
-        <MapJudgement mapId={map.id} revision={libraryRevision + '/' + ratingsRevision} onSaved={onRated} />
+        <MapJudgement mapId={map.id} revision={libraryRevision + '/' + ratingsRevision} words={ownWords} />
         <CopiesOfMap mapId={map.id} identical={map.duplicateMapIds ?? NO_COPIES} revision={libraryRevision + '/' + ratingsRevision} onCompare={onCompareWith} onOpen={onSelectMapById} />
 
         <div className="grid grid-cols-2 gap-1.5">
@@ -207,7 +215,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
           </button>
           <MenuButton title={t('More for this map')} className={ACTION + ' border-zinc-700 text-zinc-300 hover:bg-zinc-800'} button={<>{t('More')}<ChevronDown className="w-3 h-3" /></>}>
             <MenuItem icon={<Star className="w-3.5 h-3.5 text-yellow-400" fill={map.favorite ? 'currentColor' : 'none'} />}
-              onSelect={() => onUpdateUserData(map.id, { favorite: !map.favorite })}>{map.favorite ? t('Remove from favorites') : t('Add to favorites')}</MenuItem>
+              onSelect={() => onUpdateUserData(map.id, { favorite: !map.favorite })}>{map.favorite ? t('Remove from favourites') : t('Add to favourites')}</MenuItem>
             {!taggable && <MenuItem icon={<Tag className="w-3.5 h-3.5" />} onSelect={() => setTagging(map.id)}>{t('Add a tag')}</MenuItem>}
             <MenuItem icon={<Sparkles className="w-3.5 h-3.5 text-cyan-300" />} title={t('The Map AI draws a new map that keeps the broad layout of this one. Every shape is drawn anew.')}
               onSelect={onDrawOnPlan}>{t('Draw on the plan of this map')}</MenuItem>
@@ -280,7 +288,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
             <div className="flex items-center gap-1.5 font-semibold">
               <Ban className="w-3.5 h-3.5 text-red-400 shrink-0" />
               {map.limitViolations?.length > 0
-                ? t("Soldat won't load this map — engine limits exceeded:")
+                ? t("Soldat won't load this map, it is over the limits of the game:")
                 : t('Damaged PMS file:')}
             </div>
             {map.limitViolations?.map((v) => (
@@ -339,7 +347,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
       <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
         {tab === 'stats' ? (
           <>
-            <FoldSection card title={t('Geometry & environment')}>
+            <FoldSection card title={t('Terrain and surroundings')}>
               <div className="space-y-1.5">
                 <StatRow label={t('Source')} value={tText(map.sourceLabel)} />
                 <StatRow
@@ -348,7 +356,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                   mono
                 />
                 <StatRow
-                  label={t('Full frame (with scen.)')}
+                  label={t('Size with the sceneries')}
                   value={t('{w} × {h} units', { w: Math.round(map.fullBounds.width), h: Math.round(map.fullBounds.height) })}
                   mono
                 />
@@ -377,7 +385,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
                   mono
                 />
                 <div className="flex items-center justify-between pt-1">
-                  <span className="text-zinc-400">{t('Background colors:')}</span>
+                  <span className="text-zinc-400">{t('Background colours:')}</span>
                   <div className="flex items-center gap-1.5">
                     <span
                       className="w-5 h-4 rounded border border-zinc-700"
@@ -414,7 +422,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
               </div>
             </FoldSection>
 
-            <FoldSection card title={t('Spawn points, flags & bonuses')}>
+            <FoldSection card title={t('Spawn points, flags and bonuses')}>
               {spawnEntries.length === 0 ? (
                 <div className="text-zinc-500 text-[11px]">{t('No spawn points on the map.')}</div>
               ) : (
@@ -494,7 +502,7 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
               ) : (
                 <div className="space-y-1.5">
                   {uniqueSceneryAssets.map((sc) => (
-                    <AssetRowCard key={sc.referencedName} asset={sc} mapId={map.id} />
+                    <AssetRowCard key={sc.referencedName} asset={sc} mapId={map.id} maps={pictureUse[sc.referencedName]} onPicture={onPicture} />
                   ))}
                 </div>
               )}
@@ -507,7 +515,12 @@ export const MapInspectorDrawer = memoIgnoringCallbacks(function MapInspectorDra
   );
 });
 
-const AssetRowCard: React.FC<{ asset: ResolvedAssetInfo; mapId: string }> = ({ asset, mapId }) => {
+const AssetRowCard: React.FC<{
+  asset: ResolvedAssetInfo; mapId: string;
+  /** So many maps have this scenery picture */
+  maps?: number;
+  onPicture?: (file: string) => void;
+}> = ({ asset, mapId, maps, onPicture }) => {
   // Sceneries are shown with the in-game #00FF00 color key applied (transparent instead of a green box)
   const previewUrl =
     asset.status !== 'missing' && asset.referencedName
@@ -549,9 +562,10 @@ const AssetRowCard: React.FC<{ asset: ResolvedAssetInfo; mapId: string }> = ({ a
           <span className={`text-[9px] px-1.5 py-0.5 rounded border font-medium ${badge.cls}`}>
             {badge.label}
           </span>
-          <span className="text-[10px] font-mono text-zinc-500">
+          <span className="flex items-center gap-1 text-[10px] font-mono text-zinc-500">
             {asset.usedCount > 0 ? `×${asset.usedCount}` : t('0 (unused)')}{' '}
             {asset.fileSize > 0 ? `• ${formatBytes(asset.fileSize)}` : ''}
+            {onPicture && <PictureMapsButton short count={maps} onOpen={() => onPicture(asset.referencedName)} />}
           </span>
         </div>
       </div>
@@ -563,7 +577,7 @@ function getStatusBadge(status: AssetStatus): { label: string; cls: string } {
   switch (status) {
     case 'vanilla':
       return {
-        label: t('Vanilla (Soldat)'),
+        label: t('From the game (Soldat)'),
         cls: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
       };
     case 'custom':

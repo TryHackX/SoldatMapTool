@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import type { EditorAssetCatalogResponse } from '@shared/apiTypes';
+import { oneOfEachPair } from '@shared/bothHalves';
 import { isKnownFile, type MapValidationIssue } from '@shared/mapValidator';
 import { computeWorldAlignedUv } from '@shared/pmsCompiler';
 import type { PmsPolygon, PmsVertex } from '@shared/pmsParser';
@@ -19,7 +20,7 @@ function confirmWholeMap(action: string): boolean {
 }
 
 /** What the panels do with polygons: repairs, textures, crust, light and shade, finer triangles and islands */
-export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, changeable, commitMutation }: EditorCore, {
+export function useTerrainCommands({ docRef, notify, unlocked, changeable, commitMutation }: EditorCore, {
   texDims, solidTexture, assetCatalog, placement, getViewCenter, insertGeneratedPolygons,
 }: {
   texDims: { w: number; h: number };
@@ -47,13 +48,8 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
       // Colour / texture-only edit: keeping `raw` keeps the file's collision normals (see prepareMapForSave)
       nextPolygons[pi] = { ...poly, vertices: nextVerts };
     }
-    setSnapshot(
-      doc.commit({
-        label: 'World-align polygon UVs',
-        nextMap: { ...st.map, polygons: nextPolygons },
-      })
-    );
-  }, [texDims, changeable]);
+    commitMutation('Align the textures of polygons to the map', { ...st.map, polygons: nextPolygons });
+  }, [texDims, changeable, commitMutation]);
 
   const flipSelectedPolygonsWinding = useCallback(() => {
     const doc = docRef.current;
@@ -65,9 +61,9 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
     const { nextMap, fixed } = makePolygonsClockwise(st.map, targets);
     if (fixed === 0) return notify('info', t('All polygons are clockwise already'));
     if (st.selection.polygons.length === 0 && !confirmWholeMap(t('Make polygons clockwise'))) return;
-    setSnapshot(doc.commit({ label: 'Make polygons clockwise', nextMap }));
+    if (!commitMutation('Make polygons clockwise', nextMap)) return;
     notify('success', tp(fixed, 'Made {count} polygon clockwise', 'Made {count} polygons clockwise'));
-  }, [unlocked, notify]);
+  }, [unlocked, notify, commitMutation]);
 
   // "Fix" buttons of the validation panel
   const applyValidationFix = useCallback(
@@ -79,27 +75,23 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
       if (valid.length === 0 || !unlocked(['polygons'])) return;
       if (fix.kind === 'seal_junction') {
         const nextMap = sealPolyJunction(st.map, fix.x, fix.y);
-        if (nextMap !== st.map) setSnapshot(doc.commit({label: 'Seal polygon junction', nextMap}));
+        if (nextMap !== st.map) commitMutation('Seal polygon junction', nextMap);
         return;
       }
       if (fix.kind === 'repair_normals') {
         const { nextMap, fixed } = repairPolygonNormals(st.map, valid);
-        if (fixed > 0) {
-          setSnapshot(doc.commit({ label: 'Repair polygon normals', nextMap }));
+        if (fixed > 0 && commitMutation('Work out the collision edges again', nextMap)) {
           notify('success', tp(fixed, 'Fixed {count} polygon', 'Fixed {count} polygons'));
         }
         return;
       }
-      setSnapshot(
-        doc.commit({
-          label: 'Delete polygons',
-          nextMap: deleteSelection(st.map, { ...emptySelection(), polygons: valid }),
-          nextSelection: emptySelection(),
-        })
-      );
-      notify('success', tp(valid.length, 'Deleted {count} polygon', 'Deleted {count} polygons'));
+      // Alone: of two polygons lying on each other either may be the counterpart of one that is deleted on the other half
+      const nextMap = deleteSelection(st.map, { ...emptySelection(), polygons: valid });
+      if (commitMutation('Delete polygons', nextMap, emptySelection(), undefined, { alone: true })) {
+        notify('success', tp(valid.length, 'Deleted {count} polygon', 'Deleted {count} polygons'));
+      }
     },
-    [notify, unlocked]
+    [notify, unlocked, commitMutation]
   );
 
   /** What "Repair everything safe" would do to the map as it is */
@@ -118,7 +110,7 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
     const { normals, empty, copies, scenery } = found;
     if (normals + empty + copies > 0 && !unlocked(['polygons'])) return;
     // The rows behind a deleted polygon move up, so a selection by row number would point at others
-    setSnapshot(doc.commit({ label: 'Repair everything safe', nextMap: found.map, ...(empty + copies > 0 && { nextSelection: emptySelection() }) }));
+    if (!commitMutation('Repair everything safe', found.map, empty + copies > 0 ? emptySelection() : undefined, undefined, { alone: true })) return;
     const list = [
       normals && tp(normals, '{n} polygon with wrong collision edges', '{n} polygons with wrong collision edges'),
       empty && tp(empty, '{n} polygon without area', '{n} polygons without area'),
@@ -126,7 +118,7 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
       scenery && tp(scenery, '{n} unused entry of a missing picture', '{n} unused entries of missing pictures'),
     ].filter(Boolean).join(', ');
     notify('success', t('Repaired: {list}. Undo with Ctrl+Z.', { list }));
-  }, [findSafeRepairs, notify, unlocked]);
+  }, [findSafeRepairs, notify, unlocked, commitMutation]);
 
   // A crust of grass, snow or ice along the upper edges
   const applySurfaceCrust = useCallback(
@@ -134,12 +126,12 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
       const doc = docRef.current;
       if (!doc || !unlocked(['polygons'])) return;
       const st = doc.getSnapshot();
-      if (st.selection.polygons.length === 0 && !confirmWholeMap(t('Surface crust'))) return;
+      if (st.selection.polygons.length === 0 && !confirmWholeMap(t('Top layer'))) return;
       const targetIndices =
         st.selection.polygons.length > 0
           ? st.selection.polygons
           : st.map.polygons.map((_, i) => i);
-      const crust = generateSurfaceCrust(st.map, targetIndices, {
+      const crust = generateSurfaceCrust(st.map, st.mirror ? oneOfEachPair(st.map, st.mirror, targetIndices) : targetIndices, {
         thickness: opts.thickness,
         topColor: opts.topColor,
         bottomColor: opts.bottomColor,
@@ -147,7 +139,7 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
         texWidth: texDims.w,
         texHeight: texDims.h,
       });
-      insertGeneratedPolygons(crust, 'Generate surface crust');
+      insertGeneratedPolygons(crust, 'Add a top layer');
     },
     [texDims, insertGeneratedPolygons, unlocked]
   );
@@ -168,14 +160,9 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
         sunAngleDeg: opts.lightAngleDeg,
         contrast: opts.contrast,
       });
-      setSnapshot(
-        doc.commit({
-          label: 'Auto-shade 3D relief',
-          nextMap,
-        })
-      );
+      commitMutation('3D shading', nextMap);
     },
-    [unlocked]
+    [unlocked, commitMutation]
   );
 
   // Subdivide selected triangles 1 -> 4 for smooth vertex painting & terrain sculpting
@@ -186,7 +173,7 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
     const chosen = changeable({ ...emptySelection(), polygons: st.selection.polygons });
     if (!chosen) return;
     const res = subdividePolygons(st.map, chosen.polygons);
-    commitMutation('Subdivide polygons', res.nextMap, { ...emptySelection(), polygons: res.newIndices });
+    commitMutation('Divide polygons', res.nextMap, { ...emptySelection(), polygons: res.newIndices });
   }, [changeable, commitMutation]);
 
   // Generate & insert a procedural jagged floating island / rock cluster
@@ -227,7 +214,7 @@ export function useTerrainCommands({ docRef, setSnapshot, notify, unlocked, chan
         texWidth: texDims.w,
         texHeight: texDims.h,
       });
-      insertGeneratedPolygons(polys, 'Generate procedural island');
+      insertGeneratedPolygons(polys, 'Make an island');
     },
     [placement.polyType, placement.polyColor, texDims, insertGeneratedPolygons, getViewCenter]
   );

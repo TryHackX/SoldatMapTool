@@ -43,6 +43,7 @@ import {
   worsenedMapLimits,
 } from '../shared/pmsParser';
 import { bakeTilesFor, estimateTileCrop, MAX_BAKE_TILES } from '../shared/bakeTiling';
+import { withMissingGrid } from '../shared/mapFaults';
 import { derivedNamesOf, stripDerivedSuffix } from '../shared/mapFamily';
 import { decodeBmpToRgba, isBufferBmpMagic } from './bmpDecoder';
 import { patchPropFields, propsWithScenery, pruneUnusedScenery } from '../shared/sceneryDependencies';
@@ -427,10 +428,10 @@ export class SoldatMapWorkshop {
             const otherPicture = (true1x.w <= 1 && true1x.h <= 1) ||
               (true1x.w >= p.width * 1.9 && true1x.h >= p.height * 1.9);
             if (isPotBug && aspectDiffRatio > 0.03) {
-              reasonLabel = t('Stretched Power-of-Two texture ({from} → {to})', sizeChange);
+              reasonLabel = t('Picture stretched to a power of two ({from} → {to})', sizeChange);
               recommended = !otherPicture;
             } else if (isPotBug) {
-              reasonLabel = t('Wrong Power-of-Two size from MapMaker ({from} → {to})', sizeChange);
+              reasonLabel = t('Wrong size from MapMaker, a power of two ({from} → {to})', sizeChange);
               // The same proportions, but larger and scaled down: laid out with a larger picture and already right on the screen
               const laidOutLarger = p.width >= true1x.w * 1.9 && p.height >= true1x.h * 1.9 &&
                 Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)) < 0.55;
@@ -577,7 +578,7 @@ export class SoldatMapWorkshop {
   ): void {
     if (path.resolve(sourcePath).toLowerCase() === path.resolve(outputPath).toLowerCase()) {
       throw new WorkshopError(
-        t('The output map would have the same name and folder as the source map — saving stopped so the original is not overwritten.'),
+        t('The new map would have the same name and folder as the original. It was not saved, so that the original is not replaced.'),
         400
       );
     }
@@ -585,14 +586,14 @@ export class SoldatMapWorkshop {
     if (overwrite === 'own') {
       if (this.getResultRecord(outputPath)?.sourceMapId === sourceMapId) return;
       throw new WorkshopError(
-        t('File {file} exists and is not an unchanged Studio output for this map — skipped.', {
+        t('File {file} is already there. This program did not make it, or it was changed since, so it was left out.', {
           file: path.basename(outputPath),
         }),
         409
       );
     }
     throw new WorkshopError(
-      t('File {file} already exists in the target folder. Confirm the overwrite to continue.', {
+      t('File {file} is already in that folder. Confirm that it may be replaced.', {
         file: path.basename(outputPath),
       }),
       409
@@ -671,7 +672,8 @@ export class SoldatMapWorkshop {
       removedUnusedSceneryCount = cleaned.removedCount;
     }
 
-    const patchedBytes = patchPmsPropsAndScenery(origBytes, nextProps, nextScenery);
+    const scenerySaved = patchPmsPropsAndScenery(origBytes, nextProps, nextScenery), withGrid = withMissingGrid(scenerySaved);
+    const patchedBytes = withGrid ?? scenerySaved;
     // Validate binary integrity before writing
     parsePmsFull(patchedBytes);
 
@@ -697,6 +699,7 @@ export class SoldatMapWorkshop {
       fixedPropCount: propFixes.size,
       removedUnusedSceneryCount,
       removedLostPropCount,
+      madeSolid: Boolean(withGrid),
       newMapId,
       backupDir: backup.directory,
       records,
@@ -710,7 +713,7 @@ export class SoldatMapWorkshop {
     stopped: () => boolean = () => false
   ): Promise<FixBatchResponse> {
     const result: FixBatchResponse = {
-      fixedMapIds: [], totalFixedProps: 0, skippedExistingCount: 0, failed: [], stoppedEarly: false, outputDir: null,
+      fixedMapIds: [], totalFixedProps: 0, madeSolid: 0, skippedExistingCount: 0, failed: [], stoppedEarly: false, outputDir: null,
     };
     let failuresInARow = 0;
     for (let n = 0; n < mapIds.length; n++) {
@@ -723,6 +726,7 @@ export class SoldatMapWorkshop {
         failuresInARow = 0;
         result.fixedMapIds.push(mapId);
         result.totalFixedProps += out.fixedPropCount;
+        result.madeSolid += Number(out.madeSolid);
         result.outputDir = path.dirname(out.outputPath);
         if (out.records?.error) {
           result.failed.push({ mapId, error: t('The map is saved, but its rating and category could not follow: {reason}', { reason: out.records.error }) });
@@ -1158,16 +1162,16 @@ export class SoldatMapWorkshop {
   public async addOptimizeTile(sessionId: string, rawMeta: unknown, png: Buffer): Promise<void> {
     const session = this.optimizeSessions.get(sessionId);
     if (!session || session.committing) {
-      throw new WorkshopError(t('The optimization session has expired or does not exist.'), 404);
+      throw new WorkshopError(t('This merging has expired. Start it again.'), 404);
     }
     session.lastActivity = Date.now();
-    if (!Buffer.isBuffer(png) || png.length < 8) throw new WorkshopError(t('Empty tile PNG file.'), 400);
+    if (!Buffer.isBuffer(png) || png.length < 8) throw new WorkshopError(t('The picture of a tile is empty.'), 400);
 
     const meta = rawMeta as Partial<BakedSceneryTileUpload>;
     const level = Number(meta.level);
     const nums = [meta.worldX, meta.worldY, meta.scaleX, meta.scaleY, meta.insertOrderKey].map(Number);
     if (![0, 1, 2].includes(level) || nums.some((n) => !Number.isFinite(n)) || Number(meta.scaleX) <= 0 || Number(meta.scaleY) <= 0) {
-      throw new WorkshopError(t('Invalid layer tile metadata.'), 400);
+      throw new WorkshopError(t('The data of a layer tile are not valid.'), 400);
     }
 
     // Width/height must match the real PNG, otherwise Soldat would stretch the tile
@@ -1176,15 +1180,15 @@ export class SoldatMapWorkshop {
     try {
       pngMeta = await sharp(png).metadata();
     } catch {
-      throw new WorkshopError(t('The uploaded tile is not a valid PNG file.'), 400);
+      throw new WorkshopError(t('The tile is not a valid PNG file.'), 400);
     } finally {
       session.pendingUploads--;
     }
     if (!this.optimizeSessions.has(sessionId)) {
-      throw new WorkshopError(t('The optimization session has expired or does not exist.'), 404);
+      throw new WorkshopError(t('This merging has expired. Start it again.'), 404);
     }
     if (pngMeta.format !== 'png' || !pngMeta.width || !pngMeta.height) {
-      throw new WorkshopError(t('The uploaded tile is not a valid PNG file.'), 400);
+      throw new WorkshopError(t('The tile is not a valid PNG file.'), 400);
     }
 
     let fileName = sanitizeSceneryPngName(String(meta.tileFileName || 'layer.png'));
@@ -1232,9 +1236,9 @@ export class SoldatMapWorkshop {
   ): Promise<OptimizeSaveResponse> {
     const session = this.optimizeSessions.get(sessionId);
     if (!session || session.committing) {
-      throw new WorkshopError(t('The optimization session has expired or does not exist.'), 404);
+      throw new WorkshopError(t('This merging has expired. Start it again.'), 404);
     }
-    if (session.pendingUploads) throw new WorkshopError(t('Wait for the remaining tiles to upload.'), 409);
+    if (session.pendingUploads) throw new WorkshopError(t('Wait until the other tiles are saved.'), 409);
     session.committing = true;
 
     try {
@@ -1272,11 +1276,11 @@ export class SoldatMapWorkshop {
         );
       }
       if (expected?.tileCount !== undefined && expected.tileCount !== session.tiles.length) {
-        throw new WorkshopError(t('The number of uploaded tiles does not match the preview.'),409);
+        throw new WorkshopError(t('There are not as many tiles as in the preview.'),409);
       }
       const groupKeys = new Set(plan.groups.map(g => g.level + '/' + g.insertOrderKey));
       if (session.tiles.some(tile => !groupKeys.has(tile.level + '/' + tile.insertOrderKey))) {
-        throw new WorkshopError(t('Invalid layer tile metadata.'),400);
+        throw new WorkshopError(t('The data of a layer tile are not valid.'),400);
       }
 
       const { mapsDir, sceneryDir, texturesDir } = this.resolveTargetOptimizeDirs(
@@ -1292,7 +1296,7 @@ export class SoldatMapWorkshop {
       for (const tile of session.tiles) {
         if (sourceSceneryLower.has(tile.tileFileName.toLowerCase())) {
           throw new WorkshopError(
-            t('Tile name {name} collides with the sceneries of the source map.', { name: tile.tileFileName }),
+            t('A scenery of the map already has the name of the tile {name}.', { name: tile.tileFileName }),
             400
           );
         }
@@ -1423,7 +1427,7 @@ export class SoldatMapWorkshop {
         for (const copy of archive.sceneryCopies) {
           if (sourceSceneryLower.has(copy.fileName.toLowerCase())) {
             throw new WorkshopError(
-              t('Tile name {name} collides with the sceneries of the source map.', { name: copy.fileName }),
+              t('A scenery of the map already has the name of the tile {name}.', { name: copy.fileName }),
               400
             );
           }
@@ -1448,6 +1452,8 @@ export class SoldatMapWorkshop {
 
       let patchedBytes = patchPmsPropsAndScenery(origBytes, nextProps, nextScenery);
       if (archive?.texture) patchedBytes = patchPmsTexture(patchedBytes, archive.texture.name);
+      const withGrid = withMissingGrid(patchedBytes);
+      if (withGrid) patchedBytes = withGrid;
       parsePmsFull(patchedBytes);
 
       // Refuse a result the game would reject when the source map itself was loadable for that limit
@@ -1456,8 +1462,7 @@ export class SoldatMapWorkshop {
       if (introduced.length > 0) {
         throw new WorkshopError(
           t(
-            'The result would exceed the Soldat engine limits ({limits}) — the game would not load the map. ' +
-              'Enable removal of unused sceneries or reduce the number of tiles (larger tile / lower quality).',
+            'The result would be over the limits of the game ({limits}), and the game would not load it. Switch on the removal of unused sceneries, or make fewer tiles (larger tiles or a lower quality).',
             { limits: introduced.map((v) => `${t(v.label)}: ${v.value} > ${v.limit}`).join(', ') }
           ),
           400
@@ -1497,7 +1502,7 @@ export class SoldatMapWorkshop {
         const target = path.join(file.dir,file.fileName);
         const key = diskPathKey(target);
         if (destinations.has(key)) {
-          throw new WorkshopError(t('Two generated graphics have the same filename: {file}', {file: file.fileName}), 409);
+          throw new WorkshopError(t('Two new pictures have the same name: {file}', {file: file.fileName}), 409);
         }
         destinations.add(key);
         const wanted = hash(file.bytes);
@@ -1508,7 +1513,7 @@ export class SoldatMapWorkshop {
             continue;
           }
           if (current !== ownedHashes?.[key] && !agreed(file)) {
-            throw new WorkshopError(t('Graphic {file} exists and belongs to another map or was modified. Choose another output folder.',{file:target}),409);
+            throw new WorkshopError(t('Picture {file} belongs to another map or was changed. Choose another output folder.',{file:target}),409);
           }
         }
         artworkSha256[key] = wanted;
@@ -1590,6 +1595,7 @@ export class SoldatMapWorkshop {
         generatedPngFiles,
         propsBefore: plan.totalActivePropsBefore,
         propsAfter: nextProps.length,
+        madeSolid: Boolean(withGrid),
         totalPngBytes,
         newMapId,
         removedOrphanPngs,

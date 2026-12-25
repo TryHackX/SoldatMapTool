@@ -281,10 +281,10 @@ test('the loader rejects unsupported, incomplete and inconsistent files before o
   assert.throws(() => decodeProjectFile(wrongChecksum), /incomplete|damaged/i);
   assert.throws(() => decodeProjectFile(envelope({baseName:'kz_test'},pms.subarray(0,50))), /map.*damaged/i);
   assert.throws(() => decodeProjectFile(envelope({baseName:'../../folder'},pms)), /file name/i);
-  assert.throws(() => decodeProjectFile(envelope({baseName:'ok', sketch:{...sketch,path:[{x:'100',y:2}]}}, pms)), /tunnel editing/i);
-  assert.throws(() => decodeProjectFile(envelope({baseName:'ok', tunnels:[{version:44}]}, pms)), /tunnel editing/i);
+  assert.throws(() => decodeProjectFile(envelope({baseName:'ok', sketch:{...sketch,path:[{x:'100',y:2}]}}, pms)), /tunnel stored/i);
+  assert.throws(() => decodeProjectFile(envelope({baseName:'ok', tunnels:[{version:44}]}, pms)), /tunnel stored/i);
   // Size is checked before reading the file contents, including when the OS supplied a misleading extension.
-  await assert.rejects(readProjectFile({size:64*1024*1024+1} as File), /size/i);
+  await assert.rejects(readProjectFile({size:64*1024*1024+1} as File), /too large/i);
 });
 
 test('recovery retains editable data, can still read earlier PMS-only drafts, and preserves the previous save on an invalid update', t => {

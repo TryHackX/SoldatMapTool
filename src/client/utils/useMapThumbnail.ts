@@ -61,7 +61,8 @@ export interface MapThumbnailState {
 export function useMapThumbnail(
   mapId: string,
   crc32: number,
-  hasThumbnailOnDisk: boolean
+  /** Undefined when only the server knows: it is asked before a picture is drawn */
+  hasThumbnailOnDisk?: boolean
 ): MapThumbnailState {
   const unsignedCrc = crc32 >>> 0;
   const serverUrl = thumbnailUrl(unsignedCrc,mapId);
@@ -101,6 +102,11 @@ export function useMapThumbnail(
           return;
         }
         try {
+          if (hasThumbnailOnDisk === undefined && (await fetch(serverUrl)).ok) {
+            resolvedUrls.set(serverUrl, serverUrl);
+            if (!cancelled) setUrl(serverUrl);
+            return;
+          }
           const parsed = await fetchAndParseMap(mapId);
           if (cancelled) return;
           const generatedUrl = await generateAndCacheThumbnail(parsed, unsignedCrc, mapId);

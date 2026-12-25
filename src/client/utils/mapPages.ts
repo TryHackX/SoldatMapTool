@@ -1,4 +1,4 @@
-import type { MapCompactEntry, MapQueryRequest } from '@shared/apiTypes';
+import type { MapCompactEntry, MapQueryRequest, MapQueryResponse } from '@shared/apiTypes';
 import { queryMapsPage, reasonOf } from './mapCache';
 
 export const PAGE_SIZE = 400;
@@ -43,6 +43,8 @@ export class MapPages {
   private query: MapQueryRequest = {};
   /** The state of the library on the server the rows are from: rows of another one stand in other places */
   private index?: string;
+  /** The state of the ratings these rows follow, when they do. A map he rates stays in its place, also when the filter shows only maps without stars. */
+  snapshot?: number;
   private range: [number, number] = [0, 0];
   /** Answers to questions of an earlier list are dropped */
   private generation = 0;
@@ -76,7 +78,7 @@ export class MapPages {
       this.on.changed();
       return;
     }
-    if (answers.some((answer) => !('error' in answer) && answer.index !== start.index)) {
+    if (answers.some((answer) => !('error' in answer) && (answer.index !== start.index || answer.snapshot !== start.snapshot))) {
       this.generation++;
       this.on.outdated();
       return;
@@ -85,6 +87,7 @@ export class MapPages {
     this.forget();
     this.shown = query;
     this.index = start.index;
+    this.snapshot = start.snapshot;
     this.total = start.totalFiltered;
     pages.forEach((page, i) => this.keep(page, answers[i]));
     // Another map may have been opened while the list was on its way
@@ -110,10 +113,10 @@ export class MapPages {
     for (const page of this.pagesOf(from, to)) {
       if (this.loaded.has(page) || this.loading.has(page)) continue;
       this.loading.add(page);
-      void this.load({ ...this.query, offset: page * PAGE_SIZE, limit: PAGE_SIZE }).catch((error: unknown) => ({ error })).then((answer) => {
+      void this.load({ ...this.query, snapshot: this.snapshot, offset: page * PAGE_SIZE, limit: PAGE_SIZE }).catch((error: unknown) => ({ error })).then((answer) => {
         if (generation !== this.generation) return;
         this.loading.delete(page);
-        if (!('error' in answer) && !this.fits(answer.index)) return;
+        if (!('error' in answer) && !this.fits(answer)) return;
         this.keep(page, answer);
         this.on.changed();
       });
@@ -133,8 +136,8 @@ export class MapPages {
     // The server gives at most 2000 rows at once
     for (let offset = from; offset <= to; offset += 2000) {
       const limit = Math.min(2000, to - offset + 1);
-      const { items, index } = await this.load({ ...this.query, offset, limit });
-      if (!this.fits(index)) return undefined;
+      const answer = await this.load({ ...this.query, snapshot: this.snapshot, offset, limit }), { items } = answer;
+      if (!this.fits(answer)) return undefined;
       ids.push(...items.map((item) => item.id));
       if (items.length < limit) break;
     }
@@ -156,7 +159,7 @@ export class MapPages {
     return true;
   }
 
-  /** Changes one map in place, as its favourite mark */
+  /** Changes one map in place, as its favourite mark or its stars */
   patch(id: string, change: (entry: MapCompactEntry) => MapCompactEntry): void {
     for (const [index, entry] of this.rows) if (entry.id === id) this.rows.set(index, change(entry));
     this.on.changed();
@@ -193,8 +196,8 @@ export class MapPages {
     this.on.rows(answer.items);
   }
 
-  private fits(index: string): boolean {
-    if (index === this.index) return true;
+  private fits({ index, snapshot }: MapQueryResponse): boolean {
+    if (index === this.index && snapshot === this.snapshot) return true;
     this.generation++;
     this.on.outdated();
     return false;

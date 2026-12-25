@@ -6,7 +6,7 @@ import type { EditorSelection } from './types';
 
 const LISTS = { polygon: 'polygons', prop: 'props', spawn: 'spawns', collider: 'colliders', waypoint: 'waypoints' } as const;
 
-export const only = (hit: EditorPickHit): EditorSelection => ({ ...emptySelection(), [LISTS[hit.kind]]: [hit.index] });
+export const selectionOf = (hit: EditorPickHit): EditorSelection => ({ ...emptySelection(), [LISTS[hit.kind]]: [hit.index] });
 const isMarker = (hit: EditorPickHit) => hit.kind !== 'polygon' && hit.kind !== 'prop';
 
 function areaOf(map: PmsMapData, hit: EditorPickHit): number {
@@ -35,6 +35,7 @@ export interface ObjectPress {
  * The selected object stays in the hand, also under another one, and a repeated click goes on to the next object.
  * Only something smaller on top is taken at once: a tree or a flag in front of selected ground.
  * A click on the empty part of a picture takes what is seen through it; a repeated click or Alt takes the picture.
+ * `grow` gives all that is taken with an object: the whole group it is in, which counts as one thing here.
  */
 export function pressObject(
   map: PmsMapData,
@@ -47,9 +48,16 @@ export function pressObject(
     repeated: boolean;
     /** On the middle of the selection; `handles` tells whether the selection is large enough to show any */
     center: { handles: boolean } | null;
-  }
+  },
+  grow: (found: EditorSelection) => EditorSelection = (found) => found
 ): ObjectPress | null {
-  const hits = seenFirst(drawn);
+  const only = (hit: EditorPickHit) => grow(selectionOf(hit));
+  const hits: EditorPickHit[] = [], taken: EditorSelection[] = [];
+  for (const hit of seenFirst(drawn)) {
+    if (taken.some((unit) => unit[LISTS[hit.kind]].includes(hit.index))) continue;
+    taken.push(only(hit));
+    hits.push(hit);
+  }
   const top = hits[0];
   const isSelected = (hit: EditorPickHit) => selection[LISTS[hit.kind]].includes(hit.index);
   if (top && press.altKey) {

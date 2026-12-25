@@ -4,7 +4,8 @@
  *   npx tsx scripts/ai/mapgen/rehearsal.ts [auto|cpu|cuda] [--keep]
  *
  * It cancels the training during the map network, excludes a map, goes on, kills the driver during the objects
- * network, goes on again, installs the model, trains it further and draws a map with it. What the networks learn
+ * network, goes on again, installs the model, trains it further, lets both models draw the same maps, takes the new
+ * one, puts the old one back, gives it extra lessons in one mode and draws a map with them. What the networks learn
  * in that time is worth nothing: only the way through is tried, so run it after a change of the training code and
  * before a long training. It takes the graphics card like a training does. The folder is removed at the end; it
  * stays after a failure and with --keep. */
@@ -16,13 +17,14 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { TSX_ARGS } from '../../../src/server/platform';
-import { readUnfinished } from '../../../src/server/mapAiRun';
+import { readOther, readUnfinished, readWaiting } from '../../../src/server/mapAiRun';
+import { mapAiPairFile, MAP_AI_MODES, type MapAiModelInfo } from '../../../src/shared/mapgen/api';
 import { openStore } from '../../../src/server/trainingStore';
 import { createEmptyMap, makeQuadPolys } from '../../../src/shared/emptyMap';
 import { computeMapBounds } from '../../../src/shared/pmsCompiler';
 import { serializePms, soldatCrc32, type PmsProp } from '../../../src/shared/pmsParser';
 import { lockForTraining, readOptions } from '../pipeline';
-import { completeSet } from './publish';
+import { completeSet, lessonFile, questionDir, waitingDir } from './publish';
 
 const args=process.argv.slice(2),device=readOptions(args,['--keep'])[0]??'auto';
 // The card is needed for itself: the driver below only takes the lock of its own folder.
@@ -95,7 +97,9 @@ async function train(options:string[],stage?:'flow'|'objects',kill=false) {
   return {code,text};
 }
 const resumedAt=(text:string,name:string)=>Number(new RegExp(name+' resumed at step (\\d+)').exec(text)?.[1]);
-const model=()=>JSON.parse(fs.readFileSync(path.join(models,'model.json'),'utf8')) as {continued?:number;excludedLearned:number;reports:Record<string,{steps:number;heldOutLoss:number;continued:boolean}>};
+type Model=MapAiModelInfo&{continued?:number;excludedLearned:number;reports:Record<string,{steps:number;heldOutLoss:number;continued:boolean}>};
+const model=(dir=models)=>JSON.parse(fs.readFileSync(path.join(dir,'model.json'),'utf8')) as Model;
+const size=(name:string)=>fs.statSync(path.join(models,name)).size;
 
 const started=Date.now();
 let failed=true;
@@ -117,12 +121,26 @@ try {
   const {reports,excludedLearned}=model();
   check(['flow','objects'].every(name=>reports[name].steps>0&&Number.isFinite(reports[name].heldOutLoss))&&excludedLearned===1,'its report has the scores and the excluded map it learned from');
 
-  const further=await train([device,'--continue','--flow-minutes','0.3','--objects-minutes','0.3']);
-  check(further.code===0&&model().continued===1&&['flow','objects'].every(name=>model().reports[name].continued),'the installed model was trained further');
-  check(fs.readdirSync(models).some(name=>name.startsWith('backup-')&&completeSet(path.join(models,name),true)),'the model of before is in the backup');
+  const old=model().created,further=await train([device,'--continue','--flow-minutes','0.3','--objects-minutes','0.3']),waiting=readWaiting(models);
+  check(further.code===0&&waiting&&completeSet(waitingDir(models),true)&&model().created===old,'the installed model was trained further, and the new one waits beside it');
+  const next=model(waitingDir(models));
+  check(next.continued===1&&['flow','objects'].every(name=>next.reports[name].continued),'its report says that it trained on');
+  check((['terrain','scenery'] as const).every(name=>next.curves![name]!.length>0&&next.curves![name]!.flat().every(Number.isFinite)),
+    'both networks were scored on maps they know as well as on new ones');
+  check(waiting!.pairs.length>=3&&waiting!.pairs.every(pair=>(['old','new'] as const).every(side=>fs.statSync(path.join(questionDir(models),mapAiPairFile(pair,side))).size>1000)),
+    waiting!.pairs.length+' maps were drawn by both');
+  const taken=await train(['--install']);
+  check(taken.code===0&&model().created===waiting!.created&&completeSet(models,true)&&readOther(models)?.created===old,'the new one is installed, the old one is kept');
+  const back=await train(['--swap']);
+  check(back.code===0&&model().created===old&&readOther(models)?.created===waiting!.created,'the old one is back, the new one is kept');
+
+  const mode=MAP_AI_MODES.reduce((most,mode)=>(model().tested![mode]?.maps??0)>(model().tested![most]?.maps??0)?mode:most);
+  const lesson=await train([device,'--focus',mode,'--focus-minutes','0.4']),about=model().lessons?.[mode]??model().tried?.[mode];
+  check(lesson.code===0&&about&&Number.isFinite(about.now)&&completeSet(models,true)&&!fs.existsSync(run),'extra lessons in '+mode+' were given and judged on '+about?.maps+' maps');
+  check(!model().lessons?.[mode]||size(lessonFile(mode))<.55*size('flow.pt'),model().lessons?.[mode]?'they are kept, in half precision':'they brought too little and are not kept');
 
   const drawn=path.join(root,'drawn');
-  const {status}=spawnSync(process.execPath,[...TSX_ARGS,fileURLToPath(new URL('./generate.ts',import.meta.url)),'--mode','ctf','--seed','3','--out',drawn],
+  const {status}=spawnSync(process.execPath,[...TSX_ARGS,fileURLToPath(new URL('./generate.ts',import.meta.url)),'--mode',mode,'--seed','3','--out',drawn],
     {cwd:root,env:{...env,SMS_MAP_AI_DEVICE:device},stdio:'inherit'});
   check(status===0&&fs.readdirSync(drawn).some(name=>name.endsWith('.pms')),'it draws a map');
   failed=false;

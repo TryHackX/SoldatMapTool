@@ -44,11 +44,11 @@ export function useReach(map: PmsMapData | null, asked: boolean) {
   const [failed, setFailed] = useState(false);
   const job = useRef<Worker | null>(null);
   const needed = !!map && (shown || asked);
-  const { polygons, spawnpoints, startJetGame } = map ?? {};
+  const { polygons, spawnpoints, startJetGame } = map ?? {}, start = shown ? from : undefined;
 
   const request = useMemo<ReachRequest | null>(
-    () => (polygons && spawnpoints ? { map: { polygons, spawnpoints, startJetGame: startJetGame ?? 0 }, from: shown ? from : undefined } : null),
-    [polygons, spawnpoints, startJetGame, shown && from]
+    () => (polygons && spawnpoints ? { map: { polygons, spawnpoints, startJetGame: startJetGame ?? 0 }, from: start } : null),
+    [polygons, spawnpoints, startJetGame, start]
   );
   const known = !!request && answer?.request === request;
   useEffect(() => {

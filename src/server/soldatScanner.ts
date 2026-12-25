@@ -1,4 +1,5 @@
-import { diskPathKey, portableSegment } from './diskPath';
+import { diskPathKey, isInside, portableSegment } from './diskPath';
+import type { News, WatchedFolder } from './folderWatch';
 import { confirmedDuplicateGroups } from './duplicateMapContent';
 import { isDraftName } from '../shared/librarySimilarity';
 import fs from 'fs';
@@ -27,7 +28,7 @@ import {
   CustomPrefixRule,
 } from '../shared/prefixUtils';
 import { compareNumber, parseSearchQuery, SearchNumericField, SearchTerm } from '../shared/searchQuery';
-import { SoldatAssetResolver } from './assetResolver';
+import { lookAhead, SoldatAssetResolver } from './assetResolver';
 import { MapSqliteCache, type CachedSummary } from './mapDatabase';
 import { UserDataStore } from './userDataStore';
 
@@ -178,6 +179,7 @@ export interface MapQueryLens {
   allow?: ReadonlySet<string>;
   /** Stars per map id for sortField 'rating' */
   stars?: ReadonlyMap<string, number>;
+  snapshot?: number;
 }
 
 export class SoldatMapScanner {
@@ -199,6 +201,7 @@ export class SoldatMapScanner {
   private indexedById = new Map<string, InternalIndexedMap>();
   private itemsByCrcHex = new Map<string, InternalIndexedMap[]>();
   private defaultSortedList: InternalIndexedMap[] = [];
+  private pictureUse?: { of: string; maps: ReadonlyMap<string, number> };
   /** Changes whenever the list of maps does (see getIndexStamp) */
   private indexGeneration = 0;
   private readonly startedAt = Date.now().toString(36);
@@ -270,7 +273,16 @@ export class SoldatMapScanner {
     const hex=hexCrc.toLowerCase();
     if(!/^[a-f0-9]{1,8}$/.test(hex))return null;
     if(mapId===undefined)return hex;
-    const item=this.indexedById.get(mapId),m=item?.full;
+    return this.pictureKey(hex,this.indexedById.get(mapId));
+  }
+
+  /** The same for a map file that lies elsewhere, as if it were at `place` */
+  public thumbnailKeyAt(hexCrc:string,place:string,file:string) {
+    return this.pictureKey(hexCrc.toLowerCase(),this.recordAt(place,file));
+  }
+
+  private pictureKey(hex:string,item?:InternalIndexedMap) {
+    const m=item?.full;
     if(!m||(m.crc32>>>0).toString(16)!==hex)return null;
     const pkg=this.resolver.packageRootForMap(m.fullPath,m.sourceId);
     if(pkg)return hex+'-'+this.resolver.packageRenderKey(pkg);
@@ -422,6 +434,9 @@ export class SoldatMapScanner {
   public getMapEntry(mapId: string): MapIndexEntry | null {
     return this.indexedById.get(mapId)?.full ?? null;
   }
+
+  /** Whether files have changed that the list of maps does not show yet */
+  public changing: () => boolean = () => this.scanStatus.scanning;
 
   /** Every indexed map (scan order) */
   public getAllEntries(): MapIndexEntry[] {
@@ -652,6 +667,34 @@ export class SoldatMapScanner {
     return this.placeInLibrary(place)?.mapId;
   }
 
+  /** The folders whose files the library shows, whether they are there or not. One inside another that is watched as a whole is left out. */
+  public watchedFolders(): WatchedFolder[] {
+    const all: WatchedFolder[] = [...this.mapFolders(true), { dir: path.join(this.soldatPath, 'downloads', 'maps'), recursive: true },
+      ...this.resolver.pictureFolders().map((dir) => ({ dir, recursive: true }))].map(({ dir, recursive }) => ({ dir: path.resolve(dir), recursive }));
+    return all.filter((one, i) => !all.some((other, j) => {
+      const same = diskPathKey(one.dir) === diskPathKey(other.dir);
+      return same ? (other.recursive && !one.recursive) || (other.recursive === one.recursive && j < i) : other.recursive && isInside(diskPathKey(other.dir), diskPathKey(one.dir));
+    }));
+  }
+
+  /** What a file that was touched outside the program means for the library: nothing when the last scan has seen it as it is now */
+  public newsOf(file: string, stat?: fs.Stats): News | undefined {
+    const key = diskPathKey(file);
+    if (/\.pms$/i.test(file)) {
+      const known = this.memorySummaryCache.get(key) ?? this.unreadable.get(key);
+      const same = stat ? known?.fileSize === stat.size && known.mtimeMs === stat.mtimeMs && known.changeTimeMs === stat.ctimeMs : !known;
+      return same ? undefined : 'maps';
+    }
+    if (/\.(?:bmp|png|gif|jpe?g|webp|tga|dds)$/i.test(file)) {
+      if (!/[\\/](?:scenery-gfx|textures)[\\/]/i.test(file)) return undefined;
+      const known = this.resolver.knows(file, stat);
+      return known === !!stat ? undefined : 'pictures';
+    }
+    // A whole folder that was moved in keeps its time, while one in which a file was written gets a new one. That file is told by itself.
+    if (stat) return stat.isDirectory() && stat.ctimeMs - stat.mtimeMs > 1000 ? 'pictures' : undefined;
+    return this.defaultSortedList.some(({ full }) => diskPathKey(full.fullPath).startsWith(key + path.sep)) ? 'pictures' : undefined;
+  }
+
   /** The opposite of mapIdAt: where the map with this id lies, or lay */
   public placeOf(mapId: string, ext = '.pms'): string | undefined {
     const folder = this.mapFolders().find(({ id }) => id === 'soldat' ? !mapId.includes(':') : mapId.startsWith(id + ':'));
@@ -671,8 +714,13 @@ export class SoldatMapScanner {
     }
   }
 
-  /** A map file that lies elsewhere, as the library would show it at `place`: with the pictures a map there gets */
-  public describeAt(place: string, file: string): MapIndexEntry {
+  /** A map file that lies elsewhere, as the library would show it at `place`: with the pictures a map there gets. `sourceId`
+   * is for a place in no folder of the library; with any but 'soldat' the pictures beside the map come first. */
+  public describeAt(place: string, file: string, sourceId?: string): MapIndexEntry {
+    return this.recordAt(place, file, sourceId).full;
+  }
+
+  private recordAt(place: string, file: string, sourceId = 'soldat'): InternalIndexedMap {
     const at = this.placeInLibrary(place), fileName = path.basename(place), baseName = fileName.slice(0, -4);
     const { size, mtimeMs } = fs.statSync(file), bytes = fs.readFileSync(file);
     let summary: PmsSummaryData;
@@ -682,8 +730,8 @@ export class SoldatMapScanner {
       summary = unreadableSummary(err instanceof Error ? err.message : String(err), soldatCrc32(bytes));
     }
     return this.buildInternalMapRecord(at?.mapId ?? baseName, {
-      sourceId: at?.id ?? 'soldat', sourceLabel: at?.label ?? '', rootDir: path.dirname(place), fullPath: place, relNoExt: baseName, fileName, baseName,
-    }, size, mtimeMs, summary, this.classifier).full;
+      sourceId: at?.id ?? sourceId, sourceLabel: at?.label ?? '', rootDir: path.dirname(place), fullPath: place, relNoExt: baseName, fileName, baseName,
+    }, size, mtimeMs, summary, this.classifier);
   }
 
   /**
@@ -736,12 +784,13 @@ export class SoldatMapScanner {
     };
 
     try {
-      if (forceReloadAssets) {
-        this.resolver.reload();
-        this.refreshExistingThumbsSet();
-      }
+      const first = !this.isIndexReady();
+      if (first) await this.resolver.prepare();
+      if (forceReloadAssets || first) this.resolver.reload();
+      if (forceReloadAssets) this.refreshExistingThumbsSet();
 
       const discovered = this.discoverAllPmsFiles();
+      if (first) await lookAhead(discovered.map(({ fullPath }) => fullPath));
       this.scanStatus.phase = 'indexing';
       this.scanStatus.totalFiles = discovered.length;
 
@@ -1195,6 +1244,7 @@ export class SoldatMapScanner {
       scanStatus: { ...this.scanStatus },
       scanDurationMs,
       index: this.getIndexStamp(),
+      pictures: this.resolver.pictures.slice(0, 16),
       totalMaps: this.defaultSortedList.length,
       vanillaMapsCount,
       customMapsCount,
@@ -1371,6 +1421,18 @@ export class SoldatMapScanner {
     }
   }
 
+  /** How many maps draw each scenery picture, by its name without the extension: what `uses:` finds */
+  public getPictureUse(): ReadonlyMap<string, number> {
+    if (this.pictureUse?.of !== this.getIndexStamp()) {
+      const maps = new Map<string, number>();
+      for (const { sceneryLower } of this.defaultSortedList) {
+        for (const picture of new Set(sceneryLower.split('\n').map((name) => path.parse(name).name))) maps.set(picture, (maps.get(picture) ?? 0) + 1);
+      }
+      this.pictureUse = { of: this.getIndexStamp(), maps };
+    }
+    return this.pictureUse.maps;
+  }
+
   private matchesSearchTerm(item: InternalIndexedMap, term: SearchTerm): boolean {
     const m = item.compact;
     let hit: boolean;
@@ -1472,6 +1534,7 @@ export class SoldatMapScanner {
       items,
       ...(req.locateId ? { locatedIndex: matched.findIndex((x) => x.compact.id === req.locateId) } : {}),
       index: this.getIndexStamp(),
+      ...(lens?.snapshot ? { snapshot: lens.snapshot } : {}),
     };
   }
 

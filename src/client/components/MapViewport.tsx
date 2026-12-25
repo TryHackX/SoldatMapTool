@@ -14,6 +14,7 @@ import { outlineFollower } from '../renderer/terrainOutline';
 import { LayerChip, OutlineChip, OutlineMenu, overlayCounts, PolyTypesChip } from './OverlayLayerChips';
 import { MenuButton, MenuGroup, MenuItem } from './Menu';
 import { NeverUsePicture } from './NeverUsePicture';
+import { PictureMapsButton, usePictureUse } from './PictureMaps';
 import { canvasToBlob, SINGLE_PASS_LIMIT } from '../renderer/FullSizeExporter';
 import type { ShownView } from '../renderer/mapFilm';
 import { SoldatWebGLRenderer } from '../renderer/SoldatWebGLRenderer';
@@ -83,6 +84,8 @@ interface MapViewportProps {
   /** Stands over the map while the editor is open */
   editorPanel?: React.ReactNode;
   onEditCurrentMap?: () => void;
+  /** Shows the maps with this scenery picture */
+  onPicture?: (file: string) => void;
 }
 
 interface ViewTransform {
@@ -291,6 +294,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
   editorBridge = null,
   editorPanel,
   onEditCurrentMap,
+  onPicture,
 }) => {
   const editorBridgeRef = useRef(editorBridge);
   editorBridgeRef.current = editorBridge;
@@ -571,6 +575,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
     setInspection(null);
   }, [mapData]);
 
+  const pickedPicture = inspection?.hits[inspection.selected]?.sceneryName, pictureUse = usePictureUse(pickedPicture ? [pickedPicture] : []);
   // Real image size of the inspected scenery (HD files are often 4.5x the PMS size, which is normal)
   const [inspectFileDims, setInspectFileDims] = useState<{ name: string; w: number; h: number } | null>(null);
   useEffect(() => {
@@ -1434,7 +1439,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       ...([1, 2, 3] as const).map((kind) => view('weather-' + kind, t('Test {effect}', { effect: weatherNames[kind] }), t('weather'), () => showWeatherAs(kind))),
       view('gifs', t('GIFs'), t('animation, move, stop'), () => setSceneryMotion(!gifsMove)),
       layer('showBackground', t('Background')), layer('showPolygons', t('Polygons')), layer('showSmoothEdges', t('Edges')),
-      layer('showSceneryBack', t('Back scenery')), layer('showSceneryMid', t('Mid scenery')), layer('showSceneryFront', t('Front scenery')),
+      layer('showSceneryBack', t('Back scenery')), layer('showSceneryMid', t('Middle scenery')), layer('showSceneryFront', t('Front scenery')),
       { ...layer('showSceneryFront', t('Front scenery see-through')), id: 'layer-see-through', run: () => onChangeLayers({ ...layers, showSceneryFront: true, frontSceneryOpacity: seeThrough ? 1 : 0.35 }) },
       layer('showFlags', t('Flags')), layer('showSpawns', t('Spawn points')), layer('showBonuses', t('Bonuses')), layer('showColliders', t('Colliders')), layer('showWaypoints', t('Bots')),
       layer('showPolyTypes', t('Polygon types')), layer('showOutline', t('Outline')), layer('showWireframe', t('Wireframe')), layer('showGrid', t('Sectors')),
@@ -1449,11 +1454,11 @@ export const MapViewport: React.FC<MapViewportProps> = ({
       title={t('Play the animated GIF scenery like the game does. Turned off, every GIF stands on its first picture, as in screenshots.')}>{t('GIFs')}{layerCounts?.gifs ? ` (${layerCounts.gifs})` : ''}</MenuItem>
     <MenuItem checked={layers.preferClassicBmp} onSelect={() => toggleLayer('preferClassicBmp')}
       title={t('Switch between OpenSoldat HD textures (.png) and classic Soldat 1.6 textures (.bmp)')}>{t('Old pictures (BMP)')}</MenuItem>
-    <MenuItem checked={layers.pixelatedFilter} onSelect={() => toggleLayer('pixelatedFilter')} title={t('Sharp GL_NEAREST pixel filtering (no blur when zoomed in)')}>{t('Pixels')}</MenuItem>
+    <MenuItem checked={layers.pixelatedFilter} onSelect={() => toggleLayer('pixelatedFilter')} title={t('Sharp pixels, no blur when zoomed in')}>{t('Pixels')}</MenuItem>
     <MenuGroup title={t('Weather preview')}>
       <MenuItem radio checked={!prefs.showWeather} onSelect={() => setPrefs((p) => ({ ...p, showWeather: false }))}>{t('Off')}</MenuItem>
       <MenuItem radio checked={prefs.showWeather && !weatherPreview} onSelect={() => showWeatherAs(null)}
-        title={t('Try an effect without changing the map. Choose Auto to follow the PMS settings.')}>{t('Auto ({effect})', { effect: weatherNames[mapWeather ?? 0] })}</MenuItem>
+        title={t('Try an effect without changing the map. With Auto you see what the map file says.')}>{t('Auto ({effect})', { effect: weatherNames[mapWeather ?? 0] })}</MenuItem>
       {([1, 2, 3] as const).map((kind) => (
         <MenuItem key={kind} radio checked={prefs.showWeather && weatherPreview === kind} onSelect={() => showWeatherAs(kind)}>{t('Test {effect}', { effect: weatherNames[kind] })}</MenuItem>
       ))}
@@ -1483,7 +1488,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           <MenuButton className={BAR_BUTTON} button={<><Eye className="w-3.5 h-3.5" />{t('View')}<ChevronDown className="w-3 h-3" /></>}>
             <MenuItem checked={layers.showBackground} onSelect={() => toggleLayer('showBackground')}>{t('Background')}</MenuItem>
             <MenuItem checked={layers.showSmoothEdges} onSelect={() => toggleLayer('showSmoothEdges')} title={t('OpenSoldat smoothed terrain edges (textures/edges/)')}>{t('Edges')}</MenuItem>
-            <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')} title={t('Triangle mesh (wireframe)')}>{t('Wireframe')}</MenuItem>
+            <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')} title={t('Wireframe: the triangles of the polygons')}>{t('Wireframe')}</MenuItem>
             <MenuItem checked={layers.showGrid} onSelect={() => toggleLayer('showGrid')}>{t('Sectors')}</MenuItem>
             <MenuItem checked={editorBridge.reachShown} onSelect={editorBridge.onToggleReach} title={t('Colours the places a soldier reaches from the starts by running, jumping and with the jets')}>{t('Where a soldier can get to')}</MenuItem>
             {pictureItems}
@@ -1511,10 +1516,10 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         <MenuButton name={t('Layers')} title={t('What the picture of the map shows')} className={BAR_BUTTON}
           button={<><Layers className="w-3.5 h-3.5" />{someLabels && t('Layers')}<ChevronDown className="w-3 h-3" /></>}>
           <MenuItem checked={layers.showBackground} onSelect={() => toggleLayer('showBackground')} title={t('Map background gradient')}>{t('Background')}</MenuItem>
-          <MenuItem checked={layers.showPolygons} onSelect={() => toggleLayer('showPolygons')} title={t('Terrain textures and geometry')}>{t('Polygons')}</MenuItem>
+          <MenuItem checked={layers.showPolygons} onSelect={() => toggleLayer('showPolygons')} title={t('Polygons and textures')}>{t('Polygons')}</MenuItem>
           <MenuItem checked={layers.showSmoothEdges} onSelect={() => toggleLayer('showSmoothEdges')} title={t('OpenSoldat smoothed terrain edges (textures/edges/)')}>{t('Edges')}</MenuItem>
           <MenuItem checked={layers.showSceneryBack} onSelect={() => toggleLayer('showSceneryBack')} title={t('Sceneries on layer 0 (behind the player)')}>{t('Back scenery')}</MenuItem>
-          <MenuItem checked={layers.showSceneryMid} onSelect={() => toggleLayer('showSceneryMid')} title={t('Sceneries on layer 1 (in front of the player, behind polygons)')}>{t('Mid scenery')}</MenuItem>
+          <MenuItem checked={layers.showSceneryMid} onSelect={() => toggleLayer('showSceneryMid')} title={t('Sceneries on layer 1 (in front of the player, behind polygons)')}>{t('Middle scenery')}</MenuItem>
           <MenuItem checked={layers.showSceneryFront} onSelect={() => toggleLayer('showSceneryFront')} title={t('Sceneries on layer 2 (in front of everything, they hide the player)')}>{t('Front scenery')}</MenuItem>
           <MenuItem checked={seeThrough} onSelect={() => onChangeLayers({ ...layers, showSceneryFront: true, frontSceneryOpacity: seeThrough ? 1 : 0.35 })}
             title={t('Shows what lies behind the front scenery')}>{t('Front scenery see-through')}</MenuItem>
@@ -1566,7 +1571,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
               title={t('Copies what the map view shows now, to paste into Discord, a forum or a paint program')}>{t('Copy this view as a picture')}</MenuItem>
           )}
           {actionsEnabled && onMakeFilm && <MenuItem icon={<Clapperboard className="w-3.5 h-3.5 text-emerald-400" />} onSelect={onMakeFilm}>{t('Make a short film')}</MenuItem>}
-          <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')} title={t('Triangle mesh (wireframe)')}>{t('Wireframe')}</MenuItem>
+          <MenuItem checked={layers.showWireframe} onSelect={() => toggleLayer('showWireframe')} title={t('Wireframe: the triangles of the polygons')}>{t('Wireframe')}</MenuItem>
           <MenuItem checked={layers.showGrid} onSelect={() => toggleLayer('showGrid')}>{t('Sectors')}</MenuItem>
           <MenuItem checked={prefs.showFixIssues} onSelect={toggleFixIssues} title={fixIssuesTitle}>{t('1.7.1 issues')}</MenuItem>
         </MenuButton>
@@ -1684,7 +1689,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         {/* Loading / Error Overlays */}
         {gpuLoadFailed && mapData && !contextLost && !loading && !error && (
           <div data-map-ui role="alert" className="absolute inset-0 z-30 flex flex-col gap-3 items-center justify-center bg-zinc-950/90 p-4 text-center text-xs text-amber-100 cursor-default">
-            {t('The map preview could not be loaded onto the GPU.')}
+            {t('The preview of the map could not be shown.')}
             <button type="button" className="rounded border border-amber-500/50 px-3 py-1.5 hover:bg-amber-500/15"
               onClick={() => setGpuRetry((n) => n + 1)}>
               {t('Retry')}
@@ -1695,7 +1700,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
         {(loading || waiting || (mapData && !mapReadyOnGpu && !contextLost && !gpuLoadFailed)) && (
           <div className="absolute inset-0 bg-zinc-950/50 backdrop-blur-[2px] flex items-center justify-center z-10 pointer-events-none animate-[appear_150ms_200ms_both]">
             <div className="bg-zinc-900 border border-zinc-700 px-4 py-2 rounded-lg text-xs text-zinc-200 shadow-xl">
-              {t('Loading the map and textures onto the GPU...')}
+              {t('Loading the map and its textures...')}
             </div>
           </div>
         )}
@@ -1704,7 +1709,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
           <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
             <div className="bg-amber-950/90 border border-amber-700 px-5 py-3 rounded-lg text-xs text-amber-100 max-w-md text-center">
               {t(
-                'The graphics card reset the WebGL2 context — trying to recover. If the view does not come back, reload the page (F5).'
+                'The graphics card stopped drawing, and the program is trying to start it again. If the map does not come back, reload the page (F5).'
               )}
             </div>
           </div>
@@ -2001,7 +2006,10 @@ export const MapViewport: React.FC<MapViewportProps> = ({
                           </div>
                         )}
                         {hit.sceneryName && !hit.sceneryName.startsWith('__preview_') && (
-                          <div className="pt-1"><NeverUsePicture file={hit.sceneryName} /></div>
+                          <div className="space-y-1.5 pt-1">
+                            {onPicture && <PictureMapsButton count={pictureUse[hit.sceneryName]} onOpen={() => onPicture(hit.sceneryName!)} />}
+                            <NeverUsePicture file={hit.sceneryName} />
+                          </div>
                         )}
                       </div>
                     )}
@@ -2164,7 +2172,7 @@ export const MapViewport: React.FC<MapViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setTransform((p) => ({ ...p, centerX: 0, centerY: 0 }))}
-                title={t('Center on point (0, 0)')}
+                title={t('Centre on point (0, 0)')}
                 className="p-1 rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 cursor-pointer"
               >
                 <LocateFixed className="w-3.5 h-3.5" />
@@ -2341,8 +2349,8 @@ function collectInspectHits(
           }),
         ],
         [t('Rotation'), `${radiansToSignedDegrees(p.rotation).toFixed(1)}°`],
-        [t('Opacity (alpha)'), `${p.alpha} / 255 (${Math.round(p.alpha / 2.55)}%)`],
-        [t('Color'), tinted ? t('{hex} (tint)', { hex: toHexColor(p.color) }) : t('white (no tint)')],
+        [t('Opacity'), `${p.alpha} / 255 (${Math.round(p.alpha / 2.55)}%)`],
+        [t('Colour'), tinted ? t('{hex} (tint)', { hex: toHexColor(p.color) }) : t('white (no tint)')],
         [t('Position'), `${p.x.toFixed(1)}, ${p.y.toFixed(1)}`],
         [t('Scenery entry'), `#${p.style}`],
       ],
@@ -2370,7 +2378,7 @@ function collectInspectHits(
         details: [
           [t('Type'), `${poly.polyType} (${meta ? polyTypeName(meta) : '?'})`],
           ...poly.vertices.map((v, vi): [string, string] => [
-            t('Vertex {n}', { n: vi + 1 }),
+            t('Corner {n}', { n: vi + 1 }),
             `${v.x.toFixed(1)}, ${v.y.toFixed(1)} • ${toHexColor(v.color)} α${v.color.a}`,
           ]),
           ...(poly.polyType === 18 ? [[t('Bounce'), `${poly.bounciness.toFixed(2)}×`] as [string, string]] : []),

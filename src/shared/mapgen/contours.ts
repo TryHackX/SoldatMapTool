@@ -3,7 +3,8 @@ import { PLANE, UNITS_PER_PIXEL as U, type MapRaster } from './raster';
 export interface Point { x:number; y:number }
 export interface Region { id:number; label:number; outer:Point[]; holes:Point[][] }
 export const labelOf=(kind:number,decor:number)=>kind||(decor&1?4:decor&2?25:decor&4?26:0);
-const solid=(l:number)=>l>0&&l<=24&&l!==4;
+/** Whether a label is ground that something can touch, and not one of the visual kinds. */
+export const isSolid=(l:number)=>l>0&&l<=24&&l!==4;
 export const cross=(a:Point,b:Point,c:Point)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
 export const dist2=(a:Point,b:Point)=>(b.x-a.x)**2+(b.y-a.y)**2;
 const snap=(x:number)=>Math.round(x*16)/16;
@@ -83,7 +84,7 @@ export function trace(raster:MapRaster,least=3){
     const original={x:left+x*U,y:top+y*U};
     const c:Corner={...original,smooth:original,original,edges:[],outgoing:[]};
     const adjacent=[get(x-1,y-1),get(x,y-1),get(x-1,y),get(x,y)];
-    const count=adjacent.filter(i=>solid(kinds[ids[i]])).length;
+    const count=adjacent.filter(i=>isSolid(kinds[ids[i]])).length;
     if(count&&count<4){
       const [a,b,d,e]=adjacent.map(i=>cover[i]??0);
       const gx=(b+e-a-d)/2,gy=(d+e-a-b)/2,len=Math.hypot(gx,gy);
@@ -138,7 +139,7 @@ export function trace(raster:MapRaster,least=3){
         }
         previous=invisible;
       }
-      const arc:Arc={raw,anchors,points:[],at:[],tolerance:0,surface:solid(kinds[right])!==solid(kinds[l])};
+      const arc:Arc={raw,anchors,points:[],at:[],tolerance:0,surface:isSolid(kinds[right])!==isSolid(kinds[l])};
       arcs.push(arc);
       for(const reverse of [false,true]){
         const id=reverse?l:right;

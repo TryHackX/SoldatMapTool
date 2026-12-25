@@ -684,7 +684,7 @@ class ObjectsNet(nn.Module):
     def generate(self, memory, memory_mask, *, temperature=1., top_p=.95, limits=None, generator=None, max_tokens=MAX_TOKENS,
                  palette_end=None, props_end=MAX_PALETTE, forced=None, temperatures=None, progress=None, frame=None,
                  props=True, standing=None, surfaces=None, always=(), never=(), most=None, vocab=None,
-                 places=None, scenery=None, regions=None, layout=None):
+                 places=None, scenery=None, regions=None, layout=None, given=(), pictures=0, pace=None):
         """Write one map's tokens (batch of one), following the grammar of the sequence.
 
         progress: optional function of (props written, props the map said it would have), called
@@ -715,6 +715,11 @@ class ObjectsNet(nn.Module):
         inside the map, and a prop no further outside than the margin kept for props that hang over
         its edge. A trained network keeps to that by itself nearly always; one start point far out
         in the void is still one too many.
+        given: the first tokens after BOS of a map that exists (tokenise), written as they are. The network
+        chooses where one of them is None, and everything after them.
+        pictures: the palette has at least so many, as far as there are enough that have a place.
+        pace: optional number of props for every value of `xc`. The props are written from left to right, and a cell takes
+        no more once its number is written: so a long list reaches the other side of the map. It ends at the last number.
         palette_end: the value of `asset` that closes the palette (Vocabulary.palette_end).
         """
         device = memory.device
@@ -733,6 +738,9 @@ class ObjectsNet(nn.Module):
         if palette_end is None:
             palette_end = self.sizes['asset'] - 1
         available = places.flatten(1).any(1).tolist() if places is not None else [True] * 8
+        # Pictures for which the map has no place of a class they are used in.
+        homeless = (~(torch.tensor(vocab.classes, device=device) & torch.tensor(available, device=device)).any(1)
+                    if places is not None and vocab is not None and not all(available) else None)
         # Scenery of each layer within two pixels, as a share of full strength.
         drawn = F.max_pool2d(scenery.float()[None], 5, 1, 2)[0] if scenery is not None else None
         region, large = None, None
@@ -744,6 +752,7 @@ class ObjectsNet(nn.Module):
             field = plan.pop(0) if plan else {'palette': 'asset', 'spawns': 'spawn', 'tints': 'colour'}.get(stage)
             if field is None:
                 break
+            own = given[len(tokens) - 1] if len(tokens) <= len(given) else None
             index = self.fields.index(field) + 1
             x = self.embed(torch.tensor([[tokens[-1]]], device=device), torch.tensor([[len(tokens) - 1]], device=device),
                            torch.tensor([[index]], device=device))
@@ -756,6 +765,8 @@ class ObjectsNet(nn.Module):
                 if not modern or (tints and len(tokens) + len(fields) < max_tokens):
                     allowed[:slots] = True
                 allowed[props_end] = True
+                if pace is not None and written >= pace[-1]:
+                    allowed[:props_end] = False
                 logits = logits.masked_fill(~allowed, -math.inf)
             if field == 'spawn':
                 # No more of a kind than a map is written with.
@@ -765,6 +776,8 @@ class ObjectsNet(nn.Module):
             if modern:
                 if field == 'asset':
                     logits[palette_end - 1] = -math.inf   # reserved for colliders in older files
+                    if homeless is not None:
+                        logits[:len(homeless)].masked_fill_(homeless, -math.inf)
                 elif field == 'colour':
                     if not slots or len(tints) >= TINTS:
                         logits[:COLOURS] = -math.inf
@@ -798,6 +811,8 @@ class ObjectsNet(nn.Module):
                     logits[:palette_end] = -math.inf
                 for seen in used:
                     logits[seen] = -math.inf
+                if slots < pictures and bool(torch.isfinite(logits[:palette_end]).any()):
+                    logits[palette_end] = -math.inf
             if limits and field in limits:
                 low, high = limits[field]
                 logits[:low] = -math.inf
@@ -807,7 +822,7 @@ class ObjectsNet(nn.Module):
                 low, high = (ORIGIN, last) if stage == 'spawns' else (0, min(CELLS - 1, last + ORIGIN))
                 logits[:low] = -math.inf
                 logits[high + 1:] = -math.inf
-            if room is not None and field in SPAWN_FIELDS[1:]:
+            if room is not None and own is None and field in SPAWN_FIELDS[1:]:
                 # Column by column and row by row: a cell is allowed when a place lies in it.
                 column = (place['xc'] - ORIGIN) * fine + place['xf'] if field in ('yc', 'yf') else None
                 if field == 'xc':
@@ -822,11 +837,16 @@ class ObjectsNet(nn.Module):
                 if first is None:
                     cells = F.pad(line, (0, -len(line) % fine)).view(-1, fine).any(1)[:CELLS - ORIGIN]
                     allowed[ORIGIN:ORIGIN + len(cells)] = cells
+                    if pace is not None and stage == 'props':
+                        ahead = allowed & torch.tensor([written < n for n in pace], device=device)
+                        allowed = ahead if bool(ahead.any()) else allowed
                 else:
                     part = line[first:first + fine]
                     allowed[:len(part)] = part
                 logits = logits.masked_fill(~allowed, -math.inf)
-            if forced and field in forced and (not modern or torch.isfinite(logits[int(forced[field])])):
+            if own is not None:
+                value = own - self.offset[field]
+            elif forced and field in forced and (not modern or torch.isfinite(logits[int(forced[field])])):
                 value = int(forced[field])
             else:
                 probabilities = logits.softmax(0)
@@ -834,7 +854,7 @@ class ObjectsNet(nn.Module):
                 keep = probabilities[order].cumsum(0) - probabilities[order] < top_p
                 probabilities = torch.zeros_like(probabilities).scatter(0, order[keep], probabilities[order][keep])
                 value = int(torch.multinomial(probabilities / probabilities.sum(), 1, generator=generator))
-            if field == 'spawn':
+            if field == 'spawn' and own is None:
                 # The kinds come in a fixed order. When the network passes over one the map must
                 # have, that one is written now. (Forbidding the others instead made it repeat the
                 # kind it was at, up to forty starts of one team.)
@@ -850,9 +870,10 @@ class ObjectsNet(nn.Module):
                 place[field] = value
             elif field == 'yf':
                 if stage == 'spawns' and large is not None and sum(placed) == 1 and room is not None:
-                    label = regions[(place['yc'] - ORIGIN) * fine + value, (place['xc'] - ORIGIN) * fine + place['xf']]
-                    if int(label):
-                        region = regions == label
+                    r, c = (place['yc'] - ORIGIN) * fine + value, (place['xc'] - ORIGIN) * fine + place['xf']
+                    # A spawn point of an existing map can lie outside its frame.
+                    if 0 <= r < len(regions) and 0 <= c < regions.shape[1] and int(regions[r, c]):
+                        region = regions == regions[r, c]
                 room = None
             elif modern and field == 'slot' and value != props_end:
                 asset = palette[value]

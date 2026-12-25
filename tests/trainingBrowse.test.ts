@@ -127,7 +127,7 @@ test('the preview shows the walk position and the shuffle, normal order and hide
   const noop=()=>{};
   const order:PreviewOrder={seed:'abc',hideRated:true,shuffle:noop,plain:noop,hide:noop};
   const render=(current:TrainingMap,browse:TrainingPage['browse'],options=order)=>renderToStaticMarkup(createElement(TrainingPreview,{
-    map:current,save:noop,locked:false,saving:false,frozen:false,close:noop,navigate:noop,open:noop,notice:'',jumpTo:noop,order:options,
+    map:current,save:noop,locked:false,saving:false,frozen:false,close:noop,navigate:noop,open:noop,notice:'',jumpTo:noop,junk(){},keepCopy(){},onUndo:noop,order:options,
     page:{revision:1,items:[map('first')],selection:'s',categories:[],offset:0,total:2216,aiState:'ready',browse},
   }));
   const html=render(map('b'),{position:6,total:40,current:map('b'),previous:map('a'),next:map('c')});

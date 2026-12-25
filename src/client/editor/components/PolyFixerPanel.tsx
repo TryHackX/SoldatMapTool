@@ -4,11 +4,12 @@ import type { PmsMapData } from '@shared/pmsParser';
 import { findPolyJunctions, MAX_JUNCTION_TOLERANCE, sealAllPolyJunctions, sealPolyJunction, type Junction } from '@shared/polyJunctions';
 import { emptySelection } from '../EditorDocument';
 import type { EditorSelection } from '../types';
+import type { BothHalvesHint } from '../useEditorCore';
 import { t } from '../../i18n';
 
 interface Props {
   map: PmsMapData;
-  onCommit: (label: string, map: PmsMapData) => void;
+  onCommit: (label: string, map: PmsMapData, selection?: undefined, transactionId?: undefined, halves?: BothHalvesHint) => void;
   onSelect: (selection: EditorSelection) => void;
   onFrame: (bounds: {left:number; top:number; right:number; bottom:number}) => void;
   onMark: (point: {x:number; y:number; radius?:number} | null) => void;
@@ -100,7 +101,7 @@ export function PolyFixerPanel({ map, onCommit, onSelect, onFrame, onMark }: Pro
     if (!current) return;
     const next = all ? sealAllPolyJunctions(map,tolerance) : {map:sealPolyJunction(map,current.x,current.y,tolerance),count:1};
     if (next.map === map) return;
-    onCommit(all ? 'Seal all polygon contacts' : 'Seal polygon junction',next.map);
+    onCommit(all ? 'Seal all polygon contacts' : 'Seal polygon junction',next.map,undefined,undefined,{alone:all});
     setRepaired({polygons:next.map.polygons,count:next.count});
     if (all) setCursor(0);
   }
@@ -117,8 +118,8 @@ export function PolyFixerPanel({ map, onCommit, onSelect, onFrame, onMark }: Pro
         }}/>
     </label>
     <div role="status" className="text-xs text-zinc-300">
-      {hits ? t('Polygons scanned: {polygons}. Repairable contacts: {contacts}.',{polygons:source.length,contacts:hits.length})
-        : <span className="flex gap-1.5 items-center"><Loader2 size={13} className="animate-spin"/>{t('Scanning polygon contacts…')}</span>}
+      {hits ? t('Polygons checked: {polygons}. Contacts that can be repaired: {contacts}.',{polygons:source.length,contacts:hits.length})
+        : <span className="flex gap-1.5 items-center"><Loader2 size={13} className="animate-spin"/>{t('Looking for polygons that touch…')}</span>}
     </div>
     {current && hits && <>
       <div className="flex items-center justify-between gap-2">

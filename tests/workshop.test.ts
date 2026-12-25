@@ -4,7 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import { SoldatMapWorkshop, WorkshopError } from '../src/server/mapFixerOptimizer';
-import { parsePmsFull, serializePms } from '../src/shared/pmsParser';
+import { repairFaults } from '../src/shared/mapFaults';
+import { isBottomless, parsePmsFull, serializePms } from '../src/shared/pmsParser';
 import { buildSyntheticPms } from './helpers';
 import { openScanner, soldatFolder } from './scratch';
 import type { OptimizeMapOptions } from '../src/shared/apiTypes';
@@ -461,4 +462,18 @@ test('merging removes unused sceneries also from a map with objects the game doe
   const merged = parsePmsFull(fs.readFileSync(outputMapPath));
   assert.deepEqual(merged.scenery.map((s) => s.filename), ['rock.png', 'ctf_b_o_b1.png']);
   assert.deepEqual(merged.props.map((p) => [merged.scenery[p.style - 1].filename, p.level]), [['ctf_b_o_b1.png', 0], ['rock.png', 1]]);
+});
+
+test('a map saved without its collision grid gets one with every repair, any other keeps its own', async () => {
+  const air = buildSyntheticPms({ props: 2, scenery: ['tree.png', 'rock.png'] }), solid = repairFaults(air, ['walls']);
+  assert.ok(isBottomless(parsePmsFull(air)));
+  for (const [bytes, madeSolid] of [[air, true], [solid, false]] as const) {
+    const env = await mergingEnv({ ctf_b: bytes }), workshop = env.open();
+    const fixed = await workshop.fixMap171({ mapId: 'ctf_b', maxBaseLength: 24, destination: 'soldat_maps', removeUnusedScenery: false, selectedIssueKeys: [] });
+    const merged = await env.merge(workshop, 'ctf_b_o_b1.png', '#102030', 'never');
+    assert.deepEqual([fixed.madeSolid, merged.madeSolid], [madeSolid, madeSolid]);
+    assert.ok(Buffer.from(solid).equals(fs.readFileSync(fixed.outputPath)), 'nothing but the grid is new');
+    assert.deepEqual(parsePmsFull(fs.readFileSync(merged.outputMapPath)).sectorsPolys, parsePmsFull(solid).sectorsPolys);
+    assert.ok(Buffer.from(bytes).equals(fs.readFileSync(path.join(env.root, 'maps', 'ctf_b.pms'))));
+  }
 });

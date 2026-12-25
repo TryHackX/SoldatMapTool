@@ -56,6 +56,8 @@ export function pluralGroups(locale: string): Array<{ group: Intl.LDMLPluralRule
 
 /** Placeholders that hold a sentence of the application, such as why a file could not be read, never a name */
 const SENTENCES = new Set(['error', 'message', 'reason', 'warning']);
+/** Placeholders that hold a size, which finished English sentences write with a decimal point */
+const SIZES = new Set(['free', 'need', 'needed']);
 
 /** Speaks one language: finds the words of a text and falls back to the English of the code. */
 export class Translator {
@@ -116,7 +118,8 @@ export class Translator {
     });
     for (const { re, names, words } of this.patterns) {
       const found = re.exec(text);
-      if (found) return fill(words, Object.fromEntries(names.map((name, i) => [name, SENTENCES.has(name) ? this.finished(found[i + 1]) : found[i + 1]])));
+      if (found) return fill(words, Object.fromEntries(names.map((name, i) => [name, SENTENCES.has(name) ? this.finished(found[i + 1])
+        : SIZES.has(name) ? found[i + 1].replace(/^\d+\.\d+/, n => Number(n).toLocaleString(this.language.locale, { minimumFractionDigits: 1 })) : found[i + 1]])));
     }
     return text;
   }

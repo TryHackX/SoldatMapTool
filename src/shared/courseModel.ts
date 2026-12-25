@@ -50,7 +50,9 @@ export interface TrainingQueue {
   external?:boolean;
   automatic?:boolean;
 }
-export interface GeneratorConfig { device: GeneratorDevice; automatic?:AutomaticTraining }
+export interface GeneratorConfig { device: GeneratorDevice; automatic?:AutomaticTraining;
+  /** A finished Map AI is installed without asking, unless it tests clearly worse than the installed one. */
+  installMapAi?:boolean }
 export interface GeneratorStatus extends GeneratorConfig {
   queue?:TrainingQueue;
   visual?:VisualReport;
@@ -63,8 +65,11 @@ export interface GeneratorStatus extends GeneratorConfig {
   mapAiFailure?:string;
   /** The installed Map AI, and how many maps the owner rated or recategorised since it was trained. */
   mapAi?:import('./mapgen/api').MapAiModelInfo;
-  /** A Map AI training that came out worse and waits for the owner's decision. No other one starts until then. */
+  /** A Map AI training whose first network came out worse and that waits for the owner's decision. No other one starts until then. */
   mapAiRefused?:import('./mapgen/api').MapAiRefused;
+  /** A finished Map AI that waits to be compared with the installed one, and the one that could take its place again. */
+  mapAiWaiting?:import('./mapgen/api').MapAiWaiting;
+  mapAiOther?:import('./mapgen/api').MapAiOther;
   /** A Map AI training that was stopped or cut short. No other one starts until it goes on or is thrown away. */
   mapAiUnfinished?:import('./mapgen/api').MapAiUnfinished;
   /** Since when the running training stands still (scripts/pause-training.ps1). */
@@ -83,7 +88,7 @@ export interface GeneratorStatus extends GeneratorConfig {
   /** The last job was stopped on request, not by an error. */
   cancelled?:boolean;
 }
-export const TRAINING_STEPS=['pictures','recognition','autoencoder','encode','flow','objects'] as const;
+export const TRAINING_STEPS=['pictures','recognition','autoencoder','encode','flow','objects','lesson','drawings','install'] as const;
 export interface TrainingStep { name:typeof TRAINING_STEPS[number]; done:number; total:number }
 export function validTrainingStep(value:unknown):value is TrainingStep {
   const step=value as TrainingStep;

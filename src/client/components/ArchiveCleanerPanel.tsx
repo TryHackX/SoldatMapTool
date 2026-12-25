@@ -20,28 +20,30 @@ const statusLabels: Record<ArchiveCleanerStatus, string> = {
 
 const errorText = (error: unknown) => tText(error instanceof Error ? error.message : String(error));
 const formatCount = (n: number) => n.toLocaleString(locale);
+/** Codes of the report in words */
+const REASONS: Record<string, string> = { 'invalid-image': 'Damaged picture', 'invalid-reference': 'Faulty file name in the map' };
 /** Why a map needs a look: its reasons stand in one line, a passed limit as "Polygons 5200 > 5000". */
 const reasonText = (reason: string) => reason.split(' · ').map(part => {
   const over = /^(\D+) (\d+) > (\d+)$/.exec(part);
-  return over ? t('{label}: {value} (game limit: {limit})', { label: tText(over[1]), value: over[2], limit: over[3] }) : tText(part);
+  return over ? t('{label}: {value} (game limit: {limit})', { label: tText(over[1]), value: over[2], limit: over[3] }) : tText(REASONS[part] ?? part);
 }).join(' · ');
 
 function ScanSummary({ summary }: { summary: ArchiveCleanerSummary }) {
   const numbers: [string, number][] = [
-    ['Input map files', summary.maps],
+    ['Maps in the source', summary.maps],
     ['Maps for export', summary.readyMaps],
-    ['Duplicate map copies', summary.duplicateMaps],
+    ['Maps that are there more than once', summary.duplicateMaps],
     ['Maps requiring review', summary.unresolvedMaps],
-    ['Input asset files', summary.assets],
-    ['Duplicate asset copies', summary.duplicateAssets],
+    ['Pictures and textures in the source', summary.assets],
+    ['Files that are there more than once', summary.duplicateAssets],
     ['Names with conflicting content', summary.renamedAssets],
   ];
   if (summary.leftOutMaps) numbers.push(['Left out: deleted or excluded', summary.leftOutMaps]);
   if (summary.incompleteMaps) numbers.push(['Exported maps with a missing file report',summary.incompleteMaps]);
-  if (summary.repairedProps !== undefined) numbers.push(['Repaired scenery placements', summary.repairedProps]);
+  if (summary.repairedProps !== undefined) numbers.push(['Sceneries repaired', summary.repairedProps]);
   if (summary.repairedSectorMaps) numbers.push(['Maps with repaired collision sectors', summary.repairedSectorMaps]);
-  if (summary.rewrittenReferences !== undefined) numbers.push(['Updated PMS references', summary.rewrittenReferences]);
-  if (summary.removedUnusedScenery !== undefined) numbers.push(['Unused PMS scenery entries removed', summary.removedUnusedScenery]);
+  if (summary.rewrittenReferences !== undefined) numbers.push(['File names corrected in the maps', summary.rewrittenReferences]);
+  if (summary.removedUnusedScenery !== undefined) numbers.push(['Unused scenery entries removed', summary.removedUnusedScenery]);
   return <dl className="grid grid-cols-2 gap-x-5 gap-y-3 rounded-lg border border-zinc-800 bg-zinc-950/40 px-4 py-3 sm:grid-cols-4">
     {numbers.map(([label, value]) => <div key={label}>
       <dt className="text-[11px] text-zinc-400">{t(label)}</dt>
@@ -166,20 +168,20 @@ export function ArchiveCleanerPanel({ onMetaUpdated }: { onMetaUpdated: (meta: I
   const reportReady = status === 'ready' || status === 'complete';
   const issues = job?.summary?.issues ?? 0;
   const phase = job?.progress?.phase;
-  const progressTitle = phase === 'resolve' ? 'Matching maps and assets…' :
-    phase === 'repair' ? 'Preparing compatible map copies…' : status && statusLabels[status];
+  const progressTitle = phase === 'resolve' ? 'Finding the files of the maps…' :
+    phase === 'repair' ? 'Preparing copies of the maps that fit the pictures…' : status && statusLabels[status];
   const mapCounter = phase === 'export' ? 'Maps written: {n}' :
     phase === 'resolve' || phase === 'repair' ? 'Maps processed in this phase: {n}' : 'Maps found: {n}';
 
   return <section aria-label={t('Clean archive')} className="space-y-4 text-xs text-zinc-300">
-    <p className="max-w-2xl leading-relaxed">{t('Identical assets can share a file. Different graphics with the same name get separate filenames and updated PMS references. Export writes the checked maps to a new folder.')} {t('The analysis and the export together need free disk space of about twice the size of all different files.')}</p>
+    <p className="max-w-2xl leading-relaxed">{t('Identical files are written only once. Different pictures with the same name get names of their own, and the maps are changed to use them. The checked maps go to a new folder.')} {t('The analysis and the export together need free disk space of about twice the size of all different files.')}</p>
     <form className="space-y-3" onSubmit={startScan}>
       <div className="space-y-1.5">
         <label htmlFor="archive-source" className="font-semibold text-zinc-100">{t('Source archive folder')}</label>
         <div className="flex flex-wrap gap-2">
           <input id="archive-source" type="text" autoComplete="off" spellCheck={false} value={source} disabled={locked}
             onChange={e => setSource(e.target.value)}
-            placeholder={t('Absolute path on this computer')}
+            placeholder={t('Full path on this computer')}
             className="min-w-40 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none disabled:opacity-60"/>
           <button type="button" className={button} disabled={locked} onClick={async () => {
             setPending(true);
@@ -193,7 +195,7 @@ export function ArchiveCleanerPanel({ onMetaUpdated }: { onMetaUpdated: (meta: I
       </div>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={includeLoose} disabled={locked}
-          onChange={e => setIncludeLoose(e.target.checked)}/>{t('Loose maps and assets')}</label>
+          onChange={e => setIncludeLoose(e.target.checked)}/>{t('Unpacked maps and files')}</label>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={includeArchives} disabled={locked}
           onChange={e => setIncludeArchives(e.target.checked)}/>{t('Compressed packages')}</label>
       </div>
@@ -207,13 +209,13 @@ export function ArchiveCleanerPanel({ onMetaUpdated }: { onMetaUpdated: (meta: I
             {t('Without this they are left out, also when the backups were emptied. If another copy is still in the library, only the deleted or excluded file itself is left out.')}</p>
         </div>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={includeMissing} disabled={locked}
-          onChange={e=>setIncludeMissing(e.target.checked)}/>{t('Include maps with missing artwork and write missing/<map>.txt')}</label>
+          onChange={e=>setIncludeMissing(e.target.checked)}/>{t('Include maps with missing pictures and list what is missing in missing/<map>.txt')}</label>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={shortMapNames} disabled={locked}
-          onChange={e=>setShortMapNames(e.target.checked)}/>{t('Limit map filenames to 16 characters before .pms')}</label>
+          onChange={e=>setShortMapNames(e.target.checked)}/>{t('Limit the names of map files to 16 characters before .pms')}</label>
       </div>
       <div className="space-y-1">
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={portableAssetNames} disabled={locked}
-          aria-describedby="portable-asset-names" onChange={e => setPortableAssetNames(e.target.checked)}/>{t('Append a content hash to asset names')}</label>
+          aria-describedby="portable-asset-names" onChange={e => setPortableAssetNames(e.target.checked)}/>{t('Add an ending that depends on the content to the names of the pictures')}</label>
         <p id="portable-asset-names" className="pl-5 text-[11px] text-zinc-400">
           {t('Recommended when installing alongside existing maps. Unique names keep local HD textures from replacing archived art.')}</p>
       </div>
@@ -254,9 +256,9 @@ export function ArchiveCleanerPanel({ onMetaUpdated }: { onMetaUpdated: (meta: I
           <li key={item.path}><code className="break-all text-zinc-300">{item.path.replace('@installed/', '')}</code> · <span className="break-words text-zinc-400">{tText(item.reason)}</span></li>)}</ul>
       </div>}
       {(issues > 0 || !!job.examples?.length) && <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2.5">
-        <p className="flex items-center gap-2 font-semibold text-amber-200"><AlertTriangle size={15}/>{t('Review archive issues')}</p>
+        <p className="flex items-center gap-2 font-semibold text-amber-200"><AlertTriangle size={15}/>{t('Look at the problems in the archive')}</p>
         {!!job.summary?.coverageIssues && <p>{t('Unreadable or skipped archive entries: {n}', { n: formatCount(job.summary.coverageIssues) })}</p>}
-        <p>{t('The report lists missing files and conflicting versions. Check the source paths, supply the matching assets in a working copy, then analyse it again.')}</p>
+        <p>{t('The report lists missing files and files in different versions. Check the folders, add the right files to a copy of the archive, then analyse it again.')}</p>
         {!!job.examples?.length && <details><summary className="cursor-pointer text-amber-200">{t('Show examples')}</summary>
           <ul className="mt-2 max-h-40 space-y-2 overflow-auto">{job.examples.map((item, i) =>
             <li key={i}><code className="block break-all text-zinc-300">{item.path}</code><span className="break-words text-zinc-400">{reasonText(item.reason)}</span></li>)}</ul>
@@ -264,8 +266,8 @@ export function ArchiveCleanerPanel({ onMetaUpdated }: { onMetaUpdated: (meta: I
       </div>}
       {reportReady && <div className="space-y-2">
         {status === 'ready' && <p className="leading-relaxed">{matchesForm ?
-          t(job.includeMissing?'Maps with incomplete artwork go into maps/. Read their file lists in missing/. Damaged PMS files stay in review/.':'Only maps with resolved assets enter the clean copy. Each map gets a lowercase .pms extension.') :
-          t('The source or scan options have changed. Analyse again to export this selection.')}</p>}
+          t(job.includeMissing?'Maps with missing pictures go into maps/, and lists of what is missing into missing/. Damaged PMS files stay in review/.':'Only maps that have all their files go into the clean copy. Each one gets the ending .pms in small letters.') :
+          t('The folder or the settings have changed. Analyse again to save the clean copy.')}</p>}
         {status === 'ready' && !!job.summary?.exportBytes && <p className="text-zinc-400">
           {t('The clean copy goes to a new folder in exports/clean-archives and needs {size}. Until you export or discard this analysis, it takes {stored} on the disk.',
             { size: formatBytes(job.summary.exportBytes), stored: formatBytes(job.summary.storedBytes ?? 0) })}</p>}
@@ -293,7 +295,7 @@ export function ArchiveCleanerPanel({ onMetaUpdated }: { onMetaUpdated: (meta: I
             <Download size={14}/>{t('Left out maps (CSV)')}</a>}
         </div>
         {librarySource?.jobId === job.id && <p role="status" className="break-words text-emerald-300">
-          {t('Library source added. Filter the map browser by source or prefix.')} <code className="break-all">{librarySource.path}</code>
+          {t('The maps are in the library now. Filter the map list by source or prefix.')} <code className="break-all">{librarySource.path}</code>
         </p>}
       </div>}
     </div>}

@@ -7,14 +7,19 @@ line on standard input, one per line on standard output:
    "symmetric":"auto","guidance":3,"steps":48,"scenery":"auto","like":{"planes":FILE,...,"strength":0.5},
    "layout":[{"planes":FILE,...,"name":"ctf_Ash","coarse":4},null]}
   -> {"id":"...","progress":[done,total],"stage":"..."} ... {"id":"...","maps":[{...}]}
+  {"cmd":"decorate","id":"...","mode":"ctf","seed":1,"amount":"normal","room":500,"map":{"planes":FILE,...,"globals":{...}}}
+  -> {"id":"...","progress":[done,total],"stage":"..."} ... {"id":"...","decoration":{"props":[...],"colliders":[...],"kits":[...]}}
+  {"cmd":"redraw","id":"...","out":DIR,"mode":"ctf","seed":1,"count":3,"keep":0,"wanted":20,"part":[[x,y],...],"map":{"planes":FILE,...}}
+  -> {"id":"...","progress":[done,total],"stage":"..."} ... {"id":"...","maps":[{...}]}
   {"cmd":"quit"}
 
-For each map it writes DIR/<id>-<n>.planes (uint8: the nine planes of src/shared/mapgen/raster.ts,
+For each map of `generate` it writes DIR/<id>-<n>.planes (uint8: the nine planes of src/shared/mapgen/raster.ts,
 three of scenery coverage and the twelve of the texture field, see datasetPlanes.ts) and returns
 the frame, the spawn points read from the marker maps and the objects written by the transformer.
 Turning planes into polygons and texture coordinates is the server's job.
 
 From a terminal: python -B scripts/ai/mapgen/worker.py MODELS_DIR --once '{"mode":"ctf","seed":1}' --out DIR [--sheet PNG]
+(--once @FILE reads the request from a file)
 """
 import json
 import math
@@ -31,11 +36,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gpu_budget import configure, mixed_precision, resolve_device, training_lock  # noqa: E402
 from exits import broken_card, leave  # noqa: E402
 from palette import palette_of, repaint  # noqa: E402
-from data import MARKER_OF_TEAM, MARKERS, MODES, PLANES, SLICES, TEAM_OF_MARKER, defeaturise, featurise, splat_markers  # noqa: E402
+from data import MARKER_OF_TEAM, MARKERS, MODES, PLANES, SLICES, TASTES, TEAM_OF_MARKER, defeaturise, featurise, splat_markers  # noqa: E402
 from autoencoder import AutoEncoder, decode_map, encode_map  # noqa: E402
 from flow import SIDES, MapNet, canvas_side, place, sample, style_of  # noqa: E402
-from latents import signature  # noqa: E402
-from objects import COUNT_STEPS, GLOBAL_FIELDS, SPAWN_LIMITS, TEXTURES, ObjectsNet, Vocabulary, detokenise  # noqa: E402
+from latents import signature, stretch  # noqa: E402
+from objects import (CELLS, COARSE, COLOURS, COUNT_STEPS, FREE, GLOBAL_FIELDS, MAX_PALETTE, MAX_TOKENS, ORIGIN, PAINTED,  # noqa: E402
+                     PROP_FIELDS, SPAWN_FIELDS, SPAWN_LIMITS, SPAWNS_END, TEXTURES, TINTS, ObjectsNet, Vocabulary, count_bin, detokenise, tokenise)
 
 MARGIN = 2           # empty latent cells around a map, as in the exporter
 MAX_CELLS = 65536    # the largest canvas a new map is drawn on
@@ -103,6 +109,31 @@ ONE_REGION = ('rscs', 'htf', 'symmetric', 'ctf', 'trenchwars')
 ALWAYS, NEVER, ENOUGH = .97, .03, 50
 
 
+# How much scenery "little", "normal" and "much" are on a map that is decorated: pieces for 1 000 units of floor. The
+# quartiles of the maps rated four stars and more that have scenery (2026-12-25: 150 of Capture the Flag, 102 of
+# Trenchwars, 99 of RSCS, 67 of Climb, 29 of Deathmatch, 14 of Hold the Flag). The other modes have too few such maps
+# and take the numbers of Capture the Flag.
+DENSITY = dict(ctf=(13, 19, 29), symmetric=(14, 17, 24), climb=(2.5, 7, 13), trenchwars=(28, 33, 39), rscs=(26, 37, 45), htf=(15, 21, 24))
+AMOUNTS = ('little', 'normal', 'much')
+# The least number of different pictures for every step of COUNT_STEPS: three in four of 981 maps rated four stars and more
+# have so many. Left alone the network was seen to fill a map with 426 columns of one kind.
+PICTURES = (0, 1, 2, 4, 5, 5, 9, 12, 19, 25, 29, 39)
+# How far from the scenery of a map its new scenery stays, in pixels of four units.
+BESIDE = 8
+# Kits of a kind the map has none of are written when at least so many of the mode's maps have that kind, and then so many
+# at least, one on every quarter of the floors: three in four maps of Capture the Flag rated four stars and more have
+# four of both. The network itself closes the list after the starts of a map without kits.
+KITS, KITS_SHARE, KITS_LEAST = (MARKERS.index('grenades'), MARKERS.index('medikit')), .5, 4
+# Where a part of a map is drawn anew: how deep inside its outline, in world units, the drawing is free. From there to the
+# outline the map takes over: two latent cells.
+FREE_FROM = 64
+# The spread of the noise a part is drawn from. The map around it says what belongs there, so it can be calmer than for a whole
+# map without a layout: fewer loose pieces, fewer polygons and smoother colours ("Drawing a part again" in scripts/ai/README.md).
+PART_NOISE = .8
+# The colours of a part drawn anew are brought to those of the map up to this far around it, in world units.
+AROUND_PART = 160
+
+
 def say(message):
     sys.stdout.write(json.dumps(message) + '\n')
     sys.stdout.flush()
@@ -126,6 +157,11 @@ class Models:
         self.flow = MapNet(**saved['config'])
         self.flow.load_state_dict(saved['model'])
         self.flow.eval().requires_grad_(False).to(self.device)
+        self.weights, self.lessons = 'flow.pt', {}
+        about = os.path.join(self.folder, 'model.json')
+        if os.path.exists(about):
+            with open(about, encoding='utf-8') as f:
+                self.lessons = json.load(f).get('lessons', {})
         self.mean = saved['mean'].to(self.device).view(1, -1, 1, 1)
         self.std = saved['std'].to(self.device).view(1, -1, 1, 1)
         self.empty = saved['empty']
@@ -152,6 +188,14 @@ class Models:
             self.objects.load_state_dict(saved['model'])
             self.objects.eval().requires_grad_(False).to(self.device)
         self.loaded = True
+
+    def map_network(self, mode):
+        """The map network for a game mode: after its extra lessons in that mode (train_flow.py --focus) when it had some."""
+        weights = 'flow-%s.pt' % mode if mode in self.lessons else 'flow.pt'
+        if weights != self.weights:
+            self.flow.load_state_dict(torch.load(os.path.join(self.folder, weights), map_location='cpu', weights_only=True)['model'])
+            self.weights = weights
+        return self.flow
 
 
 def choose(models, mode, size, taste, symmetric, rng):
@@ -367,10 +411,19 @@ def surfaces_of(kind):
     return near
 
 
-def places_of(kind):
-    """Where the eight kinds of visible place can lie, in pixels of four world units."""
+def near(mask, radius):
+    """The pixels within `radius` rows and columns of a set one. mask: bool [..., H, W]."""
+    # Row by row, then column by column: the 48-unit band of places_of would cost 625 reads per pixel at once.
+    size = 2 * radius + 1
+    rows = F.max_pool2d(mask.float().view(1, -1, *mask.shape[-2:]), (1, size), 1, (0, radius))
+    return (F.max_pool2d(rows, (size, 1), 1, (radius, 0)) > 0).view(mask.shape)
+
+
+def places_of(kind, seen=None):
+    """Where the eight kinds of visible place can lie, in pixels of four world units. With `seen`, bool [H, W], only
+    floors, ceilings and walls that border on that air."""
     ground = kind > 0
-    air = F.pad(~ground, (1, 1, 1, 1))
+    air = F.pad(~ground if seen is None else ~ground & seen, (1, 1, 1, 1))
     above, below = air[:-2, 1:-1], air[2:, 1:-1]
     outline = ground & (above | below | air[1:-1, :-2] | air[1:-1, 2:])
     # Two boxes suppress the steps on a slope. Read the direction of decreasing ground,
@@ -385,15 +438,9 @@ def places_of(kind):
     floor, ceiling = outline & (ny < -.7071), outline & (ny > .7071)
     wall = outline & ~(floor | ceiling)
 
-    def widen(mask, radius):
-        # Separable square dilation: the 48-unit band would cost 625 reads per pixel.
-        size = 2 * radius + 1
-        rows = F.max_pool2d(mask.float()[None], (1, size), 1, (0, radius))
-        return F.max_pool2d(rows, (size, 1), 1, (radius, 0))[0] > 0
-
-    floor, ceiling, wall = widen(torch.stack((floor, ceiling, wall)), TOUCH)
-    near = widen(ground[None], 12)[0]
-    return torch.stack((floor, ceiling, ~near, wall, ceiling, wall, ground, near & ~ground))
+    floor, ceiling, wall = near(torch.stack((floor, ceiling, wall)), TOUCH)
+    beside = near(ground, 12)
+    return torch.stack((floor, ceiling, ~beside, wall, ceiling, wall, ground, beside & ~ground))
 
 
 def regions_of(kind):
@@ -520,6 +567,44 @@ def nearest_known(models, cover, aspect):
     return min((known - own).abs().mean((1, 2)).min().item(), (known - own.flip(1)).abs().mean((1, 2)).min().item())
 
 
+def encode(models, item):
+    """The latents [16, h, w] of a map the server rasterised, and its planes."""
+    raw = np.fromfile(item['planes'], np.uint8).reshape(len(PLANES), item['height'], item['width'])
+    marks = splat_markers(np.asarray(item.get('spawns', []), np.float32).reshape(-1, 3), item['left'], item['top'], 0, 0,
+                          item['width'], item['height'])
+    x = featurise(torch.from_numpy(np.concatenate((raw, marks))).to(models.device)[None])[0]
+    with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
+        return encode_map(models.autoencoder, x), raw
+
+
+def remember(models, z, mode, taste):
+    """What the objects network reads of a map: the memory of its normalised latents [1, 16, h, w], and the mask of it."""
+    h, w = z.shape[2:]
+    zn = F.pad(z, (0, w % 2, 0, h % 2))
+    mask = torch.zeros(zn.shape[0], zn.shape[2], zn.shape[3], dtype=torch.bool, device=z.device)
+    mask[:, :h, :w] = True
+    return models.objects.encode_map(zn, mask, torch.tensor([mode], device=z.device), torch.tensor([taste], device=z.device))
+
+
+def decode(models, latent):
+    """The drawing of normalised latents [1, 16, h, w], settled, as `defeaturise` gives it."""
+    with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
+        drawn = decode_map(models.autoencoder, (latent * models.std + models.mean)[0])
+    out = defeaturise(tidy(drawn)[None])
+    decide(out[0][0])
+    return out
+
+
+def played_air(kind, item):
+    """The air the players of a map see, bool [H, W]: not what lies behind the walls around its spawn points or under the
+    whole map. And the regions of `regions_of`."""
+    regions = regions_of(kind)
+    spots = [(int((y - item['top']) // 4), int((x - item['left']) // 4)) for _, x, y in item.get('spawns', [])]
+    played = {int(regions[r, c]) for r, c in spots if 0 <= r < len(regions) and 0 <= c < regions.shape[1]} - {0}
+    air = torch.isin(regions, torch.tensor(sorted(played), device=kind.device)) if played else regions >= 0
+    return air & ((kind > 0).flip(0).cumsum(0).flip(0) > 0), regions
+
+
 @torch.no_grad()
 def generate(models, request, progress=lambda done, total, stage: None):
     """Draw `count` maps. Variant k is exactly the map a request with seed + k would draw alone."""
@@ -537,30 +622,14 @@ def generate(models, request, progress=lambda done, total, stage: None):
     always, never, most = habits(models, mode_name)
     example = None
 
-    def encode(item):
-        """The latents [16, h, w] of a library map the server rasterised, and its planes."""
-        raw = np.fromfile(item['planes'], np.uint8).reshape(len(PLANES), item['height'], item['width'])
-        marks = splat_markers(np.asarray(item.get('spawns', []), np.float32).reshape(-1, 3), item['left'], item['top'], 0, 0,
-                              item['width'], item['height'])
-        x = featurise(torch.from_numpy(np.concatenate((raw, marks))).to(device)[None])[0]
-        with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
-            return encode_map(models.autoencoder, x), raw
-
     if like:
         # "More like this": begin part of the way along the path, from the example's own latents.
-        example, raw = encode(like)
+        example, raw = encode(models, like)
         if (max(example.shape[1:]) > SIDES[-1]
                 or canvas_side(example.shape[1]) * canvas_side(example.shape[2]) > EXAMPLE_CELLS):
             raise ValueError('The example map is too large')
         example_palette = palette_of(torch.from_numpy(raw).to(device))
         start_time = max(0., min(.9, 1 - float(like.get('strength', .5))))
-
-    def decode(latent):
-        with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
-            drawn = decode_map(models.autoencoder, (latent * models.std + models.mean)[0])
-        out = defeaturise(tidy(drawn)[None])
-        decide(out[0][0])
-        return out
 
     maps = []
     for k in range(count):
@@ -574,7 +643,7 @@ def generate(models, request, progress=lambda done, total, stage: None):
         layouts = request.get('layout') or []
         followed, plan = (layouts[k] if k < len(layouts) else None) if example is None else None, None
         if followed:
-            plan, followed_raw = encode(followed)
+            plan, followed_raw = encode(models, followed)
             if max(plan.shape[1:]) > SIDES[-1] or canvas_side(plan.shape[1]) * canvas_side(plan.shape[2]) > MAX_CELLS:
                 followed = plan = None
         redrawn = 0
@@ -603,7 +672,7 @@ def generate(models, request, progress=lambda done, total, stage: None):
             sizes = torch.tensor([[h, w]], device=device)
             top_cell, left_cell = (canvas[0] - h) // 2, (canvas[1] - w) // 2
             left, top = -(w * 32) // 2 // 32 * 32, -(h * 32) // 2 // 32 * 32
-            z = sample(models.flow, canvas, sizes, torch.full((1,), mode, device=device),
+            z = sample(models.map_network(mode_name), canvas, sizes, torch.full((1,), mode, device=device),
                        torch.full((1,), taste, device=device), torch.full((1,), symmetric, device=device), steps=steps,
                        guidance=guidance, generator=generator, amp=models.amp, style=style,
                        start=start, start_time=start_time if start is not None else 0.,
@@ -611,7 +680,7 @@ def generate(models, request, progress=lambda done, total, stage: None):
                        noise_scale=max(.3, min(1.5, float(request.get('noise', LAYOUT_NOISE if guide is not None else 1.)))))
             z = z[:, :, top_cell:top_cell + h, left_cell:left_cell + w]
             progress(k + 1 / 3, count, 'decoding')
-            planes, scenery, markers, texture = decode(z)
+            planes, scenery, markers, texture = decode(models, z)
             distance = nearest_known(models, planes[0, 2].float(), w / h)
             # The network must invent, not recite. A drawing that repeats a library map is drawn again.
             # "More like this" is meant to stay close to its example and a drawing with a layout map
@@ -634,12 +703,8 @@ def generate(models, request, progress=lambda done, total, stage: None):
         entry['planes'] = path
         if models.objects is not None:
             progress(k + 2 / 3, count, 'placing scenery')
-            zn = F.pad(z, (0, z.shape[3] % 2, 0, z.shape[2] % 2))
-            mask = torch.zeros(zn.shape[0], zn.shape[2], zn.shape[3], dtype=torch.bool, device=device)
-            mask[:, :h, :w] = True
             with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
-                memory, memory_mask = models.objects.encode_map(zn, mask, torch.tensor([mode], device=device),
-                                                                torch.tensor([taste], device=device))
+                memory, memory_mask = remember(models, z, mode, taste)
                 limits = dict(texture=(0, min(TEXTURES, len(models.vocabulary.textures)) - 1))
                 amount = SCENERY_COUNTS.get(request.get('scenery', 'auto'))
                 # Without scenery the list ends after the spawn points. It is not written as a map
@@ -685,6 +750,200 @@ def generate(models, request, progress=lambda done, total, stage: None):
     return maps
 
 
+@torch.no_grad()
+def decorate(models, request, progress=lambda done, total, stage: None):
+    """Scenery, colliders and kits for a finished map, as lists. The map is only read.
+
+    request['map'] is the map as `encode` reads it, with its `globals` (raster.ts, mapObjects, and where its plain
+    mapping starts). The network learned to write scenery where the drawing shows some, and a map without scenery
+    shows none: left alone it closes its list at once. So the map's own texture, sky and spawn points are the
+    beginning of the list, and the next word is how many pieces a map of its mode and size has (`amount`). From there it writes
+    them where a floor, a ceiling or a wall lies within reach (`places_of`). Drawing scenery planes over the terrain with
+    the map network first brought little ("Decorating a finished map" in scripts/ai/README.md).
+
+    Nothing is written beside scenery the map has already (BESIDE) or where nobody sees it (behind the walls around its spawn
+    points, under the map), and the floor there does not count. `room`: no more pieces than this. Kits: see KITS."""
+    models.load()
+    voc = models.vocabulary if models.objects is not None else None
+    if voc is None or voc.version < 5:
+        raise ValueError('This Map AI cannot decorate a map')
+    device, item, mode_name = models.device, request['map'], request.get('mode', 'ctf')
+    mode = MODES.index(mode_name) if mode_name in MODES else MODES.index('other')
+    generator = torch.Generator(device=device).manual_seed(int(request.get('seed', 0)) & 0x7fffffff)
+    progress(0, 1, 'placing scenery')
+    latents, raw = encode(models, item)
+    if max(latents.shape[1:]) > SIDES[-1]:
+        raise ValueError('The map is too large')
+    kind = torch.from_numpy(raw[0]).to(device)
+    air, regions = played_air(kind, item)
+    free = torch.ones_like(air)
+    for layer in torch.from_numpy(raw[PLANES.index('back'):PLANES.index('front') + 1].copy()).to(device) >= PAINTED * 255:
+        # A layer that fills more than half of the air is a backdrop.
+        if 2 * int((layer & air).sum()) <= int(air.sum()):
+            free &= ~near(layer, BESIDE)
+    # The map's own beginning of the list, up to the end of its spawn points. The amount is chosen below.
+    given = tokenise(voc, dict(item, props=[], colliders=[]), stretch(raw)).tolist()[1:]
+    given = given[:given.index(voc.token('spawn', SPAWNS_END))]
+    given[GLOBAL_FIELDS.index('count')] = None
+    density = DENSITY.get(mode_name, DENSITY['ctf'])[AMOUNTS.index(request.get('amount', 'normal'))]
+    # Only what stands, hangs or leans: nothing shows where a piece in the open air or in front of the ground would belong.
+    places = places_of(kind, air) & free
+    places[list(FREE)] = False
+    floors = ((kind[1:] > 0) & (kind[:-1] == 0) & (air & free)[:-1]).sum(0).double().cpu()
+    # As many as the list holds, with 200 tokens for kits and for the ends of its parts.
+    room = min(request.get('room', 500), (MAX_TOKENS - len(given) - MAX_PALETTE - TINTS - 200) // len(PROP_FIELDS))
+    wanted = min(float(floors.sum()) * 4 / 1000 * density, room)
+    step = count_bin(wanted)
+    # The pieces follow the floors from left to right, a tenth of them ahead or behind.
+    passed = F.pad(floors, (0, -len(floors) % (COARSE // 4))).view(-1, COARSE // 4).sum(1).cumsum(0) / max(1., float(floors.sum()))
+    passed = [0.] * ORIGIN + passed.tolist()
+    pace = [min(room, wanted * (share + .1)) for share in passed + [1.] * (CELLS - len(passed))]
+    own = (len(given) - len(GLOBAL_FIELDS)) // len(SPAWN_FIELDS)
+    has = {MARKER_OF_TEAM.get(int(team)) for team, _, _ in item.get('spawns', [])}
+    shares = (models.markers or {}).get(mode_name)
+    wants = [k for k in KITS if k not in has and (shares is None or shares[k] >= KITS_SHARE)]
+    quarter = (floors.cumsum(0) / max(1., float(floors.sum())) * KITS_LEAST).ceil().clamp(1, KITS_LEAST).to(device)
+    quarters = (quarter == torch.arange(1, KITS_LEAST + 1, device=device)[:, None])[:, None].expand(-1, len(kind), -1)
+    with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
+        memory, mask = remember(models, (latents[None] - models.mean) / models.std, mode, TASTES - 1)
+        tokens = models.objects.generate(
+            memory, mask, temperature=TEMPERATURE, generator=generator, given=given, limits=dict(count=(step, step)),
+            temperatures=dict(spawn=GLOBAL_TEMPERATURE), palette_end=voc.palette_end, vocab=voc, props=step > 0,
+            pictures=PICTURES[step], pace=pace,
+            frame=(item['width'] * 4, item['height'] * 4), places=places, standing=standing_room(kind),
+            regions=regions if mode_name in ONE_REGION else None,
+            layout=[quarters if k in wants else quarters[:0] for k in range(len(MARKERS))],
+            never=[k for k in range(len(MARKERS)) if k not in wants], most=(models.most or {}).get(mode_name),
+            progress=lambda done, total: progress(min(1., done / total), 1, 'placing scenery'))
+    made = detokenise(voc, tokens, item['left'], item['top'])
+    progress(1, 1, 'done')
+    return dict(props=made['props'], colliders=made['colliders'], kits=made['spawns'][own:])
+
+
+def depth_in(part, left, top, size, rows, columns, device):
+    """How deep inside the outline `part` the middle of every square of a grid lies, in world units, negative outside it:
+    [rows, columns] for squares of `size` units."""
+    xs = left + (torch.arange(columns, device=device)[None] + .5) * size
+    ys = top + (torch.arange(rows, device=device)[:, None] + .5) * size
+    far = torch.full((rows, columns), math.inf, device=device)
+    inside = torch.zeros((rows, columns), dtype=torch.bool, device=device)
+    for (ax, ay), (bx, by) in zip(part, part[1:] + part[:1]):
+        ex, ey = bx - ax, by - ay
+        along = (((xs - ax) * ex + (ys - ay) * ey) / max(1e-9, ex * ex + ey * ey)).clamp(0, 1)
+        far = torch.minimum(far, torch.hypot(xs - ax - along * ex, ys - ay - along * ey))
+        if ay != by:
+            inside ^= ((ay > ys) != (by > ys)) & (xs < ax + (ys - ay) * ex / ey)
+    return torch.where(inside, far, -far)
+
+
+@torch.no_grad()
+def redraw(models, request, progress=lambda done, total, stage: None):
+    """Draw the part of a finished map inside the outline request['part'] anew, `count` times, so that it goes on from the
+    rest of the map. Returns for every drawing what a map of `generate` has: planes of the whole frame, of which only
+    the part counts (src/shared/mapgen/redraw.ts), and the spawn points, scenery and colliders inside the part.
+
+    request['map'] is the map as `decorate` reads it, with its `props`, file and colour of every piece, and the spawn points
+    that lie `inside` the part. `keep`, 0 to .9: how much of the present ground is kept, as in "more like this". The part has the spawn points it had, every one at a new place, and as many
+    pieces of scenery as `wanted`, of the pictures and colours the map uses."""
+    models.load()
+    voc = models.vocabulary if models.objects is not None else None
+    if voc is None or voc.version < 5:
+        raise ValueError('This Map AI cannot draw a part of a map')
+    device, item, mode_name = models.device, request['map'], request.get('mode', 'ctf')
+    mode = MODES.index(mode_name) if mode_name in MODES else MODES.index('other')
+    part = [(float(x), float(y)) for x, y in request['part']]
+    count = max(1, min(8, int(request.get('count', 1))))
+    first = int(request.get('seed', 0)) & 0x7fffffff
+    progress(0, count, 'drawing the layout')
+    latents, raw = encode(models, item)
+    h, w = latents.shape[1:]
+    if max(h, w) > SIDES[-1] or canvas_side(h) * canvas_side(w) > EXAMPLE_CELLS:
+        raise ValueError('The map is too large')
+    canvas = (canvas_side(h), canvas_side(w))
+    top_cell, left_cell = (canvas[0] - h) // 2, (canvas[1] - w) // 2
+    known = (place([latents.cpu()], canvas, models.empty).to(device) - models.mean) / models.std
+    style = style_of(((latents[None] - models.mean) / models.std)[0])[None] if models.styles is not None else None
+    free = torch.zeros((1, 1, *canvas), device=device)
+    free[0, 0, top_cell:top_cell + h, left_cell:left_cell + w] = (
+        depth_in(part, item['left'], item['top'], 32, h, w, device) / FREE_FROM).clamp(0, 1)
+    depth = depth_in(part, item['left'], item['top'], 4, h * 8, w * 8, device)
+    within = depth > 0
+    real = torch.from_numpy(raw.copy()).to(device)
+    around = real[:PLANES.index('du')].clone()
+    around[PLANES.index('alpha')][depth < -AROUND_PART] = 0
+    palette = palette_of(around)
+
+    # The beginning of the list: what the whole map has, its spawn points, its pictures and its tints.
+    def beginning(spawns):
+        given = tokenise(voc, dict(item, spawns=spawns, props=[], colliders=[]), stretch(raw)).tolist()[1:]
+        given, size = given[:given.index(voc.token('spawn', SPAWNS_END))], len(SPAWN_FIELDS)
+        return given[:len(GLOBAL_FIELDS)], [given[i:i + size] for i in range(len(GLOBAL_FIELDS), len(given), size)]
+    head, rows = beginning(item['spawns'])
+    left_over, moved = beginning(item['inside'])[1], []
+    for row in rows:
+        moved.append(row in left_over)
+        if moved[-1]:
+            left_over.remove(row)
+    others = [s for s in item['spawns'] if s not in item['inside']]
+    used, tints = {}, {}
+    for prop in item['props']:
+        asset = voc.asset_index.get(prop['file'].lower())
+        if asset is not None:
+            tint = voc.colour_bin(prop['colour'])
+            used[asset], tints[tint] = used.get(asset, 0) + 1, tints.get(tint, 0) + 1
+    listed = [voc.token('asset', a) for a in sorted(used, key=used.get, reverse=True)[:MAX_PALETTE]] + [voc.token('asset', voc.palette_end)]
+    listed += [voc.token('colour', c) for c in sorted(tints, key=tints.get, reverse=True)[:TINTS]] + [voc.token('colour', COLOURS)]
+    wanted = min(int(request.get('wanted', 0)), (MAX_TOKENS - len(head) - len(rows) * len(SPAWN_FIELDS) - len(listed) - 3) // len(PROP_FIELDS)) if used else 0
+    head[GLOBAL_FIELDS.index('count')] = voc.token('count', count_bin(wanted))
+
+    maps = []
+    for k in range(count):
+        seed = (first + k) & 0x7fffffff
+        generator = torch.Generator(device=device).manual_seed(seed)
+        progress(k, count, 'drawing the layout')
+        z = sample(models.map_network(mode_name), canvas, torch.tensor([[h, w]], device=device), torch.full((1,), mode, device=device),
+                   torch.full((1,), TASTES - 1, device=device), torch.zeros((1,), dtype=torch.long, device=device),
+                   steps=max(8, min(200, int(request.get('steps', 48)))), guidance=float(request.get('guidance', 3.)), generator=generator,
+                   amp=models.amp, style=style, start=known, start_time=max(0., min(.9, float(request.get('keep', 0)))), known=known, free=free,
+                   noise_scale=max(.3, min(1.5, float(request.get('noise', PART_NOISE)))))
+        z = z[:, :, top_cell:top_cell + h, left_cell:left_cell + w]
+        progress(k + 1 / 3, count, 'decoding')
+        planes, scenery, _, texture = decode(models, z)
+        # Only what is drawn: the ground around it has its colours already.
+        planes, alpha = planes[0], planes[0, PLANES.index('alpha')].clone()
+        planes[PLANES.index('alpha')][~within] = 0
+        repaint(planes, palette)
+        planes[PLANES.index('alpha')] = alpha
+        painted = scenery_bytes(scenery[0])
+        path = os.path.join(request['out'], '%s-%d.planes' % (request.get('id', 'part'), k))
+        np.concatenate((planes.cpu().numpy(), painted.cpu().numpy(), texture[0].cpu().numpy())).tofile(path)
+
+        progress(k + 2 / 3, count, 'placing scenery')
+        kind = torch.where(within, planes[0], real[0])
+        air, _ = played_air(kind, dict(item, spawns=others))
+        # Where the usual places of a kind are not to be had, any place in the air of the part. Where it has no air at all, the
+        # spawn point stays.
+        standing = standing_room(kind) & within
+        clear = ((kind == 0) & within).expand_as(standing)
+        for better in (clear & air, standing, standing & air):
+            clear = torch.where(better.flatten(1).any(1)[:, None, None], better, clear)
+        written = [row[:1] + [None] * 4 if here and bool(clear[row[0] - voc.offset['spawn']].any()) else row for row, here in zip(rows, moved)]
+        places = places_of(kind) & within
+        with torch.autocast('cuda', dtype=torch.bfloat16, enabled=models.amp):
+            memory, mask = remember(models, z, mode, TASTES - 1)
+            tokens = models.objects.generate(
+                memory, mask, temperature=TEMPERATURE, generator=generator, temperatures=dict(spawn=GLOBAL_TEMPERATURE),
+                given=head + sum(written, []) + [voc.token('spawn', SPAWNS_END)] + listed, palette_end=voc.palette_end, vocab=voc,
+                props=wanted > 0, pace=[wanted] * CELLS, frame=(w * 32, h * 32), standing=clear, places=places if wanted else None,
+                scenery=torch.where(within, painted, real[9:12]).float() / 255 if wanted else None,
+                progress=lambda done, total, k=k: progress(k + (2 + min(1., done / total)) / 3, count, 'placing scenery'))
+        made = detokenise(voc, tokens, item['left'], item['top'])
+        maps.append(dict(planes=path, seed=seed, index=k, spawns=[s for s, here in zip(made['spawns'], moved) if here],
+                         props=made['props'], colliders=made['colliders']))
+    progress(count, count, 'done')
+    return maps
+
+
 def main():
     folder = sys.argv[1]
     # The server holds the lock itself while its worker draws.
@@ -695,14 +954,24 @@ def main():
     torch.backends.cudnn.benchmark = False
     models = Models(folder, device)
     if '--once' in sys.argv:
-        request = json.loads(sys.argv[sys.argv.index('--once') + 1])
+        text = sys.argv[sys.argv.index('--once') + 1]
+        if text.startswith('@'):
+            with open(text[1:], encoding='utf-8') as f:
+                text = f.read()
+        request = json.loads(text)
         request.setdefault('out', sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else '.')
         request.setdefault('id', 'once')
         os.makedirs(request['out'], exist_ok=True)
         started = time.monotonic()
-        maps = generate(models, request, lambda done, total, stage: print(stage, flush=True))
+        if request.get('cmd') == 'decorate':
+            with open(os.path.join(request['out'], request['id'] + '.json'), 'w', encoding='utf-8') as f:
+                json.dump(decorate(models, request), f)
+            return
+        maps = (redraw if request.get('cmd') == 'redraw' else generate)(models, request, lambda done, total, stage: print(stage, flush=True))
         with open(os.path.join(request['out'], request['id'] + '.json'), 'w', encoding='utf-8') as f:
             json.dump(maps, f)
+        if request.get('cmd') == 'redraw':
+            return
         for m in maps:
             print('map', m['index'], m['width'] * 4, 'x', m['height'] * 4, 'units', len(m['spawns']), 'spawns', len(m['props']), 'props',
                   (m['globals'] or {}).get('texture'))
@@ -728,10 +997,14 @@ def main():
         try:
             request = json.loads(line)
             command = request.get('cmd')
-            if command == 'generate':
+            if command in ('generate', 'redraw'):
                 ident = request.get('id')
-                maps = generate(models, request, lambda done, total, stage: say(dict(id=ident, progress=[done, total], stage=stage)))
+                maps = (redraw if command == 'redraw' else generate)(models, request, lambda done, total, stage: say(dict(id=ident, progress=[done, total], stage=stage)))
                 say(dict(id=ident, maps=maps))
+            elif command == 'decorate':
+                ident = request.get('id')
+                made = decorate(models, request, lambda done, total, stage: say(dict(id=ident, progress=[done, total], stage=stage)))
+                say(dict(id=ident, decoration=made))
             elif command == 'quit':
                 break
             else:

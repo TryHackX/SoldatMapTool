@@ -4,6 +4,10 @@ import { PolygonGradient, PolygonInspector, PolygonTexture, usePolygonColorInspe
 import { PolygonTypeBrushPanel } from './PolygonTypeBrushPanel';
 import { MapSettingsPanel } from './MapSettingsPanel';
 import { FoldSection, PanelCard } from './EditorPanelCard';
+import { GroupCard } from './GroupParts';
+import type { BotPathsJob } from '../useBotPaths';
+import type { EditorGroups } from '../useGroups';
+import { BotPathsButton } from './BotPathsButton';
 import type { MapValidationIssue } from '@shared/mapValidator';
 import React, { useState } from 'react';
 import { EditorAssetCatalogResponse, EditorAssetItem } from '@shared/apiTypes';
@@ -35,6 +39,7 @@ import {
 } from 'lucide-react';
 import { locale, polyTypeName, spawnTypeName, t, tText } from '../../i18n';
 import { memoIgnoringCallbacks } from '../memoIgnoringCallbacks';
+import type { BothHalvesHint } from '../useEditorCore';
 import { CommitTextInput, EditorColorInput, NumberInput } from './EditorFields';
 import { SCENERY_TINT_PRESETS } from './EditorSceneryTools';
 import { hexToRgb, rgbToHex } from '../colorTools';
@@ -90,6 +95,8 @@ export interface EditorRightDockProps {
   activeTab: RightDockTab;
   onChangeTab: (tab: RightDockTab) => void;
   snapshot: EditorDocumentSnapshot;
+  groups: EditorGroups;
+  botPaths: BotPathsJob;
   activeTool: EditorToolId;
   selectionSummary: SelectionSummary;
   brush: EditorBrushSettings;
@@ -137,7 +144,8 @@ export interface EditorRightDockProps {
     label: string,
     nextMap: PmsMapData,
     nextSelection?: EditorSelection,
-    txId?: string
+    txId?: string,
+    halves?: BothHalvesHint
   ) => EditorDocumentSnapshot | undefined;
   onUpdateSelection: (sel: EditorSelection) => void;
   onDuplicate: () => void;
@@ -167,6 +175,8 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
   activeTab,
   onChangeTab,
   snapshot,
+  groups,
+  botPaths,
   activeTool,
   selectionSummary,
   brush,
@@ -280,9 +290,9 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
               <PolygonShapeControls value={placement} onChange={onChangePlacement}/>
             </PanelCard>}
             {drawsPolygons && (
-              <PanelCard title={t('New Polygon Defaults')}>
+              <PanelCard title={t('Settings of new polygons')}>
                 <label className="space-y-1 block">
-                  <span className="text-zinc-400 text-[11px]">{t('Polygon physics type')}</span>
+                  <span className="text-zinc-400 text-[11px]">{t('Polygon type')}</span>
                   <select
                     value={placement.polyType}
                     onChange={(e) =>
@@ -315,10 +325,10 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 )}
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-400 text-[11px]">{t('Vertex color & alpha')}</span>
+                  <span className="text-zinc-400 text-[11px]">{t('Colour and opacity of the corners')}</span>
                   <div className="flex items-center gap-1.5">
                     <EditorColorInput
-                      aria-label={t('Color')}
+                      aria-label={t('Colour')}
                       value={rgbToHex(placement.polyColor)}
                       onChange={(e) =>
                         onChangePlacement({
@@ -331,7 +341,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     <NumberInput
                       min={0}
                       max={255}
-                      aria-label={t('Opacity (alpha)')}
+                      aria-label={t('Opacity')}
                       value={placement.polyColor.a}
                       onChange={(e) =>
                         onChangePlacement({
@@ -401,7 +411,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         }
                         className="rounded border-zinc-700 bg-zinc-900 accent-rose-400"
                       />
-                      <span>{t('Auto-shade 3D depth on stroke')}</span>
+                      <span>{t('3D shading while painting')}</span>
                     </label></>}
                   </div>
                 )}
@@ -413,13 +423,13 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
               <PanelCard
                 title={
                   activeTool === 'light'
-                    ? t('Vertex Light Baker')
-                    : t('Vertex Color Brush')
+                    ? t('Light on the corners')
+                    : t('Colour brush')
                 }
               >
                 {activeTool === 'color_brush' && (
                   <div role="group" aria-label={t('What the brush changes')} className="grid grid-cols-2 gap-1">
-                    {([['color', t('Colors')], ['type', t('Polygon types')]] as const).map(([paints, name]) => (
+                    {([['color', t('Colours')], ['type', t('Polygon types')]] as const).map(([paints, name]) => (
                       <button key={paints} type="button" aria-pressed={brush.paints === paints} onClick={() => onChangeBrush({ ...brush, paints })}
                         className={`py-1 rounded text-[11px] border cursor-pointer ${brush.paints === paints ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40' : 'bg-zinc-900 text-zinc-400 border-zinc-800'}`}>
                         {name}
@@ -429,10 +439,10 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 )}
                 {activeTool === 'color_brush' && brush.paints === 'type' ? <PolygonTypeBrushPanel brush={brush} onChangeBrush={onChangeBrush} /> : <>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-400 text-[11px]">{t('Color & Alpha')}</span>
+                  <span className="text-zinc-400 text-[11px]">{t('Colour and opacity')}</span>
                   <div className="flex items-center gap-1.5">
                     <EditorColorInput
-                      aria-label={t('Color')}
+                      aria-label={t('Colour')}
                       value={rgbToHex(brush.color)}
                       onChange={(e) =>
                         onChangeBrush({ ...brush, color: hexToRgb(e.target.value, brush.color.a) })
@@ -442,7 +452,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     <NumberInput
                       min={0}
                       max={255}
-                      aria-label={t('Opacity (alpha)')}
+                      aria-label={t('Opacity')}
                       value={brush.color.a}
                       onChange={(e) =>
                         onChangeBrush({
@@ -497,10 +507,10 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         }
                         className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-zinc-100"
                       >
-                        <option value="replace">{t('Replace (mix RGBA)')}</option>
-                        <option value="multiply">{t('Multiply (shadow / darken)')}</option>
-                        <option value="screen">{t('Screen (highlight / brighten)')}</option>
-                        <option value="alpha_only">{t('Alpha only (transparency)')}</option>
+                        <option value="replace">{t('Replace the colour')}</option>
+                        <option value="multiply">{t('Darken (shadow)')}</option>
+                        <option value="screen">{t('Brighten (highlight)')}</option>
+                        <option value="alpha_only">{t('Only the opacity (transparency)')}</option>
                       </select>
                     </label>
                   </>
@@ -563,14 +573,14 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     }
                     className="rounded border-zinc-700 bg-zinc-900 accent-cyan-400"
                   />
-                  <span>{t('Also tint / light sceneries in radius')}</span>
+                  <span>{t('Also tint or light the sceneries within the radius')}</span>
                 </label>
                 </>}
               </PanelCard>
             )}
 
             {activeTool === 'scenery' && (
-              <PanelCard title={t('Scenery Studio')}>
+              <PanelCard title={t('Scenery tools')}>
                 {/* Edit & Stamp vs Stamp Always */}
                 <div className="grid grid-cols-2 gap-1">
                   <button
@@ -582,7 +592,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         : 'bg-zinc-900 text-zinc-400 border-zinc-800'
                     }`}
                   >
-                    {t('Edit & Stamp')}
+                    {t('Edit and stamp')}
                   </button>
                   <button
                     type="button"
@@ -593,12 +603,12 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                         : 'bg-zinc-900 text-zinc-400 border-zinc-800'
                     }`}
                   >
-                    {t('Stamp Always')}
+                    {t('Always stamp')}
                   </button>
                 </div>
                 <div className="text-[10px] text-zinc-500 leading-snug">
                   {t(
-                    'Click scenery to select & stretch handles. Alt+Click samples style. Ctrl+Click always stamps.'
+                    'Click a scenery to select it and stretch it by its handles. Alt+click takes its style. Ctrl+click always stamps.'
                   )}
                 </div>
 
@@ -617,7 +627,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       const name = e.target.value.trim();
                       if (name) onChangePlacement({ ...placement, sceneryFilename: name });
                     }}
-                    placeholder={t('Pick from Assets tab...')}
+                    placeholder={t('Choose in the Assets tab...')}
                     className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100"
                   />
                 </label>
@@ -627,7 +637,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   {(
                     [
                       [0, t('Back (0)')],
-                      [1, t('Mid (1)')],
+                      [1, t('Middle (1)')],
                       [2, t('Front (2)')],
                     ] as const
                   ).map(([lvl, lbl]) => (
@@ -650,7 +660,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] text-zinc-300 font-medium">
-                      {t('Stamp Scale & Stretch')}
+                      {t('Scale and stretch of the stamp')}
                     </span>
                     <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer">
                       <input
@@ -790,9 +800,9 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 {/* Colorize & Atmosphere Presets */}
                 <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-zinc-400">{t('Colorize & Atmosphere')}</span>
+                    <span className="text-[10px] text-zinc-400">{t('Colours and atmosphere')}</span>
                     <EditorColorInput
-                      aria-label={t('Color')}
+                      aria-label={t('Colour')}
                       value={rgbToHex(placement.sceneryTint)}
                       onChange={(e) =>
                         onChangePlacement({
@@ -837,13 +847,13 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       }
                       className="accent-emerald-400"
                     />
-                    <span>{t('Scatter randomizer on stamp')}</span>
+                    <span>{t('Vary each stamp at random')}</span>
                   </label>
                   {placement.sceneryRandomize && (
                     <div className="pl-2 space-y-1.5 border-l border-zinc-800">
                       <label className="flex items-center justify-between gap-2">
                         <span className="text-[10px] text-zinc-400">
-                          {t('Scale jitter: ±{p}%', {
+                          {t('Random scale: ±{p}%', {
                             p: Math.round(placement.sceneryScaleJitter * 100),
                           })}
                         </span>
@@ -863,7 +873,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       </label>
                       <label className="flex items-center justify-between gap-2">
                         <span className="text-[10px] text-zinc-400">
-                          {t('Angle jitter: ±{d}°', { d: placement.sceneryRotJitterDeg })}
+                          {t('Random angle: ±{d}°', { d: placement.sceneryRotJitterDeg })}
                         </span>
                         <input
                           type="range"
@@ -891,7 +901,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                           }
                           className="accent-emerald-400"
                         />
-                        <span>{t('Random horizontal mirror')}</span>
+                        <span>{t('Mirror some of them left to right')}</span>
                       </label>
                     </div>
                   )}
@@ -900,10 +910,10 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
             )}
 
             {activeTool === 'playtest' && (
-              <PanelCard title={t('Live Soldier Playtest')}>
+              <PanelCard title={t('Test with a soldier')}>
                 <div className="flex items-center gap-2 text-[11px] text-emerald-300">
                   <Gamepad2 className="w-4 h-4 shrink-0" />
-                  <span>{t('60 FPS Soldat movement, jetpack & polygon collision sandbox')}</span>
+                  <span>{t('The soldier moves as in the game: he runs, jumps, flies and is stopped by polygons')}</span>
                 </div>
 
                 <div className="bg-zinc-900/80 border border-zinc-800 rounded p-2 text-[10px] text-zinc-300 space-y-1">
@@ -911,14 +921,14 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     <strong className="text-zinc-100">A / D</strong> • {t('Run left / right')}
                   </div>
                   <div>
-                    <strong className="text-zinc-100">W / S</strong> • {t('Jump (higher without A or D) / Crouch')}
+                    <strong className="text-zinc-100">W / S</strong> • {t('Jump (higher without A or D) / crouch')}
                   </div>
                   <div>
                     <strong className="text-zinc-100">{t('Space / Shift')}</strong> • {t('Jetpack')}
                   </div>
                   <div>
-                    <strong className="text-zinc-100">{t('Click canvas')}</strong> •{' '}
-                    {t('Teleport soldier here')}
+                    <strong className="text-zinc-100">{t('Click the map')}</strong> •{' '}
+                    {t('Put the soldier here')}
                   </div>
                 </div>
 
@@ -953,7 +963,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     onChange={(e) => onChangePlaytestCarryingFlag(e.target.checked)}
                     className="accent-cyan-400"
                   />
-                  <span>{t('Carrying enemy flag (test flagger polys)')}</span>
+                  <span>{t('Carries the enemy flag (to test polygons for flag carriers)')}</span>
                 </label>
 
                 {playtest && (
@@ -982,13 +992,13 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   onClick={onRespawnPlaytest}
                   className="w-full py-1.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-100 text-[11px] font-semibold cursor-pointer"
                 >
-                  {t('Respawn Soldier [R]')}
+                  {t('Put the soldier at the start [R]')}
                 </button>
               </PanelCard>
             )}
 
             {activeTool === 'spawn' && (
-              <PanelCard title={t('Spawn / Item Placement')}>
+              <PanelCard title={t('Placing spawns and items')}>
                 <label className="space-y-1 block">
                   <span className="text-zinc-400 text-[11px]">{t('Object type (0–16)')}</span>
                   <select
@@ -1009,7 +1019,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
             )}
 
             {activeTool === 'collider' && (
-              <PanelCard title={t('Collider Placement')}>
+              <PanelCard title={t('Placing colliders')}>
                 <label className="flex items-center justify-between gap-2">
                   <span className="text-zinc-400 text-[11px]">{t('Default diameter')}</span>
                   <NumberInput
@@ -1029,7 +1039,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
             )}
 
             {activeTool === 'waypoint' && (
-              <PanelCard title={t('Waypoint Placement')}>
+              <PanelCard title={t('Placing bot waypoints')}>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1 block">
                     <span className="text-zinc-400 text-[11px]">{t('Bot path')}</span>
@@ -1067,16 +1077,18 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     </select>
                   </label>
                 </div>
+                <BotPathsButton paths={botPaths} points={map.waypoints.length}/>
               </PanelCard>
             )}
 
+            <GroupCard snapshot={snapshot} groups={groups}/>
             <PolygonInspector snapshot={snapshot} colors={colors} onCommitMutation={onCommitMutation} onPolygonDrawOrder={onPolygonDrawOrder}/>
             <SceneryInspector snapshot={snapshot} placement={placement} onChangePlacement={onChangePlacement}
               preferClassicBmp={preferClassicBmp} onPropDrawOrder={onPropDrawOrder} onCommitMutation={onCommitMutation}/>
             <EntityInspector snapshot={snapshot} onFocusBounds={onFocusBounds} onCommitMutation={onCommitMutation}/>
 
             {selectionSummary.bounds && (
-              <PanelCard title={t('Transform & Alignment')}>
+              <PanelCard title={t('Place and alignment')}>
                 {/* Exact position and size of the selection's box: typing moves / scales it (around its top-left) */}
                 <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-zinc-300 bg-zinc-900/60 rounded p-2">
                   {(
@@ -1193,7 +1205,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     }}
                     className="flex-1 py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
-                    {t('Rotate °')}
+                    {t('Turn °')}
                   </button>
                   <button
                     type="button"
@@ -1244,12 +1256,12 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   <div className="grid grid-cols-6 gap-1 pt-1 border-t border-zinc-800/80">
                     {(
                       [
-                        ['left', t('Align left'), <AlignStartVertical key="1" className="w-3.5 h-3.5" />],
-                        ['center_x', t('Align center X'), <AlignCenterVertical key="2" className="w-3.5 h-3.5" />],
-                        ['right', t('Align right'), <AlignEndVertical key="3" className="w-3.5 h-3.5" />],
-                        ['top', t('Align top'), <AlignStartHorizontal key="4" className="w-3.5 h-3.5" />],
-                        ['center_y', t('Align middle Y'), <AlignCenterHorizontal key="5" className="w-3.5 h-3.5" />],
-                        ['bottom', t('Align bottom'), <AlignEndHorizontal key="6" className="w-3.5 h-3.5" />],
+                        ['left', t('Align at the left'), <AlignStartVertical key="1" className="w-3.5 h-3.5" />],
+                        ['center_x', t('Centre sideways (X)'), <AlignCenterVertical key="2" className="w-3.5 h-3.5" />],
+                        ['right', t('Align at the right'), <AlignEndVertical key="3" className="w-3.5 h-3.5" />],
+                        ['top', t('Align at the top'), <AlignStartHorizontal key="4" className="w-3.5 h-3.5" />],
+                        ['center_y', t('Centre up and down (Y)'), <AlignCenterHorizontal key="5" className="w-3.5 h-3.5" />],
+                        ['bottom', t('Align at the bottom'), <AlignEndHorizontal key="6" className="w-3.5 h-3.5" />],
                       ] as const
                     ).map(([mode, title, icon]) => (
                       <button
@@ -1298,7 +1310,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 {/* Surface crust */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-zinc-300 font-medium">{t('Top Surface Crust')}</span>
+                    <span className="text-zinc-300 font-medium">{t('Top layer (grass, snow, ice)')}</span>
                     <span className="text-[10px] text-zinc-500">
                       {selectedPolys.length > 0 ? t('Selected') : t('Whole map')}
                     </span>
@@ -1346,7 +1358,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                 <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
                   <div className="text-[11px] text-zinc-300 font-medium flex items-center gap-1">
                     <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{t('3D Sun Relief & Subdivide')}</span>
+                    <span>{t('3D shading and dividing')}</span>
                   </div>
                   <label className="flex items-center justify-between gap-2">
                     <span className="text-[10px] text-zinc-400">
@@ -1386,7 +1398,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       }
                       className="py-1 px-2 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-100 text-[11px] font-semibold cursor-pointer"
                     >
-                      {t('Apply 3D Relief')}
+                      {t('Apply 3D shading')}
                     </button>
                     <button
                       type="button"
@@ -1394,7 +1406,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                       onClick={onSubdividePolygons}
                       className="py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] cursor-pointer"
                     >
-                      {t('Subdivide 1 → 4')}
+                      {t('Divide 1 → 4')}
                     </button>
                   </div>
                 </div>
@@ -1423,7 +1435,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                   <button
                     type="button"
                     onClick={() => setIslandSeed((s) => (s * 1664525 + 1013904223) % 99999)}
-                    title={t('Randomize rock seed')}
+                    title={t('Another random rock')}
                     className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
@@ -1517,7 +1529,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
         {activeTab === 'history' && (
           <div className="space-y-2">
             <div className="text-[11px] text-zinc-400">
-              {t('Click any step to jump backward or forward without losing history.')}
+              {t('Click any step to go back or forward to it. No step is lost.')}
             </div>
             <div className="max-h-[40vh] overflow-y-auto bg-zinc-950/80 border border-zinc-800 rounded-lg divide-y divide-zinc-800/70">
               <button
@@ -1529,7 +1541,7 @@ const EditorRightDockPanel: React.FC<EditorRightDockProps> = ({
                     : 'text-zinc-300 hover:bg-zinc-900'
                 }`}
               >
-                <span>{t('Initial opened state')}</span>
+                <span>{t('As opened')}</span>
                 <span className="font-mono text-[10px] text-zinc-500">#0</span>
               </button>
               {[...snapshot.undoStack, ...[...snapshot.redoStack].reverse()].map((entry, idx) => {

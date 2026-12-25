@@ -129,7 +129,7 @@ export function TunnelRunSplits({trial,reference,referenceKind='previous',onChoo
       {totalDelta!==undefined && <div className="flex items-baseline justify-between gap-1"><span>{t('Finish time change')}</span>
         <span className="font-mono text-zinc-200">{signed(totalDelta)}</span></div>}
     </div>}
-    {stopped && <SummaryLink row={stopped} label={trial.reason==='budget' ? t('Pilot reached the search limit here') : t('Pilot stopped here')}
+    {stopped && <SummaryLink row={stopped} label={trial.reason==='budget' ? t('The pilot ran out of attempts here') : t('Pilot stopped here')}
       value={stopped.time===undefined ? '—' : t('{s} s spent',{s:seconds.format(stopped.time/100)})} warning onChooseVariant={onChooseVariant}/>}
     {losses.length>0 && <SummaryLink row={losses[0]} label={t('Largest time loss')} value={signed(largestLoss)}
       tied={losses.length} warning onChooseVariant={onChooseVariant}/>}

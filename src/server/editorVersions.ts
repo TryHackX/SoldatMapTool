@@ -44,8 +44,9 @@ export class EditorVersions {
     return this.in(this.dirOf(file));
   }
 
-  /** Keeps the bytes `file` has at the moment. A state that is kept already moves to the front instead. */
-  public keep(file: string, bytes: Uint8Array, savedAt: number): void {
+  /** Keeps the bytes `file` has at the moment. A state that is kept already moves to the front instead.
+   * `needed` is a state that is about to be put back: it stays over the limits until `trim`. */
+  public keep(file: string, bytes: Uint8Array, savedAt: number, needed?: string): void {
     const dir = this.dirOf(file), known = this.in(dir), crc32 = soldatCrc32(bytes);
     const keptAt = Math.max(Date.now(), (known[0]?.keptAt ?? 0) + 1);
     const target = path.join(dir, `${keptAt}-${Math.round(savedAt)}-${(crc32 >>> 0).toString(16)}.pms`);
@@ -56,18 +57,23 @@ export class EditorVersions {
       writeFileAtomic(path.join(dir, MAP), Buffer.from(JSON.stringify({ file })));
       writeFileAtomic(target, bytes);
     }
-    for (const old of this.in(dir).slice(this.limit.perMap)) fs.rmSync(old.path, { force: true });
-    this.tidy(target);
+    this.trim(file, needed);
+    this.tidy(target, needed);
+  }
+
+  /** Over the limit for one map the oldest go. */
+  public trim(file: string, needed?: string): void {
+    for (const old of this.of(file).slice(this.limit.perMap)) if (old.id !== needed) fs.rmSync(old.path, { force: true });
   }
 
   /** Over the limit for all maps the state that was replaced first goes first, never the one kept just now. */
-  private tidy(newest: string): void {
+  private tidy(newest: string, needed?: string): void {
     const dirs = fs.readdirSync(this.folder).map((name) => path.join(this.folder, name));
     const all = dirs.flatMap((dir) => this.in(dir)).map((version) => ({ ...version, size: fs.statSync(version.path).size }));
     let room = this.limit.bytes - all.reduce((sum, { size }) => sum + size, 0);
     for (const old of all.sort((a, b) => a.keptAt - b.keptAt)) {
       if (room >= 0) break;
-      if (old.path === newest) continue;
+      if (old.path === newest || old.id === needed) continue;
       fs.rmSync(old.path, { force: true });
       room += old.size;
     }
@@ -84,15 +90,19 @@ export class EditorVersions {
     }
   }
 
-  /** A map file has another name: its earlier states go with it. */
+  /** A map file has another name: its earlier states go with it. Those of the map that had this name before go to the name
+   * that is free, so they are not taken for states of this map, and undoing the renaming gives both back what is theirs. */
   public renamed(from: string, to: string): void {
-    const old = this.dirOf(from), dir = this.dirOf(to), versions = this.in(old);
-    if (!versions.length) return;
-    fs.mkdirSync(dir, { recursive: true });
-    writeFileAtomic(path.join(dir, MAP), Buffer.from(JSON.stringify({ file: to })));
-    if (dir === old) return;
-    for (const version of versions) fs.renameSync(version.path, path.join(dir, path.basename(version.path)));
-    fs.rmSync(old, { recursive: true, force: true });
-    for (const extra of this.in(dir).slice(this.limit.perMap)) fs.rmSync(extra.path, { force: true });
+    const old = this.dirOf(from), dir = this.dirOf(to);
+    const move = (versions: KeptVersion[], target: string, file: string) => {
+      if (!versions.length) return;
+      fs.mkdirSync(target, { recursive: true });
+      writeFileAtomic(path.join(target, MAP), Buffer.from(JSON.stringify({ file })));
+      for (const version of versions) fs.renameSync(version.path, path.join(target, path.basename(version.path)));
+    };
+    const own = this.in(old), others = dir === old ? [] : this.in(dir);
+    move(own, dir, to);
+    move(others, old, from);
+    for (const folder of [old, dir]) if (!this.in(folder).length) fs.rmSync(folder, { recursive: true, force: true });
   }
 }

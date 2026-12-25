@@ -265,6 +265,12 @@ test('the ghost of the stamp lies where a press puts it', () => {
   assert.equal(stampGhosts(null, null, 'scenery', placement, size).ghostPropQuad, null);
 });
 
+test('a stamped picture goes by the name the map has for it', () => {
+  const placement = { ...DEFAULT_PLACEMENT_SETTINGS, sceneryFilename: 'Plank.PNG' };
+  const { scenery, props } = putStamp(mapOf({}), placement, { w: 30, h: 10 }, { x: 0, y: 0 });
+  assert.deepEqual([scenery.map(s => s.filename), props[0].style], [['plank.png'], 1]);
+});
+
 test('the brush for types gives each polygon it passes the type, a quick stroke leaves none out, and a stroke is one step', async t => {
   const strip = Array.from({ length: 6 }, (_, i) => triangle([i * 100, 0], [i * 100 + 90, 0], [i * 100, 90]));
   const behind = triangle([-50, -50], [700, -50], [-50, 700]);

@@ -147,15 +147,15 @@ export function usePicture(dir:string,item:VisualItem|PictureFile,barred:boolean
   })!;
   undo=[...state.rows.values()].flatMap(({name,size,mtime,stored})=>{
     const old=before!.rows.get(name);
-    return old?.stored===stored&&old.size===size&&old.mtime===mtime?[]:[old?{name,size:old.size,mtime:old.mtime,stored:old.stored}:{name,size,mtime,stored:null}];
+    return old?.stored===stored&&old.size===size&&old.mtime===mtime?[]:[old?{name,size:old.size,mtime:old.mtime,stored:old.stored,made:stored}:{name,size,mtime,stored:null,made:stored}];
   });
   return {state,undo};
 }
 /** Put reviews back as they were before `usePicture`. Nothing is done when one of them has been changed since. */
-export function restoreReviews(dir:string,reviews:ReviewBefore[],usage:'auto'|'manual'):LabelState|undefined{
+export function restoreReviews(dir:string,reviews:ReviewBefore[]):LabelState|undefined{
   let changed=false;
   const state=change(dir,undefined,(db,now)=>{
-    changed=reviews.some(({name})=>(now.rows.get(name)?.review.usage==='auto')!==(usage==='auto'));
+    changed=reviews.some(({name,made})=>now.rows.get(name)?.stored!==made);
     if(changed)return false;
     for(const review of reviews)if(review.stored===null)dropRow(db,review.name);else putRow(db,review,review.stored);
     return true;

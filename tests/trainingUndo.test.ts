@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
-import { clearAssignments, followInHistory, lastAssignment, rememberAssignment, undoAssignment } from '../src/server/trainingUndo';
+import { clearAssignments, followInHistory, HISTORY_STEPS, lastAssignment, rememberAssignment, undoAssignment } from '../src/server/trainingUndo';
 
 type Change = Parameters<typeof rememberAssignment>[2][number];
 const label = (id: string, categoryId: number | null, rating: number | null = null) =>
@@ -185,10 +185,10 @@ test('undoing a reapplication restores the stale fingerprint and participates in
   assert.equal(lastAssignment(db, present)?.revision, 2);
 });
 
-test('only the last 32 actual assignments are retained', t => {
-  const db = fixture(t);
-  for (let i=1; i<=40; i++) apply(db, i*10, {after: label('m'+i, 4)});
-  for (let i=40; i>=9; i--) assert.deepEqual(undoAssignment(db, i*10, present), done(1));
+test('a thousand assignments can be taken back one after another, and those before them are forgotten', t => {
+  const db = fixture(t), last = HISTORY_STEPS + 8;
+  for (let i=1; i<=last; i++) apply(db, i*10, {after: label('m'+i, 4)});
+  for (let i=last; i>=9; i--) assert.deepEqual(undoAssignment(db, i*10, present), done(1));
   assert.equal(lastAssignment(db, present), undefined);
   assert.deepEqual(read(db, 'm8'), label('m8', 4));
 });

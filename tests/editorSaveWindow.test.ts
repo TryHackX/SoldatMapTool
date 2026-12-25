@@ -15,7 +15,7 @@ async function sentence(records?: CarriedRecords, more: Partial<EditorSaveRespon
   const { box, close } = await render(createElement(EditorSaveModal, { open: true, leaveAfterSave: false, onClose() {}, onSave: async () => saved,
     snapshot: { currentBaseName: 'ctf_x', sourceBaseName: 'ctf_x', map: { scenery: [] } } as never }));
   await settle(200);
-  get('dialog', 'Save Map (.pms)');
+  get('dialog', 'Save map (.pms)');
   await click(get('button', 'Save .pms'));
   const result = get('button', 'Show in folder').parentElement!.parentElement!;
   assert.match(box.textContent!, /Saved ctf_x\.pms/);

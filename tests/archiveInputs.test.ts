@@ -6,7 +6,7 @@ import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import AdmZip from 'adm-zip';
-import { classifyArchivePath, scanArchiveInputs, type ArchiveInputIssue } from '../src/server/archiveInputs';
+import { classifyArchivePath, scanArchiveInputs, ScanLimit, type ArchiveInputIssue } from '../src/server/archiveInputs';
 import { scanInstalledMaps } from '../src/server/archiveInstalledMaps';
 import { withZipMembers } from '../src/server/archiveZipReader';
 import { PYTHON } from '../src/server/platform';
@@ -45,8 +45,8 @@ test('intake reports corrupt and unsafe members, missing RAR parts, and continue
   const issues:ArchiveInputIssue[]=[], names:string[]=[];
   await scanArchiveInputs(dir,{onEntry:async e=>{names.push((await e.read()).toString());},onIssue:i=>issues.push(i)});
   assert.deepEqual(names,['good']);assert.equal(issues.length,3);
-  assert.ok(issues.some(i=>i.reason.includes('Unsafe archive member path')));
-  assert.ok(issues.some(i=>i.reason.includes('archive volume')));
+  assert.ok(issues.some(i=>i.reason.includes('A file of the archive has an unsafe path')));
+  assert.ok(issues.some(i=>i.reason.includes('A part of the archive is missing')));
 });
 test('original and case-colliding ZIP entries are located by central record including exact repeated names',async t=>{
   const dir=await temporary(t);
@@ -62,13 +62,13 @@ test('corrupt ZIP CRC is attributed to a member and consumer failures abort the 
   const central=source.indexOf(Buffer.from([0x50,0x4b,1,2])); source.writeUInt32LE(0,central+16);
   await fs.writeFile(path.join(dir,'broken.zip'),source);
   const issues:ArchiveInputIssue[]=[];await scanArchiveInputs(dir,{onEntry:async e=>{await e.read();},onIssue:i=>issues.push(i)});
-  assert.ok(issues.some(i=>i.path==='broken.zip!/good.pms'&&i.reason.includes('CRC')));
+  assert.ok(issues.some(i=>i.path==='broken.zip!/good.pms'&&i.reason.includes('the content of a file is not right')));
   await assert.rejects(scanArchiveInputs(dir,{onEntry:()=>{throw Error('full output disk');}}),/full output disk/);
 });
 test('ZIP reader rejects reused local offsets',async()=>{
   const source=zip({'a.pms':'one','b.pms':'two'}),sig=Buffer.from([0x50,0x4b,1,2]);
   const first=source.indexOf(sig),second=source.indexOf(sig,first+1);source.writeUInt32LE(source.readUInt32LE(first+42),second+42);
-  await assert.rejects(withZipMembers(source,async()=>{}),/Overlapping/);
+  await assert.rejects(withZipMembers(source,async()=>{}),/two of its files overlap/);
 });
 test('ZIP edition dates prefer the precise UTC NTFS modification time over the DOS clock',async()=>{
   const z=new AdmZip();
@@ -98,7 +98,7 @@ test('a game map saved during the scan is read a second time; only one that neve
   };
   await scanInstalledMaps(dir,accept,i=>issues.push(i));
   assert.deepEqual(read,{'good.pms':'good.pms','saved.pms':'saved.pms!!!'});
-  assert.deepEqual(issues,[{path:'@installed/maps/busy.pms',reason:'Source changed during scan'}]);
+  assert.deepEqual(issues,[{path:'@installed/maps/busy.pms',reason:'The file changed while it was read'}]);
   // An error of the work with a file is no error of the file.
   await assert.rejects(scanInstalledMaps(dir,async()=>{throw Error('The disk is full');},i=>issues.push(i)),/The disk is full/);
   assert.equal(issues.length,1);
@@ -148,4 +148,13 @@ test('a RAR in two volumes gives a file that goes over both, and a damaged file 
   const broken=await read(dir);
   assert.ok(broken.issues.length>0);assert.ok(!('set.part1.rar!/maps/two.pms' in broken.found));
   assert.ok('set.part1.rar!/maps/one.pms' in broken.found);
+});
+
+test('a scan for a pack ends when it holds more files or bytes than a pack may have',async t=>{
+  const dir=await temporary(t);
+  await fs.writeFile(path.join(dir,'a.zip'),zip({'one.pms':'1'.repeat(600),'two.pms':'2'.repeat(600),'three.pms':'3'}));
+  const read=(limits:object)=>scanArchiveInputs(dir,{onEntry:async e=>{await e.read();},...limits});
+  assert.equal((await read({maxFiles:10,maxBytes:5000})).entries,3);
+  await assert.rejects(read({maxBytes:1000}),ScanLimit);
+  await assert.rejects(read({maxFiles:2}),ScanLimit);
 });

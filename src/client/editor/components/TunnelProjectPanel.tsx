@@ -144,7 +144,7 @@ function Coordinate({ axis, value, onChange }: { axis: 'X' | 'Y'; value: number;
   }, [value]);
   return <label className="flex items-center gap-1.5">
     <span aria-hidden="true" className="font-mono text-zinc-400">{axis}</span>
-    <input type="number" step="any" value={text} aria-label={t('Bend coordinate {axis}', {axis})}
+    <input type="number" step="any" value={text} aria-label={t('{axis} of the bend', {axis})}
       className={inputStyle + ' min-w-0 font-mono'}
       onChange={e => {
         setText(e.target.value);
@@ -178,7 +178,7 @@ function GeneratorSettings({ project }: { project: TunnelProject }) {
     [t('Rock palette'), t(TUNNEL_PALETTES[s.palette].label)],
     [t('Rock roughness'), s.roughness + '%'],
     [t('Deadly terrain'), s.deadly + '%'],
-    [t('Hurting terrain'), s.hurt + '%'],
+    [t('Terrain that hurts'), s.hurt + '%'],
     [t('Bounce surfaces'), s.bounce + '%'],
   ];
   return <details className="rounded-md border border-zinc-800 px-2.5 py-2">
@@ -193,8 +193,8 @@ function GeneratorSettings({ project }: { project: TunnelProject }) {
       {enabledFeatures.length ? enabledFeatures.join(', ') : t('No additional terrain features')}
     </p>
     <p className="mt-2 text-[11px] text-zinc-400">{s.profile
-      ? t('Jump profile from {n} local maps.', { n: s.profile.measuredMaps })
-      : t('Built-in jump profile.')}</p>
+      ? t('Jumps measured on {n} of your maps.', { n: s.profile.measuredMaps })
+      : t('Jumps that come with the program.')}</p>
   </details>;
 }
 
@@ -211,7 +211,7 @@ export function TunnelProjectPanel(props: TunnelProjectPanelProps) {
     section.landingHeight !== landingHeight || props.landingReach!==(section.landingReach ?? 0) || section.bounce !== bounce);
   const canApply = !locked && pending && preview?.ok === true;
   const errors = {
-    manual: 'This section contains a manually edited or missing polygon. Undo that edit or choose another section.',
+    manual: 'A polygon of this section was changed or deleted by hand. Undo that or choose another section.',
     clearance: widthChanged ? 'The walls would fold or obstruct the passage. Try a smaller width change.' : 'The change leaves too little clearance. Move the bend closer or lower the landing.',
     neighbour: 'This would cut into a neighbouring stretch of tunnel. Reduce the chamber width.',
     invalid: 'The section cannot be rebuilt at this position. Try a smaller change.',
@@ -259,7 +259,7 @@ export function TunnelProjectPanel(props: TunnelProjectPanelProps) {
           <output className="font-mono text-cyan-200">{landingHeight > 0 ? '+' : ''}{numberFormat.format(landingHeight)}</output></span>
         <input type="range" min={-30} max={30} step={1} value={landingHeight} aria-label={t('Landing height offset')}
           onChange={e => onChange({landingHeight:e.target.valueAsNumber})} className="block w-full accent-cyan-400"/>
-        <span className="block text-[11px] text-zinc-400">{t('Positive values raise the landing in map units.')}</span>
+        <span className="block text-[11px] text-zinc-400">{t('A number above zero raises the landing, in map units.')}</span>
       </label>
       <label className="block space-y-1.5">
         <span className="flex justify-between gap-2">{t('Landing edge extension')}<output className="font-mono text-cyan-200">{props.landingReach ?? 0} u</output></span>

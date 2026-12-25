@@ -170,7 +170,7 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
   async function check(){
     reset();setBusy('check');
     try { setReport(await inspect({...target,...choices})); }
-    catch {setError(t('Could not check the list. Try again after scanning the library.'));}
+    catch {setError(t('Could not check the list. Try again when the library has been read.'));}
     finally {setBusy(undefined);}
   }
   const changed=report&&report.revision!==revision;
@@ -246,7 +246,7 @@ export function TrainingRatingList({revision,disabled,inspect,categories,initial
             {[false,true].map(batch=><button key={String(batch)} type="button" aria-pressed={shared===batch}
               className={'rounded-md px-2 py-2 font-semibold '+(shared===batch?'bg-cyan-300/15 text-cyan-200':'text-zinc-400 hover:text-white')}
               onClick={()=>{if(shared!==batch){reset();setShared(batch);setOverwrite(false);}}}>
-              {t(batch?'Shared rating':'Rate individually')}
+              {t(batch?'One rating for all':'Rate individually')}
             </button>)}
           </div>
           {shared?<div className="flex flex-wrap items-center gap-x-3 gap-y-1">

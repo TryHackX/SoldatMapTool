@@ -25,13 +25,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parsePmsFull, serializePms } from '../../../src/shared/pmsParser';
-import { assembleMap, type DrawnMap } from '../../../src/shared/mapgen/assemble';
-import { MAP_AI_LAYOUT_CELLS, mapAiFineness, validMapAiDetail, type MapAiLayoutDetail } from '../../../src/shared/mapgen/api';
-import { imageSize } from '../../../src/server/mapAi';
+import type { DrawnMap } from '../../../src/shared/mapgen/assemble';
+import { MAP_AI_LAYOUT_CELLS, validMapAiDetail, type MapAiLayoutDetail } from '../../../src/shared/mapgen/api';
 import { pictureOpacity, writeExample, type Opacity } from '../../../src/server/mapAiExample';
-import { artworkStem, barredArtwork } from '../../../src/server/sceneryLabels';
+import { barredArtwork } from '../../../src/server/sceneryLabels';
 import { PYTHON } from '../../../src/server/platform';
-import { ArtLibrary, renderMapImage, writeSheet } from './render-map';
+import { ArtLibrary, assembleDrawing, renderMapImage, writeSheet } from './render-map';
 
 const args=process.argv.slice(2);
 const flag=(name:string,fallback?:string)=>{const i=args.indexOf(name);return i>=0?args[i+1]:fallback;};
@@ -83,14 +82,8 @@ const drawn:(Omit<DrawnMap,'planes'>&{planes:string;index:number;name?:string})[
   JSON.parse(fs.readFileSync(ready??path.join(out,id+'.json'),'utf8'));
 const tiles=[];
 for(const item of drawn){
-  const bytes=fs.readFileSync(item.planes);
   const started=Date.now();
-  const {map,report}=assembleMap({...item,planes:new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.length)},{
-    ...mapAiFineness(detail),
-    pictureSize:file=>{const hit=art.resolver.findBestRenderFile('scenery-gfx',file);return hit?imageSize(hit.fullPath):undefined;},
-    barred:file=>barred.has(artworkStem(file)),
-    hasTexture:name=>{const hit=art.resolver.findBestRenderFile('textures',name);
-      return !!hit&&path.parse(hit.diskName).name.toLowerCase()===path.parse(name).name.toLowerCase();}});
+  const {map,report}=assembleDrawing(item,art,barred,detail);
   // Two maps of one name (from two library folders, reconstruct.py) each keep their own file.
   const shared=item.name!=null&&drawn.some(other=>other!==item&&other.name===item.name);
   const file=path.join(out,(item.name==null?id+'-'+item.index:shared?item.name+'-'+item.index:item.name)+'.pms');

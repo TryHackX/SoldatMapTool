@@ -567,7 +567,6 @@ test('a map with the ground of an excluded one waits for a decision until he has
   const {maps,page,edit} = await fixture(t,undefined,()=>removed);
   const initial = await page();
   const [climb,exclude] = ['climb','exclude'].map(mode => initial.categories.find(c => c.mode===mode && c.builtIn)!.id);
-  assert.equal(initial.excludedCopies,0);
   for (const i of [0,1,2,3,4]) maps[i].ground='64/a';
   // One he rated (its file is there under a second name), one he put into a category, one he has not looked at.
   Object.assign(maps[4],{crc32:maps[1].crc32,fileSize:maps[1].fileSize});
@@ -576,9 +575,9 @@ test('a map with the ground of an excluded one waits for a decision until he has
   now = await edit(now.revision,{kind:'assign',categoryId:exclude,target:[maps[0]]});
   assert.deepEqual(now.copies?.map(c=>c.id),[maps[3].id]);
   const waiting = await page({excludedCopies:true});
-  assert.deepEqual([waiting.items.map(m=>[m.id,m.excludedCopy]),waiting.excludedCopies],[[[maps[3].id,true]],1]);
+  assert.deepEqual(waiting.items.map(m=>[m.id,m.excludedCopy]),[[maps[3].id,{name:maps[0].baseName,pairs:[[auditKey(maps[0]),auditKey(maps[3])]]}]]);
   now = await edit(now.revision,{kind:'assign',categoryId:exclude,target:now.copies!});
-  assert.deepEqual([now.copies,(await page()).excludedCopies],[undefined,0]);
+  assert.deepEqual([now.copies,(await page({excludedCopies:true})).total],[undefined,0]);
   // Most excluded maps were deleted afterwards: the list of deleted maps knows their ground.
   const gone = {...maps[0]};
   maps.splice(0,1);

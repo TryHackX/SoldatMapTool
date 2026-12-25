@@ -7,11 +7,11 @@ import { EDITOR_TOOLS } from './EditorToolRail';
 
 const GROUPS: ReadonlyArray<{ titleEn: string; rows: ReadonlyArray<[string, string]> }> = [
   {
-    titleEn: 'File & history',
+    titleEn: 'File and history',
     rows: [
       ['Ctrl+S', 'Save the project or current PMS map'],
       ['Ctrl+Shift+S', 'Export .pms'],
-      ['Ctrl+Z / Ctrl+Y', 'Undo / Redo'],
+      ['Ctrl+Z / Ctrl+Y', 'Undo / redo'],
       ['Ctrl+K', 'Command palette'],
       ['?  /  F1', 'This list'],
     ],
@@ -26,8 +26,9 @@ const GROUPS: ReadonlyArray<{ titleEn: string; rows: ReadonlyArray<[string, stri
       ['Ctrl+A', 'Select all'],
       ['Ctrl+Shift+A', 'Select similar (same image, type, path…)'],
       ['Ctrl+I', 'Invert selection'],
+      ['Double-click', 'Into a group, to its single objects'],
       ['Backspace', 'Remove last drawing point'],
-      ['Esc', 'Take back a drag, cancel the drawing or clear the selection'],
+      ['Esc', 'Take back a drag, cancel the drawing, leave the group or clear the selection'],
     ],
   },
   {
@@ -36,11 +37,14 @@ const GROUPS: ReadonlyArray<{ titleEn: string; rows: ReadonlyArray<[string, stri
       ['Arrows (Shift)', 'Nudge by 1 unit (by the grid size)'],
       ['Ctrl+C / Ctrl+V', 'Copy / paste (also between maps)'],
       ['Ctrl+D', 'Duplicate'],
+      ['Ctrl+G', 'Make a group of the selected objects'],
+      ['Ctrl+Shift+G', 'Take the group apart'],
       ['Delete', 'Delete'],
       ['[ / ]', 'Smaller / larger (brush radius with the brush tools)'],
       ['; / \'', 'Turn 15° left / right'],
       ['PgUp / PgDn (Shift)', 'Draw order one step (to the front / back)'],
       ['Alt+Wheel', 'Scale sceneries (Alt+Shift+Wheel: turn)'],
+      ['1–9 / 0', 'In "Draw a part again": a drawing / the map as it is'],
     ],
   },
   {

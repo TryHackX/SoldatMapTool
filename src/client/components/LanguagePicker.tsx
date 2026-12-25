@@ -38,7 +38,7 @@ export function LanguagePicker({ disabled, beforeChange = change => change() }: 
         ))}
         <a href="/admin#languages" target="_blank" rel="noopener" className="text-cyan-300 hover:underline">{t('Add a language or correct texts')} ↗</a>
       </div>
-      <p className="mt-1 text-[11px] text-zinc-500">{t('Changing the language reloads the app.')}</p>
+      <p className="mt-1 text-[11px] text-zinc-500">{t('Changing the language loads the page again.')}</p>
     </div>
   );
 }

@@ -12,7 +12,8 @@ import { ServerMaps } from '../src/server/serverMaps';
 import { serverMapsRouter } from '../src/server/serverMapsRouter';
 import { openStore, storeFile } from '../src/server/trainingStore';
 import type { ExtraMapSource, OptimizeMapOptions } from '../src/shared/apiTypes';
-import { parsePmsFull, serializePms, type PmsMapData } from '../src/shared/pmsParser';
+import { repairFaults } from '../src/shared/mapFaults';
+import { isBottomless, parsePmsFull, serializePms, type PmsMapData } from '../src/shared/pmsParser';
 import type { ServerMap, ServerMapsAdded, ServerPack } from '../src/shared/serverMaps';
 import { buildSyntheticPms } from './helpers';
 import { openScanner, soldatFolder } from './scratch';
@@ -24,6 +25,8 @@ function filesOf(folder: string): Record<string, string> {
     .map(entry => path.join(entry.parentPath, entry.name)).sort().map(file => [path.relative(folder, file).replace(/\\/g, '/'), fs.readFileSync(file, 'base64')]));
 }
 
+/** A map as the editor saves it, with its collision grid */
+const solidPms = (map: Parameters<typeof buildSyntheticPms>[0]) => repairFaults(buildSyntheticPms(map), ['walls']);
 const changed = (bytes: Uint8Array, work: (map: PmsMapData) => void) => { const map = parsePmsFull(bytes); work(map); return serializePms(map); };
 const picture = (width: number, height: number) => sharp({ create: { width, height, channels: 4, background: '#407020' } }).png().toBuffer();
 
@@ -57,15 +60,15 @@ async function open(t: TestContext, maps: Record<string, Uint8Array>, sources: E
 }
 
 test('ticked maps become one pack: repaired copies get a name of their own, good maps stay byte for byte, one that fails stops nobody', async t => {
-  const good = buildSyntheticPms({ props: 2, scenery: ['tree.png'], propSizes: Array(2).fill({ width: 32, height: 16 }), title: 'good' });
+  const good = solidPms({ props: 2, scenery: ['tree.png'], propSizes: Array(2).fill({ width: 32, height: 16 }), title: 'good' });
   const env = await open(t, {
     ctf_good: good,
     // The picture is 37 x 20, the map says a power of two that has other proportions
-    ctf_sizes: buildSyntheticPms({ props: 1, scenery: ['bush.png'], propSizes: [{ width: 32, height: 16 }], title: 'sizes' }),
-    ctf_missing: buildSyntheticPms({ props: 4, scenery: ['tree.png', 'gone.png', 'rock.png'], propSizes: Array(4).fill({ width: 32, height: 16 }) }),
-    ctf_letters: buildSyntheticPms({ props: 1, scenery: ['TREE.png'], propSizes: [{ width: 32, height: 16 }], title: 'letters' }),
-    ctf_full: buildSyntheticPms({ props: 501, scenery: ['tree.png'], propSizes: Array(501).fill({ width: 32, height: 16 }), title: 'full' }),
-    ctf_hidden: changed(buildSyntheticPms({ props: 501, scenery: ['tree.png'], propSizes: Array(501).fill({ width: 32, height: 16 }) }),
+    ctf_sizes: solidPms({ props: 1, scenery: ['bush.png'], propSizes: [{ width: 32, height: 16 }], title: 'sizes' }),
+    ctf_missing: solidPms({ props: 4, scenery: ['tree.png', 'gone.png', 'rock.png'], propSizes: Array(4).fill({ width: 32, height: 16 }) }),
+    ctf_letters: solidPms({ props: 1, scenery: ['TREE.png'], propSizes: [{ width: 32, height: 16 }], title: 'letters' }),
+    ctf_full: solidPms({ props: 501, scenery: ['tree.png'], propSizes: Array(501).fill({ width: 32, height: 16 }), title: 'full' }),
+    ctf_hidden: changed(solidPms({ props: 501, scenery: ['tree.png'], propSizes: Array(501).fill({ width: 32, height: 16 }) }),
       map => { for (const prop of map.props.slice(0, 40)) { prop.active = false; prop.raw = undefined; } }),
     ctf_broken: good.slice(0, 90),
   });
@@ -81,7 +84,7 @@ test('ticked maps become one pack: repaired copies get a name of their own, good
   assert.deepEqual(seen('ctf_missing'), ['repaired', 'ctf_missing_f.pms', '1 missing picture found under another ending: rock.png → rock.bmp',
     '1 missing picture taken out with its objects: gone.png × 1']);
   assert.deepEqual(seen('ctf_letters'), ['fine', 'ctf_letters.pms', '1 file gets the letter case this map uses, for servers on Linux']);
-  assert.deepEqual(seen('ctf_full'), ['left-out', undefined, 'The game does not load the map, it has too much of: Sceneries (props) 501 > 500. Merging the layers would help.']);
+  assert.deepEqual(seen('ctf_full'), ['left-out', undefined, 'The game does not load the map, it has too much of: Sceneries placed 501 > 500. Merging the layers would help.']);
   assert.deepEqual(seen('ctf_hidden').slice(0, 3), ['repaired', 'ctf_hidden_f.pms', '40 switched-off objects taken out, so that the map fits the limits of the game']);
   assert.deepEqual(seen('ctf_broken'), ['left-out', undefined, 'The file is damaged: Truncated PMS file: sector table runs past end of file']);
   assert.deepEqual(seen('ctf_nowhere'), ['left-out', undefined, 'The map is no longer in the library.']);
@@ -111,10 +114,23 @@ test('ticked maps become one pack: repaired copies get a name of their own, good
   assert.equal((await env.ask<{ error: string }>(`/${id}/library`)).status, 404);
 });
 
+test('a map saved without its collision grid gets one in the pack, the original stays', async t => {
+  const sizes = Array(2).fill({ width: 32, height: 16 });
+  const env = await open(t, { ctf_air: buildSyntheticPms({ props: 2, scenery: ['tree.png'], propSizes: sizes }), ctf_solid: solidPms({ props: 2, scenery: ['tree.png'], propSizes: sizes, title: 'solid' }) });
+  const before = filesOf(env.root), { id } = await env.start(), [air, solid] = await env.prepare(id, ['ctf_air', 'ctf_solid']);
+  assert.deepEqual([air.state, air.fileName, air.done], ['repaired', 'ctf_air_f.pms', ['Nothing was solid: players fell through the whole map. The copy has solid ground.']]);
+  assert.deepEqual([solid.state, solid.done], ['fine', []]);
+  const { body: pack } = await env.ask<ServerPack>(`/${id}/pack`, { packName: 'Air' });
+  const copy = parsePmsFull(new AdmZip(pack.outputPath).readFile('maps/ctf_air_f.pms')!);
+  assert.equal(isBottomless(copy), false);
+  assert.ok(copy.sectorsPolys!.some(cell => cell.includes(1)));
+  assert.deepEqual(filesOf(env.root), before);
+});
+
 test('the repaired maps go into the library by an extra step: beside the original, with its category, and never over another file', async t => {
-  const missing = (title: string) => buildSyntheticPms({ props: 2, scenery: ['tree.png', 'gone.png'], propSizes: Array(2).fill({ width: 32, height: 16 }), title });
-  const env = await open(t, { ctf_a: missing('a'), ctf_b: missing('b'), ctf_b_f: buildSyntheticPms({ title: 'another map' }), ctf_c: missing('c'),
-    ctf_fine: buildSyntheticPms({ props: 1, scenery: ['tree.png'], propSizes: [{ width: 32, height: 16 }] }) });
+  const missing = (title: string) => solidPms({ props: 2, scenery: ['tree.png', 'gone.png'], propSizes: Array(2).fill({ width: 32, height: 16 }), title });
+  const env = await open(t, { ctf_a: missing('a'), ctf_b: missing('b'), ctf_b_f: solidPms({ title: 'another map' }), ctf_c: missing('c'),
+    ctf_fine: solidPms({ props: 1, scenery: ['tree.png'], propSizes: [{ width: 32, height: 16 }] }) });
   const { crc32, fileSize } = env.scanner.getMapEntry('ctf_a')!, db = openStore(env.generatorDir);
   db.prepare('INSERT INTO training_source(id,crc32,fileSize,categoryId,rating) VALUES(?,?,?,?,?)').run('ctf_a', crc32, fileSize, 1, 5);
   db.close();
@@ -143,8 +159,8 @@ const MERGE: OptimizeMapOptions = { mergeBack: true, mergeMid: true, mergeFront:
 
 test('merged layers go into the pack under names no other map uses, and nothing is noted about them before they are in the library', async t => {
   const env = await open(t, {
-    ctf_m: buildSyntheticPms({ props: 6, scenery: ['tree.png'], propSizes: Array(6).fill({ width: 32, height: 16 }), title: 'm' }),
-    ctf_m_o: buildSyntheticPms({ props: 1, scenery: ['ctf_m_o_b1.png'] }),
+    ctf_m: solidPms({ props: 6, scenery: ['tree.png'], propSizes: Array(6).fill({ width: 32, height: 16 }), title: 'm' }),
+    ctf_m_o: solidPms({ props: 1, scenery: ['ctf_m_o_b1.png'] }),
   });
   fs.writeFileSync(path.join(env.root, 'scenery-gfx', 'ctf_m_o_b1.png'), 'the layer of the map that is there');
   const { crc32, fileSize } = env.scanner.getMapEntry('ctf_m')!, db = openStore(env.generatorDir);
@@ -176,6 +192,10 @@ test('merged layers go into the pack under names no other map uses, and nothing 
   const store = openStore(env.generatorDir);
   assert.equal(store.prepare("SELECT COUNT(*) n FROM training_source WHERE id='ctf_m_2_o' AND categoryId=(SELECT id FROM training_category WHERE mode='exclude')").get()!.n, 1);
   store.close();
+  // The same merging once more gives the map that is there and no third version
+  const again = await env.start(), merged = path.join(again.folder, 'merged', '0');
+  fs.cpSync(path.join(folder, 'merged', '0'), merged, { recursive: true });
+  assert.equal((await env.prepare(again.id, [{ id: 'ctf_m', merged: '0' }]))[0].fileName, 'ctf_m_2_o.pms');
   // Merging that failed does not cost the map
   const next = await env.start();
   const [plain] = await env.prepare(next.id, [{ id: 'ctf_m', notMerged: 'the graphics card went away' }]);
@@ -183,7 +203,7 @@ test('merged layers go into the pack under names no other map uses, and nothing 
 });
 
 test('two maps with one name both get into the pack, the same map twice only once', async t => {
-  const bytes = (title: string) => buildSyntheticPms({ props: 1, scenery: ['tree.png'], propSizes: [{ width: 32, height: 16 }], title });
+  const bytes = (title: string) => solidPms({ props: 1, scenery: ['tree.png'], propSizes: [{ width: 32, height: 16 }], title });
   const { base } = soldatFolder('sms-server-sources-'), folder = (name: string, title: string) => {
     fs.mkdirSync(path.join(base, name, 'maps'), { recursive: true });
     fs.writeFileSync(path.join(base, name, 'maps', 'ctf_x.pms'), bytes(title));
@@ -199,8 +219,17 @@ test('two maps with one name both get into the pack, the same map twice only onc
   assert.deepEqual(new AdmZip(pack.outputPath).readFile('maps/ctf_x_2.pms'), Buffer.from(bytes('two')));
 });
 
+test('pictures taken out while a map folder cannot be read come with a warning', async t => {
+  const away = path.join(soldatFolder('sms-server-away-').base, 'unplugged', 'maps');
+  const env = await open(t, { ctf_a: solidPms({ props: 2, scenery: ['tree.png', 'gone.png'], propSizes: Array(2).fill({ width: 32, height: 16 }) }) },
+    [{ id: 'usb', label: 'usb', path: away, enabled: true, recursive: true }]);
+  const [line] = await env.prepare((await env.start()).id, ['ctf_a']);
+  assert.equal(line.state, 'repaired');
+  assert.deepEqual(line.notes, [`These map folders cannot be read now: ${away}. If the missing pictures lie there, connect the drive and make the pack again.`]);
+});
+
 test('a run that is cancelled leaves nothing behind, neither while the pack is written nor after the program was closed', async t => {
-  const env = await open(t, { ctf_a: buildSyntheticPms({ props: 1, scenery: ['tree.png'], propSizes: [{ width: 32, height: 16 }] }) });
+  const env = await open(t, { ctf_a: solidPms({ props: 1, scenery: ['tree.png'], propSizes: [{ width: 32, height: 16 }] }) });
   // A picture that takes a while to pack
   const noise = Buffer.alloc(60_000_000, 0).map((_, i) => (i * 2654435761) >>> 13);
   fs.writeFileSync(path.join(env.root, 'scenery-gfx', 'tree.png'), noise);
@@ -209,6 +238,9 @@ test('a run that is cancelled leaves nothing behind, neither while the pack is w
   assert.match(env.runs.atWork()!, /pack of maps for a server/);
   const stop = new AbortController(), packing = env.ask(`/${id}/pack`, { packName: 'Stopped' }, { signal: stop.signal });
   while (!Object.keys(filesOf(env.packs)).length) await new Promise(resolve => setTimeout(resolve, 5));
+  const now = Date.now;
+  Date.now = () => now() + 3600_000;
+  try { assert.match(env.runs.atWork()!, /pack of maps/, 'a pack that is written for an hour is still work'); } finally { Date.now = now; }
   stop.abort();
   await assert.rejects(packing);
   await env.ask(`/${id}`, undefined, { method: 'DELETE' });

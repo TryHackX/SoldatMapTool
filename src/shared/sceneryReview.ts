@@ -24,8 +24,9 @@ export interface SceneryReview { label:SceneryLabel; mount:SceneryRole; usage:'a
   /** The owner only said whether the picture may be used, on a map where he saw it. What it shows is a guess,
    * so nothing learns from it, and the picture still counts as not reviewed. */
   guessed?:true }
-/** A stored review as it was before a change, to put it back. `stored` is null where there was none. */
-export interface ReviewBefore { name:string; size:number; mtime:number; stored:string|null }
+/** A stored review as it was before a change, to put it back. `stored` is null where there was none, `made` is what the
+ * change wrote: only while that still stands there may the old one come back. */
+export interface ReviewBefore { name:string; size:number; mtime:number; stored:string|null; made:string }
 /** What the program knows of a picture that a map draws. `count`: how many pictures of this computer are left out in all. */
 export interface PictureUse { barred:boolean; count:number; undo?:ReviewBefore[] }
 

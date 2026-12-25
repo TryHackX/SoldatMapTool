@@ -1,12 +1,35 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Images, X } from 'lucide-react';
 import type { MapCompactEntry } from '@shared/apiTypes';
 import { locale, t, tp } from '../i18n';
+import { postJob } from '../utils/jobRequest';
 import { queryMapsPage, reasonOf } from '../utils/mapCache';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { StarsShown } from './StarPicker';
 
 const SHOWN = 300;
+
+/** How many maps have each of these scenery pictures. Empty until the server has answered, and again when `revision` changes. */
+export function usePictureUse(files: readonly string[], revision: string | number = ''): Record<string, number> {
+  const [use, setUse] = useState<Record<string, number>>({}), key = files.join('\n');
+  useEffect(() => {
+    if (!key) return;
+    const request = new AbortController();
+    postJob<{ maps: Record<string, number> }>('/api/library/picture-use', { files: key.split('\n') }, request.signal)
+      .then(({ maps }) => setUse(maps)).catch(() => { /* The button works without the number. */ });
+    return () => request.abort();
+  }, [key, revision]);
+  return use;
+}
+
+/** Opens the list of the maps with a picture. `count`: how many there are, once it is known */
+export function PictureMapsButton({ count, short = false, onOpen }: { count?: number; /** Only the number beside the icon */ short?: boolean; onOpen: () => void }) {
+  const label = t('Maps with this picture') + (count === undefined ? '' : ` (${count.toLocaleString(locale)})`);
+  return <button type="button" onClick={onOpen} title={label} aria-label={label}
+    className={'inline-flex shrink-0 items-center gap-1 rounded text-zinc-200 hover:bg-zinc-700 cursor-pointer ' + (short ? 'px-1 py-0.5 font-mono text-[10px] text-zinc-400' : 'bg-zinc-800 px-2 py-1 text-[11px]')}>
+    <Images className={short ? 'h-3 w-3' : 'h-3.5 w-3.5 text-violet-300'} />{short ? count?.toLocaleString(locale) : label}
+  </button>;
+}
 
 /** The maps of the library that have this scenery picture, the best ones first. `onShow` gets the search that finds them. */
 export function PictureMaps({ file, onShow, onClose }: { file: string; onShow: (search: string) => void; onClose: () => void }) {

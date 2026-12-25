@@ -14,7 +14,7 @@ import { diskShort } from '../scripts/ai/mapgen/preflight';
 import { TRAINING_REASONS } from '../src/shared/trainingReasons';
 import type { GeneratorStatus } from '../src/shared/courseModel';
 import type { MapAiUnfinished } from '../src/shared/mapgen/api';
-import { mapAiLibrary } from './mapAiDriver';
+import { mapAiLibrary, needsPython } from './mapAiDriver';
 import { POLISH } from './helpers';
 import { tempDir } from './scratch';
 
@@ -22,7 +22,7 @@ const rows=(run:string)=>fs.readFileSync(path.join(run,'dataset','maps.jsonl'),'
 const journal=(run:string)=>JSON.parse(fs.readFileSync(path.join(run,'run.json'),'utf8')) as {stages:Record<string,{digest:string}>};
 const after=(args:string[],name:string)=>args[args.indexOf(name)+1];
 
-test('a training that was cut short goes on with its own library, whatever changed since, but without maps excluded since',async()=>{
+test('a training that was cut short goes on with its own library, whatever changed since, but without maps excluded since', needsPython,async()=>{
   const library=mapAiLibrary(8),{models,run,judge,keyOf}=library;
   judge(0,4,1);
   library.mark('hang');
@@ -64,7 +64,7 @@ test('a training that was cut short goes on with its own library, whatever chang
   assert.equal(readUnfinished(models)!.run,'full');
 });
 
-test('an unfinished training is installed when it goes on, with the ratings it has seen and the maps it remembers',()=>{
+test('an unfinished training is installed when it goes on, with the ratings it has seen and the maps it remembers', needsPython,()=>{
   const library=mapAiLibrary(8),{generator,models,run,judge,keyOf}=library;
   judge(0,4,1);
   assert.equal(library.train('cpu','--stop-after','flow').status,0);
@@ -81,14 +81,14 @@ test('an unfinished training is installed when it goes on, with the ratings it h
   // The networks had learned from it before: the panel has to say so.
   assert.equal(model.excludedLearned,1);
   assert.ok(lineage.networks.includes(keyOf(bad)));
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(generator,'trained-mapai.json'),'utf8')).keys),['maps/arena0']);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(generator,'trained-mapai.json'),'utf8')).keys),['arena0']);
 
   const none=library.train('--resume');
   assert.equal(none.status,1);
   assert.match(none.stderr,/No unfinished training of the Map AI waits/);
 });
 
-test('a training that was installed when the program ended is not installed a second time',()=>{
+test('a training that was installed when the program ended is not installed a second time', needsPython,()=>{
   const library=mapAiLibrary(8),{root,generator,models,run,judge}=library,kept=path.join(root,'kept');
   judge(0,4,1);
   assert.equal(library.train('cpu','--stop-after','flow').status,0);
@@ -111,10 +111,10 @@ test('a training that was installed when the program ended is not installed a se
   assert.equal(fs.existsSync(run),false);
   const seen=JSON.parse(fs.readFileSync(path.join(generator,'trained-mapai.json'),'utf8'));
   assert.equal(seen.trainedAt,Date.parse(JSON.parse(model).created));
-  assert.deepEqual(Object.keys(seen.keys),['maps/arena0']);
+  assert.deepEqual(Object.keys(seen.keys),['arena0']);
 });
 
-test('a mistyped or contradicting option ends the driver before it touches anything',()=>{
+test('a mistyped or contradicting option ends the driver before it touches anything', needsPython,()=>{
   const {run,judge,train}=mapAiLibrary(8);
   judge(0,4,1);
   assert.equal(train('cpu','--clean','--stop-after','autoencoder').status,0);
@@ -155,7 +155,7 @@ test('the room on the disk is compared with the size of the library before anyth
   assert.ok(diskShort('x',500));
 });
 
-test('the networks a training goes on from are tried before the hours that end with them',()=>{
+test('the networks a training goes on from are tried before the hours that end with them', needsPython,()=>{
   const library=mapAiLibrary(8),{models,run,judge}=library;
   judge(0,4,1);
   assert.equal(library.train('cpu','--stop-after','flow').status,0);
@@ -168,7 +168,7 @@ test('the networks a training goes on from are tried before the hours that end w
   assert.deepEqual(further.runs[1],['check.py','cpu',path.join(models,'flow.pt'),path.join(models,'objects.pt')]);
 });
 
-test('the device a training runs on is no part of what it is',()=>{
+test('the device a training runs on is no part of what it is', needsPython,()=>{
   const {run,train}=mapAiLibrary(8);
   const digests=(device:string)=>{
     assert.equal(train(device,'--fresh','--stop-after','flow').status,0);

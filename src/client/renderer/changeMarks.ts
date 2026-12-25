@@ -11,9 +11,9 @@ const LINE = 2.5;
 const SMALL = 12;
 const CIRCLE = 8;
 
-interface Box { left: number; right: number; top: number; bottom: number }
-const NO_BOX: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
-const boxAround = (box: Box, x: number, y: number): Box =>
+export interface Box { left: number; right: number; top: number; bottom: number }
+export const NO_BOX: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+export const boxAround = (box: Box, x: number, y: number): Box =>
   ({ left: Math.min(box.left, x), right: Math.max(box.right, x), top: Math.min(box.top, y), bottom: Math.max(box.bottom, y) });
 
 const areasOf = new WeakMap<ChangeMarks, Map<object, Box>>();
@@ -22,7 +22,7 @@ const areasOf = new WeakMap<ChangeMarks, Map<object, Box>>();
  * How far the terrain around each marked polygon reaches: those of one colour that share a corner are one area. The places
  * are those of the map, so this is worked out once for the marks of a map and not for every picture.
  */
-function markedAreas(polygons: readonly PmsPolygon[], marks: ChangeMarks): Map<object, Box> {
+export function markedAreas(polygons: readonly PmsPolygon[], marks: ChangeMarks): Map<object, Box> {
   const known = areasOf.get(marks);
   if (known) return known;
   const marked = polygons.filter((p) => marks.has(p)), leader = marked.map((_, i) => i), corners = new Map<string, number>();

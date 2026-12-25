@@ -17,6 +17,7 @@ export interface ReachPicture {
   rows: number;
   left: number;
   top: number;
+  /** Without `missedFlags` when the search began at one point: that says nothing about the flags of the map */
   teams: Array<Pick<TeamReach, 'team' | 'everybody' | 'missedFlags'>>;
   /** False when the search ended before everything was looked at, so nothing can be said about the rest */
   complete: boolean;
@@ -25,7 +26,7 @@ export interface ReachPicture {
 /** The answer of the search as a small picture, cut to the part somebody gets to */
 export function drawReach({ map, from }: ReachRequest): ReachPicture {
   const found = reachOfTeams(new SoldierGround(map), { from });
-  const teams = found.map(({ team, everybody, missedFlags }) => ({ team, everybody, missedFlags }));
+  const teams = found.map(({ team, everybody, missedFlags }) => ({ team, everybody, missedFlags: from ? [] : missedFlags }));
   const complete = found.every(({ reach }) => reach.complete);
   if (!found.length) return { cells: new Uint8Array(0), columns: 0, rows: 0, left: 0, top: 0, teams, complete };
 

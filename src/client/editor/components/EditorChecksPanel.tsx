@@ -52,7 +52,7 @@ const IssueRow: React.FC<{
           type="button"
           disabled={disabled}
           onClick={onFix}
-          title={issue.fix.kind === 'seal_junction' ? t('Overlap tips by up to 2 map units') : issue.fix.kind === 'repair_normals' ? t('Recompute the collision normals of these polygons') : t('Delete these polygons')}
+          title={issue.fix.kind === 'seal_junction' ? t('Overlap tips by up to 2 map units') : issue.fix.kind === 'repair_normals' ? t('Work out the collision edges of these polygons again') : t('Delete these polygons')}
           className="shrink-0 px-1.5 py-0.5 rounded border border-current/30 text-[10px] font-semibold flex items-center gap-1 hover:bg-white/10 cursor-pointer disabled:opacity-40 disabled:cursor-default"
         >
           <Wrench className="w-3 h-3" />
@@ -144,9 +144,9 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
       ) : pending ? null : (
         <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-4 text-center space-y-1.5 text-emerald-200">
           <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
-          <div className="font-semibold">{t('All validation checks passed')}</div>
+          <div className="font-semibold">{t('The check found nothing wrong')}</div>
           <div className="text-[11px] text-emerald-300/80">
-            {t('Engine limits, collision normals, assets, and gameplay entities look healthy.')}
+            {t('Limits of the game, collisions, files and objects are all right.')}
           </div>
         </div>
       )}
@@ -170,7 +170,7 @@ export const EditorChecksPanel: React.FC<EditorChecksPanelProps> = ({
                 onChange={(e) => onToggleHints(e.target.checked)}
                 className="mt-0.5 accent-cyan-500"
               />
-              <span>{t('Check point contacts (Poly Fixer) and gaps narrower than the soldier')}</span>
+              <span>{t('Look for polygons that touch only at a corner (Poly Fixer) and for gaps narrower than the soldier')}</span>
             </label>
             {hints.length === 0 ? (
               <div className="text-[11px] text-zinc-500 px-1">{t('No hints.')}</div>

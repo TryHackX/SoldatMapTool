@@ -77,7 +77,7 @@ export function RandomNamesPanel({ undone, onRenamed, onMetaUpdated, onMapsRemov
   /** The steps made here, after each of which the list is read again */
   const [steps, setSteps] = useState(0);
 
-  useEffect(() => { fetchMapManagement().then(setCanRename).catch(() => setCanRename(false)); }, []);
+  useEffect(() => { fetchMapManagement().then(({ enabled }) => setCanRename(enabled)).catch(() => setCanRename(false)); }, []);
   useEffect(() => { setNotice(''); }, [undone]);
   useEffect(() => {
     let live = true;
@@ -139,7 +139,7 @@ export function RandomNamesPanel({ undone, onRenamed, onMetaUpdated, onMapsRemov
   }
   async function keepBoth(left: NearCopyMember, right: NearCopyMember): Promise<undefined> {
     const keys: [string, string] = [left.key!, right.key!];
-    await decideCopies('both', keys, true);
+    await decideCopies('both', [keys], true);
     onStep?.({ text: t('You keep both: {left} and {right}', { left: left.name, right: right.name }), undo: { decided: { kind: 'both', pairs: [keys] } } });
     decided('');
   }

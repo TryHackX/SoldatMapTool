@@ -28,6 +28,9 @@ export interface ArchiveInputOptions {
   includeArchives?: boolean;
   includeLoose?: boolean;
   tempDir?: string;
+  /** The most files and unpacked bytes, for a source that is not a whole collection */
+  maxFiles?: number;
+  maxBytes?: number;
 }
 export interface ArchiveInputSummary {entries:number;archives:number;issues:number;bytes:number;ignored:number}
 
@@ -106,16 +109,16 @@ async function visitNative(files:string[],work:string,signal:AbortSignal|undefin
   child.stderr.on('data',(b:Buffer)=>{if(stderr.length<1500)stderr+=b.toString().slice(0,1500-stderr.length);});
   async function message():Promise<{name?:string;size:number;mtimeMs:number;directory:boolean;problem?:string;end?:boolean;ready?:boolean;error?:string}> {
     const line=await Promise.race([lines.next(),error]);
-    if(line.done)throw Error(stderr.trim()||'Native reader stopped. RAR/7z requires Python 3 and system libarchive.');
+    if(line.done)throw Error(stderr.trim()||'The archive could not be read. RAR and 7z need Python 3 and libarchive on this computer.');
     const m=JSON.parse(line.value); if(m.error)throw Error(m.error); return m;
   }
   try {
     for(;;) {
       const m=await message(); if(m.end)break;
-      if(typeof m.name!=='string')throw Error('Invalid native archive member');
+      if(typeof m.name!=='string')throw Error('A faulty file in the archive');
       let ready=false;
       await visit({...m,name:m.name,async read(){
-        if(!ready){child.stdin.write('r\n');if(!(await message()).ready)throw Error('Native member read failed');ready=true;}
+        if(!ready){child.stdin.write('r\n');if(!(await message()).ready)throw Error('A file of the archive could not be read');ready=true;}
         return fs.readFile(output);
       }});
       child.stdin.write(ready?'n\n':'s\n');
@@ -125,22 +128,23 @@ async function visitNative(files:string[],work:string,signal:AbortSignal|undefin
 
 class ConsumerFailure { constructor(readonly cause:unknown) {} }
 class SourceReadError extends Error {}
-class ScanLimit extends Error {}
+/** The source holds more than a scan may read */
+export class ScanLimit extends Error {}
 const detail = (e:unknown) => e instanceof Error?e.message:String(e);
 
 export async function scanArchiveInputs(selected:string, options:ArchiveInputOptions={}):Promise<ArchiveInputSummary> {
   const root=await fs.realpath(selected);
   const summary:ArchiveInputSummary={entries:0,archives:0,issues:0,bytes:0,ignored:0};
   const loose=options.includeLoose!==false,archives=options.includeArchives!==false;
-  const signal=options.signal;
+  const {signal,maxFiles=MAX_RECORDS,maxBytes=MAX_EXPANDED}=options;
   let records=0, expanded=0;
   const issue=(p:string,reason:string)=>{summary.issues++;options.onIssue?.({path:p,reason});};
-  const record=()=>{signal?.throwIfAborted();if(++records>MAX_RECORDS)throw new ScanLimit('Archive scan entry budget exceeded');};
-  const charge=(n:number)=>{expanded+=n;if(expanded>MAX_EXPANDED)throw new ScanLimit('Archive scan byte budget exceeded');};
+  const record=()=>{signal?.throwIfAborted();if(++records>maxFiles)throw new ScanLimit('Archive scan entry budget exceeded');};
+  const charge=(n:number)=>{expanded+=n;if(expanded>maxBytes)throw new ScanLimit('Archive scan byte budget exceeded');};
   const rethrow=(e:unknown)=>{signal?.throwIfAborted();if(e instanceof ConsumerFailure||e instanceof ScanLimit)throw e;};
   async function emit(entry:ArchiveInputEntry) {
     signal?.throwIfAborted();
-    if(entry.size<0 || entry.size>(entry.kind==='map'?MAX_MAP:MAX_MEMBER)){issue(entry.path,'File exceeds per-member scan limit');return;}
+    if(entry.size<0 || entry.size>(entry.kind==='map'?MAX_MAP:MAX_MEMBER)){issue(entry.path,'The file is too large to be checked');return;}
     summary.entries++;summary.bytes+=entry.size;
     try {await options.onEntry?.(entry);}catch(e){if(e instanceof SourceReadError)issue(entry.path,e.message);else throw new ConsumerFailure(e);}
   }
@@ -156,7 +160,7 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
       if(m.directory)return;
       if(m.problem){issue(prefix,m.problem);return;}
       const info=classifyArchivePath(original);
-      if(!info){if(unsupportedContainer(m.name))issue(prefix,'Unsupported archive or legacy map format');else summary.ignored++;return;}
+      if(!info){if(unsupportedContainer(m.name))issue(prefix,'This archive or old map format cannot be read');else summary.ignored++;return;}
       await emit({...info,kind:overview&&info.kind==='image'?'overview':info.kind,path:prefix,size:m.size,mtimeMs:m.mtimeMs,
         async read(){try{charge(m.size);return await m.read();}catch(e){rethrow(e);throw new SourceReadError(detail(e));}}});
     }
@@ -168,24 +172,24 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
           for(const m of members) {
             record();if(done.has(m)||m.directory)continue;
             const clean=cleanMember(m.name);
-            if(!clean){issue(p+'!/'+m.name,'Unsafe archive member path');continue;}
+            if(!clean){issue(p+'!/'+m.name,'A file of the archive has an unsafe path');continue;}
             const k=seen.get(clean)??0;seen.set(clean,k+1);
             const parent=k?p+' [entry '+(k+1)+']':p, label=parent+'!/'+clean;
             if(m.problem){issue(label,m.problem);continue;}
             if(archiveKind(clean)) {
-              if(depth>=MAX_DEPTH || m.size>MAX_MEMBER){issue(label,'Nested archive depth or size limit reached');continue;}
+              if(depth>=MAX_DEPTH || m.size>MAX_MEMBER){issue(label,'There are too many archives inside each other, or they are too large');continue;}
               const parts=volume(m.name)||/\.rar$/i.test(m.name)?packageParts(m,members):{members:[m],complete:true};
-              if(!parts.complete){issue(label,'Missing or duplicate archive volume');for(const v of parts.members)done.add(v);continue;}
+              if(!parts.complete){issue(label,'A part of the archive is missing or there twice');for(const v of parts.members)done.add(v);continue;}
               for(const v of parts.members)done.add(v);
               try {
-                if(parts.members.some(v=>v.problem||v.size>MAX_MEMBER))throw Error('Unsafe or oversized nested archive volume');
+                if(parts.members.some(v=>v.problem||v.size>MAX_MEMBER))throw Error('An archive inside the archive is unsafe or too large');
                 if(parts.members.length>1) {
                   await withTemp(async folder=>{
                     const files:string[]=[];
                     for(const v of parts.members){
                       charge(v.size);
                       const suffix=/\.part\d+\.rar$|\.7z\.\d+$|\.r\d\d$|\.rar$/i.exec(v.name)?.[0];
-                      if(!suffix)throw Error('Unsupported volume numbering');
+                      if(!suffix)throw Error('The parts of the archive are numbered in an unknown way');
                       const file=path.join(folder,'volume'+suffix.toLowerCase());
                       await fs.writeFile(file,await v.read(),{flag:'wx'});files.push(file);
                     }
@@ -202,12 +206,12 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
         const names=new Map<string,number>();
         await visitNative([physical,...otherPaths],folder,signal,async m=>{
           record();if(m.directory)return;
-          const clean=cleanMember(m.name);if(!clean){issue(p+'!/'+m.name,'Unsafe archive member path');return;}
+          const clean=cleanMember(m.name);if(!clean){issue(p+'!/'+m.name,'A file of the archive has an unsafe path');return;}
           const k=names.get(clean)??0;names.set(clean,k+1);const label=(k?p+' [entry '+(k+1)+']':p)+'!/'+clean;
           if(m.problem){issue(label,m.problem);return;}
           if(archiveKind(clean)){
             if(volume(clean)){issue(label,'Nested multi-volume set inside RAR/7z requires separate unpacking');return;}
-            if(m.size>MAX_MEMBER||depth>=MAX_DEPTH){issue(label,'Nested archive depth or size limit reached');return;}
+            if(m.size>MAX_MEMBER||depth>=MAX_DEPTH){issue(label,'There are too many archives inside each other, or they are too large');return;}
             charge(m.size);await scanPackage(await m.read(),label,depth+1);
           }else await visit(m,label,false,p+'!/'+clean);
         });
@@ -228,22 +232,22 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
         if(!archives){summary.ignored++;continue;}
         const parts=volume(file.name)||/\.rar$/i.test(file.name)?packageParts(file,files.filter(f=>f.isFile())):{members:[file],complete:true};
         for(const item of parts.members)done.add(item.name);
-        if(!parts.complete){issue(label,'Missing or duplicate archive volume');continue;}
+        if(!parts.complete){issue(label,'A part of the archive is missing or there twice');continue;}
         const paths=parts.members.map(v=>path.join(dir,v.name));
         await scanPackage(paths[0],relDir?relDir+'/'+parts.members[0].name:parts.members[0].name,1,paths.slice(1));continue;
       }
       const info=loose?classifyArchivePath(label):null;
-      if(!info){if(archives&&unsupportedContainer(file.name))issue(label,'Unsupported archive or legacy map format');else summary.ignored++;continue;}
+      if(!info){if(archives&&unsupportedContainer(file.name))issue(label,'This archive or old map format cannot be read');else summary.ignored++;continue;}
       try{
-        const st=await fs.lstat(physical);if(!st.isFile()){issue(label,'Source changed during scan');continue;}
+        const st=await fs.lstat(physical);if(!st.isFile()){issue(label,'The file changed while it was read');continue;}
         await emit({...info,path:label,size:st.size,mtimeMs:st.mtimeMs,async read(){
           try{
             const real=await fs.realpath(physical);
-            if(!isInside(root,real)||real!==physical)throw Error('Source path changed during scan');
+            if(!isInside(root,real)||real!==physical)throw Error('The file was moved while it was read');
             const f=await fs.open(physical,openFlags.O_RDONLY|(openFlags.O_NOFOLLOW??0));
-            try{const now=await f.stat();if(!now.isFile()||now.size!==st.size||now.mtimeMs!==st.mtimeMs)throw Error('Source changed during scan');
+            try{const now=await f.stat();if(!now.isFile()||now.size!==st.size||now.mtimeMs!==st.mtimeMs)throw Error('The file changed while it was read');
               charge(st.size);const buf=Buffer.alloc(st.size);
-              let offset=0;while(offset<buf.length){const n=(await f.read(buf,offset,buf.length-offset,offset)).bytesRead;if(!n)throw Error('Short read');offset+=n;}
+              let offset=0;while(offset<buf.length){const n=(await f.read(buf,offset,buf.length-offset,offset)).bytesRead;if(!n)throw Error('The file ended too early');offset+=n;}
               return buf;
             }finally{await f.close();}
           }catch(e){rethrow(e);throw new SourceReadError(detail(e));}
@@ -254,17 +258,17 @@ export async function scanArchiveInputs(selected:string, options:ArchiveInputOpt
   try {
     const selectedStat=await fs.stat(root);
     if(selectedStat.isFile()){
-      if(!archives || !archiveKind(root))throw Error('Select a directory, ZIP, RAR or 7z archive');
+      if(!archives || !archiveKind(root))throw Error('Choose a folder or a ZIP, RAR or 7z archive');
       const dir=path.dirname(root),first={name:path.basename(root)};
       const parts=volume(first.name)||/\.rar$/i.test(first.name)
         ?packageParts(first,(await fs.readdir(dir,{withFileTypes:true})).filter(f=>f.isFile()))
         :{members:[first],complete:true};
-      if(!parts.complete){issue(first.name,'Missing or duplicate archive volume');return summary;}
+      if(!parts.complete){issue(first.name,'A part of the archive is missing or there twice');return summary;}
       const files=parts.members.map(v=>path.join(dir,v.name));
       await scanPackage(files[0],parts.members[0].name,1,files.slice(1));
       return summary;
     }
-    if(!selectedStat.isDirectory())throw Error('Select a directory or regular archive');
+    if(!selectedStat.isDirectory())throw Error('Choose a folder or an ordinary archive file');
     await walk(root,'');
     return summary;
   }catch(e){if(e instanceof ConsumerFailure)throw e.cause;throw e;}

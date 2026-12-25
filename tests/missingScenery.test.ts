@@ -8,8 +8,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MissingSceneryPanel, useMissingDraft } from '../src/client/components/MissingSceneryPanel';
 import { SoldatMapScanner } from '../src/server/soldatScanner';
 import { reviewMissingScenery } from '../src/server/missingScenery';
-import { parsePmsFull, parsePmsSummary } from '../src/shared/pmsParser';
+import { repairFaults } from '../src/shared/mapFaults';
+import { isBottomless, parsePmsFull, parsePmsSummary } from '../src/shared/pmsParser';
 import { buildSyntheticPms } from './helpers';
+
+/** A map as the editor saves it, with its collision grid */
+const solidPms = (map: Parameters<typeof buildSyntheticPms>[0]) => repairFaults(buildSyntheticPms(map), ['walls']);
 
 async function setup(t: TestContext, files: Record<string, Uint8Array | string>) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sms-missing-scenery-'));
@@ -37,7 +41,7 @@ async function setup(t: TestContext, files: Record<string, Uint8Array | string>)
 }
 
 test('only missing definitions and placements disappear, including duplicate and dormant references', async t => {
-  const bytes = Buffer.concat([buildSyntheticPms({
+  const bytes = Buffer.concat([solidPms({
     props: 8, scenery: ['tree.BMP', 'lost.bmp', 'rock.png', 'LOST.bmp', 'stock.png', 'dl.png', 'available.png', 'unused.png'],
     spawns: 2, colliders: 1, invalidLevelOnProp: 7,
   }), Buffer.from('custom tail')]);
@@ -79,6 +83,15 @@ test('only missing definitions and placements disappear, including duplicate and
   assert.deepEqual(result.subarray(offset + 5 * 44 + 4 + 5 * 55), bytes.subarray(offset + 8 * 44 + 4 + 8 * 55));
   assert.deepEqual(fs.readFileSync(path.join(root, 'maps/ctf_test.pms')), bytes);
   assert.deepEqual(fs.readdirSync(path.join(root, 'maps')), ['ctf_test.pms']);
+});
+
+test('the copy of a map without its collision grid gets one', async t => {
+  const lost = { props: 2, scenery: ['gone.bmp'] };
+  const { scanner, maps, output } = await setup(t, { 'maps/air.pms': buildSyntheticPms(lost), 'maps/solid.pms': solidPms(lost) });
+  const scan = await reviewMissingScenery(scanner, { maps, maxLength: 24 });
+  assert.deepEqual(scan.rows.map(row => [row.name, row.madeSolid]).sort(), [['air.pms', true], ['solid.pms', false]]);
+  const { folder } = await reviewMissingScenery(scanner, { maps: scan.rows, maxLength: 24, confirm: true }, output);
+  assert.equal(isBottomless(parsePmsFull(fs.readFileSync(path.join(folder!, 'air_m.pms')))), false);
 });
 
 test('confirmation, reviewed source bytes and a fresh dependency check are required for every copy', async t => {

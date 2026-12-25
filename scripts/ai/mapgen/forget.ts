@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { encoderFits, keepSplit, type Lineage } from './lineage';
+import { learnedKeys } from './publish';
 
 /** What a run keeps of the installed autoencoder. `usable`: it was made by today's recipe and its
  * file and report are there. Kept, it brings its split (`sticky`), the scale of its latents and the
@@ -47,11 +48,11 @@ export function excludedKeys(labelKeys:Readonly<Record<string,string>>):Set<stri
 
 /** How many maps that are excluded now the installed autoencoder and the installed networks
  * learned from, and how many distinct ones in all. */
-export function learnedFromExcluded(lineage:Pick<Lineage,'encoder'|'networks'>|undefined,excluded:ReadonlySet<string>) {
+export function learnedFromExcluded(lineage:Pick<Lineage,'encoder'|'networks'|'lessons'>|undefined,excluded:ReadonlySet<string>) {
   if(!lineage)return {encoder:0,networks:0,maps:0};
   const encoder=new Set(lineage.encoder.filter(key=>excluded.has(key)));
   const networks=new Set(lineage.networks.filter(key=>excluded.has(key)));
-  return {encoder:encoder.size,networks:networks.size,maps:new Set([...encoder,...networks]).size};
+  return {encoder:encoder.size,networks:networks.size,maps:[...learnedKeys(lineage)].filter(key=>excluded.has(key)).length};
 }
 
 /** The line a run writes first when the installed model learned from maps that are excluded now:

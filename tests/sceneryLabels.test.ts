@@ -232,8 +232,15 @@ test('a picture is barred where it is seen on a map, and the undo puts back ever
   // Changed again since: the undo leaves it alone.
   await say({file:'sign.png',barred:false});
   assert.equal((await say({file:'sign.png',barred:false,undo:sign.undo})).status,409);
-  for(const wrong of [{file:'fir.png'},{barred:true},{file:'fir.png',barred:false,undo:[]},{file:'fir.png',barred:false,undo:[{name:'../x.png',size:1,mtime:1,stored:null}]},
-    {file:'fir.png',barred:false,undo:[{name:'fir.png',size:1,mtime:1,stored:'{}'}]}])assert.equal((await say(wrong)).status,400);
+  // So does it when the picture is still left out, but he has described it meanwhile.
+  const fir=await say({file:'fir.png',barred:true}),his={label:'rock' as const,mount:'rock' as const,usage:'manual' as const};
+  editSceneryLabel(dir,readSceneryLabels(dir).revision,model.items[0],his);
+  assert.equal((await say({file:'fir.png',barred:false,undo:fir.undo})).status,409);
+  assert.deepEqual(readSceneryLabels(dir).rows.get('fir.png')?.review,his);
+  // Another window has left it out already: there is nothing to undo.
+  assert.deepEqual(await say({file:'fir.png',barred:true}),{status:200,barred:true,count:3});
+  for(const wrong of [{file:'fir.png'},{barred:true},{file:'fir.png',barred:false,undo:[]},{file:'fir.png',barred:false,undo:[{name:'../x.png',size:1,mtime:1,stored:null,made:'{}'}]},
+    {file:'fir.png',barred:false,undo:[{name:'fir.png',size:1,mtime:1,stored:'{}',made:'{}'}]}])assert.equal((await say(wrong)).status,400);
 });
 
 test('damaged descriptions of the pictures close the catalogue with a sentence that names the file, and nothing is saved',async t=>{

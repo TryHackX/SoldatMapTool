@@ -25,10 +25,9 @@ test('a list is used with the keyboard, and the window behind does not move the 
   const focus = () => nameOf(document.activeElement!);
   await click(opener);
   assert.equal(opener.getAttribute('aria-expanded'), 'true');
-  assert.equal(focus(), 'Grid', 'the choice that holds');
-  await press('ArrowDown');
   assert.equal(focus(), 'New');
   await press('ArrowUp');
+  assert.equal(focus(), 'Grid');
   await press('ArrowUp');
   assert.equal(focus(), 'Open');
   await press('Escape');
@@ -56,8 +55,8 @@ test('the rail has nine tools and groups, and every tool can be chosen in it', a
     onSelectTool: next => { tool = next; }, onChangeSelectionFilter: next => { filter = next; } });
   const page = await render(rail());
   const groups = ['Polygons', 'Paint', 'Objects'];
-  assert.deepEqual(names('button').map(name => name.replace(/ \(.\)$/, '')), ['Select & Transform', 'Selection filter', 'Freehand Lasso', 'Vertex Edit', 'Polygons', 'Paint',
-    'Scenery Studio', 'Objects', 'Distance Ruler', 'Playtest Soldier']);
+  assert.deepEqual(names('button').map(name => name.replace(/ \(.\)$/, '')), ['Select and move', 'Selection filter', 'Lasso', 'Edit corners', 'Polygons', 'Paint',
+    'Scenery tools', 'Objects', 'Distance ruler', 'Test with a soldier']);
   const reached = new Set<EditorToolId>();
   for (const button of all('button', / \(.\)$/)) { await click(button); reached.add(tool); }
   for (const name of groups) {
@@ -104,5 +103,5 @@ test('the bar has one Save, and the File list the rest', async () => {
     return { seen, list: list.map(name => name.replace('Ctrl+Shift+S', '')), calls: [...calls] };
   };
   assert.deepEqual(await bar(false, false), { seen: ['Save .pms'], list: ['New map', 'Open project file', 'Save project', 'Save .pms as…'], calls: ['save', 'new', 'open', 'project', 'save'] });
-  assert.deepEqual(await bar(true, true), { seen: ['Save project'], list: ['New map', 'Open project file', 'Save project as…', 'Export map for Soldat (.pms)'], calls: ['project', 'new', 'open', 'project as', 'save'] });
+  assert.deepEqual(await bar(true, true), { seen: ['Save project'], list: ['New map', 'Open project file', 'Save project as…', 'Export the map for Soldat (.pms)'], calls: ['project', 'new', 'open', 'project as', 'save'] });
 });

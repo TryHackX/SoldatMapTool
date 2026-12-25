@@ -2,6 +2,7 @@ import {
   checkSoldatMapLimits,
   computePropCorners,
   currentDosTimestamp,
+  isBottomless,
   isPropRenderable,
   MapBounds,
   mapLimitCounts,
@@ -23,6 +24,7 @@ import {
   SOLDAT_MAP_LIMITS,
   worsenedMapLimits,
 } from './pmsParser';
+import { flipsX, flipsY, imagePoint, type MirrorAxis } from './mirrorAxis';
 import { RgbaColor } from './soldatConstants';
 import { patchPropFields } from './sceneryDependencies';
 
@@ -143,6 +145,7 @@ export function rebuildPolygonGeometry(
     normals,
     polyType: poly.polyType,
     bounciness,
+    ...(poly.group !== undefined && { group: poly.group }),
   };
 }
 
@@ -302,7 +305,7 @@ export function computeMapBounds(map: {
   spawnpoints: PmsSpawnpoint[];
 }): { polyBounds: PmsBounds; fullBounds: PmsBounds } {
   const bounds = new MapBounds();
-  for (const poly of map.polygons) for (const v of poly.vertices) bounds.vertex(v.x, v.y);
+  for (const { vertices } of map.polygons) for (let i = 0; i < 3; i++) bounds.vertex(vertices[i].x, vertices[i].y);
   const polyBounds = bounds.box();
   for (const p of map.props) if (isPropRenderable(p, map.scenery.length)) bounds.prop(p);
   for (const sp of map.spawnpoints) {
@@ -389,6 +392,12 @@ export function ensureSceneryEntry(
     },
   ];
   return { scenery: nextScenery, style };
+}
+
+/** The name under which a map lists this picture already, whatever its letter case; without one the name as it is. */
+export function listedSceneryName(scenery: readonly PmsSceneryDef[], filename: string): string {
+  const key = (name: string) => name.trim().replace(/\\/g, '/').toLowerCase(), wanted = key(filename);
+  return scenery.some((entry) => entry.filename === filename) ? filename : scenery.find((entry) => key(entry.filename) === wanted)?.filename ?? filename;
 }
 
 /**
@@ -621,11 +630,11 @@ export function prepareMapForSave(
     : map.polygons;
 
   const sectorOwner = sectorTablePolygons(map.sectorsPolys);
-  // A table the game cannot use (a damaged source file) is derived data: it is rebuilt, and the editor's checks say
-  // so before saving
+  // A table the game cannot use (a damaged source file) or one without any ground is derived data: it is rebuilt, and
+  // the editor's checks say so before saving
   const sectorsStillValid =
     (!geometryDirty || Boolean(sectorOwner && hasSameCollisionGeometry(polygons, sectorOwner))) &&
-    sectorTableUsable({ ...map, polygons });
+    sectorTableUsable({ ...map, polygons }) && !isBottomless({ ...map, polygons });
   const sectorInfo = sectorsStillValid
     ? {
         sectorsDivision: map.sectorsDivision,
@@ -683,7 +692,7 @@ export interface MirrorTargetIndices {
 
 export interface MirrorMapOptions {
   mode: 'mirror_copy' | 'flip_in_place';
-  axisX: number;
+  axis: MirrorAxis;
   swapTeams: boolean;
   mirrorUvs?: boolean;
   targets?: MirrorTargetIndices | null; // null / omitted => whole map
@@ -700,7 +709,7 @@ export interface MirrorMapResult {
   };
 }
 
-function swapTeamPolyType(polyType: number): number {
+export function swapTeamPolyType(polyType: number): number {
   switch (polyType) {
     case 10:
       return 12; // ALPHA_BULLETS -> BRAVO_BULLETS
@@ -748,15 +757,64 @@ export function swapTeamWaypointPath(pathNum: number): number {
   return pathNum;
 }
 
-/**
- * Mirrors selected map elements (or the entire map) across vertical line `X = axisX`.
- * - Preserves strict Clockwise (CW) polygon winding (`[v0', v2', v1']`) and recomputes inward edge normals.
- * - Reflects scenery prop quads accurately across `X = axisX` (`scaleX' = -scaleX`, `rotation' = -rotation`, center mirrored) even when rotated.
- * - Swaps horizontal bot movement flags (`left <-> right`) and optionally swaps Alpha <-> Bravo / Charlie <-> Delta teams.
- */
+/** The mirror image of a polygon. It turns the way its original does, so a clockwise one stays clockwise. */
+export function mirrorPolygon(poly: PmsPolygon, axis: MirrorAxis, swapTeams: boolean, mirrorUvs = true): PmsPolygon {
+  const image = (v: PmsVertex): PmsVertex => ({
+    ...v,
+    ...imagePoint(axis, v),
+    u: mirrorUvs && flipsX(axis) ? 0 - v.u : v.u,
+    v: mirrorUvs && flipsY(axis) ? 0 - v.v : v.v,
+  });
+  const [a, b, c] = poly.vertices;
+  // One mirror line reverses the order of the corners, a turn by 180° keeps it
+  const vertices: PmsPolygon['vertices'] = axis.kind === 'turn' ? [image(a), image(b), image(c)] : [image(a), image(c), image(b)];
+  return rebuildPolygonGeometry(
+    { ...poly, vertices, polyType: swapTeams ? swapTeamPolyType(poly.polyType) : poly.polyType, raw: undefined },
+    { enforceCw: true }
+  );
+}
+
+/** The mirror image of a scenery picture, also of a turned one: its middle is mirrored, and its picture with it. */
+export function mirrorProp(p: PmsProp, axis: MirrorAxis): PmsProp {
+  const { raw: _raw, ...rest } = p;
+  const next: PmsProp = axis.kind === 'turn'
+    ? { ...rest, rotation: p.rotation > 0 ? p.rotation - Math.PI : p.rotation + Math.PI }
+    : { ...rest, rotation: 0 - p.rotation, ...(axis.kind === 'level' ? { scaleY: -p.scaleY } : { scaleX: -p.scaleX }) };
+  const middle = imagePoint(axis, propMiddle(p)), now = propMiddle(next);
+  return { ...next, x: p.x + (middle.x - now.x), y: p.y + (middle.y - now.y) };
+}
+
+function propMiddle(p: PmsProp) {
+  const c = computePropCorners(p.x, p.y, p.width !== 0 ? p.width : 64, p.height !== 0 ? p.height : 64, p.scaleX, p.scaleY, p.rotation);
+  return { x: (c[0] + c[4]) * 0.5, y: (c[1] + c[5]) * 0.5 };
+}
+
+export function mirrorSpawn(spawn: PmsSpawnpoint, axis: MirrorAxis, swapTeams: boolean): PmsSpawnpoint {
+  const { raw: _raw, ...rest } = spawn, { x, y } = imagePoint(axis, spawn);
+  return { ...rest, x: Math.round(x), y: Math.round(y), team: swapTeams ? swapTeamSpawnType(spawn.team) : spawn.team };
+}
+
+export function mirrorCollider(collider: PmsCollider, axis: MirrorAxis): PmsCollider {
+  const { raw: _raw, ...rest } = collider;
+  return { ...rest, ...imagePoint(axis, collider) };
+}
+
+/** The mirror image of a point of the bots, which sends them the other way. Its links still name the old points. */
+export function mirrorWaypoint(waypoint: PmsWaypoint, axis: MirrorAxis, swapTeams: boolean): PmsWaypoint {
+  const { raw: _raw, ...rest } = waypoint, { x, y } = imagePoint(axis, waypoint);
+  return {
+    ...rest,
+    x: Math.round(x),
+    y: Math.round(y),
+    ...(flipsX(axis) && { left: waypoint.right, right: waypoint.left }),
+    ...(flipsY(axis) && { up: waypoint.down, down: waypoint.up }),
+    pathNum: swapTeams ? swapTeamWaypointPath(waypoint.pathNum) : waypoint.pathNum,
+  };
+}
+
+/** Mirrors the chosen objects, or the whole map, about an axis, in their place or as copies. */
 export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): MirrorMapResult {
-  const axisX = Number.isFinite(options.axisX) ? options.axisX : 0;
-  const mirrorUvs = options.mirrorUvs !== false;
+  const { axis } = options;
   const swapTeams = Boolean(options.swapTeams);
   const isCopy = options.mode === 'mirror_copy';
 
@@ -776,88 +834,16 @@ export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): M
     ? options.targets.waypoints.filter((i) => i >= 0 && i < map.waypoints.length)
     : map.waypoints.map((_, i) => i);
 
-  const mirrorPoly = (poly: PmsPolygon): PmsPolygon => {
-    const mv = (v: PmsVertex): PmsVertex => ({
-      ...v,
-      x: 2 * axisX - v.x,
-      y: v.y,
-      u: mirrorUvs ? -v.u : v.u,
-      v: v.v,
-    });
-    // Swap v1 and v2 so CW triangle remains strictly CW after horizontal reflection.
-    const reversed: [PmsVertex, PmsVertex, PmsVertex] = [
-      mv(poly.vertices[0]),
-      mv(poly.vertices[2]),
-      mv(poly.vertices[1]),
-    ];
-    return rebuildPolygonGeometry(
-      {
-        ...poly,
-        vertices: reversed,
-        polyType: swapTeams ? swapTeamPolyType(poly.polyType) : poly.polyType,
-        raw: undefined,
-      },
-      { enforceCw: true }
-    );
-  };
-
-  const mirrorProp = (p: PmsProp, newIndex: number): PmsProp => {
-    const w = p.width !== 0 ? p.width : 64;
-    const h = p.height !== 0 ? p.height : 64;
-    const oldCorners = computePropCorners(p.x, p.y, w, h, p.scaleX, p.scaleY, p.rotation);
-    const oldCx = (oldCorners[0] + oldCorners[4]) * 0.5;
-    const oldCy = (oldCorners[1] + oldCorners[5]) * 0.5;
-    const targetCx = 2 * axisX - oldCx;
-    const targetCy = oldCy;
-
-    const newScaleX = -p.scaleX;
-    const newRotation = -p.rotation;
-    const tempCorners = computePropCorners(p.x, p.y, w, h, newScaleX, p.scaleY, newRotation);
-    const tempCx = (tempCorners[0] + tempCorners[4]) * 0.5;
-    const tempCy = (tempCorners[1] + tempCorners[5]) * 0.5;
-
-    const { raw: _raw, ...rest } = p;
-    return {
-      ...rest,
-      index: newIndex,
-      x: p.x + (targetCx - tempCx),
-      y: p.y + (targetCy - tempCy),
-      scaleX: newScaleX,
-      rotation: newRotation,
-    };
-  };
-
-  const mirrorSpawn = (sp: PmsSpawnpoint, newIndex: number): PmsSpawnpoint => {
-    const { raw: _raw, ...rest } = sp;
-    return {
-      ...rest,
-      index: newIndex,
-      x: Math.round(2 * axisX - sp.x),
-      y: sp.y,
-      team: swapTeams ? swapTeamSpawnType(sp.team) : sp.team,
-    };
-  };
-
-  const mirrorCollider = (col: PmsCollider, newIndex: number): PmsCollider => {
-    const { raw: _raw, ...rest } = col;
-    return {
-      ...rest,
-      index: newIndex,
-      x: 2 * axisX - col.x,
-      y: col.y,
-    };
-  };
-
   const nextPolygons = [...map.polygons];
   const outPolyIndices: number[] = [];
   if (isCopy) {
     for (const idx of polyIndices) {
       outPolyIndices.push(nextPolygons.length);
-      nextPolygons.push(mirrorPoly(map.polygons[idx]));
+      nextPolygons.push(mirrorPolygon(map.polygons[idx], axis, swapTeams, options.mirrorUvs));
     }
   } else {
     for (const idx of polyIndices) {
-      nextPolygons[idx] = mirrorPoly(map.polygons[idx]);
+      nextPolygons[idx] = mirrorPolygon(map.polygons[idx], axis, swapTeams, options.mirrorUvs);
       outPolyIndices.push(idx);
     }
   }
@@ -868,11 +854,11 @@ export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): M
     for (const idx of propIndices) {
       const newIdx = nextProps.length;
       outPropIndices.push(newIdx);
-      nextProps.push(mirrorProp(map.props[idx], newIdx));
+      nextProps.push({ ...mirrorProp(map.props[idx], axis), index: newIdx });
     }
   } else {
     for (const idx of propIndices) {
-      nextProps[idx] = mirrorProp(map.props[idx], idx);
+      nextProps[idx] = { ...mirrorProp(map.props[idx], axis), index: idx };
       outPropIndices.push(idx);
     }
   }
@@ -883,11 +869,11 @@ export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): M
     for (const idx of spawnIndices) {
       const newIdx = nextSpawns.length;
       outSpawnIndices.push(newIdx);
-      nextSpawns.push(mirrorSpawn(map.spawnpoints[idx], newIdx));
+      nextSpawns.push({ ...mirrorSpawn(map.spawnpoints[idx], axis, swapTeams), index: newIdx });
     }
   } else {
     for (const idx of spawnIndices) {
-      nextSpawns[idx] = mirrorSpawn(map.spawnpoints[idx], idx);
+      nextSpawns[idx] = { ...mirrorSpawn(map.spawnpoints[idx], axis, swapTeams), index: idx };
       outSpawnIndices.push(idx);
     }
   }
@@ -898,11 +884,11 @@ export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): M
     for (const idx of colIndices) {
       const newIdx = nextColliders.length;
       outColIndices.push(newIdx);
-      nextColliders.push(mirrorCollider(map.colliders[idx], newIdx));
+      nextColliders.push({ ...mirrorCollider(map.colliders[idx], axis), index: newIdx });
     }
   } else {
     for (const idx of colIndices) {
-      nextColliders[idx] = mirrorCollider(map.colliders[idx], idx);
+      nextColliders[idx] = { ...mirrorCollider(map.colliders[idx], axis), index: idx };
       outColIndices.push(idx);
     }
   }
@@ -925,32 +911,12 @@ export function mirrorMapElements(map: PmsMapData, options: MirrorMapOptions): M
         const mapped = oldOneBasedToMirroredOneBased.get(c);
         if (mapped && mapped !== newOneBased) remappedConns.push(mapped);
       }
-      const { raw: _raw, ...rest } = wp;
       outWpIndices.push(newZeroIdx);
-      nextWaypoints.push({
-        ...rest,
-        index: newOneBased,
-        id: newOneBased,
-        x: Math.round(2 * axisX - wp.x),
-        y: wp.y,
-        left: wp.right,
-        right: wp.left,
-        pathNum: swapTeams ? swapTeamWaypointPath(wp.pathNum) : wp.pathNum,
-        connections: remappedConns,
-      });
+      nextWaypoints.push({ ...mirrorWaypoint(wp, axis, swapTeams), index: newOneBased, id: newOneBased, connections: remappedConns });
     }
   } else {
     for (const idx of wpIndices) {
-      const wp = nextWaypoints[idx];
-      const { raw: _raw, ...rest } = wp;
-      nextWaypoints[idx] = {
-        ...rest,
-        x: Math.round(2 * axisX - wp.x),
-        y: wp.y,
-        left: wp.right,
-        right: wp.left,
-        pathNum: swapTeams ? swapTeamWaypointPath(wp.pathNum) : wp.pathNum,
-      };
+      nextWaypoints[idx] = mirrorWaypoint(nextWaypoints[idx], axis, swapTeams);
       outWpIndices.push(idx);
     }
   }

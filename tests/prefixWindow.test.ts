@@ -24,7 +24,7 @@ const nameField = () => get('field', /SCTFL League|Category or rule name/);
 test('every field of the window has a name, and the chosen colour is told', async () => {
   await open();
   assert.ok(get('dialog', 'Map prefixes'));
-  for (const field of ['Category or rule name', 'Prefixes (separated by commas or spaces)', 'Assign to a sidebar group', 'Wildcard or regex pattern (optional)']) assert.ok(get('field', field));
+  for (const field of ['Category or rule name', 'Prefixes (separated by commas or spaces)', 'Assign to a sidebar group', 'Pattern with a star or a regular expression (optional)']) assert.ok(get('field', field));
   assert.deepEqual(unnamed(), []);
   const colours = all('button', /^#/);
   assert.equal(colours.length, 14);

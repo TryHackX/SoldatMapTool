@@ -3,7 +3,8 @@ import { constants as fsConstants, createReadStream } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { setImmediate as turn, setTimeout as wait } from 'node:timers/promises';
-import { checkSoldatMapLimits, isPropRenderable, parsePmsFull, parsePmsSummary, patchPmsPropsAndScenery, patchPmsSectorLists, patchPmsTexture, soldatCrc32 } from '../shared/pmsParser';
+import { checkSoldatMapLimits, isBottomless, isPropRenderable, parsePmsFull, parsePmsSummary, patchPmsPropsAndScenery, patchPmsSectorLists, patchPmsTexture, soldatCrc32 } from '../shared/pmsParser';
+import { withMissingGrid } from '../shared/mapFaults';
 import { compileMapSectors } from '../shared/pmsCompiler';
 import { checkArchiveGameplay, clearInvalidWaypointTargets } from './archiveGameplayCheck';
 import { completeWaypointTail } from './archiveWaypointTail';
@@ -27,6 +28,8 @@ export interface ArchiveCleanMap {
     missing?: MissingArtwork[];
     repairs?: string[];
     repairedSectorReferences?: number;
+    /** It had no collision grid, the copy has one */
+    madeSolid?: true;
     source: string;
     sha256: string;
     status: 'ready' | 'duplicate' | 'blocked' | 'left-out';
@@ -220,12 +223,12 @@ function inspectMap(bytes: Buffer, m: ReturnType<typeof parsePmsSummary>): Heade
     else if (m.version !== 11)
         issues.push(`PMS version ${m.version} (expected 11)`);
     if (m.invalidActivePropStyles)
-        issues.push(`Invalid active prop styles: ${m.invalidActivePropStyles}`);
+        issues.push(`Objects with a wrong scenery number: ${m.invalidActivePropStyles}`);
     const over = checkSoldatMapLimits({ ...m, sceneryCount: m.scenery.filter(s => s.usedCount > 0).length });
     for (const v of over)
         issues.push(v.label + ' ' + v.value + ' > ' + v.limit);
     if (m.invalidSectorReferences && m.sectorsDivision <= 0)
-        issues.push('Invalid sector references in grid without a positive cell size');
+        issues.push('Damaged collision sectors');
     const gameplay = issues.length ? undefined : checkArchiveGameplay(bytes, m);
     if (gameplay) issues.push(...gameplay.issues);
     return { texture: m.texture, scenery: sceneryReferences(bytes,m),
@@ -260,6 +263,7 @@ interface BoundMap {
         repaired: number;
         rewritten: number;
         removed: number;
+        madeSolid?: true;
         leftOut?: { reason: LeftOutReason; content: string };
         /** File keys of the excluded map and of the file it becomes */
         exclusion?: [string, string];
@@ -297,10 +301,10 @@ export async function analyzeCleanArchive(root: string, workDir: string, options
     if (installedRoot && (isInside(sourceRoot,installedRoot) || isInside(installedRoot,sourceRoot))) throw Error('Select an archive separate from the Soldat installation.');
     workDir = path.resolve(workDir);
     if (isInside(sourceRoot, workDir))
-        throw Error('Working directory must be outside the archive.');
+        throw Error('The working folder of the program is inside this archive. Choose another folder.');
     await fs.mkdir(workDir, { recursive: true });
     if (isInside(sourceRoot, await fs.realpath(workDir)))
-        throw Error('Working directory points into the archive.');
+        throw Error('The working folder of the program is inside this archive. Choose another folder.');
     const audit = await fs.open(path.join(workDir, 'inputs.jsonl'), 'wx');
     const stored = new Map<string, number>(), parsed = new Map<string, Header | Error>(), images = new Map<string, ImageInfo | null>();
     const files: CatalogFile[] = [], assetBytes = new Set<string>();
@@ -539,7 +543,7 @@ export async function analyzeCleanArchive(root: string, workDir: string, options
         const rawTexture = h.texture || 'default.bmp', tex = find('texture', rawTexture, true);
         const suppliedEdge = find('edge', rawTexture, false);
         if (suppliedEdge && donorEdge && suppliedEdge.sha256 !== donorEdge.sha256)
-            problem('edge',rawTexture,'conflicting package edges');
+            problem('edge',rawTexture,'the pack has two different pictures for one edge');
         let edge = suppliedEdge ?? donorEdge;
         if (tex && !edge) {
             const vanilla = index.resolve('texture', rawTexture, '@soldat', true, true);
@@ -614,7 +618,7 @@ export async function analyzeCleanArchive(root: string, workDir: string, options
                     const bytes = await fs.readFile(blob(workDir, edgeHash));
                     if (edgeExt === '.bmp') {
                         if (res.edgeImage.width * res.edgeImage.height > 32 * 1024 * 1024)
-                            throw Error(`Texture edge exceeds conversion pixel limit: ${res.edge.path}`);
+                            throw Error(`The picture of an edge is too large to be converted: ${res.edge.path}`);
                         const { decodeBmpToRgba } = await import('./bmpDecoder');
                         const { rgba, width, height } = decodeBmpToRgba(bytes);
                         const converted = await (await import('sharp')).default(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
@@ -703,21 +707,25 @@ export async function analyzeCleanArchive(root: string, workDir: string, options
                 bytes = patchPmsPropsAndScenery(bytes, props, scenery);
             if (m.texture !== tex)
                 bytes = patchPmsTexture(bytes, tex);
+            const played = bytes, solid = !job.header.invalidSectorReferences && isBottomless(m) ? withMissingGrid(bytes) : undefined;
+            if (solid) bytes = solid;
             const checkGameplay = !!job.header.invalidSectorReferences || job.header.invalidWaypointTargets.length > 0;
-            const verify = parsePmsSummary(bytes, { inspectSectorReferences: checkGameplay || !!options.leaveOut });
+            const verify = parsePmsSummary(bytes, { inspectSectorReferences: checkGameplay || !!solid || !!options.leaveOut });
             if (verify.invalidSectorReferences || verify.parseWarnings.length || verify.texture !== tex || verify.scenery.length !== scenery.length || verify.scenery.some((s, i) => s.filename !== scenery[i].filename))
-                throw Error(`PMS reference verification failed: ${file.path}`);
+                throw Error(`The new copy of the map names other files than the original, so it was not saved: ${file.path}`);
             if (checkGameplay) {
                 const gameplay = checkArchiveGameplay(bytes, verify);
-                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error(`PMS gameplay verification failed: ${file.path}`);
+                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error(`The new copy of the map has faults, so it was not saved: ${file.path}`);
             }
             const hash = bytes === original ? job.raw : digest(bytes);
             if (bytes !== original)
                 await stage(hash, bytes);
-            job.cooked = { hash, repaired, rewritten, removed };
+            job.cooked = { hash, repaired, rewritten, removed, ...(solid && { madeSolid: true }) };
             keys.set(hash, auditKey({ crc32: verify.crc32, fileSize: bytes.length }));
             if (options.leaveOut) {
-                const { files: byFile, contents } = options.leaveOut, content = mapContentKey(bytes, verify);
+                const { files: byFile, contents } = options.leaveOut,
+                    // With the grid polygons can get other normals, and the map he threw out has none
+                    content = mapContentKey(played, solid ? parsePmsSummary(played, { inspectSectorReferences: true }) : verify);
                 const source = job.raw === file.sha256 ? original : await fs.readFile(blob(workDir, file.sha256));
                 const reason = byFile.get(auditKey({ crc32: soldatCrc32(source), fileSize: source.length })) ??
                     byFile.get(auditKey({ crc32: verify.crc32, fileSize: bytes.length })) ?? contents.get(content);
@@ -730,7 +738,7 @@ export async function analyzeCleanArchive(root: string, workDir: string, options
                 }
             }
         }
-        const { hash, repaired, rewritten, removed, leftOut, exclusion } = job.cooked;
+        const { hash, repaired, rewritten, removed, madeSolid, leftOut, exclusion } = job.cooked;
         // An installed map that keeps its bytes keeps its exclusion too. Deleted maps are never installed ones.
         if (leftOut && !options.includeRemoved && !installedMaps.has(hash) && (leftOut.reason === 'excluded' || !isInstalled(file))) {
             map.status = 'left-out';
@@ -760,6 +768,10 @@ export async function analyzeCleanArchive(root: string, workDir: string, options
         if (job.header.invalidSectorReferences) {
             map.repairedSectorReferences = job.header.invalidSectorReferences;
             (map.repairs ??= []).push('Collision sector grid rebuilt from original polygons at original cell size · invalid polygon references: ' + job.header.invalidSectorReferences);
+        }
+        if (madeSolid) {
+            map.madeSolid = true;
+            (map.repairs ??= []).push('Nothing was solid: players fell through the whole map. The copy has solid ground.');
         }
         if (job.header.invalidWaypointTargets.length)
             (map.repairs ??= []).push('Invalid waypoint targets cleared in original slots: ' + job.header.invalidWaypointTargets.length);
@@ -808,7 +820,7 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
     const parent = path.dirname(destination);
     const destReal = path.join(await fs.realpath(parent), path.basename(destination));
     if (isInside(plan.sourceRoot, destReal) || isInside(plan.workDir, destReal) || (plan.installedRoot && isInside(plan.installedRoot,destReal)))
-        throw Error('Export must be outside the source and working directory.');
+        throw Error('The clean copy cannot go into the archive folder or the working folder of the program.');
     if (await existing(destination))
         throw Error(`Destination already exists: ${destination}`);
     const free = await freeSpace(parent), needed = plan.summary.exportBytes;
@@ -823,10 +835,10 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
     async function copyChecked(folder: string, name: string, hash: string) {
         options.signal?.throwIfAborted();
         if (!/^[a-z0-9_-]+\.[a-z0-9]+$/.test(name) || !/^[a-f0-9]{64}$/.test(hash) || !['maps', 'review/maps', ...Object.values(folderOf), ...Object.values(folderOf).map(f => 'review/unreferenced/' + f)].includes(folder))
-            throw Error('Invalid plan path.');
+            throw Error('The plan of the clean copy is damaged. Analyse the archive again.');
         const rel = folder + '/' + name;
         if (files.has(rel))
-            throw Error(`Plan output collision: ${rel}`);
+            throw Error(`Two files of the clean copy would get the same name: ${rel}`);
         files.add(rel);
         const dir = path.join(stageDir, folder);
         if (!dirs.has(dir)) {
@@ -839,7 +851,7 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
         for await (const chunk of createReadStream(out, { signal: options.signal }))
             verifier.update(chunk);
         if (verifier.digest('hex') !== hash)
-            throw Error(`Export checksum mismatch: ${rel}`);
+            throw Error(`This file has other content after saving than it should: ${rel}`);
         total++;
         if (total % 64 === 0)
             options.onProgress?.({ phase: 'export', files: total, maps: outputs });
@@ -866,9 +878,9 @@ export async function exportCleanArchive(plan: ArchiveCleanPlan, destination: st
                 const refs=['textures/'+p.texture,...p.scenery.map(s=>'scenery-gfx/'+s.filename)];
                 if (p.invalidSectorReferences || p.parseWarnings.length || p.version !== 11 || refs.some(ref=>!files.has(ref) && !missing.has(ref)) ||
                     [...missing].some(ref=>files.has(ref) || (!ref.startsWith('textures/edges/') && !refs.includes(ref))))
-                    throw Error(`Exported PMS dependency mismatch: ${m.output}`);
+                    throw Error(`The saved map names other files than it should: ${m.output}`);
                 const gameplay = checkArchiveGameplay(bytes, p);
-                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error(`Exported PMS gameplay mismatch: ${m.output}`);
+                if (gameplay.issues.length || gameplay.invalidWaypointTargets.length) throw Error(`The saved map has faults: ${m.output}`);
                 if (m.missing?.length) {
                     await fs.mkdir(path.join(stageDir,'missing'),{recursive:true});
                     await fs.writeFile(path.join(stageDir,'missing',m.output!.slice(0,-4)+'.txt'),missingArtworkText(m.missing),{flag:'wx'});

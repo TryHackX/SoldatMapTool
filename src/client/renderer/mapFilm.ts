@@ -100,7 +100,7 @@ export async function recordFilm(
     const sprites = anyOverlay(layers) ? await loadSoldatObjectSprites() : null;
     const falling = weather ? new WeatherFrame(weather, await loadWeatherTexture(weather)) : null;
     if (!(await renderer.loadMap(map, { preferClassicBmp: layers.preferClassicBmp }))) {
-      throw new Error(t('Could not load the map onto the GPU (WebGL2 context lost).'));
+      throw new Error(t('Could not load the map onto the graphics card. Try again.'));
     }
     if (signal.aborted) throw stop();
 

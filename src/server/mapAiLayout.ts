@@ -14,7 +14,7 @@ import type { ModeOf } from './trainingModes';
 export const LAYOUT_DONORS_MIN=5;
 /** A layout map is drawn on at its own size. Cells of 32 world units, margins included: the
  * largest canvas of a new map (worker.py: MAX_CELLS) with room for the ladder of canvas sides. */
-const LAYOUT_CELLS_MAX=40000;
+export const LAYOUT_CELLS_MAX=40000;
 
 /** The rated maps of `mode` a layout may come from, in a fixed order. */
 export function layoutDonors(entries:readonly MapIndexEntry[],{labels,excluded}:Pick<LabelledLibrary,'labels'|'excluded'>,modeOf:ModeOf,
@@ -54,11 +54,12 @@ export function checkDonorFile(entry:Pick<MapIndexEntry,'crc32'|'fileSize'>,byte
   if(bytes.length!==entry.fileSize||map.crc32!==entry.crc32||map.parseWarnings.length)throw Error('The layout map changed since the library was scanned');
 }
 
+type Donor=Pick<MapIndexEntry,'id'|'polyWidth'|'polyHeight'>;
 /** One layout per variant, `read` turns a donor into what the worker gets. Variant k follows the
  * donor of seed + k; a donor that cannot be read (gone, too large, changed since the scan) gives
  * way to another one a few times, and then the variant is drawn from nothing (null). */
-export function chooseLayouts<T>(donors:readonly MapIndexEntry[],size:MapAiSize|undefined,seed:number,count:number,
-  read:(donor:MapIndexEntry,k:number)=>T):(T|null)[] {
+export function chooseLayouts<T,D extends Donor>(donors:readonly D[],size:MapAiSize|undefined,seed:number,count:number,
+  read:(donor:D,k:number)=>T):(T|null)[] {
   return Array.from({length:count},(_,k)=>{
     for(let attempt=0;attempt<4;attempt++){
       const donor=pickLayoutDonor(donors,size,(seed+k)&0x7fffffff,attempt);
@@ -79,8 +80,7 @@ function lot(seed:number,id:string) {
 /** One of the donors for a seed. `small`, `medium` and `large` choose within that third of them by
  * area. The donor with the highest number wins, the next `attempt` takes the one behind it: another
  * rated map then changes only the seeds it wins, and a noted seed keeps its drawing. */
-export function pickLayoutDonor<T extends Pick<MapIndexEntry,'id'|'polyWidth'|'polyHeight'>>(donors:readonly T[],size:MapAiSize|undefined,
-  seed:number,attempt=0):T|undefined {
+export function pickLayoutDonor<T extends Donor>(donors:readonly T[],size:MapAiSize|undefined,seed:number,attempt=0):T|undefined {
   if(!donors.length)return;
   let pool=donors;
   if(size==='small'||size==='medium'||size==='large'){

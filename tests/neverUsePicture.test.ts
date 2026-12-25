@@ -11,7 +11,7 @@ import { serializePms, type PmsMapData } from '../src/shared/pmsParser';
 const URL_BASE='/api/editor/scenery-labels/picture';
 /** The pictures a server leaves out; `sign.bmp` can be barred and brought back. */
 function pictures(...barred:string[]) {
-  const out=new Set(barred),undo=[{name:'sign.png',size:2,mtime:1,stored:null}];
+  const out=new Set(barred),undo=[{name:'sign.png',size:2,mtime:1,stored:null,made:'{}'}];
   const use=(file:string)=>({barred:out.has(file),count:1500+out.size});
   return {
     ['GET '+URL_BASE]:(_:unknown,url:URL)=>use(url.searchParams.get('file')!),
@@ -49,12 +49,15 @@ const mapWith=(title:string,...files:string[]):PmsMapData=>({...createEmptyMap({
   props:files.map((_,i)=>prop(i,i+1))});
 
 test('the inspector of a drawn map bars the picture of the selection and makes the map again without it, as one step to undo',async t=>{
-  const made=mapWith('Soldat Map Studio AI','tree.bmp');
+  const start={index:0,active:true,x:5,y:6,team:1};
+  const made={...mapWith('Soldat Map Studio AI','tree.bmp'),spawnpoints:[start]};
+  const point=(x:number)=>({index:1,active:true,id:1,x,y:0,left:false,right:true,up:false,down:false,jetpack:false,pathNum:1,action:0,connections:[]});
   let fail=false;
   const answers=serve({...pictures(),'POST /api/editor/map-ai/drawings/request-1-0/map':()=>fail?Response.json({error:'This drawing is not kept any more.'},{status:404}):
-    {pmsBase64:Buffer.from(serializePms(made)).toString('base64'),report:{},detail:'normal'}} as never);
+    {pmsBase64:Buffer.from(serializePms(made)).toString('base64'),report:{},detail:'normal'},
+    'POST /api/editor/map-ai/drawings/request-1-0/check':{check:{detail:'normal',problems:[],moved:[[0,50,60]],points:1},waypoints:[point(7)]}} as never);
   t.after(answers.restore);
-  const doc=new EditorDocument({map:mapWith('My arena','sign.bmp','tree.bmp','sign.bmp'),drawing:'request-1-0'});
+  const doc=new EditorDocument({map:{...mapWith('My arena','sign.bmp','tree.bmp','sign.bmp'),waypoints:[point(3)]},drawing:'request-1-0'});
   const inspector=()=>createElement(SceneryInspector,{snapshot:doc.getSnapshot(),placement:{} as never,onChangePlacement(){},onPropDrawOrder(){},preferClassicBmp:false,
     onCommitMutation:(label,nextMap,nextSelection)=>doc.commit({label,nextMap,nextSelection})});
   // Two different pictures: there is not one to bar.
@@ -76,6 +79,7 @@ test('the inspector of a drawn map bars the picture of the selection and makes t
   await settle();
   const {map,undoStack}=doc.getSnapshot();
   assert.deepEqual([map.scenery.map(s=>s.filename),map.props.length,map.mapName,undoStack.length],[['tree.bmp'],1,'My arena',1]);
+  assert.deepEqual([map.waypoints.map(w=>w.x),map.spawnpoints.map(s=>s.x)],[[7],[50]],'with the paths for bots and the moved start, as it was opened');
   assert.equal(doc.undo().map.props.length,3);
 
   // A map that is no kept drawing has nothing to be made again.

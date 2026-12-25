@@ -119,13 +119,13 @@ export function createTileSession(params: {
   const width = Math.round(Number(params.width));
   const height = Math.round(Number(params.height));
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
-    throw new Error(t('Invalid image dimensions.'));
+    throw new Error(t('The size of the picture is not valid.'));
   }
   const format = params.format === 'jpeg' || params.format === 'webp' ? params.format : 'png';
   const limit = screenshotSideLimit(format);
   if (width > limit || height > limit) {
     throw new Error(
-      t('The {width}×{height} px image exceeds the limit of {limit} px per side — reduce the scale.', {
+      t('The {width}×{height} px picture is over the limit of {limit} px per side — make the scale smaller.', {
         width,
         height,
         limit,
@@ -156,7 +156,7 @@ export function createTileSession(params: {
 function getOpenSession(id: string): TileSession {
   const session = sessions.get(id);
   if (!session || session.finalizing) {
-    throw new WorkshopError(t('Tiled render session not found: {id}', {id}), session ? 409 : 404);
+    throw new WorkshopError(t('The drawing in tiles was not found: {id}', {id}), session ? 409 : 404);
   }
   return session;
 }
@@ -171,7 +171,7 @@ export function addSessionTile(
   const x = Math.round(left);
   const y = Math.round(top);
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= session.width || y >= session.height) {
-    throw new Error(t('Invalid tile position.'));
+    throw new Error(t('The place of a tile is not valid.'));
   }
   if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) {
     throw new Error(t('Empty tile.'));
@@ -242,7 +242,7 @@ export async function finalizeTileSession(
     staged = path.join(path.dirname(target), '.screenshot-' + crypto.randomUUID() + '.tmp');
     const encoded = await pipeline.toFile(staged);
     // No asynchronous work between checking cancellation and publishing the completed image.
-    if (!sessions.has(sessionId)) throw new WorkshopError(t('Tiled render session not found: {id}', {id:sessionId}), 404);
+    if (!sessions.has(sessionId)) throw new WorkshopError(t('The drawing in tiles was not found: {id}', {id:sessionId}), 404);
     return publishScreenshot(staged, target, ifExists, encoded.size);
   } finally {
     sessions.delete(sessionId);

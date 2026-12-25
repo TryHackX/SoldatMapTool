@@ -81,7 +81,7 @@ test('the window holds the picture, its description and the box, and the role fo
   assert.equal(all('slider').length,0);
   assert.equal(all('checkbox').length,1);
   assert.equal(box().checked,true);
-  const label=get('field','What does the artwork show?');
+  const label=get('field','What does the picture show?');
   await type(label,'wall');
   await click(get('button','Save correction'));
   await type(label,'scene');
@@ -99,6 +99,6 @@ test('the catalogue names the pictures the Map AI leaves out, not the marks of t
   assert.equal(rows().length,2);
   assert.doesNotMatch(rows()[0].textContent!,/Never used/);
   assert.match(rows()[1].textContent!,/Never used in generated maps/);
-  await type(get('field','Filter artwork'),'barred');
+  await type(get('field','Filter pictures'),'barred');
   assert.deepEqual(rows().map(row=>row.querySelector('.font-semibold')?.textContent),['by-me.png']);
 });

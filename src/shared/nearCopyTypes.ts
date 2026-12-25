@@ -17,6 +17,8 @@ export interface NearCopyCandidate {
   firstName?: string;
   /** The owner's stars, category or exclusion of this map */
   record?: OwnerRecord;
+  /** It came with the game */
+  isVanillaMap?: true;
   /** How much of the owner's own work is in a map: 3 = stars or a category, 2 = excluded from training, 1 = favourite or
    * tagged. An excluded map must not push out one he rated, nor be traded for a copy that would train. */
   keep?: number;
@@ -45,9 +47,9 @@ export interface NearCopyGroup {
   both?: Array<[string, string]>;
 }
 
-/** What can be decided about two copies: both stay, the copy goes without the stars of the deleted one, or the one that is
- * deleted stays deleted (with its own key twice: also without a copy) */
-export type CopyDecision = 'both' | 'stars' | 'deleted';
+/** What can be decided about two copies: both stay, the copy goes without the stars of the deleted one, the one that is
+ * deleted stays deleted (with its own key twice: also without a copy), or the copy of an excluded map stays in the training */
+export type CopyDecision = 'both' | 'stars' | 'deleted' | 'trains';
 
 /** A removed map the owner had judged, and its copy in the library that has nothing of it. `keys` stand for the two files. */
 export interface RatingLeft { from: string; name: string; to: string; toName: string; score: number; record: OwnerRecord; keys: [string, string] }
@@ -58,6 +60,8 @@ export interface NearCopyReport {
   groups: NearCopyGroup[];
   extraCopies: number;
   ms: number;
+  /** The groups have exactly the same polygons, and the threshold has no meaning */
+  ground?: boolean;
   /** Pairs left out because the owner keeps both maps; with `all` they are in the groups like any other */
   hidden: number;
   all?: boolean;
@@ -113,10 +117,23 @@ export interface SelectedMaps {
 }
 
 /** Labels of the listed differences that change how a map plays: its kit and jet settings, what its polygons do and its gameplay records */
-const PLAY_LABELS = new Set(['Jet fuel', 'Grenades', 'Medikits', 'Polygon types', 'Bounce', 'Spawn points', 'Colliders', 'Waypoints']);
+const PLAY_LABELS = new Set(['Jet fuel', 'Grenades', 'Medikits', 'Polygon types', 'Bounce', 'Walls players walk through', 'Spawn points', 'Colliders', 'Waypoints']);
 
 /** A listed difference the players would meet: other kits or fuel, deadly ground, or another spawn point, collider or bot waypoint */
 export const changesPlay = (difference: MapDifference): boolean => PLAY_LABELS.has(String(difference.params?.label ?? ''));
+
+/** A listed difference in names alone: the title of the map, or the names of its texture and scenery files. Whether these files show the same is another question. */
+export const isOnlyName = ({ message, params }: MapDifference): boolean =>
+  params?.label === 'Map description' || params?.label === 'Texture' || ['Scenery files: {count} differ', '{file}', '… and {count} more'].includes(message);
+
+/** What sets two maps apart, as far as it helps to sort pairs of copies */
+export interface PairKind {
+  /** The maps are the same but for their names, or but for the pictures of the scenery and the ground */
+  only?: 'name' | 'pictures';
+  plays?: true;
+  /** The map in which each of the other pictures is the newer drawing; missing when that is not one and the same map */
+  newer?: 'left' | 'right';
+}
 
 /** What changes the game between the two maps: the labels of those listed differences, each once, in list order */
 export const playLabels = (comparison?: Pick<PairComparison, 'differences'>): string[] =>

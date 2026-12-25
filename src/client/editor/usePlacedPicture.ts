@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import type { ImageTraceMode } from '@shared/imageTracer';
 import type { PmsPolygon } from '@shared/pmsParser';
 import {
-  cornerOnMap, DEFAULT_TRACE, dragPicture, grabPicture, polygonsOnMap, resizePicture, tracePicture,
+  cornerOnMap, DEFAULT_TRACE, dragPlace, grabPlace, polygonsOnMap, resizePicture, tracePicture,
   type PictureDrag, type PicturePlace, type PictureSource, type PlacedPicture, type TraceSettings,
 } from './placedPicture';
 import type { EditorPlacementDefaults } from './types';
@@ -51,10 +51,11 @@ export function usePlacedPicture({ placement, texture, zoom, getViewCenter, inse
     if (!picture) return undefined;
     const lying = picture.set ? picture : { ...picture, x, y, set: true };
     if (!picture.set) setPicture(lying);
-    return grabPicture(lying, x, y, at);
+    const held = grabPlace(lying, x, y, at);
+    return held && { ...held, kind: 'picture' };
   }, [picture]);
   const follow = useCallback((x: number, y: number) => setPicture((now) => (now && !now.set ? { ...now, x, y } : now)), []);
-  const drag = useCallback((held: PictureDrag, x: number, y: number, free: boolean) => setPicture(dragPicture(held, x, y, free)), []);
+  const drag = useCallback((held: PictureDrag, x: number, y: number, free: boolean) => setPicture(dragPlace(held, x, y, free)), []);
   const restore = useCallback((held: PictureDrag) => setPicture(held.start), []);
   const resize = useCallback((factor: number) => setPicture((now) => now && resizePicture(now, factor)), []);
 

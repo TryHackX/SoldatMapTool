@@ -24,7 +24,7 @@ test('a layer that is locked or hidden drops its objects from the selection', as
 test('keys, handles and the wheel leave locked and hidden objects alone and name the layer', async t => {
   const cases: Array<[Partial<EditorSelection>, Partial<EditorLayerLocks>, RegExp, [number, number]]> = [
     [{ polygons: [0] }, { polygons: true }, /Unlock.*Polygons/, [200, 200]],
-    [{ props: [0] }, { sceneryMid: true }, /Unlock.*Middle Scenery/, [650, 150]],
+    [{ props: [0] }, { sceneryMid: true }, /Unlock.*Middle scenery/, [650, 150]],
     [{ colliders: [0] }, { colliders: true }, /Unlock.*Colliders/, [1550, 100]],
   ];
   for (const [part, locks, message, handle] of cases) {
@@ -51,7 +51,7 @@ test('keys, handles and the wheel leave locked and hidden objects alone and name
   await editor.select({ props: [0] });
   await editor.key('Delete');
   assert.equal(editor.map, before);
-  assert.match(editor.said.at(-1)!, /Show.*Middle Scenery/);
+  assert.match(editor.said.at(-1)!, /Show.*Middle scenery/);
 });
 
 test('of a mixed selection only what is free moves, and the locked rest drops out of it', async t => {
@@ -77,9 +77,26 @@ test('an edit of a panel does not reach a locked layer', async t => {
   const faded = (index: number) => ({ ...editor.map, props: editor.map.props.map((p, i) => (i === index ? { ...p, alpha: 40 } : p)) });
   await editor.act(() => { editor.now.commitMutation('Set scenery opacity', faded(0)); });
   assert.equal(editor.map, before);
-  assert.match(editor.said.at(-1)!, /Unlock.*Middle Scenery/);
+  assert.match(editor.said.at(-1)!, /Unlock.*Middle scenery/);
   await editor.act(() => { editor.now.commitMutation('Set scenery opacity', faded(1)); });
   assert.equal(editor.map.props[1].alpha, 40, 'the front scenery is free');
+});
+
+test('scenery and markers are put in another order or removed beside a locked layer, whose own order stays', async t => {
+  const editor = await openEditor(t, mapOf({
+    props: [picture(600, 100, 100, 100, { level: 2 }), picture(900, 100, 100, 100, { index: 1 }), picture(1200, 100, 100, 100, { index: 2 })],
+    spawnpoints: [spawn(1200, 100), spawn(1300, 100, 5, 1)],
+  }));
+  await lock(editor, { sceneryMid: true, flags: true });
+  const inOrder = (...order: number[]) => ({ ...editor.map, props: order.map((i, index) => ({ ...editor.map.props[i], index })) });
+  await editor.act(() => { editor.now.commitMutation('Bring to front', inOrder(1, 2, 0)); });
+  assert.deepEqual(editor.map.props.map((p) => p.level), [1, 1, 2]);
+  const before = editor.map;
+  await editor.act(() => { editor.now.commitMutation('Bring to front', inOrder(1, 0, 2)); });
+  assert.equal(editor.map, before, 'the order inside the locked layer');
+  assert.match(editor.said.at(-1)!, /Unlock.*Middle scenery/);
+  await editor.act(() => { editor.now.commitMutation('Delete', { ...editor.map, spawnpoints: [{ ...editor.map.spawnpoints[1], index: 0 }] }); });
+  assert.deepEqual(editor.map.spawnpoints.map((s) => s.team), [5]);
 });
 
 test('the corner tool does not split an edge of locked or hidden polygons', async t => {

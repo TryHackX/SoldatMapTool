@@ -27,9 +27,9 @@ export function EntityInspector({snapshot,onCommitMutation,onFocusBounds}:Props)
     onCommitMutation(label, { ...map, waypoints: edited(map.waypoints, selection.waypoints, patch) });
   return <>
     {selectedSpawns.length > 0 && (
-      <PanelCard title={t('Spawn Points ({count})', { count: selectedSpawns.length })}>
+      <PanelCard title={t('Spawn points ({count})', { count: selectedSpawns.length })}>
         <label className="space-y-1 block">
-          <span className="text-zinc-400 text-[11px]">{t('Spawn / Item type (0–16)')}</span>
+          <span className="text-zinc-400 text-[11px]">{t('Spawn or item type (0–16)')}</span>
           <select
             value={selectedSpawns.every((o) => o.team === selectedSpawns[0].team) ? selectedSpawns[0].team : ''}
             onChange={(e) => onCommitMutation('Change spawn type', { ...map, spawnpoints: edited(map.spawnpoints, selection.spawns, { team: Number(e.target.value) }) })}
@@ -56,7 +56,7 @@ export function EntityInspector({snapshot,onCommitMutation,onFocusBounds}:Props)
     {selectedColliders.length > 0 && (
       <PanelCard title={t('Colliders ({count})', { count: selectedColliders.length })}>
         <label className="flex items-center justify-between gap-2">
-          <span className="text-zinc-400 text-[11px]">{t('Diameter (PMS radius)')}</span>
+          <span className="text-zinc-400 text-[11px]">{t('Diameter (radius in the PMS)')}</span>
           <NumberInput
             min={2}
             max={2000}
@@ -78,7 +78,7 @@ export function EntityInspector({snapshot,onCommitMutation,onFocusBounds}:Props)
     )}
 
     {selectedWaypoints.length > 0 && (
-      <PanelCard title={t('Bot Waypoints ({count})', { count: selectedWaypoints.length })}>
+      <PanelCard title={t('Bot waypoints ({count})', { count: selectedWaypoints.length })}>
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-0.5 block">
             <span className="text-[10px] text-zinc-400">{t('Bot path')}</span>
@@ -123,7 +123,7 @@ export function EntityInspector({snapshot,onCommitMutation,onFocusBounds}:Props)
             [
               ['left', t('Left')],
               ['right', t('Right')],
-              ['up', t('Jump / Up')],
+              ['up', t('Jump / up')],
               ['down', t('Crouch')],
               ['jetpack', t('Jetpack')],
             ] as const
@@ -151,7 +151,7 @@ export function EntityInspector({snapshot,onCommitMutation,onFocusBounds}:Props)
         {selectedWaypoints.length === 1 && (
           <div className="pt-1.5 border-t border-zinc-800/80 space-y-1">
             <div className="text-[10px] text-zinc-400">
-              {t('Connections ({count}/20) — Shift+Click with the waypoint tool to link', {
+              {t('Links ({count}/20) — Shift+click with the waypoint tool makes one', {
                 count: selectedWaypoints[0].connections.length,
               })}
             </div>

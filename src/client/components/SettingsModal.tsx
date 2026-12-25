@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ExtraMapSource, IndexMetaResponse, UnavailableSource } from '@shared/apiTypes';
+import { ExtraMapSource, IndexMetaResponse, MapManagement, UnavailableSource } from '@shared/apiTypes';
 import { t, tp, tr } from '../i18n';
 import { ArchiveInspector } from './ArchiveInspector';
 import { LanguagePicker } from './LanguagePicker';
@@ -9,6 +9,7 @@ import { jobRequest } from '../utils/jobRequest';
 import { openPathInExplorer, pickSystemFolder } from '../utils/mapCache';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { UnsavedQuestion } from './UnsavedQuestion';
+import { WatchFolders } from './WatchFolders';
 import { Cpu, FolderCog, FolderOpen, FolderPlus, FolderTree, HardDrive, Settings, Trash2, X } from 'lucide-react';
 
 const pathKey = (folder: string) => folder.trim().replace(/[\\/]+$/, '').toLowerCase();
@@ -30,8 +31,7 @@ interface SettingsModalProps {
   /** Folders the last scan could not read */
   unavailableSources: UnavailableSource[];
   onSaveConfig: (soldatPath: string, extraSources: ExtraMapSource[]) => Promise<void>;
-  mapManagement: boolean;
-  onChangeMapManagement: (enabled: boolean) => Promise<void>;
+  management: MapManagement & { change: (next: Partial<MapManagement>) => Promise<void> };
   onMetaUpdated: (meta: IndexMetaResponse) => void;
   /** A copy of the owner's work was put back: everything the window knows is read again */
   onRestored: (meta: IndexMetaResponse) => void;
@@ -48,8 +48,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   extraSources,
   unavailableSources,
   onSaveConfig,
-  mapManagement,
-  onChangeMapManagement,
+  management,
   onMetaUpdated,
   onRestored,
 }) => {
@@ -146,11 +145,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   // Applies at once, like the language: no rescan is needed
-  const toggleManagement = async (enabled: boolean) => {
+  const changeManagement = async (next: Partial<MapManagement>) => {
     setManagementBusy(true);
     setManagementError(null);
     try {
-      await onChangeMapManagement(enabled);
+      await management.change(next);
     } catch (err) {
       setManagementError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -290,7 +289,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="text"
                   value={newLabelInput}
                   onChange={(e) => setNewLabelInput(e.target.value)}
-                  placeholder={t('Label (optional)')}
+                  placeholder={t('Name (optional)')}
                   className="w-36 bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
                 />
               </div>
@@ -303,7 +302,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => setNewRecursive(e.target.checked)}
                     className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
                   />
-                  {t('Scan subfolders recursively')}
+                  {t('Also look into subfolders')}
                 </label>
 
                 <div className="flex items-center gap-1.5">
@@ -359,7 +358,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onChange={(e) => changeSource(src, { recursive: e.target.checked })}
                               className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
                             />
-                            {t('Recursive')}
+                            {t('Also subfolders')}
                           </label>
                         </div>
                         <div className="font-mono text-[11px] text-zinc-500 truncate mt-0.5">
@@ -423,6 +422,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <UnsavedQuestion discard={t('Change the language without saving')} onDiscard={asking} onKeep={() => setAsking(null)} />
           )}
 
+          <WatchFolders />
+
           <div id="settings-management" className="pt-3 border-t border-zinc-800">
             <div className="flex items-center gap-1.5 font-semibold text-zinc-200 mb-1.5">
               <FolderCog className="w-4 h-4 text-emerald-400" />
@@ -431,15 +432,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <label className="flex items-start gap-2 text-zinc-300 cursor-pointer">
               <input
                 type="checkbox"
-                checked={mapManagement}
+                checked={management.enabled}
                 disabled={saving || managementBusy}
-                onChange={(e) => void toggleManagement(e.target.checked)}
+                onChange={(e) => void changeManagement({ enabled: e.target.checked })}
                 className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
               />
               <span>
                 <span className="font-medium text-zinc-200">{t('Allow renaming and deleting map files')}</span>
                 <span className="block text-[11px] text-zinc-400">
-                  {t('Adds Rename (F2) and Delete (Del) to the map details panel, and Delete for the maps selected in the list. A deleted map is moved to data\\backups with a RESTORE list, so you can bring it back. Works only on this computer.')}
+                  {t('Adds Rename (F2) and Delete (Del) to the map details panel, and Delete for the maps selected in the list. A deleted map goes to the bin, from where you can bring it back. Works only on this computer.')}
+                </span>
+              </span>
+            </label>
+            <label className={'mt-2 flex items-start gap-2 text-zinc-300 ' + (management.enabled ? 'cursor-pointer' : 'opacity-50')}>
+              <input
+                type="checkbox"
+                checked={management.atOnce}
+                disabled={!management.enabled || saving || managementBusy}
+                onChange={(e) => void changeManagement({ atOnce: e.target.checked })}
+                className="mt-0.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+              />
+              <span>
+                <span className="font-medium text-zinc-200">{t('Delete at once, without a question (you can undo it)')}</span>
+                <span className="block text-[11px] text-zinc-400">
+                  {t('Del moves the map to the bin and shows the next one, Backspace brings it back. Several maps at once and maps that came with the game are still asked about.')}
                 </span>
               </span>
             </label>
@@ -484,7 +500,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={handleSave}
               className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
             >
-              {saving ? t('Scanning...') : t('Save the folders and scan')}
+              {saving ? t('Scanning...') : t('Save the folders and read them')}
             </button>
           </div>
         </div>

@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Dices, Loader2, Sparkles } from 'lucide-react';
-import { defaultMapAiFileName, MAP_AI_MODE_NAMES, type MapAiDetail, type MapAiMode, type MapAiProgress, type MapAiStatus } from '@shared/mapgen/api';
+import { defaultMapAiFileName, MAP_AI_MODE_NAMES, type MapAiDetail, type MapAiMode } from '@shared/mapgen/api';
 import type { MapCompactEntry } from '@shared/apiTypes';
+import { drawingChecked, finishDrawing } from '@shared/mapgen/drawingCheck';
 import type { PmsMapData } from '@shared/pmsParser';
 import { locale, t, tp, tText } from '../../i18n';
 import {
-  assembleMapAiDrawing, buildMapAiRequest, decodeMapAiPms, defaultMapAiMode, fetchMapAiDrawings, fetchMapAiProgress, fetchMapAiStatus,
-  MAP_AI_CUSTOM_RANGE, MAP_AI_MAX_SEED, MAP_AI_TASTE_MIN, mapAiBasis, mapAiCustomSizeProblem, mapAiModeChoices, newMapAiRequestId,
+  assembleMapAiDrawing, buildMapAiRequest, checkMapAiDrawing, decodeMapAiPms, defaultMapAiMode, fetchMapAiDrawings,
+  MAP_AI_CUSTOM_RANGE, MAP_AI_MAX_SEED, MAP_AI_TASTE_MIN, mapAiBasis, mapAiCustomSizeProblem, mapAiModeChoices,
   randomMapAiSeed, requestMapAi, sendMapAiPicture, type MapAiBasis, type MapAiChosen, type MapAiControls, type MapAiSizeChoice,
 } from '../mapAiClient';
-import { chosenMap, joinDrawings, mapAiSession, type Drawn } from '../mapAiSession';
-import { detailChoices, DrawingCard, EarlierDrawings, pictureOf } from './MapAiDrawings';
+import { chosenMap, joinDrawings, mapAiSession, useBotPathsWanted, type Drawn } from '../mapAiSession';
+import { BotPathsChoice, detailChoices, DrawingCard, EarlierDrawings, pictureOf } from './MapAiDrawings';
+import { useMapAiJob } from '../useMapAiJob';
+import { MapAiProgressBar } from './MapAiJobState';
 import { MapAiSourcePicker, useSourceFacts } from './MapAiSourcePicker';
 
 /** What the dialog needs from the panel: the map to create, what its default file name is made of, and the drawing it comes from. */
@@ -31,33 +34,11 @@ function Field({label,children,hint}:{label:string;children:ReactNode;hint?:Reac
   </label>;
 }
 
-export function mapAiStatusText(status:MapAiStatus|null,failed:boolean):string {
-  if(failed)return t('Could not reach the Map AI. Check that the local server is running.');
-  if(!status)return t('Checking the Map AI…');
-  if(status.state==='no-model')return t('The Map AI has not been trained yet. Train it under Settings → AI training.');
-  if(status.state==='training')return t('A training run is using the graphics card. The Map AI can draw again when it has finished.');
-  if(status.state==='python'&&status.noPython)return t('Python with PyTorch and NumPy is not on this computer, and the Map AI needs them. Settings → Problems says what is there.');
-  if(status.state==='python')return t('The generator process did not start. Check that Python and PyTorch are installed, then try again.');
-  return '';
-}
-
-
 export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapCompactEntry|null;onChoice:(choice:MapAiChoice)=>void;
   /** Whether a model is installed, once the server has said it. */
   onTrained:(trained:boolean)=>void}) {
-  const [status,setStatus]=useState<MapAiStatus|null>(null);
-  const [statusFailed,setStatusFailed]=useState(false);
-  const [checking,setChecking]=useState(true);
-  const [attempt,setAttempt]=useState(0);
-  useEffect(()=>{
-    const request=new AbortController();
-    setChecking(true);
-    fetchMapAiStatus(AbortSignal.any([request.signal,AbortSignal.timeout(30000)]))
-      .then(next=>{if(!request.signal.aborted){setStatus(next);setStatusFailed(false);onTrained(next.state!=='no-model');}})
-      .catch(()=>{if(!request.signal.aborted)setStatusFailed(true);})
-      .finally(()=>{if(!request.signal.aborted)setChecking(false);});
-    return ()=>request.abort();
-  },[attempt,onTrained]);
+  const job=useMapAiJob(),{status,unreachable,checking,running,error,setError,problem:note}=job;
+  useEffect(()=>{if(status)onTrained(status.state!=='no-model');},[status,onTrained]);
 
   const [controls,setControls]=useState(mapAiSession.controls);
   const set=(patch:Partial<MapAiControls>)=>setControls(c=>({...c,...patch}));
@@ -80,22 +61,17 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
     if(facts&&choices.length&&picked?.mapId===facts.mapId&&!picked.mode)follow({...picked,mode:facts.mode});
   },[facts,choices,controls.source]);
 
-  const [running,setRunning]=useState(false);
-  const [progress,setProgress]=useState<MapAiProgress|null>(null);
-  const [elapsed,setElapsed]=useState(0);
-  const [error,setError]=useState('');
   const [drawings,setDrawings]=useState(mapAiSession.drawings);
   const [selected,setSelected]=useState(mapAiSession.selected);
   const [pictures,setPictures]=useState(mapAiSession.pictures);
   useEffect(()=>{Object.assign(mapAiSession,{controls,keepSeed,drawings,selected,pictures});},[controls,keepSeed,drawings,selected,pictures]);
-  const active=useRef<AbortController|null>(null);
   const open=useRef<AbortController|null>(null);
   /** The drawings the server has. Without an answer the window goes on with its own. */
   const readKept=()=>fetchMapAiDrawings(open.current!.signal).then(kept=>setDrawings(mine=>joinDrawings(mine,kept))).catch(()=>undefined);
   useEffect(()=>{
     open.current=new AbortController();
     void readKept();
-    return ()=>{open.current?.abort();active.current?.abort();active.current=null;};
+    return ()=>open.current?.abort();
   },[]);
 
   // The maps drawn together with the selected one are large, all others wait as small pictures.
@@ -123,9 +99,9 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
       const {pmsBase64,report,detail:level}=await assembleMapAiDrawing(id,detail);
       decodeMapAiPms(pmsBase64);
       tried.current.delete(id);
-      setDrawings(list=>list.map(d=>d.id===id?{...d,pms:pmsBase64,report,detail:level}:d));
+      setDrawings(list=>list.map(d=>d.id===id?{...d,pms:pmsBase64,report,detail:level,checked:undefined}:d));
     } catch(failure) {
-      setError(failure instanceof TypeError?t('Could not reach the Map AI. Check that the local server is running.'):(failure as Error).message);
+      setError(failure instanceof TypeError?t('Could not reach the Map AI. Check that the program is still running.'):(failure as Error).message);
       void readKept();
     } finally { setMaking(ids=>{const left=new Set(ids);left.delete(id);return left;}); }
   }
@@ -133,6 +109,16 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
   useEffect(()=>{
     for(const d of shown)if(!d.pms&&!tried.current.has(d.id)){tried.current.add(d.id);void make(d.id);}
   },[shown]);
+  // The server looks every map over beside the drawing. Nothing waits for it. One question at a time: an answer can take
+  // a minute, and the browser keeps only a few open.
+  const asking=useRef(false);
+  useEffect(()=>{
+    const d=shown.find(d=>d.kept&&d.pms&&!d.checked&&!making.has(d.id));
+    if(!d||asking.current)return;
+    asking.current=true;
+    checkMapAiDrawing(d,open.current!.signal).finally(()=>{asking.current=false;}).then(checked=>
+      setDrawings(list=>list.map(one=>one.id===d.id&&one.detail===checked.check.detail?{...one,checked}:one)),()=>{/* The window was closed. */});
+  },[shown,making]);
   const pick=(d:Drawn)=>{if(!making.has(d.id))tried.current.delete(d.id);setSelected(d.id);};
   const sent=useRef(new Map<string,string>());
   const takePicture=(d:Drawn,url:string,finished:boolean)=>{
@@ -142,11 +128,12 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
     sendMapAiPicture(d.id,url);
   };
 
-  const chosen=shown.find(d=>d.id===selected);
+  const chosen=shown.find(d=>d.id===selected),botPaths=useBotPathsWanted();
+  const finished=useMemo(()=>chosen?.map?finishDrawing(chosen.map,chosen.checked,botPaths):null,[chosen?.map,chosen?.checked,botPaths]);
   const busy=running||making.has(selected??'');
   useEffect(()=>{
-    onChoice({mode:chosen?.request.mode??controls.mode,seed:chosen?.seed??controls.seed,map:chosen?.map??null,busy,drawing:chosen?.kept?chosen.id:undefined});
-  },[chosen,controls.mode,controls.seed,busy,onChoice]);
+    onChoice({mode:chosen?.request.mode??controls.mode,seed:chosen?.seed??controls.seed,map:finished,busy,drawing:chosen?.kept?chosen.id:undefined});
+  },[chosen,finished,controls.mode,controls.seed,busy,onChoice]);
   // Each side must be in range on its own, and both sides may still be too much together.
   const sizeProblem=mapAiCustomSizeProblem(controls,basis);
   const tooLarge=sizeProblem==='total';
@@ -162,20 +149,9 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
     void draw(next,choices.find(c=>c.mode===mode)?.liked??0,next.source);
   }
   async function draw(controls:MapAiControls,likedMaps:number,source?:MapAiChosen) {
-    const requestId=newMapAiRequestId();
-    const request=buildMapAiRequest(controls,{requestId,likedMaps,source});
-    const run=new AbortController();
-    active.current?.abort();
-    active.current=run;
-    setRunning(true);setError('');setProgress(null);setElapsed(0);
-    const started=performance.now();
-    const timer=window.setInterval(()=>{
-      setElapsed(Math.round((performance.now()-started)/1000));
-      fetchMapAiProgress(requestId,run.signal).then(next=>{if(next&&!run.signal.aborted)setProgress(next);}).catch(()=>undefined);
-    },700);
-    try {
-      const result=await requestMapAi(request,run.signal);
-      if(run.signal.aborted)return;
+    await job.run(async (next,signal)=>{
+      const requestId=next(),request=buildMapAiRequest(controls,{requestId,likedMaps,source}),result=await requestMapAi(request,signal);
+      if(signal.aborted)return;
       const drawn:Drawn[]=[],at=new Date().toISOString();
       let unreadable=0;
       for(const [i,{id,pmsBase64,...item}] of result.maps.entries()){
@@ -190,22 +166,12 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
       else if(!drawn.length)setError(t('The Map AI returned no map.'));
       // The next press draws new maps unless the seed is kept to try other settings on the same layout.
       if(!keepSeed)setControls(c=>c.seed===request.seed?{...c,seed:randomMapAiSeed()}:c);
-    } catch(failure) {
-      if(run.signal.aborted)return;
-      setError(failure instanceof TypeError?t('Could not reach the Map AI. Check that the local server is running.'):
-        (failure as Error).message||t('The Map AI could not draw this map.'));
-      setAttempt(n=>n+1);
-    } finally {
-      window.clearInterval(timer);
-      if(active.current===run){active.current=null;setRunning(false);setProgress(null);}
-    }
+    });
   }
 
-  const note=checking&&!status&&!statusFailed?t('Checking the Map AI…'):mapAiStatusText(status,statusFailed);
   const sizeOptions:[MapAiSizeChoice,string][]=[['auto',t('Auto · like maps of this mode')],['small',t('Small map')],
     ['medium',t('Medium map')],['large',t('Large map')],['custom',t('Custom size')]];
   const [low,high]=MAP_AI_CUSTOM_RANGE;
-  const share=progress&&progress.total>0?Math.min(1,progress.done/progress.total):0;
   const layoutStep=LAYOUT_DETAILS.indexOf(controls.layout);
   const closeness=near?t('{n}% may change',{n:controls.strength}):[t('loosely'),t('moderately'),t('closely')][layoutStep];
   return <div className="grid gap-4 text-zinc-300 lg:grid-cols-[300px_minmax(0,1fr)]"
@@ -213,12 +179,12 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
     onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault();}}>
     <div className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-0 lg:max-h-[calc(95vh-310px)] lg:self-start">
     <div className="min-h-0 space-y-3 lg:overflow-y-auto lg:pr-2">
-      {note&&<section className={'space-y-2 rounded-lg border p-3 leading-relaxed '+(statusFailed||status&&status.state!=='ready'?
+      {note&&<section className={'space-y-2 rounded-lg border p-3 leading-relaxed '+(unreachable||status&&status.state!=='ready'?
         'border-amber-500/35 bg-amber-500/10 text-amber-100':'border-zinc-700 bg-zinc-950/40')}>
         <p role="status">{note}</p>
-        {!checking&&(statusFailed||status?.state!=='ready')&&<div className="flex flex-wrap items-center gap-3">
+        {!checking&&(unreachable||status?.state!=='ready')&&<div className="flex flex-wrap items-center gap-3">
           {status?.state==='no-model'&&<a href="/admin" target="_blank" rel="noopener noreferrer" className="text-cyan-300 underline">{t('Open the AI training')} ↗</a>}
-          <button type="button" className="rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800" onClick={()=>setAttempt(n=>n+1)}>{t('Retry')}</button>
+          <button type="button" className="rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800" onClick={job.look}>{t('Retry')}</button>
         </div>}
         {status?.state==='no-model'&&<p>{t('A training needs Python with PyTorch, a strong graphics card, a large library of your own maps and about ten and a half hours.')}</p>}
         {status?.state==='no-model'&&status.noPython&&<p className="text-amber-200">{t('Python with PyTorch and NumPy is not on this computer yet.')}</p>}
@@ -295,6 +261,7 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
           <input type="checkbox" className="mt-0.5 accent-emerald-500" checked={controls.style} onChange={e=>set({style:e.target.checked})}/>
           <span>{t('Take its style and colours too')}</span>
         </label>}
+        {drawingChecked(controls.mode)&&<BotPathsChoice/>}
         <details className="rounded-lg border border-zinc-700 bg-zinc-950/40 px-2.5 py-1.5">
           <summary className="cursor-pointer select-none font-semibold text-zinc-300">{t('Advanced')}</summary>
           <div className="space-y-2.5 pb-1 pt-2">
@@ -370,14 +337,7 @@ export function MapAiPanel({referenceMap,onChoice,onTrained}:{referenceMap?:MapC
 
     <section aria-label={t('Generated maps')} className="min-w-0 space-y-2">
       {running?<div className="flex aspect-[16/9] flex-col items-center justify-center gap-3 rounded-lg border border-zinc-700 bg-zinc-950/40 p-6">
-        <div role="status" className="w-full max-w-sm space-y-2 text-center">
-          <p className="text-cyan-100">{t(progress?.stage||'starting')}</p>
-          <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100}
-            aria-valuenow={Math.round(share*100)} aria-label={t('Progress')}>
-            <div className="h-full rounded-full bg-cyan-400 transition-[width] duration-500" style={{width:Math.max(3,share*100)+'%'}}/>
-          </div>
-          <p className="text-[11px] text-zinc-500">{t('{n} s · a map takes from a few seconds to about a minute',{n:elapsed})}</p>
-        </div>
+        <div className="w-full max-w-sm text-center"><MapAiProgressBar job={job} about={t('a map takes from a few seconds to about a minute')}/></div>
       </div>:shown.length?<>
         <p className="text-[11px] text-zinc-500">{t('Drawn in {s} s on {device}. Click a map to choose it.',
           {s:shown[0].seconds.toLocaleString(locale),device:shown[0].device||'?'})}</p>

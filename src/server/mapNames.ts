@@ -2,7 +2,7 @@
  * its name: rating, category and exclusion, correction, favourite mark, tags and its lines in the saved lists. */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MapIndexEntry, RenamedMap } from '../shared/apiTypes';
+import type { FoundMap, MapIndexEntry, RenamedMap } from '../shared/apiTypes';
 import { mapFileStem } from '../shared/mapFileName';
 import { soldatCrc32 } from '../shared/pmsParser';
 import type { BackedUpMaps } from './backedUpMaps';
@@ -15,7 +15,7 @@ import { writeFileAtomic } from './safeFileWriter';
 import { renameInLists, type ListRename } from './savedRatingLists';
 import type { SoldatMapScanner } from './soldatScanner';
 import { recordFile } from './trainingCheckpoint';
-import { asideId, hasRecord, mapTrainingKeys, recordsAside, takeNames, type NamedMap } from './trainingStore';
+import { asideId, hasRecord, isMapId, mapTrainingKeys, missingRatings, recordsAside, takeNames, type NamedMap } from './trainingStore';
 import type { UserDataStore } from './userDataStore';
 
 export interface MapNamesOptions {
@@ -37,6 +37,8 @@ interface Intent { file: string; map: NamedMap; from: string; name: string; reco
 
 export class MapNames {
   private readonly intentFile: string;
+  /** Maps renamed outside the program that found their ratings again, until he has read of them */
+  public found: FoundMap[] = [];
 
   constructor(private readonly options: MapNamesOptions) {
     this.intentFile = path.join(options.generatorDir, 'renamed-map.json');
@@ -92,11 +94,16 @@ export class MapNames {
     const intent = readJsonStoreFile(this.intentFile) as Intent | null;
     if (!intent) return;
     const { file, map } = intent, { scanner } = this.options;
+    let done = false;
     if (fs.existsSync(file) && scanner.mapIdOf(file) === map.id) {
       const bytes = fs.readFileSync(file);
-      if (soldatCrc32(bytes) === map.crc32 && bytes.length === map.fileSize) this.follow(intent);
+      if (soldatCrc32(bytes) === map.crc32 && bytes.length === map.fileSize) {
+        this.follow(intent);
+        done = true;
+      }
     }
     this.forget();
+    if (done) this.options.onRenamed?.(path.join(path.dirname(file), intent.from + path.extname(file)), file);
   }
 
   /** What the owner said of maps that are in the library again applies to them again: of `restored`, which have just come
@@ -116,6 +123,56 @@ export class MapNames {
     const all = [...maps, ...recordsAside(keys, scanner.getAllEntries()).filter(({ id }) => !listed.has(id))];
     const doubtful = all.some((map) => Object.hasOwn(keys, map.id) && recordFile(keys[map.id]).key !== auditKey(map));
     takeNames(generatorDir, all, new Set((doubtful ? await deleted() : []).map(({ file }) => file)));
+  }
+
+  /** Maps that got another name outside the program: what he said of a map that is gone goes to the one map of the library that is
+   * the same file and of which he said nothing. A map deleted in the program is none of these, and with two such files nobody
+   * knows which one it is. Call it after a scan; when that could not read every folder, a map that is not there need not be gone. */
+  public async renamedOutside(): Promise<void> {
+    const { scanner, userData, generatorDir, removedMaps, onRenamed } = this.options;
+    if (!scanner.isIndexReady() || scanner.getScanStatus().unavailableSources.length || missingRatings(generatorDir)) return;
+    const keys = mapTrainingKeys(generatorDir), gone = new Map<string, string[]>(), free = new Map<string, MapIndexEntry[]>();
+    const add = <T>(to: Map<string, T[]>, key: string, value: T) => to.set(key, [...to.get(key) ?? [], value]);
+    const library = scanner.getAllEntries();
+    for (const map of library) if (!Object.hasOwn(keys, map.id)) add(free, auditKey(map), map);
+    for (const id of Object.keys(keys)) {
+      const { key } = recordFile(keys[id]);
+      const place = free.has(key) && isMapId(id) && !scanner.getMapEntry(id) && scanner.placeOf(id);
+      // On Windows a name with other letter case still leads to the file
+      if (place && (!fs.existsSync(place) || scanner.mapIdOf(place) !== id)) add(gone, key, id);
+    }
+    const pairs = [...free].flatMap(([key, maps]) => maps.length === 1 && gone.get(key)?.length === 1 ? [{ key, was: gone.get(key)![0], map: maps[0] }] : []);
+    if (!pairs.length) return;
+    const removed = await removedMaps?.() ?? [], taken = new Set(library.map(({ baseName }) => baseName.toLowerCase()));
+    // While the deleted maps were read he may have rated the map, or renamed or deleted it
+    const now = mapTrainingKeys(generatorDir);
+    const found = pairs.filter(({ key, was, map }) => !Object.hasOwn(now, map.id) && Object.hasOwn(now, was) && scanner.getMapEntry(map.id) && !this.wasRemoved(was, key, removed));
+    for (const { was, map } of found) {
+      const marks = userData.get(was);
+      if (!marks) continue;
+      userData.update(map.id, { ...(marks.favorite && { favorite: true }), addTags: marks.tags });
+      userData.update(was, { favorite: false, tags: [] });
+    }
+    // Last, because a map without its record is not looked for again
+    takeNames(generatorDir, found.map(({ was, map: { id, crc32, fileSize } }) => ({ id, was, crc32, fileSize })));
+    for (const { was, map } of found) {
+      const old = was.split(/[/:]/).at(-1)!;
+      this.found.push({ old, name: map.baseName });
+      // The lists hold plain names: another map that has the old one may be meant
+      if (!taken.has(old.toLowerCase())) {
+        try { renameInLists(generatorDir, { id: was, name: old }, { id: map.id, name: map.baseName }); }
+        catch (err) { console.error('[Soldat Map Studio] The saved lists still name a renamed map as before:', err); }
+      }
+      onRenamed?.(scanner.placeOf(was)!, map.fullPath);
+    }
+    if (found.length) console.log(`[Soldat Map Studio] Renamed outside the program, ratings found again: ${found.map(({ was, map }) => `${was} -> ${map.id}`).join(', ')}`);
+  }
+
+  /** Whether the program itself moved this file of the map with this id to the backups, and has not put it back since */
+  private wasRemoved(id: string, key: string, removed: readonly RemovedMap[]): boolean {
+    const { scanner, backupsDir, backedUp } = this.options, idAt = (place?: string) => place && scanner.mapIdAt(place);
+    return removed.some((map) => map.file === key && !map.back && idAt(backedUp.placeOf(path.relative(backupsDir, map.path).replaceAll('\\', '/'))) === id) ||
+      backedUp.duplicatesMoved().some((place) => idAt(place) === id);
   }
 
   /** The favourite mark and the tags that wait under `from` go to their map. Those under its id are put aside when a map that

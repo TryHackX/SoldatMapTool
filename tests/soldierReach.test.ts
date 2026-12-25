@@ -5,7 +5,7 @@ import { createSoldierPlaytestState, stepSoldierPlaytest, type SoldierPlaytestIn
 import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
 import type { PmsMapData, PmsPolygon } from '../src/shared/pmsParser';
 import { SoldierGround, type SoldierTeam } from '../src/shared/soldierMotion';
-import { exploreReach, reachOfTeams } from '../src/shared/soldierReach';
+import { exploreReach, reachOfTeams, wayToFlag } from '../src/shared/soldierReach';
 
 const spawn = (x: number, y: number, team = 1, index = 0) => ({ index, active: true, x, y, team });
 function mapWith(polygons: PmsPolygon[], jet = 0, spawnpoints = [spawn(0, -10)]): PmsMapData {
@@ -103,6 +103,26 @@ test('the way to a place can be played with the keys it names', () => {
   for (const { keys, ticks } of way.slice(1)) for (let i = 0; i < ticks; i++) soldier = stepSoldierPlaytest(soldier, keys, index);
   assert.ok(Math.hypot(soldier.x - way.at(-1)!.x, soldier.y - way.at(-1)!.y) < 2, `${soldier.x} ${soldier.y} instead of ${way.at(-1)!.x} ${way.at(-1)!.y}`);
   assert.ok(Math.hypot(soldier.x - 330, soldier.y + 137) < 40);
+});
+
+test('the way to a flag is found with a fraction of the search, and a no is only said after all of it', () => {
+  const flag = { x: 350, y: -10 }, step = block(-20, -60, 20, 0), start = { x: -350, y: -10 };
+  const ground = new SoldierGround(mapWith([...room(), ...step], 0)), found = wayToFlag({ ground, team: 1, starts: [start], to: [flag] });
+  const end = found.arrived!.at(-1)!;
+  assert.ok(Math.hypot(end.x - flag.x, end.y - flag.y) < 24, `${end.x} ${end.y}`);
+  assert.ok(found.ticks * 5 < exploreReach({ ground, team: 1, starts: [start] }).ticks);
+  assert.ok(found.arrived!.filter((way) => way.keys.jump).length <= 6, 'he runs where he can run');
+
+  const closed = new SoldierGround(mapWith([...room(), ...block(-20, -400, 20, 0)], 0)), none = wayToFlag({ ground: closed, team: 1, starts: [start], to: [flag] });
+  assert.deepEqual([none.arrived, none.complete, none.has(-300, -10, 8)], [undefined, true, true]);
+});
+
+test('one point far off the map does not move the search away from it', () => {
+  const spawns = [spawn(-350, -10, 1), spawn(-300, -10, 5), spawn(300, -10, 6)];
+  for (const far of [spawn(1e6, 0, 7), spawn(0, -1e6, 7)]) {
+    const [alpha] = reachOfTeams(new SoldierGround(mapWith(room(), 226, [...spawns, far])));
+    assert.deepEqual(alpha.missedFlags, [], `${far.x} ${far.y}`);
+  }
 });
 
 test('the teams of a map: who gets where, and which flags are out of reach', () => {

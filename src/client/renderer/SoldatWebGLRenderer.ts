@@ -242,7 +242,7 @@ export class SoldatWebGLRenderer {
       preserveDrawingBuffer: true,
     });
     if (!gl) {
-      throw new Error(t("Your browser doesn't support WebGL2, which the Soldat Map Studio engine requires."));
+      throw new Error(t("Your browser has no WebGL2, and without it the program cannot show maps."));
     }
     this.gl = gl;
 
@@ -767,7 +767,7 @@ export class SoldatWebGLRenderer {
 
     if (options?.requireSceneryImages) {
       const missing = sceneryImgs.find(item => !item.asset);
-      if (missing) throw new Error(t('Could not decode scenery for optimization: {file}',{file:map.scenery[missing.scIdx].filename}));
+      if (missing) throw new Error(t('Could not read a picture to merge: {file}',{file:map.scenery[missing.scIdx].filename}));
     }
     const activeTexturesSet = new Set<CachedGpuTextureEntry>();
 
@@ -1200,7 +1200,7 @@ export class SoldatWebGLRenderer {
   ): OffscreenReadback {
     const gl = this.gl;
     if (gl.isContextLost()) {
-      throw new Error(t('WebGL2 context lost while rendering a layer.'));
+      throw new Error(t('The graphics card stopped while a layer was drawn. Try again.'));
     }
 
     let useFloat = this.supportsFloatTarget();
@@ -1236,7 +1236,7 @@ export class SoldatWebGLRenderer {
 
     if (!allocate(useFloat)) {
       if (!useFloat || !allocate(false)) {
-        throw new Error(t('Could not create a {w}×{h} px render buffer.', { w: width, h: height }));
+        throw new Error(t('The graphics card has no room for a picture of {w}×{h} px.', { w: width, h: height }));
       }
       useFloat = false;
       this.floatTargetSupported = false;
@@ -1318,7 +1318,7 @@ export class SoldatWebGLRenderer {
       }
 
       // Nothing read back means an empty picture only while the card is there
-      if (gl.isContextLost()) throw new Error(t('WebGL2 context lost while rendering a layer.'));
+      if (gl.isContextLost()) throw new Error(t('The graphics card stopped while a layer was drawn. Try again.'));
 
       return {
         width,

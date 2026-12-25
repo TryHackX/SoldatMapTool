@@ -2,7 +2,7 @@ import { settle } from './dom';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { safeRepairs } from '../src/client/editor/safeRepairs';
-import { hasInwardNormals } from '../src/shared/pmsCompiler';
+import { compileMapSectors, hasInwardNormals } from '../src/shared/pmsCompiler';
 import type { PmsPolygon } from '../src/shared/pmsParser';
 import { smoothEdges } from '../src/shared/smoothEdges';
 import { mapOf, openEditor, picture, triangle } from './openEditor';
@@ -58,6 +58,24 @@ test('wrong collision edges are repaired first, one-way walls stay, only unused 
   assert.deepEqual(found.map.scenery.map(s => s.filename), ['rock.bmp', 'lost.bmp']);
   assert.equal(found.map.props[0].style, 2, 'the placed scenery still shows its own picture');
   assert.equal(safeRepairs(found.map, file => file !== 'rock.bmp').map, found.map, 'a second time finds nothing');
+});
+
+test('an empty polygon that is the outermost one stays, because the sky is fitted to it', () => {
+  const dot = (x: number) => triangle([x, 0], [x, 0], [x, 0]);
+  const map = mapOf({ polygons: [...ground, dot(200), dot(5000)] });
+  const found = safeRepairs(map, never);
+  assert.equal(found.empty, 1);
+  assert.equal(compileMapSectors(found.map.polygons).sectorsDivision, compileMapSectors(map.polygons).sectorsDivision);
+});
+
+test('a placed scenery with a wrong picture number stops only the repair of the scenery list', () => {
+  const map = {
+    ...mapOf({ polygons: [...ground, line()], props: [picture(10, 10, 20, 20, { style: 7 })] }),
+    scenery: [{ index: 1, filename: 'gone.bmp', date: 0, usedCount: 0 }],
+  };
+  const found = safeRepairs(map, () => true);
+  assert.deepEqual([found.empty, found.scenery], [1, 0]);
+  assert.deepEqual(found.map.scenery, map.scenery);
 });
 
 test('in the editor it is one step with one message, and one undo brings everything back', async t => {

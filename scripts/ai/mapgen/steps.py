@@ -143,14 +143,21 @@ class Steps:
                                % (self.name, self.row, why))
 
 
-def twins(held, train, kind, rng, most=200):
-    """Pairs of a held-out map and a map learned from that is of the same kind(index), for up to
-    `most` held-out maps drawn at random. How much better a network does on the second ones says
-    whether it memorises: its loss depends far more on the mode, the size and the noise of a map."""
+def twins(held, train, kind, rng):
+    """Pairs of a held-out map and a map learned from that is of the same kind(index), for every held-out map
+    that has one. How much better a network does on the second ones says whether it memorises: its loss
+    depends far more on the mode, the size and the noise of a map."""
     alike = {}
     for index in train:
         alike.setdefault(kind(index), []).append(index)
-    return [(int(index), int(rng.choice(alike[kind(index)]))) for index in rng.permutation(held) if kind(index) in alike][:most]
+    return [(int(index), int(rng.choice(alike[kind(index)]))) for index in rng.permutation(held) if kind(index) in alike]
+
+
+def curve_of(history, most=60):
+    """Both curves of a training for the panel, thinned evenly: [seconds, loss on the held-out maps of the pairs,
+    loss on their twins]. A look has them behind its four other numbers."""
+    rows = [list(row[3:]) for row in history if len(row) == 6]
+    return rows[::-1][::math.ceil(len(rows) / most) or 1][::-1]
 
 
 def per_mode(rows):

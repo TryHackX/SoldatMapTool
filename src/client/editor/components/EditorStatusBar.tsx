@@ -1,5 +1,6 @@
 import { useToolKeys } from '../shortcutBindings';
 import React, { useSyncExternalStore } from 'react';
+import { groupById } from '@shared/objectGroups';
 import { PmsMapData, SOLDAT_MAP_LIMITS } from '@shared/pmsParser';
 import { t } from '../../i18n';
 import { EDITOR_TOOLS } from './EditorToolRail';
@@ -8,6 +9,7 @@ import { EditorToolId, SelectionSummary } from '../types';
 
 interface EditorStatusBarProps {
   map: PmsMapData;
+  openGroup: number | null;
   activeTool: EditorToolId;
   cursor: ReturnType<typeof createCursorStore>;
   zoom: number;
@@ -17,6 +19,7 @@ interface EditorStatusBarProps {
 
 export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
   map,
+  openGroup,
   activeTool,
   cursor,
   zoom,
@@ -26,6 +29,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
   const keys = useToolKeys();
   const cursorWorld = useSyncExternalStore(cursor.subscribe, cursor.get);
   const toolMeta = EDITOR_TOOLS.find((item) => item.id === activeTool);
+  const group = groupById(map, openGroup);
 
   const counterCls = (val: number, max: number) =>
     val > max
@@ -38,6 +42,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
     <footer className="h-7 shrink-0 bg-zinc-950 border-t border-zinc-800/90 px-3 flex items-center justify-between gap-4 text-[11px] text-zinc-400 select-none">
       {/* Tool Hint */}
       <div className="flex items-center gap-2 min-w-0 truncate">
+        {group && <span className="font-semibold text-amber-300 shrink-0">{t('Inside the group {name}. Esc leaves it.', { name: group.name })}</span>}
         {toolMeta && (
           <>
             <span className="font-semibold text-cyan-300 shrink-0">
@@ -54,7 +59,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
         {selectionSummary.totalObjects > 0 || selectionSummary.vertexCount > 0 ? (
           <span className="text-cyan-300">
             {selectionSummary.vertexCount > 0 && selectionSummary.totalObjects === 0
-              ? t('Selected: {count} verts', { count: selectionSummary.vertexCount })
+              ? t('Selected: {count} corners', { count: selectionSummary.vertexCount })
               : t('Selected: {count}', { count: selectionSummary.totalObjects })}
             {selectionSummary.bounds &&
               ` (${Math.round(selectionSummary.bounds.width)}×${Math.round(selectionSummary.bounds.height)})`}
@@ -66,7 +71,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
         <span className="text-zinc-700">|</span>
 
         <span title={t('Polygons / Soldat limit')}>
-          {t('Polys:')}{' '}
+          {t('Polygons:')}{' '}
           <span className={counterCls(map.polygons.length, SOLDAT_MAP_LIMITS.maxPolys)}>
             {map.polygons.length}/{SOLDAT_MAP_LIMITS.maxPolys}
           </span>

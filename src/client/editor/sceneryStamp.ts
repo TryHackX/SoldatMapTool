@@ -1,4 +1,4 @@
-import { ensureSceneryEntry } from '@shared/pmsCompiler';
+import { ensureSceneryEntry, listedSceneryName } from '@shared/pmsCompiler';
 import type { EditorPrefabItem } from '@shared/apiTypes';
 import { computePropCorners, type PmsBounds, type PmsMapData, type PmsProp } from '@shared/pmsParser';
 import { computePropQuadCenter } from './EditorDocument';
@@ -52,7 +52,7 @@ export function sampleStamp(stamp: EditorPlacementDefaults, map: PmsMapData, pro
 
 /** The map with the stamp put down as its last scenery, the middle of the picture at `at` */
 export function putStamp(map: PmsMapData, stamp: EditorPlacementDefaults, picture: Size, at: Point): PmsMapData {
-  const ensured = ensureSceneryEntry(map.scenery, stamp.sceneryFilename);
+  const ensured = ensureSceneryEntry(map.scenery, listedSceneryName(map.scenery, stamp.sceneryFilename));
   let scaleX = stamp.sceneryScaleX || 1;
   let scaleY = stamp.sceneryScaleY || 1;
   let degrees = stamp.sceneryRotationDeg || 0;

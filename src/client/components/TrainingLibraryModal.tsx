@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, GraduationCap, ListPlus, Search, Undo2, X } from 'lucide-react';
-import type { MapQueryRequest } from '@shared/apiTypes';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, GraduationCap, LayoutGrid, ListPlus, Search, Trash2, Undo2, X } from 'lucide-react';
+import type { FoundMap, MapQueryRequest } from '@shared/apiTypes';
 import {
   TRAINING_PAGE_SIZE, type TrainingEdit, type TrainingEditResult,
-  validDeferredMaps, type DeferredMaps, type TrainingFilter, type TrainingMap, type TrainingPage, type TrainingPageRequest,
+  validDeferredMaps, type DeferredMaps, type TrainingFilter, type TrainingMap, type TrainingPage, type TrainingPageRequest, type SheetRequest,
 } from '@shared/trainingLabels';
 import { newBrowseSeed, validBrowseSeed, type TrainingBrowse } from '@shared/trainingBrowse';
 import type {ListPosition,SavedListInfo,SavedRatingList} from '@shared/savedRatingLists';
 import {loadSaved,useSavedRatingLists} from './useSavedRatingLists';
 import { locale, t, tp } from '../i18n';
-import { jobRequest } from '../utils/jobRequest';
+import type { useFileManagement } from '../utils/useFileManagement';
+import { jobRequest, sentenceOf } from '../utils/jobRequest';
+import { decideCopies, deleteJunk, fetchFoundMaps, forgetFoundMaps } from '../utils/mapManagement';
 import { changeFilter, filterRequest, NO_FILTERS, rememberedFilters, rememberFilters, type RatingFilters } from '../utils/ratingFilters';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import {TrainingRatingList,type ListEditorGuard} from './TrainingRatingList';
@@ -22,6 +24,8 @@ import { RatingFilterBar } from './RatingFilterBar';
 import { button, field, primary, name, halfStarValues, starNumber, formatStars, MapReviewCard } from './TrainingMapReview';
 import { TrainingPreview } from './TrainingPreview';
 import { TrainingRow } from './TrainingRow';
+import { sheetLayout } from './PictureSheet';
+import { TrainingSheet } from './TrainingSheet';
 
 /** The pasted list he looked through last without saving it. Its text stands in the editor again when that opens without a list. */
 let unsavedList='';
@@ -30,6 +34,8 @@ const ratingStorage='sms.deferredRatings';
 // One seed for every list: the order is a hash of seed and map ID, so any filter gets a stable shuffle.
 const seedStorage='sms.training.browseSeed';
 const hideRatedStorage='sms.training.hideRated';
+/** The picture he chose last in a shuffled sheet, for as long as this order holds */
+const sheetStorage='sms.training.sheet';
 function stored(key:string) {
   try { return localStorage.getItem(key)??undefined; } catch { return undefined; }
 }
@@ -47,41 +53,65 @@ const post = <T,>(operation: string, body: unknown, signal: AbortSignal) =>
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
   });
 
+/** The sheet of pictures. Its order is fixed while it is open: what he rates stays in its place. */
+interface Sheet {
+  /** The queue of maps without stars instead of the list */
+  queue:boolean;
+  /** Every map in its order, once the server has said it */
+  ids?:string[];
+  /** The place of the chosen picture */
+  at:number;
+  columns:number;size:number;
+  /** The chosen one stands in the large preview */
+  large:boolean;
+}
 const stayExcluded = (n:number) => tp(n,'{n} excluded map stays as it is','{n} excluded maps stay as they are');
 function errorText(error: unknown) {
   switch ((error as Error)?.message) {
-    case 'conflict': return t('Training labels changed in another window. Reload and check your selection.');
-    case 'changed': return t('The map files or results changed. Reload before assigning labels.');
-    case 'index': return t('Wait for the library scan to finish, then reload.');
+    case 'conflict': return t('Ratings or categories were changed in another window. Load the list again and check your selection.');
+    case 'changed': return t('The map files or the results changed. Load the list again first.');
+    case 'index': return t('Wait until the library has been read, then load the list again.');
     case 'duplicate': return t('This category name already exists.');
     case 'in-use': return t('Reassign the maps before removing a category.');
     case 'invalid': return t('Check the category name and the selected maps.');
     case 'missing': return t('Your ratings and categories are missing. Choose at the top of this window what to do.');
-    default: return t('Could not confirm the training labels. Reload to check the saved state.');
+    default: return sentenceOf(error) ?? t('It is not known whether everything was saved. Load the list again to check.');
   }
 }
 
 type Props = {
   query: MapQueryRequest; ids: string[]; activeId: string | null;
   onClose: (openMapId?: string) => void;
+  /** Moving maps to the bin: whether the settings allow it, where a step is noted, and the steps that can be undone */
+  bin?: Pick<ReturnType<typeof useFileManagement>, 'enabled' | 'onJunk' | 'steps'>;
+  /** Closes this window and opens the near copies with the maps of the same ground */
+  onSameGround?: () => void;
 };
+
+/** What waits in line: an edit of the ratings, a map that is junk (excluded and moved to the bin in one step), taking the last such
+ * step back, or taking back the last step of either kind */
+type Step = TrainingEdit | { kind: 'junk'; map: TrainingMap } | { kind: 'unjunk' };
+export type QueuedEdit = Step | { kind: 'back' };
 
 // A successful write can remove the current map from the filter. Keep the
 // preview and its edits together until the last write has been acknowledged.
 export class TrainingEdits {
-  private queue:TrainingEdit[]=[];
+  private queue:QueuedEdit[]=[];
   private sending=false;
   private acknowledged:number|undefined;
   get pending(){return this.sending||this.queue.length>0;}
   /** Edits wait but none is being written: after a failed page load they can be given up. */
   get unsent(){return !this.sending&&this.queue.length>0;}
+  /** The next in line takes back the last step, and which one that is only a page says that was read after the edits before it */
+  get needsPage(){return !this.sending&&this.queue[0]?.kind==='back';}
+  wait(edit:QueuedEdit){this.queue.push(edit);}
   /** The revision a queued edit is checked against: the one this queue's last write produced, else the one on
    * screen. A page read in between may already carry another window's change, and adopting its revision would let
    * the queued edit overwrite that change without the conflict the server is meant to report. */
   revision(shown:number){return this.acknowledged??shown;}
   /** The page on screen now includes every write of this queue. */
   settle(){this.acknowledged=undefined;}
-  start(edit:TrainingEdit){
+  start(edit:QueuedEdit){
     if(this.pending){
       this.queue.push(edit);
       return false;
@@ -112,7 +142,23 @@ export function listBookmark(page:Pick<TrainingPage,'items'|'ratings'>,focus?:Pi
   return {view:'rows',resumeId:page.items[0]?.id};
 }
 
-export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
+/** Asked before the junk key takes a map that came with the game */
+function GameMapQuestion({map,yes,close}:{map:TrainingMap;yes:()=>void;close:()=>void}){
+  const backdrop=useModalDismiss(true,close);
+  return <div {...backdrop} aria-label={t('Junk')} className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4">
+    <div className="grid max-w-md gap-3 rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-sm text-zinc-200 shadow-2xl">
+      <strong className="truncate font-mono text-white">{map.baseName}</strong>
+      <p className="text-amber-300">{t('This is one of the maps that come with Soldat.')}</p>
+      <p>{t('Excludes the map from training and moves it to the bin, both in one step. Undo brings both back.')}</p>
+      <div className="flex justify-end gap-2">
+        <button type="button" className={button} autoFocus onClick={close}>{t('Cancel')}</button>
+        <button type="button" className={button+' border-rose-400/40 text-rose-200 hover:bg-rose-400/10'} onClick={yes}><Trash2 size={15}/>{t('Junk')}</button>
+      </div>
+    </div>
+  </div>;
+}
+
+export function TrainingLibraryModal({query,ids,activeId,onClose,bin,onSameGround}: Props) {
   const [start]=useState(()=>rememberedFilters({query,ids,activeId}));
   const [filters,setFilters]=useState(start.filters);
   const [ratingList,setRatingList]=useState(false);
@@ -141,12 +187,26 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
   const [visit,setVisit]=useState<TrainingMap>();
   const visiting=useRef<TrainingMap | undefined>(undefined);
   visiting.current=visit;
+  /** Maps he called junk, for the way back */
+  const junked=useRef(new Map<string,TrainingMap>());
+  /** The map of the game he is asked about before it goes to the bin */
+  const [gameMap,setGameMap]=useState<{map:TrainingMap;gone?:()=>void}>();
+  /** Of the edits that wait the last one is the junk key: undoing means that one */
+  const junkLast=useRef(false);
+  /** Maps he had renamed outside the program that have their ratings again */
+  const [found,setFound]=useState<FoundMap[]>([]);
+  useEffect(()=>{fetchFoundMaps().then(setFound).catch(()=>{ /* It is only a message */ });},[]);
   /** Maps put at the end of their queue while this window is open */
   const [later,setLater]=useState<string[]>([]);
   const [lastRated,setLastRated]=useState<LastRated>();
   /** The revision whose estimates the arrows beside the numbers start from */
   const since=useRef<number | undefined>(undefined);
   const [reviewing,setReviewing] = useState<'mode'|'stars'>();
+  const [sheet,setSheet]=useState<Sheet>();
+  /** What the server said last of the maps on the sheets; null: the map is gone */
+  const known=useRef(new Map<string,TrainingMap|null>());
+  /** The order the next page has to bring, beginning with the sheet that holds `from` */
+  const wantedOrder=useRef<SheetRequest|undefined>(undefined);
   const [deferred,setDeferred] = useState(()=>savedDeferrals(skipStorage));
   const [ratingDeferred,setRatingDeferred] = useState(()=>savedDeferrals(ratingStorage));
   const [undoConfirm,setUndoConfirm]=useState<number>();
@@ -194,10 +254,17 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
     {current:previewId,seed:browseSeed,hideRated:hideRated||undefined}:undefined,[previewId,reviewing,browseSeed,hideRated,offPage]);
   const request = useMemo(() => ({filter,offset,pin:activeId,refresh,deferred:reviewList?undefined:deferred,
     ratingDeferred:reviewList?listDeferred:ratingDeferred,later,browse}),[filter,offset,activeId,refresh,deferred,ratingDeferred,reviewList,listDeferred,later,browse]);
+  // This sheet and the next one: every page brings what the server thinks of them by now
+  const firstPicture=sheet?sheet.at-sheet.at%sheet.size:0;
+  const shelf=useMemo(()=>sheet?.ids?.slice(firstPicture,firstPicture+2*sheet.size)??[],[sheet?.ids,sheet?.size,firstPicture]);
+  const onShelf=useRef(shelf);
+  onShelf.current=shelf;
+  useEffect(()=>{if(shelf.some(id=>!known.current.has(id)))setRefresh(n=>n+1);},[shelf]);
   const queue=reviewing==='stars'?page?.ratings:page?.review;
   const walk=page?.browse;
   const live=reviewing ? queue?.next : page?.items.find(m=>m.id===previewId)??[walk?.current,walk?.previous,walk?.next].find(m=>m&&m.id===previewId);
-  const preview=visit?[...page?.items??[],...page?.also??[]].find(m=>m.id===visit.id)??visit:live;
+  const pictured=(place:number)=>{const id=sheet?.ids?.[place];return id===undefined?undefined:known.current.get(id);};
+  const preview=sheet&&!visit?sheet.large?pictured(sheet.at)??undefined:undefined:visit?[...page?.items??[],...page?.also??[]].find(m=>m.id===visit.id)??visit:live;
   const waiting = response?.request !== request;
   const [missing,askMissing]=useMissingRatings(problem);
   const locked = waiting || saving || !!problem || externalChange;
@@ -295,7 +362,37 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
     else setRatingList(false);
   }
   function endVisits(){past.current=[];setVisit(undefined);setLastRated(undefined);}
+  /** `queue`: the maps without stars in the order of their queue, otherwise the list from the page he sees */
+  function openSheet(queue:boolean){
+    setNotice('');endVisits();known.current.clear();
+    let from=page?.items[0]?.id;
+    if(browseSeed)try{
+      const [seed,id]=(sessionStorage.getItem(sheetStorage)??'').split(' ',2);
+      from=seed===browseSeed?decodeURIComponent(id):undefined;
+    }catch{from=undefined;}
+    const layout=sheetLayout(window.innerWidth,window.innerHeight);
+    setSheet({queue,at:0,large:false,...layout});
+    askOrder({size:layout.size,...(queue?{queue}:{seed:browseSeed,hideRated,from})});
+  }
+  function askOrder(order:SheetRequest){wantedOrder.current=order;setRefresh(n=>n+1);}
+  function choosePicture(at:number){
+    setSheet(now=>now&&{...now,at});
+    if(browseSeed&&sheet&&!sheet.queue)try{sessionStorage.setItem(sheetStorage,browseSeed+' '+encodeURIComponent(sheet.ids![at]));}catch{/* Storage is optional. */}
+  }
+  const sheetResized=useCallback((layout:{columns:number;size:number})=>setSheet(now=>now&&{...now,...layout}),[]);
+  /** The list behind opens on the page of the picture he chose last */
+  function closeSheet(){
+    const id=sheet!.ids?.[sheet!.at];
+    wantedOrder.current=undefined;
+    setSheet(undefined);endVisits();
+    if(id&&!sheet!.queue){
+      resumeAt.current=id;
+      if(activeList)setAnchor({resumeId:id,view:'rows'});
+    }
+    setRefresh(n=>n+1);
+  }
   function closePreview(){
+    if(sheet){endVisits();setSheet({...sheet,large:false});return;}
     if(activeList&&live){
       setAnchor({resumeId:live.id,view:reviewing==='stars'?'queue':'preview'});
       if(reviewing==='stars')queueStart.current=live.id;
@@ -357,14 +454,15 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
     let live = true;
     const timer = window.setTimeout(() => {
       const stay=request.browse||previewPosition.current!==undefined?undefined:onScreen.current;
-      const also=[...past.current,...visiting.current?[visiting.current]:[]].map(m=>m.id);
+      const also=[...past.current,...visiting.current?[visiting.current]:[]].map(m=>m.id).concat(onShelf.current);
       const cursors={resumeId:resumeAt.current??stay,queueStart:queueStart.current,since:since.current,also:also.length?also:undefined};
       const browse=request.browse&&{...request.browse,after:browseAfter.current};
-      post<TrainingPage>('page',{...request,...cursors,browse},controller.signal).then(result => {
+      const order=wantedOrder.current;
+      post<TrainingPage>('page',{...request,...cursors,browse,sheet:order},controller.signal).then(result => {
         if (live) {
           resumeAt.current=undefined;
           setExternalChange(false);
-          if(edits.pending||edits.revision(result.revision)>result.revision){
+          if(edits.pending&&!edits.needsPage||edits.revision(result.revision)>result.revision){
             // Keep the page the queued edits were made on: they are sent with that page's revision or with the
             // one their own previous write returned, never with this read's (it may include another window's change,
             // or be older than the last write).
@@ -379,6 +477,13 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
           }
           edits.settle();
           ownEdit.current=false;
+          for(const id of also)known.current.set(id,null);
+          for(const m of [...result.also??[],...result.items])known.current.set(m.id,m);
+          const {sheet:ids}=result;
+          if(ids&&wantedOrder.current===order){
+            wantedOrder.current=undefined;
+            setSheet(now=>now&&{...now,ids,at:Math.max(0,ids.indexOf(order?.from??''))});
+          }
           since.current=result.since;
           if(result.selection!==page?.selection){
             // The ticks of the maps that are still on the page stay. "All results" were other maps, unless his own edit changed them.
@@ -437,6 +542,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
     if (!page || problem || externalChange) return;
     const single = edit.kind==='assign'&&Array.isArray(edit.target)&&edit.target.length===1 ? edit.target[0] : undefined;
     if((!single||openList)&&(waiting||edits.pending))return;
+    junkLast.current=false;
     if (single && edit.kind==='assign') setOptimistic(o=>({...o,[single.id]:{...o[single.id],
       ...(edit.categoryId!==undefined?{categoryId:edit.categoryId}:{}),...(edit.rating!==undefined?{rating:edit.rating}:{})}}));
     if(single&&preview?.id===single.id&&edit.kind==='assign'){
@@ -447,10 +553,83 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
     }
     if(edits.start(edit))void send(page,edit,openList,saved);
   }
-  async function send(page:TrainingPage,edit:TrainingEdit,openList?:string,saved?:SavedListInfo){
+  /** The junk key. `gone` is called once the map is on its way to the bin: not when the settings do not allow it, and for a
+   * map that came with the game only after a question. */
+  function junk(map:TrainingMap,gone?:()=>void){
+    if(!page||problem||externalChange)return;
+    if(!bin?.enabled)setNotice(t('Map management is off — turn it on in Settings.'));
+    else if(map.isVanillaMap)setGameMap({map,gone});
+    else throwOut(page,map,gone);
+  }
+  function throwOut(page:TrainingPage,map:TrainingMap,gone?:()=>void){
+    junked.current.set(map.id,map);
+    if(sheet)known.current.set(map.id,null);
+    past.current=past.current.filter(m=>m.id!==map.id);
+    if(lastRated?.id===map.id)setLastRated(undefined);
+    setVisit(undefined);
+    queueUp(page,{kind:'junk',map});
+    gone?.();
+  }
+  /** The copy of an excluded map stays in the training, and he is not asked about it again */
+  async function keepCopy({baseName,excludedCopy}:TrainingMap){
+    if(!page||locked||!excludedCopy)return;
+    const {pairs}=excludedCopy,text=t('{name} stays in the training',{name:baseName});
+    setSending(true);setNotice('');
+    try{
+      await decideCopies('trains',pairs,true);
+      bin?.steps.note({text,undo:{decided:{kind:'trains',pairs}},revision:page.revision});
+      setNotice(text);
+      ownEdit.current=true;
+      setRefresh(n=>n+1);
+    }catch(e){setProblem(errorText(e));}
+    finally{setSending(false);}
+  }
+  function queueUp(page:TrainingPage,edit:Step){
+    junkLast.current=edit.kind==='junk';
+    if(edits.start(edit))void send(page,edit);
+  }
+  // The junk key and the edits of the ratings share one line of steps: the newer one is undone first
+  const junkStep=bin?.steps.last,junkNewer=junkStep?.revision!==undefined&&!!page&&junkStep.revision>=(page.undo?.revision??0);
+  function undoStep(){
+    if(!page||problem||externalChange)return;
+    const last=lastStep(page);
+    if(!edits.pending&&!ownEdit.current){if(last)queueUp(page,last);}
+    else if(junkLast.current)queueUp(page,{kind:'unjunk'});
+    else edits.wait({kind:'back'});
+  }
+  function lastStep(page:TrainingPage):Step|undefined{
+    return junkNewer?{kind:'unjunk'}:page.undo?.count===1?{kind:'undo',assignment:page.undo.revision}:undefined;
+  }
+  async function send(page:TrainingPage,edit:Step,openList?:string,saved?:SavedListInfo){
     setSending(true); setNotice(''); setCopies(undefined); setCategoryError('');setUndoConfirm(undefined);
     let acknowledged:number|undefined;
     try {
+      if(edit.kind==='junk'){
+        const result=await deleteJunk(edit.map,edits.revision(page.revision),AbortSignal.timeout(30000));
+        acknowledged=result.revision;
+        setCopies(result.copies);
+        bin!.onJunk(edit.map,result);
+        setNotice(t('{name} excluded and deleted',{name:edit.map.baseName}));
+        ownEdit.current=true;
+        setRefresh(n=>n+1);
+        return;
+      }
+      if(edit.kind==='unjunk'){
+        const {result,problem:reason}=await bin!.steps.undo(),[back]=result?.restored??[];
+        acknowledged=result?.revision??edits.revision(page.revision);
+        setNotice(reason??(back?t('{name} is back in the library.',{name:back.name}):t('Changes undone · {n}',{n:1})));
+        // It is on the screen again, as a map fetched back
+        const map=back&&junked.current.get(back.id);
+        if(map&&(onScreen.current||reviewing))setVisit(map);
+        if(map)setSheet(now=>{
+          const at=now?.ids?.indexOf(map.id)??-1;
+          if(at>=0)known.current.set(map.id,map);
+          return at<0?now:{...now!,at};
+        });
+        ownEdit.current=true;
+        setRefresh(n=>n+1);
+        return;
+      }
       const result = await post<TrainingEditResult>('edit',{revision:edits.revision(page.revision),edit},AbortSignal.timeout(30000));
       acknowledged=result.revision;
       setCopies(result.copies);
@@ -463,7 +642,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
         const {target}=edit;
         if(!Array.isArray(target)&&'list' in target&&!openList)closeListEditor();
         const single=Array.isArray(target)&&target.length===1?target[0]:undefined;
-        const changed=single&&(preview?.id===single.id?preview:page.items.find(m=>m.id===single.id));
+        const changed=single&&(preview?.id===single.id?preview:page.items.find(m=>m.id===single.id)??known.current.get(single.id));
         if(activeList&&changed&&!preview){
           setAnchor({resumeId:changed.id,view:'rows'});
           queueStart.current=undefined;
@@ -480,7 +659,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
           else if(chosen)setNotice(tp(result.count,'Saved list changes · {n} map','Saved list changes · {n} maps'));
           else setNotice(tp(result.count,'Rated from list · {n} map · {stars} ★','Rated from list · {n} maps · {stars} ★',{stars:starNumber(edit.rating!)}));
         }
-        else setNotice(t('Saved training labels for {n} maps.',{n:result.count})+(result.left?' '+stayExcluded(result.left):''));
+        else setNotice(t('Saved ratings and categories for {n} maps.',{n:result.count})+(result.left?' '+stayExcluded(result.left):''));
       } else {
         setManage(false);
         if (edit.kind === 'remove') {
@@ -505,9 +684,10 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
   // owner may give them up, see the saved state after Reload, and leave
   const discardUnsent=problem&&edits.unsent?()=>{edits.clear();setOptimistic({});}:undefined;
   useEffect(() => {
-    if (sending || problem || externalChange || !page) return;
-    const next=edits.next();
-    if(next)void send(page,next);
+    if (sending || problem || externalChange || !page || (edits.needsPage && ownEdit.current)) return;
+    const next=edits.next(),edit=next?.kind==='back'?lastStep(page):next;
+    if(edit)void send(page,edit);
+    else if(next){edits.finish();setRefresh(n=>n+1);}
   });
   function assign() {
     if (!page || !count) return;
@@ -520,6 +700,12 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
     });
   }
 
+  const order={seed:browseSeed,hideRated,
+    shuffle:()=>{const seed=newBrowseSeed(browseSeed);setBrowseSeed(seed);store(seedStorage,seed);return seed;},
+    plain:()=>{setBrowseSeed(undefined);store(seedStorage);},
+    hide:(on:boolean)=>{setHideRated(on);store(hideRatedStorage,on?'1':undefined);}};
+  const reload=problem||externalChange?()=>{reset();setRefresh(n=>n+1);}:undefined;
+  const says=problem||(externalChange?t('Your ratings or categories were changed in another window.'):saving?t('Saving locally…'):notice);
   const excludeId=categories.find(c=>c.builtIn&&c.mode==='exclude')?.id;
   const copyQuestion=copies&&excludeId&&!externalChange&&<p role="status" className="min-w-0 basis-full break-words text-amber-200">
     {tp(copies.length,'{n} more map has the same ground, without your rating or category: {names}.',
@@ -527,21 +713,30 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
     <button type="button" className={button+' ml-2'} disabled={locked}
       onClick={()=>save({kind:'assign',target:copies,categoryId:excludeId})}>{tp(copies.length,'Exclude it too','Exclude them too')}</button>
   </p>;
+  /** In the large preview to the next picture of the sheet that is still there */
+  function stepPicture(step:-1|1){
+    let at=sheet!.at+step;
+    while(pictured(at)===null)at+=step;
+    if(sheet!.ids![at]===undefined)setSheet({...sheet!,large:pictured(sheet!.at)!==null});
+    else choosePicture(at);
+  }
   const last=page?.undo;
   const undoCategory=last&&categories.find(c=>c.id===last.categoryId);
   const description=last?[
     last.count===1 ? last.id : t('Maps · {n}',{n:last.count}),
-    undoCategory?name(undoCategory):last.categoryId===null?t('Automatic classification'):'',
+    undoCategory?name(undoCategory):last.categoryId===null?t('Automatic'):'',
     last.rating?formatStars(last.rating):last.rating===null?t('Rating removed'):'',
   ].filter(Boolean).join(' · '):'';
-  const undoReview=last&&!externalChange&&!count&&!manage&&<div className="flex min-w-0 max-w-full items-center gap-1">
+  const undoReview=junkNewer&&!externalChange&&!count&&!manage?<button type="button" className="inline-flex min-w-0 max-w-full items-center gap-1 text-cyan-200 hover:underline disabled:opacity-40"
+    disabled={locked} title={junkStep!.text+' (Backspace)'} onClick={undoStep}><Undo2 size={13} className="shrink-0"/><span className="max-w-72 truncate">{t('Undo · {map}',{map:junkStep!.text})}</span></button>
+    :last&&!externalChange&&!count&&!manage&&<div className="flex min-w-0 max-w-full items-center gap-1">
     <button type="button" className="inline-flex min-w-0 items-center gap-1 text-cyan-200 hover:underline disabled:opacity-40"
-      disabled={locked} title={description} onClick={()=>{
+      disabled={locked} title={description+(last.count===1?' (Backspace)':'')} onClick={()=>{
         if(last.count>1&&undoConfirm!==last.revision){setUndoConfirm(last.revision);return;}
         void save({kind:'undo',assignment:last.revision});
       }}>
       <Undo2 size={13} className="shrink-0"/><span className="max-w-72 truncate">
-        {undoConfirm===last.revision?tp(last.count,'Confirm undo · {n} map','Confirm undo · {n} maps'):t('Undo · {map}',{map:description})}
+        {undoConfirm===last.revision?tp(last.count,'Undo the changes? ({n} map)','Undo the changes? ({n} maps)'):t('Undo · {map}',{map:description})}
       </span>
     </button>
     {undoConfirm===last.revision&&<button type="button" className="p-1 text-zinc-300" aria-label={t('Cancel')} onClick={()=>setUndoConfirm(undefined)}><X size={14}/></button>}
@@ -569,6 +764,11 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
           askMissing();setRefresh(n=>n+1);
           if(count)setNotice(t('Ratings and categories put back · {n}',{n:count.toLocaleString(locale)}));
         }}/></div>}
+        {found.length>0&&<div role="status" className="flex items-start gap-2 px-3 pt-3 text-emerald-300">
+          <p className="min-w-0 flex-1 break-words">{tp(found.length,'{n} map you renamed outside the program has your stars and category again: {names}.','{n} maps you renamed outside the program have your stars and categories again: {names}.',
+            {n:found.length.toLocaleString(locale),names:found.slice(0,5).map(({old,name})=>old+' → '+name).join(', ')+(found.length>5?'…':'')})}</p>
+          <button type="button" className="shrink-0 p-0.5 text-zinc-400 hover:text-white" aria-label={t('Close')} title={t('Close')} onClick={()=>{setFound([]);forgetFoundMaps().catch(()=>{ /* Then it is said once more */ });}}><X size={14}/></button>
+        </div>}
         {ratingList&&saving&&<p role="status" className="px-3 pt-2 text-emerald-300">{t('Saving locally…')}</p>}
         {ratingList&&storage.unavailable&&<p role="alert" className="px-3 pt-2 text-amber-200">{t('Could not access saved lists. Your text is still here.')}</p>}
         {ratingList&&page&&<TrainingRatingList revision={page.revision} disabled={locked} save={save} close={closeListEditor}
@@ -622,13 +822,13 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
             {!preview&&undoReview}
             {!preview&&copyQuestion}
           </div>
-          <RatingFilterBar page={page} filters={filters} change={change} clear={()=>{changePage();setFilters({...NO_FILTERS,scope:'library'});}} activeId={activeId} packed={!!ids.length}
+          <RatingFilterBar page={page} filters={filters} change={change} clear={()=>{changePage();setFilters({...NO_FILTERS,scope:'library'});}} activeId={activeId} packed={!!ids.length} onSameGround={onSameGround}
             locked={locked} manage={manage} onManage={()=>{setCategoryError('');setManage(v=>!v);}} onList={toggleList}/>
           {!manage&&(showModes||showStars)&&<fieldset disabled={locked||!!count||externalChange} className={'grid min-w-0 gap-2 '+(showModes&&showStars?'lg:grid-cols-2':'')}>
             {showModes&&<MapReviewCard queue={page!.review!} categories={categories}
               open={()=>startQueue('mode')} restore={()=>deferMap(false)}/>}
             {showStars&&<MapReviewCard queue={page!.ratings!} stars categories={categories}
-              open={()=>startQueue('stars')} restore={()=>deferMap(true)}/>}
+              open={()=>startQueue('stars')} restore={()=>deferMap(true)} sheet={()=>openSheet(true)}/>}
           </fieldset>}
         </fieldset>}
         {externalChange && !problem && <div role="status" className="flex items-center justify-between gap-2 px-3 py-1 text-amber-200">
@@ -649,17 +849,17 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
             <strong className="text-cyan-100">{t('Selected maps · {n}',{n:count.toLocaleString(locale)})}</strong>
             <select className={field} aria-label={t('Assign category to selection')} value={batchCategory}
               onChange={e => {setConfirm(false);setBatchCategory(e.target.value);}}>
-              <option value="">{t('Keep categories')}</option><option value="0">{t('Automatic classification')}</option>{options}
+              <option value="">{t('Keep categories')}</option><option value="0">{t('Automatic')}</option>{options}
             </select>
             <select className={field} aria-label={t('Rate selection')} value={batchRating}
               onChange={e => {setConfirm(false);setBatchRating(e.target.value);}}>
-              <option value="">{t('Keep ratings')}</option><option value="0">{t('Clear source rating')}</option>
+              <option value="">{t('Keep ratings')}</option><option value="0">{t('Clear the rating')}</option>
               {halfStarValues.map(n => <option key={n} value={n}>{formatStars(n)}</option>)}
             </select>
             {confirm&&<span className="font-semibold text-amber-200" role="status">
-              {batchCategory==='0'?t('Automatic classification'):batchChoice&&name(batchChoice)}
+              {batchCategory==='0'?t('Automatic'):batchChoice&&name(batchChoice)}
               {batchCategory!==''&&batchRating!==''?' · ':''}
-              {batchRating!==''&&(batchRating==='0'?t('Clear source rating'):formatStars(Number(batchRating)))}
+              {batchRating!==''&&(batchRating==='0'?t('Clear the rating'):formatStars(Number(batchRating)))}
               {met.other>0&&' · '+tp(met.other,'{n} map already has a category from you and changes it','{n} maps already have a category from you and change it')}
               {met.excluded>0&&' · '+stayExcluded(met.excluded)}
             </span>}
@@ -678,7 +878,9 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
           {page && page.total > page.items.length && <button type="button" disabled={locked} className="text-cyan-200 hover:underline"
             onClick={() => {reset();setAll(true);}}>{t('Select all {n} results',{n:page.total.toLocaleString(locale)})}</button>}
           <span role="status" className="text-emerald-300">{saving ? t('Saving locally…') : waiting && !problem ? t('Loading…') : notice}</span>
-          <div className="ml-auto flex items-center gap-2 tabular-nums">
+          <button type="button" className={button+' ml-auto text-cyan-200'} disabled={locked||!page?.total} onClick={()=>openSheet(false)}
+            title={t('About 24 maps at once, to give stars or to throw out junk at a glance')}><LayoutGrid size={14}/>{t('Sheet of pictures')}</button>
+          <div className="flex items-center gap-2 tabular-nums">
             <button className="p-1 disabled:opacity-30" aria-label={t('Previous page')} disabled={locked || !page?.offset}
               onClick={() => changePage(page!.offset-TRAINING_PAGE_SIZE)}><ChevronLeft size={16}/></button>
             {page && <span>{page.total ? page.offset+1 : 0}–{page.offset+page.items.length} / {page.total.toLocaleString(locale)}</span>}
@@ -690,7 +892,7 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
           {!waiting && !page?.total && <p className="p-6 text-center text-zinc-400">{t('No matching maps. Change the scope or filters.')}</p>}
           <fieldset disabled={!!problem||externalChange} className="min-w-0 divide-y divide-zinc-800">
             {page?.items.map(withPending).map(m => <TrainingRow key={m.id} map={m} current={m.id===activeId} named={!!activeList} categories={categories}
-              ticked={all||picked.has(m.id)} tickable={!locked&&!all} save={save} open={()=>enlarge(m)} leave={()=>exit(m.id)} onTick={on=>{
+              ticked={all||picked.has(m.id)} tickable={!locked&&!all} save={save} keepCopy={keepCopy} open={()=>enlarge(m)} leave={()=>exit(m.id)} onTick={on=>{
                 const next = new Set(picked);
                 if (on) next.add(m.id); else next.delete(m.id);
                 setPicked(next);setConfirm(false);
@@ -699,17 +901,24 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
         </div></>}
       </div>
     </div>
-    {preview&&page&&<TrainingPreview page={page} map={withPending(preview)} save={save} locked={locked} frozen={!!problem||externalChange}
-      undo={<>{undoReview}{copyQuestion}</>}
-      order={reviewing||visit?undefined:{seed:browseSeed,hideRated,
-        shuffle:()=>{const seed=newBrowseSeed(browseSeed);setBrowseSeed(seed);store(seedStorage,seed);},
-        plain:()=>{setBrowseSeed(undefined);store(seedStorage);},
-        hide:on=>{setHideRated(on);store(hideRatedStorage,on?'1':undefined);}}}
+    {sheet&&page&&<TrainingSheet maps={shelf.slice(0,sheet.size).map(id=>{const m=known.current.get(id);return m&&withPending(m);})}
+      following={shelf.slice(sheet.size).flatMap(id=>known.current.get(id)??[])} first={firstPicture} total={sheet.ids?.length} chosen={sheet.at} columns={sheet.columns} size={sheet.size}
+      choose={choosePicture} open={at=>{choosePicture(at);setSheet(now=>now&&{...now,at,large:true});}} resized={sheetResized} close={closeSheet}
+      categories={categories} save={save} junk={junk} onUndo={undoStep} undo={undoReview} question={copyQuestion} notice={says} frozen={!!problem||externalChange} reload={reload} discard={discardUnsent}
+      order={sheet.queue?undefined:{...order,
+        shuffle:()=>askOrder({size:sheet.size,hideRated,seed:order.shuffle()}),
+        plain:()=>{order.plain();askOrder({size:sheet.size,hideRated,from:sheet.ids?.[sheet.at]});},
+        hide:on=>{order.hide(on);askOrder({size:sheet.size,hideRated:on,seed:browseSeed,from:sheet.ids?.[sheet.at]});}}}/>}
+    {preview&&page&&<TrainingPreview page={page} map={withPending(preview)} save={save} keepCopy={keepCopy} locked={locked} frozen={!!problem||externalChange}
+      undo={<>{undoReview}{copyQuestion}</>} onUndo={undoStep}
+      junk={(map,gone)=>junk(map,()=>{if(sheet&&!visit)stepPicture(1);gone();})}
+      picture={sheet&&!visit?{place:(sheet.at+1).toLocaleString(locale)+' / '+sheet.ids!.length.toLocaleString(locale),following:sheet.ids![sheet.at+1]}:undefined}
+      order={reviewing||visit||sheet?undefined:order}
       queue={reviewing} skip={reviewing&&queue?.next&&!visit?()=>deferMap(reviewing==='stars',queue.next!.reviewKey):undefined}
-      aside={queue?.next&&(()=>putAside(queue.next!.reviewKey))} back={visit||past.current.some(m=>m.id!==live?.id)?()=>wander(-1):undefined} forward={()=>wander(1)}
-      visiting={!!visit} last={lastRated} open={setVisit}
-      reload={problem||externalChange?()=>{reset();setRefresh(n=>n+1);}:undefined} discard={discardUnsent}
-      notice={problem || (externalChange?t('Your ratings or categories were changed in another window.'):saving?t('Saving locally…'):notice)}
+      aside={queue?.next&&(()=>putAside(queue.next!.reviewKey))} back={sheet?visit?()=>setVisit(undefined):sheet.at?()=>stepPicture(-1):undefined:visit||past.current.some(m=>m.id!==live?.id)?()=>wander(-1):undefined}
+      forward={()=>sheet?visit?setVisit(undefined):stepPicture(1):wander(1)}
+      visiting={!!visit||!!sheet} last={lastRated} open={setVisit}
+      reload={reload} discard={discardUnsent} notice={says}
       saving={saving} close={()=>edits.exit(closePreview)}
       // Step through every filtered map: crossing a page edge loads the next or previous page.
       jumpTo={position=>{
@@ -717,5 +926,9 @@ export function TrainingLibraryModal({query,ids,activeId,onClose}: Props) {
       }}
       inList={!!reviewList}
       navigate={map=>{setNotice('');setPreviewId(map.id);}}/>}
+    {gameMap&&<GameMapQuestion map={gameMap.map} close={()=>setGameMap(undefined)} yes={()=>{
+      setGameMap(undefined);
+      if(page&&!problem&&!externalChange)throwOut(page,gameMap.map,gameMap.gone);
+    }}/>}
   </div>;
 }

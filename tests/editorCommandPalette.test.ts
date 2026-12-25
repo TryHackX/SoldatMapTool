@@ -59,7 +59,7 @@ test('the palette has a name and closes with Escape, Ctrl+K and a click beside i
 
 test('a command that needs a selection says so and does not run without it', async () => {
   const palette = await openPalette({ props: [0] });
-  const subdivide = get('button', /Subdivide Selected Polygons/);
+  const subdivide = get('button', /Divide the selected polygons/);
   assert.match(subdivide.textContent!, /Select polygons first/);
   assert.equal(subdivide.getAttribute('aria-disabled'), 'true');
   await click(subdivide);

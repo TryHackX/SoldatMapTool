@@ -14,6 +14,11 @@ import { SoldatAssetResolver } from '../../../src/server/assetResolver';
 import { normalizeConfig } from '../../../src/server/appConfig';
 import { decodeBmpToRgba } from '../../../src/server/bmpDecoder';
 import { computePropCorners, parsePmsFull, type PmsMapData } from '../../../src/shared/pmsParser';
+import { assembleMap, type DrawnMap } from '../../../src/shared/mapgen/assemble';
+import { mapAiFineness, type MapAiDetail } from '../../../src/shared/mapgen/api';
+import type { MapLight } from '../../../src/shared/mapgen/light';
+import { imageSize } from '../../../src/server/mapAi';
+import { artworkStem } from '../../../src/server/sceneryLabels';
 
 interface Picture { width:number; height:number; levels:{width:number;height:number;rgba:Uint8Array}[] }
 
@@ -71,6 +76,18 @@ export class ArtLibrary {
     this.cache.set(key,picture);
     return picture;
   }
+}
+
+/** The map of what a worker drew, with the pictures of this computer that are not barred, as the application makes it. */
+export function assembleDrawing(drawn:Omit<DrawnMap,'planes'>&{planes:string},art:ArtLibrary,barred:ReadonlySet<string>,detail?:MapAiDetail,
+  light?:MapLight) {
+  const bytes=fs.readFileSync(drawn.planes);
+  return assembleMap({...drawn,planes:new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.length)},{
+    ...mapAiFineness(detail),light,
+    pictureSize:file=>{const hit=art.resolver.findBestRenderFile('scenery-gfx',file);return hit?imageSize(hit.fullPath):undefined;},
+    barred:file=>barred.has(artworkStem(file)),
+    hasTexture:name=>{const hit=art.resolver.findBestRenderFile('textures',name);
+      return !!hit&&path.parse(hit.diskName).name.toLowerCase()===path.parse(name).name.toLowerCase();}});
 }
 
 export interface RenderOptions {

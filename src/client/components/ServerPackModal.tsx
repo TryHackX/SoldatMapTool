@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, FileText, Library, MinusCircle, Server, Wrench, X } from 'lucide-react';
+import { Check, Library, MinusCircle, Server, Wrench, X } from 'lucide-react';
 import type { IndexMetaResponse } from '@shared/apiTypes';
 import type { ServerMap, ServerMapsAdded } from '@shared/serverMaps';
 import { locale, t, tp } from '../i18n';
 import { postJob } from '../utils/jobRequest';
-import { formatBytes, openPathInExplorer, reasonOf } from '../utils/mapCache';
+import { formatBytes, reasonOf } from '../utils/mapCache';
 import { endServerPack, makeServerPack, type ServerPackProgress, type ServerPackResult } from '../utils/serverPack';
 import { useModalDismiss } from '../utils/useModalDismiss';
 import { ResultBox } from './ResultBox';
@@ -123,8 +123,7 @@ export function ServerPackModal({ open, maps, onClose, onMetaUpdated }: {
             <ResultBox done={pack ? 1 : 0} failed={pack ? 0 : 1} stopped={count('left-out') > 0 || Boolean(pack?.warnings.length)}
               title={pack ? t('The pack is ready: {file} ({size})', { file: pack.fileName, size: formatBytes(pack.sizeBytes) }) : t('No map can go into the pack, so there is none.')}>
               {pack && <div className="flex flex-wrap gap-1.5">
-                <FolderButton path={pack.outputPath} />
-                <button type="button" onClick={() => openPathInExplorer(pack.reportPath)} title={t('The list below as a text file beside the pack')} className={BUTTON}><FileText className="w-3.5 h-3.5" /> {t('Show the report')}</button>
+                <FolderButton path={pack.reportPath} />
                 {repaired > 0 && !added && <button type="button" disabled={adding} onClick={addToLibrary} title={t('Puts the repaired copies beside the maps they come from. Nothing is replaced.')} className={BUTTON}>
                   <Library className="w-3.5 h-3.5" /> {adding ? t('Adding…') : tp(repaired, 'Add {n} repaired map to the library', 'Add {n} repaired maps to the library', { n: repaired.toLocaleString(locale) })}</button>}
               </div>}

@@ -37,7 +37,7 @@ export function TrainingProgress({kind,revision,created}:{kind:'maps'|'scenery';
       time?t('The last training brought no result. Next attempt after {time}.',{time}):
       data.failure&&!data.trainedAt?t('The first training failed. Settings → AI training says why; the next one is started there.'):
       t('The last training brought no result.'):
-    !data.goal?t('Manual training'):time?t('Next run after {time}',{time}):'';
+    !data.goal?t('Training by hand'):time?t('Next run after {time}',{time}):'';
   return <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-zinc-400">
     <GraduationCap size={14} className="text-cyan-300"/>
     <span>{kind==='maps'?t('Map edits for training'):t('Scenery edits for training')}</span>
@@ -46,6 +46,6 @@ export function TrainingProgress({kind,revision,created}:{kind:'maps'|'scenery';
     <ReportButton kind={kind}>{t('Training results')}{data.result&&' · '+data.result.correct+'/'+data.result.total}</ReportButton>
     {data.result?.own&&data.result.matched&&clearlyWorse(data.result.matched)&&
       <span className="text-amber-300">{t('After the last training the AI recognises your maps clearly worse than before.')}</span>}
-    {created&&data.created&&created!==data.created&&<span className="text-emerald-300">{t('A newer catalogue is ready. Reopen the artwork catalogue to use it.')}</span>}
+    {created&&data.created&&created!==data.created&&<span className="text-emerald-300">{t('There is a newer list of pictures. Open the window with the pictures again to use it.')}</span>}
   </div>;
 }

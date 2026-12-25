@@ -33,11 +33,16 @@ export function shuffleKey(seed:string,id:string) {
 type Keyed={key:number;id:string};
 const byKey=(a:Keyed,b:Keyed)=>a.key-b.key||(a.id<b.id?-1:a.id>b.id?1:0);
 
-/** The walk over `items` (already in list order) and the current map's place in it. */
+/** `items` (already in list order) in the order the preview and the sheet of pictures go through them. */
+export function browseOrder<T extends {id:string}>(items:readonly T[],{current,seed,hideRated}:Partial<TrainingBrowse>,rated:(item:T)=>boolean):T[] {
+  const order=hideRated?items.filter(item=>item.id===current||!rated(item)):[...items];
+  return seed?order.map(item=>({item,id:item.id,key:shuffleKey(seed,item.id)})).sort(byKey).map(k=>k.item):order;
+}
+
+/** The walk over `items` and the current map's place in it. */
 export function browseStep<T extends {id:string}>(items:readonly T[],browse:TrainingBrowse,rated:(item:T)=>boolean):TrainingBrowseStep<T> {
-  const {current,seed,hideRated,after}=browse;
-  let order=hideRated?items.filter(item=>item.id===current||!rated(item)):[...items];
-  if(seed)order=order.map(item=>({item,id:item.id,key:shuffleKey(seed,item.id)})).sort(byKey).map(k=>k.item);
+  const {current,seed,after}=browse;
+  const order=browseOrder(items,browse,rated);
   let position=order.findIndex(item=>item.id===current);
   // The map left the filter (for example excluded from training): continue with the one after it.
   if(position<0&&after)position=order.findIndex(item=>item.id===after);

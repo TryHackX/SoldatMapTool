@@ -67,7 +67,7 @@ async function studio(t: TestContext) {
 const rows = () => [...document.querySelectorAll('li')].map((row) => row.querySelectorAll('[title]')[1].textContent);
 
 test('after two saves both states before them are listed, and one click puts the first one back', async t => {
-  const { editor, draw, press, edit, save, onDisk } = await studio(t);
+  const { editor, service, draw, press, edit, save, onDisk } = await studio(t);
   await draw();
   assert.match(document.body.textContent!, /Nothing yet/);
   await edit(2); await save('ctf_ash');
@@ -79,7 +79,8 @@ test('after two saves both states before them are listed, and one click puts the
   assert.equal(onDisk(), 1);
   assert.equal(editor.map.polygons.length, 1, 'the editor shows it too');
   assert.equal(editor.now.isDirty, false);
-  assert.deepEqual(rows(), ['3 polygons', '2 polygons', '1 polygon · in the file at the moment']);
+  assert.deepEqual(rows().slice(0, 3), ['3 polygons', '2 polygons', '1 polygon · in the file at the moment']);
+  assert.deepEqual(service.listVersions({ mapIds: [] }).discarded.map((draft) => draft.polygonCount), [4], 'what was not saved waits a week, because leaving the editor asks nothing now');
   assert.equal(all('button', 'Put back').length, 2, 'not for the state the file has');
   await editor.act(() => editor.now.undo());
   assert.equal(editor.map.polygons.length, 4, 'Undo brings back what was not saved');

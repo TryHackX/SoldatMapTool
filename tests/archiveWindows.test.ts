@@ -9,6 +9,7 @@ import { PackBuilderModal } from '../src/client/components/PackBuilderModal';
 import { SettingsModal } from '../src/client/components/SettingsModal';
 import { speak } from '../src/client/i18n';
 import type { ArchiveCleanerJob } from '../src/shared/archiveCleanerTypes';
+import { packNameOf } from '../src/client/utils/packName';
 import { ENGLISH } from '../src/shared/i18n';
 import { POLISH } from './helpers';
 
@@ -104,20 +105,26 @@ test('a finished job without its folder offers the reports and nothing that need
   assert.deepEqual(all('link').map((link) => link.getAttribute('href')), [`${jobs}/one/report`, `${jobs}/one/review.csv`]);
 });
 
-test('the clean-up window shows near copies and unused sceneries, the rest under More, exact copies only when there are some', async (t) => {
+test('the clean-up window shows near copies, the bin and unused sceneries, the rest under More, exact copies only when there are some', async (t) => {
   const { restore } = serve({ '/api/library/manage': { enabled: true }, [`GET ${jobs}/current`]: () => Response.json(null) });
   t.after(restore);
   const tools = (props: object) => createElement(LibraryToolsModal, { open: true, onClose: () => {}, initialTab: 'near', libraryReady: true, onMetaUpdated: () => {}, similarity: { ids: [], query: {}, totalFiltered: 0, activeId: null, onOpenMap() {}, onCompare() {} }, ...props });
   const page = await render(tools({}));
   await settle();
   const tabs = () => all('button').filter((button) => button.hasAttribute('aria-pressed')).map((button) => button.textContent);
-  assert.deepEqual(tabs(), ['Near copies', 'Unused sceneries']);
+  assert.deepEqual(tabs(), ['Near copies', 'Bin', 'Unused sceneries']);
   assert.doesNotMatch(text(), /more than once/);
   await click(get('button', 'More'));
-  assert.deepEqual(tabs(), ['Near copies', 'Unused sceneries', 'Deleted maps', 'Names with a random ending', 'Similar pictures', 'Letter case (Linux)', 'Clean archive']);
+  assert.deepEqual(tabs(), ['Near copies', 'Bin', 'Unused sceneries', 'Faults in maps', 'Names with a random ending', 'Similar pictures', 'Letter case (Linux)', 'Clean archive']);
   await page.rerender(tools({ exactCopies: 2 }));
   assert.match(text(), /2 map files are in the library more than once\./);
   await page.close();
+  const early = await render(tools({ libraryReady: false }));
+  await settle();
+  assert.match(text(), /The maps are still being read/);
+  await early.rerender(tools({ libraryReady: true }));
+  assert.doesNotMatch(text(), /The maps are still being read/);
+  await early.close();
   await render(tools({ initialTab: 'archive', libraryReady: false }));
   await settle();
   assert.equal(get('button', 'Clean archive').getAttribute('aria-pressed'), 'true');
@@ -131,7 +138,7 @@ test('after an extraction the window names the files left out and where replaced
   t.after(restore);
   await render(createElement(ArchiveInspector, { onMetaUpdated: () => {}, onBusy: () => {} }));
   await enter(get('field', /Path to a \.zip/), 'C:\\pack.zip');
-  await click(get('button', 'Analyze'));
+  await click(get('button', 'Analyse'));
   await settle();
   await click(get('button', /Extract/));
   await settle();
@@ -152,15 +159,15 @@ test('a .smap that is already there is replaced only after a yes, and another op
   const builds = () => calls.filter((call) => call.path === '/api/packs/build').map((call) => (call.body as { replaceFile?: string }).replaceFile);
   await render(packBuilder());
   await settle();
-  await click(get('button', /^Build Pack .*map/));
+  await click(get('button', /^Build the pack .*map/));
   await settle();
   assert.match(document.body.textContent!, /already has the file C:\\packs\\ctf_a\.smap/);
   await enter(get('field', 'Pack name'), 'Other');
   await settle();
-  assert.equal(all('button', 'Overwrite file').length, 0);
-  await click(get('button', /^Build Pack .*map/));
+  assert.equal(all('button', 'Replace the file').length, 0);
+  await click(get('button', /^Build the pack .*map/));
   await settle();
-  await click(get('button', 'Overwrite file'));
+  await click(get('button', 'Replace the file'));
   await settle();
   assert.deepEqual(builds(), [undefined, undefined, file]);
   assert.match(document.body.textContent!, /Created: ctf_a\.smap/);
@@ -184,6 +191,54 @@ test('an empty pack says how to add maps and offers the maps the list shows', as
   assert.ok(!calls.some((call) => call.path === '/api/packs/preview'));
 });
 
+test('the name of a pack says what the filters show, in words a file name takes', () => {
+  const groups: Record<string, string> = { ctf: 'Capture the Flag (CTF)', climb: 'Climb / Kreedz / Race' }, name = (filters: Parameters<typeof packNameOf>[0]) => packNameOf(filters, (id) => groups[id]);
+  assert.equal(name({ selectedModeGroupIds: ['ctf'], aiMinStars: 4 }), 'CTF 4 stars');
+  assert.equal(name({ selectedModeGroupIds: ['climb', 'ctf'], ownWord: 'unrated' }), 'Climb CTF Unrated');
+  assert.equal(name({ selectedPrefixes: ['ctf_', '__none__'], aiMinStars: 1, statusFilter: 'favorites' }), 'ctf Favourites 1 star');
+  assert.equal(name({ searchQuery: 'snow uses:"a/b.png" -ice polys>300' }), 'snow a b.png');
+  assert.equal(name({ searchQuery: 'x'.repeat(200) }).length, 60);
+  assert.equal(name({}), 'Whole library');
+  speak({ id: 'pl', name: 'Polski', locale: 'pl-PL', texts: POLISH });
+  try { assert.equal(name({ selectedModeGroupIds: ['ctf'], aiMinStars: 4.5 }), 'CTF 4,5 gwiazdki'); } finally { speak(ENGLISH); }
+});
+
+test('a pack of the maps a filter shows gets a name made from it, which goes again with them', async (t) => {
+  t.after(serve({ '/api/pack-presets': { presets: [] }, '/api/packs/preview': emptyPreview }).restore);
+  const page = await render(packBuilder({ suggestedName: 'CTF 4 stars' })), name = () => (get('field', 'Pack name') as HTMLInputElement).value;
+  assert.equal(name(), 'CTF 4 stars');
+  await page.rerender(packBuilder());
+  assert.equal(name(), 'Soldat_MapPack');
+  await enter(get('field', 'Pack name'), 'Mine');
+  await page.rerender(packBuilder({ open: false }));
+  await page.rerender(packBuilder());
+  assert.equal(name(), 'Mine', 'a name he typed stays');
+});
+
+test('a pack of more than 500 maps says its size first and is built after a yes', async (t) => {
+  let counted = () => {};
+  const counting = new Promise<void>((done) => { counted = done; });
+  const { calls, restore } = serve({
+    '/api/pack-presets': { presets: [] }, '/api/packs/build': { warnings: [] },
+    '/api/packs/preview': async () => { await counting; return { ...emptyPreview, totalFilesCount: 1234, totalUncompressedBytes: 3 * 1024 ** 3 }; },
+  });
+  t.after(restore);
+  const builds = () => calls.filter((call) => call.path === '/api/packs/build').length;
+  await render(packBuilder({ packMapIds: Array.from({ length: 501 }, (_, i) => 'ctf_' + i) }));
+  assert.ok((get('button', 'Counting the size…') as HTMLButtonElement).disabled);
+  counted();
+  for (let i = 0; i < 100 && !all('button', 'Build the pack (501 maps)').length; i++) await settle(50);
+  await click(get('button', 'Build the pack (501 maps)'));
+  assert.match(text(), /This is a large pack: 501 maps with 1,234 files, 3\.0 GB before packing\./);
+  assert.equal(builds(), 0);
+  await click(get('button', 'Cancel'));
+  assert.equal(all('button', 'Build it').length, 0);
+  await click(get('button', 'Build the pack (501 maps)'));
+  await click(get('button', 'Build it'));
+  await settle();
+  assert.equal(builds(), 1);
+});
+
 test('the preview is asked again for what changes the pack, not while the name or the folder is typed', async (t) => {
   const { calls, restore } = serve({ '/api/pack-presets': { presets: [] }, '/api/packs/preview': emptyPreview, '/api/packs/build': { warnings: [] } });
   t.after(restore);
@@ -195,7 +250,7 @@ test('the preview is asked again for what changes the pack, not while the name o
   await enter(name, 'Server');
   await enter(get('field', /Default project folder/), 'C:\\packs');
   assert.equal(previews().length, 1);
-  await click(get('button', /^Build Pack .*map/));
+  await click(get('button', /^Build the pack .*map/));
   await settle();
   const built = calls.find((call) => call.path === '/api/packs/build')!.body as { packName: string; customOutputFolder: string };
   assert.deepEqual([built.packName, built.customOutputFolder], ['Server', 'C:\\packs']);
@@ -231,9 +286,9 @@ test('a pack another program holds open can be tried again with the same yes', a
   t.after(restore);
   await render(packBuilder());
   await settle(250);
-  await click(get('button', /^Build Pack .*map/));
+  await click(get('button', /^Build the pack .*map/));
   await settle();
-  await click(get('button', 'Overwrite file'));
+  await click(get('button', 'Replace the file'));
   await settle();
   assert.match(text(), /Another program has ctf_a\.smap open\./);
   held = false;
@@ -255,13 +310,13 @@ test('the archive window counts every map, says that it is working, and shows on
   await render(createElement(ArchiveInspector, { onMetaUpdated: () => {}, onBusy: () => {} }));
   const field = get('field', /Path to a \.zip/);
   await enter(field, 'first.zip');
-  await click(get('button', 'Analyze'));
-  assert.equal((get('button', 'Analyzing...') as HTMLButtonElement).disabled, true);
+  await click(get('button', 'Analyse'));
+  assert.equal((get('button', 'Analysing...') as HTMLButtonElement).disabled, true);
   await enter(field, 'second.zip');
-  await click(get('button', 'Analyze'));
+  await click(get('button', 'Analyse'));
   answers['first.zip'](found('first.zip'));
   await settle();
-  assert.equal(all('button', 'Analyzing...').length, 1);
+  assert.equal(all('button', 'Analysing...').length, 1);
   assert.doesNotMatch(text(), /Archive: first/);
   answers['second.zip'](found('second.zip'));
   await settle();
@@ -281,7 +336,7 @@ test('Save in the settings keeps the source of a pack that was just extracted th
   });
   t.after(restore);
   const saved: string[][] = [];
-  await render(createElement(SettingsModal, { open: true, onClose: () => {}, wrong: 0, onShowBadMaps() {}, soldatPath: 'C:\\Soldat', mapManagement: false, onChangeMapManagement: async () => {},
+  await render(createElement(SettingsModal, { open: true, onClose: () => {}, wrong: 0, onShowBadMaps() {}, soldatPath: 'C:\\Soldat', management: { enabled: false, atOnce: false, change: async () => {} },
     extraSources: [{ id: 'old', path: 'C:\\old', label: 'Old', recursive: true, enabled: true }], onMetaUpdated: () => {}, onRestored: () => {}, unavailableSources: [],
     onSaveConfig: async (_path, sources) => { saved.push(sources.map((source) => source.id)); } }));
   await settle();
@@ -289,11 +344,11 @@ test('Save in the settings keeps the source of a pack that was just extracted th
   assert.ok(get('field', 'Main Soldat / OpenSoldat installation folder'));
   assert.deepEqual(unnamed(), []);
   await enter(get('field', /Path to a \.zip/), 'pack.zip');
-  await click(get('button', 'Analyze'));
+  await click(get('button', 'Analyse'));
   await settle();
   await click(get('button', /^Extract/));
   await settle();
-  await click(get('button', 'Save the folders and scan'));
+  await click(get('button', 'Save the folders and read them'));
   await settle();
   assert.deepEqual(saved, [['old', 'extra_1']]);
 });
@@ -328,12 +383,12 @@ test('a clean-up list that cannot be loaded says why and does not go on loading'
   await click(get('button', 'Refresh list'));
   await settle();
   assert.doesNotMatch(text(), /disk unplugged/);
-  assert.match(text(), /No matching copies/);
+  assert.match(text(), /no maps with the same content/);
 });
 
 test('installed maps that could not be read are named before the export', async (t) => {
   const { restore } = serve({ [`GET ${jobs}/current`]: finished({ includeInstalledMaps: true, summary: { ...summary, coverageIssues: 0 },
-    skippedInstalled: [{ path: '@installed/maps/ctf_held.pms', reason: 'Source changed during scan' }] }) });
+    skippedInstalled: [{ path: '@installed/maps/ctf_held.pms', reason: 'The file changed while it was read' }] }) });
   t.after(restore);
   await render(createElement(ArchiveCleanerPanel, { onMetaUpdated: () => {} }));
   await settle();
@@ -346,7 +401,7 @@ test('the reasons why maps need a look and why an analysis failed stand in the l
     { path: 'old.pms', reason: 'scenery/box.bmp · invalid-reference' },
     { path: 'cut.pms', reason: 'Truncated PMS file: the header needs 92 bytes' },
   ];
-  const { restore } = serve({ [`GET ${jobs}/current`]: finished({ examples, error: 'Archive worker stopped (1)' }) });
+  const { restore } = serve({ [`GET ${jobs}/current`]: finished({ examples, error: 'The work on the archive stopped suddenly (code 1). Start it again.' }) });
   t.after(restore);
   speak({ id: 'pl', name: 'Polski', locale: 'pl-PL', texts: POLISH });
   t.after(() => speak(ENGLISH));

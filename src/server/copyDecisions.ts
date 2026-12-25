@@ -7,7 +7,7 @@ const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 /**
  * What the owner decided about two copies, in `data/copy-decisions.json`: `both` stay, the copy does not get the `stars` of
- * the deleted one, or the `deleted` one stays deleted. A map is known by its content (auditKey), so a decision holds under
+ * the deleted one, the `deleted` one stays deleted, or the copy of an excluded map stays in the training (`trains`). A map is known by its content (auditKey), so a decision holds under
  * every name, also for a deleted map, and no longer once one of the two files changes.
  */
 export class CopyDecisions {
@@ -34,6 +34,6 @@ export class CopyDecisions {
   private read(): Record<CopyDecision, string[]> {
     const stored = readJsonStoreFile(this.file) as Partial<Record<CopyDecision, unknown>> | null;
     const list = (value: unknown) => (Array.isArray(value) ? value.filter((pair) => typeof pair === 'string') : []);
-    return { both: list(stored?.both), stars: list(stored?.stars), deleted: list(stored?.deleted) };
+    return { both: list(stored?.both), stars: list(stored?.stars), deleted: list(stored?.deleted), trains: list(stored?.trains) };
   }
 }

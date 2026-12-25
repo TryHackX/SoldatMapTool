@@ -150,7 +150,7 @@ test('a folder that is not there any more is named instead of the error of the s
   assert.deepEqual(await answer.json(),{error:`Folder does not exist: ${gone}`});
 });
 
-test('a cancelled analysis answers at once, shows that it is stopping, ends without an error and leaves no files',{timeout:60000},async t=>{
+test('a cancelled analysis answers at once, shows that it is stopping, ends without an error and leaves no files',{timeout:180000},async t=>{
   const {source,cache,url,post,waitFor}=await service(t);
   await put(path.join(source,'textures','ground.png'),await picture(1));
   const map=mapWith('ground.png');

@@ -95,7 +95,7 @@ export function WallProtectionPanel({current,batchCount,batchLabel,resolve,busy,
     }
   }
   return <div className="min-h-0 space-y-3 overflow-y-auto p-5 text-xs text-zinc-200">
-    <p>{t('Insert transparent Deadly strips inside thick walls. Clearance is measured from the playable surface.')}</p>
+    <p>{t('Puts transparent Deadly strips inside thick walls. The distance is measured from the surface players can touch.')}</p>
     <fieldset disabled={busy} className="space-y-3">
       <div className="flex flex-wrap gap-2">
         <button type="button" className={control} aria-pressed={!batch} onClick={()=>{setBatch(null);setIndex(0);setSearch('');}}>{t('Current map')}</button>
@@ -120,7 +120,7 @@ export function WallProtectionPanel({current,batchCount,batchLabel,resolve,busy,
       </div>
       {!validClearance && <p role="alert" className="text-rose-300">{t('Enter a clearance of zero or more.')}</p>}
       <label className="flex items-center gap-2"><input type="checkbox" checked={repairInteriorCells}
-        onChange={e=>setRepairInteriorCells(e.target.checked)}/>{t('Repair missing collision cells inside walls along manual strips')}</label>
+        onChange={e=>setRepairInteriorCells(e.target.checked)}/>{t('Add missing collision sectors inside walls along strips you paint')}</label>
       <div inert={busy}>{loaded?.key===key && loaded && <WallMaskPreview key={key} map={loaded.map} settings={settings} onExportable={setExportable}
         onScope={value=>setScopes(prev=>({...prev,[key]:value}))} onStrokes={next=>setMasks(prev=>({...prev,[key]:next}))}/>}</div>
       {more}
@@ -141,6 +141,6 @@ export function WallProtectionPanel({current,batchCount,batchLabel,resolve,busy,
       ok:rows.filter(r=>r.filename).length,skip:rows.filter(r=>r.added===0).length,fail:rows.filter(r=>r.error).length})}</summary>
       <div className="max-h-36 overflow-y-auto whitespace-pre-wrap">{rows.map(r=>r.name+' → '+(r.error??r.filename??t('No new strips'))).join('\n')}</div>
     </details>}
-    {folder && <button type="button" className={control} onClick={()=>openPathInExplorer(folder)}>{t('Open output folder')} · {folder}</button>}
+    {folder && <button type="button" className={control} onClick={()=>openPathInExplorer(folder)}>{t('Open the folder with the results')} · {folder}</button>}
   </div>;
 }

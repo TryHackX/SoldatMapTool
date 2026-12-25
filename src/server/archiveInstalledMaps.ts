@@ -16,10 +16,10 @@ export async function acceptGameFile(full:string, info:Pick<ArchiveInputEntry,'p
     signal?.throwIfAborted();
     try {
       const stat=await reading(fs.stat(full));
-      if (stat.size>128*1024**2) {onIssue({path:info.path,reason:'File exceeds per-member scan limit'});return;}
+      if (stat.size>128*1024**2) {onIssue({path:info.path,reason:'The file is too large to be checked'});return;}
       return await accept({...info,size:stat.size,mtimeMs:stat.mtimeMs,read:async()=>{
         const real=await reading(fs.realpath(full)),bytes=await reading(fs.readFile(full)),now=await reading(fs.stat(full));
-        if (diskPathKey(real)!==diskPathKey(full) || stat.size!==bytes.length || stat.mtimeMs!==now.mtimeMs) throw new GameFileError('Source changed during scan');
+        if (diskPathKey(real)!==diskPathKey(full) || stat.size!==bytes.length || stat.mtimeMs!==now.mtimeMs) throw new GameFileError('The file changed while it was read');
         return bytes;
       }});
     } catch(e) {
@@ -39,7 +39,7 @@ export async function scanInstalledMaps(root:string, accept:Accept, onIssue:OnIs
       const dir=path.join(real,base,folder);
       let entries;
       try {
-        if (diskPathKey(await fs.realpath(dir))!==diskPathKey(dir)) throw Error(`Installed map directory points elsewhere: ${dir}`);
+        if (diskPathKey(await fs.realpath(dir))!==diskPathKey(dir)) throw Error(`This folder of the game leads to another place, so it was left out: ${dir}`);
         entries=await fs.readdir(dir,{withFileTypes:true});
       } catch(e) {
         if ((e as NodeJS.ErrnoException).code==='ENOENT' && (base || kind!=='map')) continue;

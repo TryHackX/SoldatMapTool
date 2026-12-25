@@ -75,7 +75,7 @@ export function AdminPage() {
           <GeneratorSettings request={request} onSignedOut={sessionEnded}/>
           <Fold title={t('Icons of the editor (Font Awesome)')}>
             <p>{t(status.font ? 'Active toolbar icons: Font Awesome Solid' : 'Active toolbar icons: Lucide')}</p>
-            <label className="block text-zinc-300">{t('Web package (.zip), up to 96 MiB')}
+            <label className="block text-zinc-300">{t('Icon pack for web pages (.zip), up to 96 MiB')}
               <input type="file" accept=".zip,application/zip" className={field} onChange={e => setFile(e.target.files?.[0] || null)}/>
             </label>
             <p className="text-zinc-400">{t('The editor uses webfonts/fa-solid-900.woff2 from your ZIP. Reload the editor to see the icons.')}</p>

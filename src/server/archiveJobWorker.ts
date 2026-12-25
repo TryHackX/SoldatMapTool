@@ -62,7 +62,7 @@ process.once('message', async ({job,work,soldatRoot,target,leftOut}:Request) => 
         incompleteMaps:s.incompleteMaps,leftOutMaps:s.leftOutMaps,
         assets:s.assetInputs,duplicateAssets:s.duplicateAssetFiles,renamedAssets:s.nameConflicts,coverageIssues:others.length,
         issues:s.scanIssues+unresolved.reduce((n,m)=>n+m.issues.length,0),repairedProps:s.repairedProps,rewrittenReferences:s.rewrittenReferences,
-        storedBytes:s.storedBytes, exportBytes:s.exportBytes, repairedSectorMaps:ready.filter(m=>(m.repairedSectorReferences??0)>0).length,
+        storedBytes:s.storedBytes, exportBytes:s.exportBytes, repairedSectorMaps:ready.filter(m=>m.repairedSectorReferences || m.madeSolid).length,
         removedUnusedScenery:ready.reduce((n,m)=>n+(m.removedScenery??0),0)};
       const examples=[...others.slice(0,5),...unresolved.slice(0,8).map(m=>({path:m.source,reason:m.issues.join(' · ')}))];
       process.send?.({status:'ready',summary,examples,skippedInstalled});

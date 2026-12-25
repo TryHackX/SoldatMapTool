@@ -56,11 +56,11 @@ async function open(t: TestContext, { maps = [], current = entry('ctf_x'), layer
   return { card, drawn, asked, saved: () => asked('/api/screenshots/save-direct').map((call) => call.query.get('fileName')), calls: server.calls };
 }
 const page = () => document.body.textContent!;
-const start = () => get('button', /^Generate/) as HTMLButtonElement;
+const start = () => get('button', /^Make (a|\d+) screenshots?/) as HTMLButtonElement;
 const pressed = (name: string) => get('button', name).getAttribute('aria-pressed') === 'true';
 /** Waits until nothing runs any more */
 async function finished() {
-  for (let i = 0; i < 100 && all('button', /^(Stop|Rendering)/).length; i++) await settle(20);
+  for (let i = 0; i < 100 && all('button', /^(Stop|Drawing)/).length; i++) await settle(20);
 }
 
 test('the folders of the categories keep their names whatever the texts say, and an own category keeps its own', () => {
@@ -116,7 +116,7 @@ test('a large picture is drawn in pieces with the same choices, and a lost graph
   card.onDraw = () => { if (asked('/api/screenshots/tile-session/one/tile').length === 5) setTimeout(() => { card.lost = true; }); };
   await click(start());
   await finished();
-  assert.match(page(), /WebGL2 context lost/);
+  assert.match(page(), /graphics card stopped/);
   assert.equal(asked('/api/screenshots/tile-session/one/finalize').length, 1);
   assert.equal(calls.at(-1)!.method, 'DELETE');
 });
@@ -178,7 +178,7 @@ test('X-ray and sharp pixels of the preview are named in the window and can be s
 test('the folder and the grouping are named by their labels, and nothing can be chosen while pictures are made', async (t) => {
   let done = () => {};
   await open(t, { routes: { '/api/screenshots/save-direct': () => new Promise((answer) => { done = () => answer({ outputPath: 'x', fileName: 'x', sizeBytes: 1 }); }) } });
-  assert.equal(get('field', /^Output folder/).tagName, 'INPUT');
+  assert.equal(get('field', /^Folder to save in/).tagName, 'INPUT');
   assert.equal(get('field', 'Subfolder grouping').tagName, 'SELECT');
   const locked = () => get('button', '200%').closest('fieldset')!.disabled;
   await click(start());
@@ -194,7 +194,7 @@ test('a picture larger than its file format allows cannot be started', async (t)
   const { calls } = await open(t, { current: entry('ctf_long', 16300, 800) });
   assert.equal(start().disabled, false);
   await click(get('button', 'WEBP'));
-  assert.match(page(), /exceeds the limit of 16383 px per side/);
+  assert.match(page(), /is over the limit of 16383 px per side/);
   assert.equal(start().disabled, true);
   await click(get('button', 'PNG'));
   assert.equal(start().disabled, false);
@@ -450,7 +450,7 @@ const shown: ShownView = { map, bounds: { left: 0, right: 800, top: 0, bottom: 6
 test('a browser that cannot record films says so on the button', async (t) => {
   await open(t, { mode: 'film', view: shown });
   assert.equal((get('button', 'This browser cannot record films') as HTMLButtonElement).disabled, true);
-  assert.equal(all('button', /^Generate/).length, 0);
+  assert.equal(all('button', /^Make (a|\d+) screenshots?/).length, 0);
 });
 
 test('a film of the view plays its seconds, is saved as WebM and gives everything back; Cancel saves nothing', async (t) => {

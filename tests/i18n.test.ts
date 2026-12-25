@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { pluralGroups, Translator, type LanguageFile } from '../src/shared/i18n';
+import { fill, pluralGroups, Translator, type LanguageFile } from '../src/shared/i18n';
+import { TRAINING_REASONS } from '../src/shared/trainingReasons';
 import { currentLang, i18nMiddleware, t, tp, useLanguages } from '../src/server/i18n';
 import { faultOf, LanguageStore } from '../src/server/languages';
 import { languagesRouter } from '../src/server/languagesRouter';
@@ -58,6 +59,12 @@ test('counted texts take the form of their number: Polish 1 / 2–4 / 5+, Englis
   assert.deepEqual([1, 2].map(forms('en')), ['1 file', '2 files']);
   assert.deepEqual(pluralGroups('pl-PL').map(entry => entry.group), ['one', 'few', 'many']);
   assert.deepEqual(pluralGroups('ja').map(entry => entry.group), ['other']);
+});
+
+test('sizes in finished sentences are written as the language writes numbers', () => {
+  const words = new Translator(new LanguageStore().get('pl')!);
+  assert.match(words.finished('Not enough space on the disk: the clean copy needs 12.5 GB, and 3.0 GB is free.'), /12,5 GB.* 3,0 GB/);
+  assert.match(words.finished(fill(TRAINING_REASONS.noRoom, { free: '9.0', need: '11.8' })), /9,0 GB.* 11,8 GB/);
 });
 
 test('a finished sentence finds its pattern, a name of the owner does not', () => {

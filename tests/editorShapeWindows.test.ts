@@ -17,9 +17,9 @@ async function symmetryWindow(map: PmsMapData, selected: number, takes = true) {
   const applied: PmsMapData[] = [];
   let closed = 0;
   await render(createElement(EditorSymmetryModal, {
-    open: true, onClose: () => { closed++; }, onSetPreviewAxisX() {}, onMirrorScenery() {}, onStopSceneryMirror() {},
+    open: true, onClose: () => { closed++; }, onPreviewAxis() {}, onSetMirror() {}, onMatchHalves: () => 'done' as const, onCutHalvesApart() {}, onSelect() {},
     onApplyMirror: (_label, next) => { applied.push(next); return takes; },
-    snapshot: { map, selection: { ...emptySelection(), polygons: Array.from({ length: selected }, (_, i) => i) } } as never,
+    snapshot: { map, mirror: null, selection: { ...emptySelection(), polygons: Array.from({ length: selected }, (_, i) => i) } } as never,
     selectionSummary: { totalObjects: selected, bounds: map.polyBounds } as never,
   }));
   return { applied, get closed() { return closed; } };
@@ -29,11 +29,11 @@ const apply = () => act(async () => { document.querySelector('form')!.dispatchEv
 test('the symmetry window shows the target and the texture option only where they count', async () => {
   const made = await symmetryWindow(saved([triangle([-300, 0], [-200, 0], [-200, 80]), triangle([200, 0], [300, 0], [300, 80])]), 1);
   assert.equal(all('button', /^Current selection/).length, 1);
-  assert.equal(all('checkbox', /Mirror polygon texture/).length, 1);
+  assert.equal(all('checkbox', /Mirror the texture of the polygons/).length, 1);
   await click(get('button', /^Make symmetric/));
   assert.equal(all('button', /^(Current selection|Entire map)/).length, 0);
-  assert.equal(all('checkbox', /Mirror polygon texture/).length, 0);
-  await click(get('button', /^Duplicate & Mirror/));
+  assert.equal(all('checkbox', /Mirror the texture of the polygons/).length, 0);
+  await click(get('button', /^Duplicate and mirror/));
   await apply();
   assert.equal(made.applied[0].polygons.length, 3, 'back at the copy the selection is still the target');
   assert.equal(made.closed, 1);
@@ -170,6 +170,25 @@ test('Escape drops the picture, also while a corner is held it only lets go of t
   assert.deepEqual([tool.place, editor.map.polygons.length, editor.steps], [null, 0, 0]);
 });
 
+test('a picture of nothing but small spots says what to change', async t => {
+  const { asked } = pictures(t, (x, y) => [90, 90, 90, x % 3 === 1 && y % 4 > 1 ? 0 : 255]);
+  const tool = await pictureTool(t);
+  await tool.choose('spots.png');
+  Object.assign(asked[0], { naturalWidth: 256, naturalHeight: 256 });
+  await act(async () => asked[0].onload());
+  await tool.draw();
+  await tool.editor.act(() => tool.editor.now.tracedPicture.change({ minIslandPixels: 2 }));
+  await tool.draw();
+  const problem = 'This picture has too many small spots. Take a higher value for small spots.';
+  get('any', problem);
+  assert.equal((get('button', 'Put in') as HTMLButtonElement).disabled, true);
+  await tool.press('button', 'More settings');
+  get('any', problem, get('dialog', 'Image to polygons'));
+  await tool.editor.act(() => tool.editor.now.tracedPicture.change({ minIslandPixels: 4 }));
+  await tool.draw();
+  assert.ok(tool.editor.now.tracedPicture.traced!.polygons.length > 0);
+});
+
 test('the bar changes the polygons at once, and a map that is full keeps the picture waiting', async t => {
   const { asked } = pictures(t, ring);
   const full = Array.from({ length: 4995 }, (_, i) => triangle([i * 20, 5000], [i * 20 + 10, 5000], [i * 20 + 10, 5010]));
@@ -188,13 +207,13 @@ test('the bar changes the polygons at once, and a map that is full keeps the pic
   await tool.draw();
   assert.ok(tool.count() <= 20);
   await tool.press('checkbox', 'Colours of the picture');
-  get('any', 'Color');
+  get('any', 'Colour');
   assert.deepEqual(unnamed(), []);
   await tool.press('button', 'Put in');
   assert.equal(editor.map.polygons.length, full.length);
   assert.match(editor.said.at(-1)!, /at most 5000/);
   assert.ok(tool.place, 'the picture is still there');
-  await tool.press('button', 'As a background');
+  await tool.press('button', 'Under the map');
   assert.equal(tool.place, null);
   assert.equal(editor.now.blueprint!.name, 'ring.png');
 });
@@ -207,7 +226,7 @@ test('a drawing on white paper is traced as the drawing, and the window has the 
   await act(async () => asked[0].onload());
   await tool.draw();
   await tool.press('button', 'More settings');
-  assert.equal((get('field', /Dark Ink/) as HTMLSelectElement).value, 'luminance_dark');
+  assert.equal((get('field', /Dark ink/) as HTMLSelectElement).value, 'luminance_dark');
   assert.match(document.body.textContent!, /triangles • 1 shapes/);
   assert.equal(drawn.includes(document.querySelector('canvas')!), true);
   await tool.press('button', 'Back to the map');
@@ -221,9 +240,9 @@ test('the image window counts the shapes it leaves out', async t => {
   await act(async () => asked[0].onload());
   await tool.draw();
   await tool.press('button', 'More settings');
-  assert.equal((get('field', /Dark Ink/) as HTMLSelectElement).value, 'alpha');
+  assert.equal((get('field', /Dark ink/) as HTMLSelectElement).value, 'alpha');
   assert.match(document.body.textContent!, /24 of 49 shapes, the smallest are left out/);
-  await tool.press('button', /^Insert Polygons/);
+  await tool.press('button', /^Insert polygons/);
   assert.ok(tool.editor.map.polygons.length >= 48);
 });
 
@@ -244,7 +263,7 @@ test('a picture that cannot be read is named, and an older one that arrives late
   await view.draw();
   assert.equal(view.place!.source.name, 'new.png');
   await view.press('button', 'More settings');
-  await click(get('button', 'Pick Soldat Scenery'));
+  await click(get('button', 'Pick a scenery'));
   await click(get('button', 'gone.png'));
   await settle(50);
   assert.match(document.querySelector('[role=alert]')!.textContent!, /gone\.png/);
@@ -254,18 +273,18 @@ const chosen = () => all('button').filter(button => button.getAttribute('aria-pr
 
 test('the symmetry window names itself and its controls and says what is chosen', async () => {
   await symmetryWindow(mapOf({ polygons: [triangle([-300, 0], [-200, 0], [-200, 80])] }), 1);
-  get('dialog', 'Horizontal Symmetry & Mirror');
-  assert.equal(chosen().length, 3, 'the target, the operation and the axis');
-  await click(get('button', 'Custom X'));
-  assert.deepEqual([chosen().length, chosen().at(-1), unnamed()], [3, 'Custom X', []]);
+  get('dialog', 'Mirror and symmetry');
+  assert.equal(chosen().length, 4, 'the kind of axis, its place, the target and the operation');
+  await click(get('button', 'Custom axis'));
+  assert.deepEqual([chosen(), unnamed()], [['Upright line', 'Custom axis', chosen()[2], chosen()[3]], []]);
 });
 
 test('the image window names itself and its controls, says what is chosen, and Tab reaches the file field', async t => {
   await pictureTool(t);
-  get('dialog', 'Image \u2192 Polygons & Reference Blueprint');
+  get('dialog', 'Image to polygons');
   assert.equal(document.querySelector('input[type=file]')!.classList.contains('hidden'), false);
   await click(get('checkbox', 'Colours of the picture'));
-  assert.deepEqual([chosen(), unnamed()], [['Upload Local Image'], []]);
-  await click(get('button', 'Pick Soldat Scenery'));
-  assert.deepEqual([chosen(), unnamed()], [['Pick Soldat Scenery'], []]);
+  assert.deepEqual([chosen(), unnamed()], [['Choose a picture from the disk'], []]);
+  await click(get('button', 'Pick a scenery'));
+  assert.deepEqual([chosen(), unnamed()], [['Pick a scenery'], []]);
 });

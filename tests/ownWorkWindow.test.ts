@@ -20,7 +20,7 @@ const source = (name: string, more: Partial<ExtraMapSource> = {}): ExtraMapSourc
 /** The settings as the App shows them: what the server answers after a restore becomes the new state. */
 function Settings({ onSave, unavailable = [] }: { onSave: (sources: ExtraMapSource[]) => void; unavailable?: string[] }) {
   const [sources, setSources] = useState([source('old'), source('gone')]);
-  return createElement(SettingsModal, { open: true, onClose() {}, wrong: 0, onShowBadMaps() {}, soldatPath: 'C:\\Soldat', mapManagement: false, onChangeMapManagement: async () => {},
+  return createElement(SettingsModal, { open: true, onClose() {}, wrong: 0, onShowBadMaps() {}, soldatPath: 'C:\\Soldat', management: { enabled: false, atOnce: false, change: async () => {} },
     extraSources: sources, unavailableSources: sources.filter(({ label }) => unavailable.includes(label)), onMetaUpdated() {},
     onRestored: (meta) => setSources(meta.extraSources), onSaveConfig: async (_path, next) => onSave(next) });
 }
@@ -52,7 +52,7 @@ test('the settings choose the second folder and put a copy back after showing th
   assert.deepEqual(server.calls.filter(call => call.method === 'POST').map(call => call.body).slice(1), [{ folder: 'G:\\copies' }, { id: 'monday' }]);
   assert.match(text(), /is back in place/);
   // Saving the window now must not write the folders of before over the restored ones.
-  await click(get('button', 'Save the folders and scan'));
+  await click(get('button', 'Save the folders and read them'));
   assert.deepEqual(saved, [[source('restored')]]);
 });
 
@@ -72,14 +72,14 @@ test('a moved folder keeps its id, a missing one is named, and removing one says
   await settle();
   assert.match(text(), /3 maps of this folder have your rating, category or tags\. They come back/);
   await click(get('button', 'Cancel', get('button', 'Remove it from the list').parentElement!));
-  await click(get('button', 'Save the folders and scan'));
+  await click(get('button', 'Save the folders and read them'));
   assert.deepEqual(saved[0], [source('old'), source('gone', { path: 'F:\\gone' })]);
   await click(trash);
   await settle();
   await click(get('button', 'Remove it from the list'));
   await type(get('field', 'Path to a folder with .pms files...'), 'E:\\new');
   await click(get('button', 'Add folder'));
-  await click(get('button', 'Save the folders and scan'));
+  await click(get('button', 'Save the folders and read them'));
   assert.deepEqual(saved[1].map(({ id, path }) => [id, path]), [['src_gone', 'F:\\gone'], ['', 'E:\\new']], 'the server gives a new folder its id');
 });
 
@@ -130,7 +130,7 @@ async function openSettings(refuse?: string) {
   restore = server.restore;
   const saved: string[][] = [];
   let closed = 0;
-  await render(createElement(SettingsModal, { open: true, wrong: 0, onShowBadMaps() {}, onClose: () => { closed++; }, soldatPath: 'C:\\Soldat', mapManagement: false, onChangeMapManagement: async () => {},
+  await render(createElement(SettingsModal, { open: true, wrong: 0, onShowBadMaps() {}, onClose: () => { closed++; }, soldatPath: 'C:\\Soldat', management: { enabled: false, atOnce: false, change: async () => {} },
     extraSources: [source('old')], unavailableSources: [], onMetaUpdated() {}, onRestored() {},
     onSaveConfig: async (_path, sources) => { if (refuse) throw new Error(refuse); saved.push(sources.map(({ path }) => path)); } }));
   await settle();
@@ -140,13 +140,13 @@ async function openSettings(refuse?: string) {
 test('a typed folder is saved without "Add folder" too, and stays in the field when it does not exist', async () => {
   const window = await openSettings();
   await type(window.folder(), ' E:\\maps ');
-  await click(get('button', 'Save the folders and scan'));
+  await click(get('button', 'Save the folders and read them'));
   assert.deepEqual([window.saved, window.closed()], [[['E:\\old', 'E:\\maps']], 1]);
   restore();
   document.body.replaceChildren();
   const other = await openSettings('Folder does not exist: E:\\maps');
   await type(other.folder(), 'E:\\maps');
-  await click(get('button', 'Save the folders and scan'));
+  await click(get('button', 'Save the folders and read them'));
   await settle();
   assert.match(text(), /Folder does not exist: E:\\maps/);
   assert.deepEqual([other.folder().value, other.closed()], ['E:\\maps', 0]);
@@ -157,7 +157,7 @@ test('a folder that is already in the list is said, and saving does not add it t
   await type(window.folder(), 'e:\\OLD\\');
   await click(get('button', 'Add folder'));
   assert.match(text(), /This folder is already in the list/);
-  await click(get('button', 'Save the folders and scan'));
+  await click(get('button', 'Save the folders and read them'));
   assert.deepEqual(window.saved, [['E:\\old']]);
 });
 

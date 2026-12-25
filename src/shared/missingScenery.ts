@@ -15,6 +15,8 @@ export interface MissingSceneryRow {
   removedProps: number;
   remainingActiveProps: number;
   missingTexture: string | null;
+  /** The map was saved without its collision grid; the copy has one */
+  madeSolid: boolean;
 }
 
 export interface MissingSceneryReport {

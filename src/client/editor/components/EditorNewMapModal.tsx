@@ -1,17 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, FilePlus2, FolderOpen, Save, Sparkles, Undo2, X } from 'lucide-react';
-import type { EditorDraftSummary, EditorVersionList, MapCompactEntry } from '@shared/apiTypes';
+import { AlertTriangle, FilePlus2, FolderOpen, Images, Save, Sparkles, Undo2, X } from 'lucide-react';
+import type { EditorDraftSummary, EditorVersionList, IndexMetaResponse, MapCompactEntry } from '@shared/apiTypes';
 import { createEmptyMap } from '@shared/emptyMap';
 import { serializePms, soldatCrc32, type PmsMapData } from '@shared/pmsParser';
 import { uint8ToBase64 } from '../../utils/binary';
 import { useModalDismiss } from '../../utils/useModalDismiss';
-import { t } from '../../i18n';
+import { t, tp } from '../../i18n';
 import { defaultMapAiFileName } from '@shared/mapgen/api';
 import { cleanBaseName, markMapAiOpened } from '../mapAiClient';
 import { mapAiSession } from '../mapAiSession';
 import { MenuButton, MenuItem } from '../../components/Menu';
+import { galleryWanted, useGallery } from '../../utils/gallery';
 import { jobRequest } from '../../utils/jobRequest';
 import { reasonOf } from '../../utils/mapCache';
+import { DrawingGallery } from './DrawingGallery';
 import { momentOf } from './EarlierSaves';
 import { MapAiPanel, type MapAiChoice } from './MapAiPanel';
 
@@ -24,6 +26,7 @@ interface EditorNewMapModalProps {
   onSaveFirst?: () => void; // saves that map; this window stays open meanwhile
   onOpenDraft?: (draft: EditorDraftSummary) => Promise<void>; // a map that was discarded in the last week
   onOpenProject?: () => void; // a project file from the disk instead of a new map
+  onSaved?: (meta?: IndexMetaResponse) => void; // a drawing of the gallery was saved to the library
   onCreateMap: (opts: { map: PmsMapData; initialBaseName: string; mapAiMode?: MapAiChoice['mode']; drawing?: string }) => void;
 }
 
@@ -45,11 +48,13 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
   onSaveFirst,
   onOpenDraft,
   onOpenProject,
+  onSaved,
   onCreateMap,
 }) => {
   const backdropProps = useModalDismiss(open, onClose);
   // "Draw on the plan of this map" is about the AI map, also where the Map AI has to be trained first
-  const [chosenTab, setTab] = useState<'ai' | 'blank' | undefined>(mapAiSession.controls.basis === 'map' ? 'ai' : undefined);
+  const [chosenTab, setTab] = useState<'ai' | 'gallery' | 'blank' | undefined>(galleryWanted.now ? 'gallery' : mapAiSession.controls.basis === 'map' ? 'ai' : undefined);
+  useEffect(() => { galleryWanted.now = false; }, []);
   const [trained, setTrained] = useState(true);
   const [choice, setChoice] = useState<MapAiChoice | null>(null);
   const [aiName, setAiName] = useState('');
@@ -68,6 +73,7 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
   useEffect(() => {
     if (!aiNameTyped) setAiName(autoName);
   }, [autoName, aiNameTyped]);
+  const unrated = useGallery()?.unrated;
   if (!open) return null;
 
   // Without a trained model the window opens on the map that can be made
@@ -77,21 +83,22 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
   const baseName = ai ? aiName : blankName;
   const title = ai ? aiTitle : blankTitle;
 
+  const openDrawing = (map: PmsMapData, header: string, name: string, { mode, drawing }: Pick<MapAiChoice, 'mode' | 'drawing'>) => {
+    const created = finishedMap(map, header);
+    // Remember what the Map AI drew. If the map is later saved with the same terrain and other
+    // scenery, the server keeps the pair for a later training. A failed request only loses that pair.
+    if (created.props.length) void fetch('/api/editor/scenery-corrections/draft', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pmsBase64: uint8ToBase64(serializePms(created)) }) })
+      .catch(() => undefined);
+    if (drawing) markMapAiOpened(drawing);
+    onCreateMap({ map: created, initialBaseName: name, mapAiMode: mode, drawing });
+  };
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (createDisabled) return;
+    if (createDisabled || tab === 'gallery') return;
     const header = title.trim() || cleanBaseName(baseName, 'dm_newmap');
-    if (ai) {
-      const created = finishedMap(choice!.map!, header);
-      // Remember what the Map AI drew. If the map is later saved with the same terrain and other
-      // scenery, the server keeps the pair for a later training. A failed request only loses that pair.
-      if (created.props.length) void fetch('/api/editor/scenery-corrections/draft', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pmsBase64: uint8ToBase64(serializePms(created)) }) })
-        .catch(() => undefined);
-      const { mode, drawing } = choice!;
-      if (drawing) markMapAiOpened(drawing);
-      onCreateMap({ map: created, initialBaseName: cleanBaseName(baseName, autoName), mapAiMode: mode, drawing });
-    } else {
+    if (ai) openDrawing(choice!.map!, header, cleanBaseName(baseName, autoName), choice!);
+    else {
       onCreateMap({ map: createEmptyMap({ title: header, texture: texture.trim() || 'default.bmp' }),
         initialBaseName: cleanBaseName(baseName, 'dm_newmap') });
     }
@@ -100,7 +107,7 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
 
   return (
     <div
-      {...backdropProps} aria-label={t('Create New Soldat Map')}
+      {...backdropProps} aria-label={t('Create a new map')}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <form
@@ -114,12 +121,12 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
           if (hasUnsavedChanges && e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault();
         }}
         className={'flex w-full flex-col overflow-hidden bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl ' +
-          (ai ? 'max-w-[1200px] max-h-[95vh]' : 'max-w-2xl max-h-[92vh]')}
+          (tab !== 'blank' ? 'max-w-[1200px] max-h-[95vh]' : 'max-w-2xl max-h-[92vh]')}
       >
         <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <FilePlus2 className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-bold text-zinc-100">{t('Create New Soldat Map')}</h2>
+            <h2 className="text-sm font-bold text-zinc-100">{t('Create a new map')}</h2>
           </div>
           <button type="button" onClick={onClose} aria-label={t('Close')} className="text-zinc-400 hover:text-zinc-100 cursor-pointer">
             <X className="w-4 h-4" />
@@ -128,11 +135,12 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
 
         <div className="min-h-0 overflow-y-auto p-5 space-y-4 text-xs">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Kind of map')}>
-            {([['ai', 'AI map'], ['blank', 'Blank map']] as const).map(([id, label]) => (
+            {([['ai', 'AI map'], ['gallery', 'Gallery: many AI maps'], ['blank', 'Blank map']] as const).map(([id, label]) => (
               <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}
                 className={'flex items-center gap-1.5 rounded-md px-2.5 py-1.5 ' +
                   (tab === id ? 'bg-cyan-500/15 font-semibold text-cyan-200' : 'text-zinc-300 hover:bg-zinc-800')}>
-                {id === 'ai' && <Sparkles size={13} />}{t(label)}
+                {id === 'ai' ? <Sparkles size={13} /> : id === 'gallery' && <Images size={13} />}{t(label)}
+                {id === 'gallery' && !!unrated && <span className="rounded bg-cyan-500/20 px-1 font-mono text-[10px] text-cyan-200" title={tp(unrated, '{n} drawing waits for your stars', '{n} drawings wait for your stars')}>{unrated}</span>}
               </button>
             ))}
             {onOpenDraft && discarded.length > 0 && <MenuButton title={t('Maps you discarded in the last week')}
@@ -152,9 +160,14 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
           <div hidden={!ai}>
             <MapAiPanel referenceMap={referenceMap} onChoice={setChoice} onTrained={setTrained} />
           </div>
-          {!ai && <p className="text-zinc-400 leading-relaxed">{t('An empty map with the texture you choose. Everything else is drawn in the editor.')}</p>}
+          {tab === 'gallery' && <DrawingGallery unsaved={hasUnsavedChanges} onSaveFirst={onSaveFirst} onSaved={(meta) => onSaved?.(meta)}
+            onOpen={({ map, drawing: { id, request, seed } }) => {
+              openDrawing(map, aiTitle, defaultMapAiFileName(request.mode, seed), { mode: request.mode, drawing: id });
+              onClose();
+            }} />}
+          {tab === 'blank' && <p className="text-zinc-400 leading-relaxed">{t('An empty map with the texture you choose. Everything else is drawn in the editor.')}</p>}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          {tab !== 'gallery' && <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 block">
               <span className="font-semibold text-zinc-300">{t('File name (without .pms)')}</span>
               <input
@@ -173,12 +186,12 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
             </label>
             {ai ? (
               <label className="space-y-1 block">
-                <span className="font-semibold text-zinc-300">{t('Map description in PMS header (<= 38 chars)')}</span>
+                <span className="font-semibold text-zinc-300">{t('Description of the map (38 characters at most)')}</span>
                 <input type="text" value={aiTitle} maxLength={38} onChange={(e) => setAiTitle(e.target.value)} className={INPUT} />
               </label>
             ) : (
               <label className="space-y-1 block">
-                <span className="font-semibold text-zinc-300">{t('Main texture (<= 24 chars)')}</span>
+                <span className="font-semibold text-zinc-300">{t('Main texture (24 characters at most)')}</span>
                 <input type="text" list="sms-newmap-textures" value={texture} maxLength={24}
                   onChange={(e) => setTexture(e.target.value)} className={INPUT + ' font-mono'} />
                 <datalist id="sms-newmap-textures">
@@ -186,16 +199,16 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
                 </datalist>
               </label>
             )}
-          </div>
-          {!ai && (
+          </div>}
+          {tab === 'blank' && (
             <label className="space-y-1 block">
-              <span className="font-semibold text-zinc-300">{t('Map description in PMS header (<= 38 chars)')}</span>
+              <span className="font-semibold text-zinc-300">{t('Description of the map (38 characters at most)')}</span>
               <input type="text" value={blankTitle} maxLength={38} onChange={(e) => setBlankTitle(e.target.value)} className={INPUT} />
             </label>
           )}
         </div>
 
-        {hasUnsavedChanges && (
+        {hasUnsavedChanges && tab !== 'gallery' && (
           <div role="alert" className="mx-5 mb-3 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/35 text-amber-100 text-[11px] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
             <span>{t('The map open in the editor has unsaved changes. Creating a new map discards them.')}</span>
@@ -212,16 +225,16 @@ export const EditorNewMapModal: React.FC<EditorNewMapModalProps> = ({
           {ai && !choice?.map && <span className="mr-auto text-[11px] text-zinc-500">{t('Generate a map and choose it to create it.')}</span>}
           <button type="button" onClick={onClose}
             className="px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer">
-            {t('Cancel')}
+            {tab === 'gallery' ? t('Close') : t('Cancel')}
           </button>
-          <button
+          {tab !== 'gallery' && <button
             type="submit" disabled={createDisabled}
             className={`px-4 py-1.5 rounded-md text-xs font-bold text-white cursor-pointer disabled:cursor-default disabled:opacity-55 ${
               hasUnsavedChanges ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'
             }`}
           >
-            {hasUnsavedChanges ? t('Discard changes and create') : t('Create & Open in Editor')}
-          </button>
+            {hasUnsavedChanges ? t('Discard changes and create') : t('Create and open in the editor')}
+          </button>}
         </div>
       </form>
     </div>

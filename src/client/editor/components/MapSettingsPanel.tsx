@@ -67,7 +67,7 @@ export const MapSettingsPanel = memoIgnoringCallbacks(({ map, textures, onUpdate
               onClick={() =>
                 onUpdateHeader({ bgColorTop: map.bgColorBtm, bgColorBtm: map.bgColorTop })
               }
-              title={t('Swap top & bottom colors')}
+              title={t('Swap the top and bottom colours')}
               className="px-2 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
             >
               ⇄

@@ -1,30 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { IndexMetaResponse, MapQueryRequest, StatusFilterMode } from '@shared/apiTypes';
+import type { IndexMetaResponse, MapQueryRequest, OwnWordFilter, StatusFilterMode } from '@shared/apiTypes';
+import { cleanFilters, leastStars, NO_EXTRA, OWN_WORDS, strings, type ExtraFilterState, type SavedFilters, type SavedView } from '@shared/savedViews';
+import { TRAINING_MODES } from '@shared/trainingLabels';
 import { describeSearchTerm, parseSearchQuery, withoutSearchTerm } from '@shared/searchQuery';
 import { locale, t, tName } from '../i18n';
 import { aiCategoryName } from './modeNames';
 import { validSourceSelection } from './sourceSelection';
 
-export interface ExtraFilterState {
-  weather: number | 'any';
-  requireColliders: boolean;
-  requireWaypoints: boolean;
-  requireCaseMismatch: boolean;
-}
-const NO_EXTRA: ExtraFilterState = { weather: 'any', requireColliders: false, requireWaypoints: false, requireCaseMismatch: false };
-
-/** The filters of the library as they are remembered over a restart */
-export interface SavedFilters {
-  statusFilter?: StatusFilterMode;
-  selectedModeGroupIds?: string[];
-  selectedPrefixes?: string[];
-  selectedSubprefixes?: string[];
-  selectedSourceIds?: string[];
-  aiCategories?: string[];
-  aiMinStars?: number;
-  extraFilters?: ExtraFilterState;
-  searchQuery?: string;
-}
+export type { ExtraFilterState, SavedFilters };
 
 /** What the sidebar shows: kept outside of it, because it is gone while a map is edited or the panel is hidden */
 export interface SidebarView {
@@ -59,14 +42,19 @@ export const statusName = (mode: StatusFilterMode): string => ({
   broken: t('Missing files'),
   incompatible: t("Won't load in game"),
   duplicates: t('Exact copies'),
-  favorites: t('Favorites'),
+  favorites: t('Favourites'),
 })[mode];
+
+export const ownWordName = (word: OwnWordFilter): string => ({
+  unrated: t('Unrated'),
+  rated: t('Rated maps'),
+  excluded: t('Excluded maps'),
+})[word];
 
 export const WEATHERS = [[0, 'No weather'], [1, 'Rain'], [2, 'Sandstorm'], [3, 'Snow']] as const;
 
 export const prefixName = (prefix: string): string => (prefix === '__none__' ? t('(no prefix)') : prefix);
 
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x) => typeof x === 'string') : []);
 const without = (value: string) => (list: string[]) => list.filter((x) => x !== value);
 
 /** What the library shows: the filters of the sidebar and the search text, their names for the list, and their part of the query. */
@@ -77,10 +65,8 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
   const [selectedSubprefixes, setSelectedSubprefixes] = useState(() => strings(saved.selectedSubprefixes));
   const [selectedSourceIds, setSelectedSourceIds] = useState(() => strings(saved.selectedSourceIds));
   const [aiCategories, setAiCategories] = useState(() => strings(saved.aiCategories));
-  const [aiMinStars, setAiMinStars] = useState(() => {
-    const stars = Number(saved.aiMinStars);
-    return stars > 0 && stars <= 5 ? stars : 0;
-  });
+  const [aiMinStars, setAiMinStars] = useState(() => leastStars(saved.aiMinStars));
+  const [ownWord, setOwnWord] = useState(() => OWN_WORDS.find((word) => word === saved.ownWord));
   const [extraFilters, setExtraFilters] = useState<ExtraFilterState>(() => ({ ...NO_EXTRA, ...(saved.extraFilters ?? {}) }));
   const [searchQuery, setSearchQuery] = useState(typeof saved.searchQuery === 'string' ? saved.searchQuery : '');
   const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
@@ -136,9 +122,31 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
     clearCategories();
     setSelectedSourceIds([]);
     setAiMinStars(0);
+    setOwnWord(undefined);
     setExtraFilters(NO_EXTRA);
     setSearchQuery('');
     setDebouncedSearch('');
+  };
+  /** Sets every filter as the view has it. Answers the names of the categories and folders that are gone and were left out. */
+  const openView = ({ filters, names }: SavedView): string[] => {
+    const next = cleanFilters(filters), gone: string[] = [];
+    const there = (ids: string[], known?: Array<{ id: string }>) => ids.filter((id) => {
+      if (!known || known.some((one) => one.id === id)) return true;
+      gone.push(tName(names?.[id] ?? id));
+      return false;
+    });
+    setStatusFilter(next.statusFilter!);
+    setSelectedModeGroupIds(there(next.selectedModeGroupIds!, meta?.modeGroups));
+    setSelectedPrefixes(next.selectedPrefixes!);
+    setSelectedSubprefixes(next.selectedSubprefixes!);
+    setSelectedSourceIds(there(next.selectedSourceIds!, meta?.sources));
+    setAiCategories(there(next.aiCategories!, [...TRAINING_MODES, 'uncertain', 'unknown'].map((id) => ({ id }))));
+    setAiMinStars(next.aiMinStars!);
+    setOwnWord(next.ownWord);
+    setExtraFilters(next.extraFilters!);
+    setSearchQuery(next.searchQuery!);
+    setDebouncedSearch(next.searchQuery!);
+    return gone;
   };
 
   const query: MapQueryRequest = useMemo(
@@ -150,6 +158,7 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
       sourceIds: selectedSourceIds.length > 0 ? selectedSourceIds : undefined,
       aiCategories: aiCategories.length > 0 ? aiCategories : undefined,
       aiMinStars: aiMinStars > 0 ? aiMinStars : undefined,
+      ownWord,
       searchQuery: debouncedSearch || undefined,
       weather: extraFilters.weather,
       requireColliders: extraFilters.requireColliders || undefined,
@@ -157,7 +166,7 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
       requireCaseMismatch: extraFilters.requireCaseMismatch || undefined,
     }),
     [statusFilter, selectedModeGroupIds, selectedPrefixes, selectedSubprefixes, selectedSourceIds, aiCategories, aiMinStars,
-      debouncedSearch, extraFilters]
+      ownWord, debouncedSearch, extraFilters]
   );
 
   const active = useMemo(() => {
@@ -173,6 +182,7 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
       add('ai ' + id, t('AI: {category}', { category: aiCategoryName(id) }), () => setAiCategories(without(id)));
     }
     if (aiMinStars > 0) add('stars', t('At least {n} ★', { n: aiMinStars.toLocaleString(locale) }), () => setAiMinStars(0));
+    if (ownWord) add('word', ownWordName(ownWord), () => setOwnWord(undefined));
     for (const id of selectedSourceIds) {
       add('source ' + id, tName(meta?.sources.find((s) => s.id === id)?.label ?? id), () => setSelectedSourceIds(without(id)));
     }
@@ -194,19 +204,19 @@ export function useLibraryFilters(saved: SavedFilters, meta: IndexMetaResponse |
     }
     return list;
   }, [statusFilter, selectedModeGroupIds, selectedPrefixes, selectedSubprefixes, selectedSourceIds, aiCategories, aiMinStars,
-    extraFilters, searchQuery, meta]);
+    ownWord, extraFilters, searchQuery, meta]);
 
   const remembered: SavedFilters = useMemo(
     () => ({ statusFilter, selectedModeGroupIds, selectedPrefixes, selectedSubprefixes, selectedSourceIds, aiCategories, aiMinStars,
-      extraFilters, searchQuery }),
+      ownWord, extraFilters, searchQuery }),
     [statusFilter, selectedModeGroupIds, selectedPrefixes, selectedSubprefixes, selectedSourceIds, aiCategories, aiMinStars,
-      extraFilters, searchQuery]
+      ownWord, extraFilters, searchQuery]
   );
 
   return {
     statusFilter, setStatusFilter,
     selectedModeGroupIds, selectedPrefixes, selectedSourceIds, aiCategories, toggleCategory, clearCategories, toggleSource, showSeries,
-    aiMinStars, setAiMinStars,
+    aiMinStars, setAiMinStars, ownWord, setOwnWord, openView,
     extraFilters, setExtraFilters,
     searchQuery, setSearchQuery, debouncedSearch, searchTag,
     query, active, clearAll, remembered,

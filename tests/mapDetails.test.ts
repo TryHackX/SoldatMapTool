@@ -5,13 +5,16 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { CopiesOfMap } from '../src/client/components/CopiesOfMap';
 import { MapInspectorDrawer } from '../src/client/components/MapInspectorDrawer';
 import { MapSimilarityModal, SimilarPictures } from '../src/client/components/MapSimilarityModal';
 import { PreviewCompare } from '../src/client/components/SelectedMapsCompare';
 import { trainingLabelsRouter } from '../src/server/trainingLabels';
-import { labelledLibrary } from '../src/server/trainingStore';
+import { labelledLibrary, storeRevision, takeBack } from '../src/server/trainingStore';
+import { UndoBar } from '../src/client/components/UndoBar';
+import { useOwnWords } from '../src/client/utils/ownWords';
+import { useUndoSteps } from '../src/client/utils/useUndoSteps';
 import type { MapIndexEntry } from '../src/shared/apiTypes';
 import type { TrainingEdit } from '../src/shared/trainingLabels';
 import { createEmptyMap, makeQuadPolys } from '../src/shared/emptyMap';
@@ -28,6 +31,12 @@ const entry = (id: string, more: object = {}) => ({
   polyBounds: BOX, fullBounds: BOX, hasThumbnail: false, ...more,
 }) as unknown as MapIndexEntry;
 
+/** The panel with his words on the maps and the bar that takes them back */
+function Panel({ onSaved, ...props }: Omit<ComponentProps<typeof MapInspectorDrawer>, 'ownWords'> & { onSaved: () => void }) {
+  const steps = useUndoSteps(() => {}), ownWords = useOwnWords({ patch() {}, note: steps.note, onSaved });
+  return createElement('div', null, createElement(MapInspectorDrawer, { ...props, ownWords }), createElement(UndoBar, { steps }));
+}
+
 /** The details panel over the real routes of the ratings; `edit` is what another window would save meanwhile. */
 async function details(t: TestContext, map: Partial<MapIndexEntry> = {}) {
   const dir = tempDir('sms-details-');
@@ -37,14 +46,20 @@ async function details(t: TestContext, map: Partial<MapIndexEntry> = {}) {
   const http = app.listen(0, '127.0.0.1');
   await once(http, 'listening');
   const real = globalThis.fetch, base = 'http://127.0.0.1:' + (http.address() as AddressInfo).port;
-  globalThis.fetch = (async (input: string, init?: RequestInit) => String(input).startsWith('/api/library/training/') ? real(base + input, init) : Response.json({ copies: [] })) as typeof fetch;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (String(input) === '/api/library/undo') {
+      takeBack(dir, JSON.parse(String(init!.body)).step, (id) => !!find(id));
+      return Response.json({ restored: [], moved: 0, failed: [], revision: storeRevision(dir), meta: {} });
+    }
+    return String(input).startsWith('/api/library/training/') ? real(base + input, init) : Response.json({ copies: [] });
+  }) as typeof fetch;
   t.after(() => { globalThis.fetch = real; http.close(); http.closeAllConnections(); });
   const ask = async (what: string, body: unknown) => (await real(base + '/api/library/training/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
   const done: string[] = [];
   let ratings = 0, shown = maps[0];
-  const panel = () => createElement(MapInspectorDrawer, { map: shown, libraryRevision: 1, ratingsRevision: ratings, knownTags: ['fun'],
-    onRated: () => { ratings++; done.push('rated'); }, onSelectMapById: (id) => done.push('open ' + id), onCompareWith: (id) => done.push('compare ' + id), onOpenWorkshop: (tab) => done.push('workshop ' + tab), onServer: () => {}, onDrawOnPlan: () => done.push('plan'),
-    onRenameMap: () => done.push('rename'), onDeleteMap: () => done.push('delete'), onUpdateUserData: (_id, patch) => done.push(JSON.stringify(patch)) });
+  const panel = () => createElement(Panel, { map: shown, libraryRevision: 1, ratingsRevision: String(ratings), knownTags: ['fun'],
+    onSaved: () => { ratings++; done.push('rated'); }, onSelectMapById: (id) => done.push('open ' + id), onCompareWith: (id) => done.push('compare ' + id), onOpenWorkshop: (tab) => done.push('workshop ' + tab), onServer: () => {}, onDrawOnPlan: () => done.push('plan'),
+    onRenameMap: () => done.push('rename'), onDeleteMap: () => done.push('delete'), onUpdateUserData: (_id, patch) => done.push(JSON.stringify(patch)), onPicture: (file) => done.push('picture ' + file) });
   const page = await render(panel());
   const wait = async () => { await settle(60); await page.rerender(panel()); await settle(60); };
   await wait();
@@ -77,7 +92,8 @@ test('the details begin with the owner\'s word, which is saved at once and can b
   await click(get('button', 'Undo'));
   await wait();
   assert.equal(word('ctf_a')?.category, 'Climb', 'the category that stood there before');
-  assert.deepEqual(all('button', 'Undo'), []);
+  get('button', /^Undo: ctf_a · Climb/);
+  assert.match(text(), /Taken back: Excluded from training · ctf_a/);
 });
 
 test('the stars are one stop for the keyboard: the arrows go through them, Enter gives them', async (t) => {
@@ -105,7 +121,7 @@ test('an edit stays with the map it was made on, and the next map shows only its
   await show('ctf_b');
   await wait();
   assert.equal(all('button', /^Rate/).filter((one) => one.getAttribute('aria-pressed') === 'true').length, 0);
-  assert.deepEqual(all('button', 'Undo'), [], 'it would take back the star of the other map');
+  assert.match(text(), /ctf_a · 5 ★/, 'the bar names the map whose star it takes back');
   await click(star(2));
   await wait();
   assert.deepEqual([word('ctf_a')?.rating, word('ctf_b')?.rating], [5, 2]);
@@ -114,8 +130,8 @@ test('an edit stays with the map it was made on, and the next map shows only its
 test('the details of the map before stay in their place, switched off, until the next ones are there', async (t) => {
   const map = entry('ctf_a'), done: string[] = [];
   t.after(serve({ '/api/library/training/map': () => { throw new Error('later'); } }).restore);
-  const panel = (more: object) => createElement(MapInspectorDrawer, { map, libraryRevision: 1, ratingsRevision: 1, knownTags: [], onRated() {}, onSelectMapById() {}, onCompareWith() {},
-    onOpenWorkshop() {}, onServer() {}, onDrawOnPlan() {}, onRenameMap: () => done.push('rename'), onDeleteMap: () => done.push('delete'), onUpdateUserData() {}, ...more });
+  const panel = (more: object) => createElement(Panel, { map, libraryRevision: 1, ratingsRevision: '1', knownTags: [], onSaved() {}, onSelectMapById() {}, onCompareWith() {},
+    onOpenWorkshop() {}, onServer() {}, onDrawOnPlan() {}, onRenameMap: () => done.push('rename'), onDeleteMap: () => done.push('delete'), onUpdateUserData() {}, onPicture() {}, ...more });
   const page = await render(panel({}));
   const box = document.querySelector('aside')!;
   box.scrollTop = 200;
@@ -157,7 +173,7 @@ test('a map barred by an identical one says so, and a map whose file changed kee
   await show('ctf_b');
   await wait();
   assert.match(text(), /You judged an older file of this map: CTF.* · 4 ★/);
-  await click(get('button', 'Reapply'));
+  await click(get('button', 'Use it again'));
   await wait();
   assert.deepEqual(word('ctf_b'), { mode: 'ctf', category: 'CTF', rating: 4 });
 });
@@ -170,7 +186,7 @@ test('the panel has the actions for one file, a way to the favourites and tags, 
   for (const gone of [/Edit map/, /pack/i, /1\.7\.1/, /Wall protection/]) assert.deepEqual(all('button', gone), []);
   assert.deepEqual(all('field', 'Add a tag to the map'), []);
   await click(get('button', 'More'));
-  await click(get('menuitem', 'Add to favorites'));
+  await click(get('menuitem', 'Add to favourites'));
   await click(get('button', 'More'));
   await click(get('menuitem', 'Draw on the plan of this map'));
   await click(get('button', 'More'));
@@ -179,7 +195,7 @@ test('the panel has the actions for one file, a way to the favourites and tags, 
   await press('Enter', { on: get('field', 'Add a tag to the map') });
   assert.deepEqual(done.slice(4), ['{"favorite":true}', 'plan', '{"addTags":["night"]}']);
   assert.doesNotMatch(text(), /CRC32/);
-  await click(get('button', 'Geometry & environment'));
+  await click(get('button', 'Terrain and surroundings'));
   assert.match(text(), /900 × 400 units/);
   assert.match(text(), /CRC32/);
 });
@@ -271,4 +287,22 @@ test('above the stars stands what the AI thinks of the map, and they never wait 
   const number = document.querySelector('[title*="did not know your stars"]')!;
   assert.equal(number.textContent, 'AI ≈ 3.6 ★');
   assert.equal(star(5).title, 'Your rating: 5 ★');
+});
+
+test('every scenery picture of a map says how many maps have it and opens their list', async (t) => {
+  const picture = (referencedName: string, usedCount: number) => ({ category: 'scenery-gfx', referencedName, diskName: referencedName, status: 'custom', isVanilla: false, usedCount, fileSize: 2048 });
+  const { done } = await details(t, { sceneryAssets: [picture('tree.png', 3), picture('crate.bmp', 1), picture('unused.png', 0)] as MapIndexEntry['sceneryAssets'] });
+  const answer = globalThis.fetch, asked: string[][] = [];
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (input !== '/api/library/picture-use') return answer(input, init);
+    asked.push(JSON.parse(String(init!.body)).files);
+    return Response.json({ maps: { 'tree.png': 1234, 'crate.bmp': 1 } });
+  }) as typeof fetch;
+  assert.deepEqual(asked, [], 'only when the files are looked at');
+  await click(get('button', /Files/));
+  await settle(20);
+  assert.deepEqual(asked, [['tree.png', 'crate.bmp']]);
+  await click(get('button', 'Maps with this picture (1,234)'));
+  assert.deepEqual(done, ['picture tree.png']);
+  assert.equal(all('button', /^Maps with this picture/).length, 2, 'the texture has none');
 });

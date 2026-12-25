@@ -45,10 +45,16 @@ def write_library(folder, training=258, held=18):
         json.dump(dict(version=4, planes=data.PLANES, kinds=data.KINDS, modes=data.MODES, identity='tiny', shards=1), f)
 
 
-def write_latents(folder, maps):
-    """What latents.py would leave in `folder` for `maps` maps: random grids of one scale."""
+def write_latents(folder, maps, alike=None):
+    """What latents.py would leave in `folder` for `maps` maps: random grids of one scale. Those of the mode
+    `alike` are nearly the same one, so there is something to learn about it."""
     os.makedirs(folder, exist_ok=True)
-    grids = np.random.default_rng(2).normal(size=(maps, 2, 16, CELLS, CELLS)).astype(np.float16)
+    rng = np.random.default_rng(2)
+    grids = rng.normal(size=(maps, 2, 16, CELLS, CELLS))
+    if alike:
+        first = MODES.index(alike)
+        grids[first::len(MODES)] = .2 * grids[first::len(MODES)] + rng.normal(size=grids.shape[2:])
+    grids = grids.astype(np.float16)
     grids.tofile(os.path.join(folder, 'latents.bin'))
     np.save(os.path.join(folder, 'signatures.npy'), np.zeros((maps, *SIGNATURE), np.uint8))
     size = grids[0].nbytes

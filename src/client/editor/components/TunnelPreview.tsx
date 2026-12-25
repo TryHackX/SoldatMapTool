@@ -17,7 +17,7 @@ const issues = {
   short: 'Draw a longer route between start and finish.',
   tight: 'This turn is too tight. Move a knot or reduce the tunnel width.',
   crossing: 'The route crosses itself. Move a knot to separate the passages.',
-  limit: 'The tunnel exceeds the PMS geometry limit. Shorten the route.',
+  limit: 'The tunnel is over the limits of the game. Shorten the route.',
 };
 interface PreviewProps {
   draft: TunnelResult;
@@ -44,7 +44,7 @@ export function TunnelPreview({ draft, run, contextMap, markers, onChooseSeed }:
     </div>
     <div className="border-t border-zinc-800 px-3 py-2 space-y-1.5">
       {contextMap && (contextMap.polygons.length > 0 || contextMap.colliders.length > 0) &&
-        <p className="text-[11px] text-stone-300">{t('Beige shows terrain and colliders already on the map.')}</p>}
+        <p className="text-[11px] text-stone-300">{t('What is already on the map is shown in beige: terrain and colliders.')}</p>}
       <div className="text-[11px] text-zinc-400">{t('{n} polygons · minimum clearance {w} u', { n: draft.polygons.length, w: draft.validation.minClearance })}</div>
       {draft.chamberReport && <details className="text-[11px] text-zinc-400">
         <summary className="cursor-pointer">{t('{n} chambers · {d} marking polygons',
@@ -57,8 +57,8 @@ export function TunnelPreview({ draft, run, contextMap, markers, onChooseSeed }:
     <section aria-label={t('Pilot run')} className="space-y-2 border-t border-zinc-800 bg-zinc-900/60 px-3 py-2.5">
       <h4 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200"><Footprints size={14} />{t('Pilot run')}</h4>
       <p role="status" className={'text-xs ' + (trial?.reached ? 'text-emerald-300' : trial || phase === 'error' || phase === 'limit' ? 'text-amber-300' : 'text-zinc-300')}>
-        {phase === 'busy' ? t('Simulating movement…') : phase === 'error' ? t('Movement simulation unavailable.') :
-          phase === 'limit' ? t('The tunnel and the open map exceed the PMS limits.') :
+        {phase === 'busy' ? t('Trying the moves…') : phase === 'error' ? t('The movement of the soldier could not be tried.') :
+          phase === 'limit' ? t('The tunnel and the open map together are over the limits of the game.') :
           trial ? describeTrial(trial, !!contextMap && !markers) : t('The pilot has not checked this route yet.')}
       </p>
       {working ? <button type="button" onClick={run.cancel} className="text-xs text-zinc-300">{t('Cancel')}</button> :

@@ -36,9 +36,9 @@ test('one click makes the pack, and the window says of every map what became of 
   assert.match(text(), /ctf_b → ctf_b_f\.pms.*1 object has the size meant for it again/);
 
   await click(get('button', 'Show folder'));
-  await click(get('button', 'Show the report'));
   await settle(10);
-  assert.deepEqual(server.calls.filter(({ path }) => path === '/api/system/open-path').map(({ body }) => (body as { path: string }).path), [pack.outputPath, pack.reportPath]);
+  assert.deepEqual(server.calls.filter(({ path }) => path === '/api/system/open-path').map(({ body }) => (body as { path: string }).path), [pack.reportPath], 'the pack and its report lie in one folder, the report is marked');
+  assert.equal(all('button', 'Show the report').length, 0);
   await click(get('button', 'Add 1 repaired map to the library'));
   await settle(10);
   assert.match(text(), /1 repaired map is in the library/);

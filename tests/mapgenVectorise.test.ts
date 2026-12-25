@@ -256,7 +256,7 @@ test('refinement is deterministic, conforming and bounded even with a tight budg
   assert.equal(vectorisePlanes(a,{maxPolygons:0}).polygons.length,0);
   const islands=Array.from({length:10},(_,i)=>rect(i*28,0,i*28+16,24)).flat();
   const tight=roundTrip(islands,{maxPolygons:6});
-  assert.ok(tight.report.tolerance>3&&tight.report.dropped>0&&tight.polygons.length<=6);
+  assert.ok(tight.report.tolerance>3&&tight.report.unfit!>0&&tight.report.dropped>=tight.report.unfit!&&tight.polygons.length<=6);
 });
 
 test('specks are removed and touching corners do not join separate components',()=>{

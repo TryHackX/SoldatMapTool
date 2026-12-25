@@ -67,6 +67,23 @@ test('an earlier save goes back into its file, and the file as it was can come b
   await assert.rejects(service.putBackVersion('../../config'), { status: 404 });
 });
 
+test('the oldest save is still kept when it could not be put back', async t => {
+  const { service, save, again, file, titleOf } = await studio();
+  await save('ctf_ash', 'save 1');
+  for (let n = 2; n <= 10; n++) await again('ctf_ash', `save ${n}`);
+  const oldest = service.versions.of(file).at(-1)!, rename = fs.renameSync;
+  const locked = t.mock.method(fs, 'renameSync', (from: string, to: string) => {
+    if (to === file) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    rename(from, to);
+  });
+  await assert.rejects(service.putBackVersion(oldest.id), /busy/);
+  locked.mock.restore();
+  assert.equal(titleOf(), 'save 10');
+  await service.putBackVersion(oldest.id);
+  assert.equal(titleOf(), 'as it was');
+  assert.equal(service.versions.of(file).length, 10);
+});
+
 test('after "Save as" the list has the new file and the map that was opened, and a renamed map keeps its earlier saves', async () => {
   const { service, save, again, root, file } = await studio();
   await save('ctf_ash', 'over the map');
@@ -79,6 +96,21 @@ test('after "Save as" the list has the new file and the map that was opened, and
   assert.deepEqual(titles(service.versions.of(to)), ['as it was']);
   assert.deepEqual(service.versions.of(file), []);
   assert.equal(service.versions.open(service.versions.of(to)[0].id).file, to);
+});
+
+test('a map that gets the name of a deleted one does not get its earlier saves, and an undo gives both back theirs', () => {
+  const versions = new EditorVersions(tempDir('sms-versions-')), a = '/maps/a.pms', b = '/maps/b.pms';
+  versions.keep(a, bytesOf('a1'), 1);
+  for (let n = 1; n <= 10; n++) versions.keep(b, bytesOf(`b${n}`), 1);
+  const before = [titles(versions.of(a)), titles(versions.of(b))];
+  versions.renamed(b, a);
+  assert.deepEqual(titles(versions.of(a)), before[1]);
+  assert.equal(versions.open(versions.of(a)[0].id).file, a);
+  versions.renamed(a, b);
+  assert.deepEqual([titles(versions.of(a)), titles(versions.of(b))], before);
+  // The one that takes the name may have no earlier saves itself
+  versions.renamed('/maps/c.pms', a);
+  assert.deepEqual(versions.of(a), []);
 });
 
 test('over the limit for all maps the oldest go first, never the one just kept', t => {

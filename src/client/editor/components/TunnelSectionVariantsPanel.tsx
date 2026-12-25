@@ -29,8 +29,8 @@ const styles = {
   chamber: 'Chamber', pinch: 'Pinch', step: 'Stepped landing', spring: 'Spring landing',
 } as const;
 const rejections = {
-  clearance: 'Too little clearance', manual: 'Manually edited terrain',
-  neighbour: 'Would cut into another passage', unchanged: 'Same geometry', invalid: 'Invalid geometry',
+  clearance: 'Too little clearance', manual: 'Terrain changed by hand',
+  neighbour: 'Would cut into another passage', unchanged: 'Same geometry', invalid: 'Faulty shapes',
   'no-landing': 'No editable landing',
 } as const;
 const field = 'mt-1 block w-full rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 focus:border-cyan-400 disabled:opacity-50';
@@ -197,13 +197,13 @@ export function TunnelSectionVariantsPanel({map,project,knotIndex,locked,selecte
         {working
           ? <button type="button" className={secondary} onClick={stop}>{t('Stop trials')}</button>
           : <button type="button" className={secondary+' inline-flex items-center gap-1'} onClick={reroll}
-              title={t('Generate and test with a new seed')}><Dice5 size={14} aria-hidden="true"/>{t('Reroll')}</button>}
+              title={t('Generate and test with a new seed')}><Dice5 size={14} aria-hidden="true"/>{t('Try others')}</button>}
       </div>
     </form>
     {batch && <>
       <div role="status" aria-live="polite" className="text-[11px] text-zinc-400">
         {working ? t('Tested {n} of {total} variants.',{n:batch.candidates.length,total:count})
-          : batch.phase==='error' ? t('The variant worker stopped. You can rerun these trials.')
+          : batch.phase==='error' ? t('The trials could not be finished. You can run them again.')
           : batch.phase==='stopped' ? t('Trials stopped. Completed results are available below.')
           : t('Choose a result to preview its terrain on the map.')}
       </div>

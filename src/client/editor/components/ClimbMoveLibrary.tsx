@@ -35,7 +35,7 @@ function MovePreview({move}:{move:ClimbMove}) {
     const points=[...result.draft.polygons.flatMap(p=>p.vertices),...(best?.trace ?? [])];
     drawTunnelPreview(canvas.current,{...result.draft,centerline:points},false,trial,undefined,6);
   },[result]);
-  if (!result) return <p role="status">{t(error?'Movement simulation unavailable.':'Simulating movement…')}</p>;
+  if (!result) return <p role="status">{t(error?'The movement of the soldier could not be tried.':'Trying the moves…')}</p>;
   const {attempts}=result;
   const landing=CLIMB_MOVES[move].pads.at(-1)!;
   const speedUnit=t('u/tick');
@@ -52,7 +52,7 @@ function MovePreview({move}:{move:ClimbMove}) {
         ['Time to flag',range(attempts.map(a=>a.ticks/60))+' s'],
       ].map(([label,value])=><div className="contents" key={label}><dt className="text-zinc-400">{t(label)}</dt><dd>{value}</dd></div>)}
     </dl>}
-    <p className="text-[11px] text-zinc-400">{t('Ranges cover successful inputs in this exercise at 60 ticks/s.')}</p>
+    <p className="text-[11px] text-zinc-400">{t('The ranges show with which key presses the move works, at 60 ticks/s.')}</p>
     <a className="inline-block rounded border border-zinc-700 px-2 py-1 hover:border-cyan-700"
       href={result.url} download={'ctf_kz_drill_'+move+'.pms'}>{t('Download training PMS')}</a>
   </>;
@@ -62,7 +62,7 @@ export function ClimbMoveLibrary() {
   const [open,setOpen]=useState(false), [move,setMove]=useState<ClimbMove>('jump');
   return <details className="rounded-md border border-zinc-700 bg-zinc-950/60 px-2.5 py-2 text-xs text-zinc-200"
     onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-semibold text-cyan-200">{t('Climb movement library')}</summary>
+    <summary className="cursor-pointer font-semibold text-cyan-200">{t('Moves for climbs')}</summary>
     {open && <div className="mt-2 space-y-2">
       <select aria-label={t('Training move')} value={move} onChange={e=>setMove(e.target.value as ClimbMove)}
         className="w-full rounded border border-zinc-700 bg-zinc-950 p-1.5">

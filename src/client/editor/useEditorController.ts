@@ -19,6 +19,7 @@ import { isSceneryEmptyAt } from '../renderer/seeThrough';
 import { RenderLayerVisibility } from '../renderer/types';
 import {
   cloneSelection,
+  computeSelectionExactBounds,
   computeSelectionSummary,
   EditorDocument,
   EditorDocumentSnapshot,
@@ -39,7 +40,7 @@ import type { PictureDrag, PictureSource } from './placedPicture';
 import { usePlacedPicture } from './usePlacedPicture';
 import { renderEditorOverlay } from './EditorOverlayPainter';
 import { hitTestTransformGizmo, transformGizmo } from './transformGizmo';
-import { pressObject, type ObjectPress } from './objectPress';
+import { pressObject, selectionOf, type ObjectPress } from './objectPress';
 import { paintTypes, type TypeStroke } from './polygonTypeBrush';
 import { beginColliderSize, beginHandleDrag, beginMove, dragSelection, isSelectionDrag, type SelectionDrag } from './selectionDrag';
 import { keyTarget, resolveEditorKey, walkPart, type EditorKeyAction } from './editorKeys';
@@ -56,15 +57,24 @@ import { useEditorSaving } from './useEditorSaving';
 import { usePlaytest } from './usePlaytest';
 import { useSelectionCommands } from './useSelectionCommands';
 import { useTerrainCommands } from './useTerrainCommands';
+import { useGroups } from './useGroups';
+import { useBotPaths } from './useBotPaths';
+import { useDecoration } from './useDecoration';
+import { isPartDrag, usePartRedraw, type PartDrag } from './usePartRedraw';
 import { useReach } from './useReach';
+import { canRuleOut } from './reachHints';
+import { probableMode } from './choiceHistory';
 import { useTunnelOverlay } from './useTunnelOverlay';
-import { EditorSpatialIndex, mergeSelections, seenFirst } from './spatialIndex';
+import { EditorSpatialIndex, mergeSelections, OBJECT_LIST, seenFirst } from './spatialIndex';
 import { placeCollider, placeSpawn, placeWaypoint } from './placeObjects';
 import { dragTexture, type TextureDrag } from './textureDrag';
 import { dragTunnel, dropTunnel, isTunnelDrag, pressTunnel, type TunnelDrag } from './tunnelGestures';
 import { colorAt, paintAt } from './vertexBrush';
 import { pressVertices, splitEdgeAt } from './vertexTool';
-import type { SymmetrySide } from '@shared/symmetrizeMap';
+import { cutAtAxis, groupImages, halfOfEvenShape, imagesOppositeOf } from '@shared/bothHalves';
+import type { HalvesMirror, MirrorAxis, SymmetrySide } from '@shared/mirrorAxis';
+import { groupById, groupFormedBy, objectsOfGroup, withoutHiddenGroups } from '@shared/objectGroups';
+import { mirrorScenery, symmetrizeMap } from '@shared/symmetrizeMap';
 import {
   DEFAULT_BRUSH_SETTINGS,
   DEFAULT_EDITOR_SNAP,
@@ -125,6 +135,7 @@ export interface ViewportEditorBridge {
 
 type ActivePointerDrag =
   | PictureDrag
+  | PartDrag
   | TunnelDrag
   | SelectionDrag
   | {
@@ -176,14 +187,17 @@ export function useEditorController(params: {
   onChangeLayers: (next: RenderLayerVisibility) => void;
   onMetaUpdated: (meta: IndexMetaResponse) => void;
   onSavedToLibrary?: (newMapId: string) => void;
+  /** The map whose details are open, for the mode of the edited one */
+  libraryMap?: { id: string; modeGroupId: string } | null;
 }) {
-  const { layers, onChangeLayers, onMetaUpdated, onSavedToLibrary } = params;
+  const { layers, onChangeLayers, onMetaUpdated, onSavedToLibrary, libraryMap } = params;
 
   const core = useEditorCore(layers, onChangeLayers);
   const {
     docRef, snapshot, setSnapshot, locks, setLocks, toasts, notify, dismissToast,
-    fitsGame, unlocked, openLayers, refuseClosed, changeable, commitMutation, commitPanelEdit, updateSelection,
+    unlocked, openLayers, refuseClosed, changeable, commitMutation, commitPanelEdit, updateSelection,
   } = core;
+  const groups = useGroups(core);
   const [activeTool, setActiveToolState] = useState<EditorToolId>('select');
   const [snap, setSnap] = useState<EditorSnapSettings>(DEFAULT_EDITOR_SNAP);
   const [brush, setBrush, brushRef] = useToolSettings<EditorBrushSettings>(DEFAULT_BRUSH_SETTINGS);
@@ -223,7 +237,7 @@ export function useEditorController(params: {
   const [laserPoints, setLaserPoints] = useState<Array<{ x: number; y: number }> | null>(null);
   const [laserPreviewPoints, setLaserPreviewPoints] = useState<Array<{ x: number; y: number }> | null>(null);
   const isOpen = snapshot !== null;
-  const tunnelWorkspace = useTunnelWorkspace(docRef,snapshot,setSnapshot,activeTool==='climb_tunnel');
+  const tunnelWorkspace = useTunnelWorkspace(docRef,snapshot,setSnapshot,commitMutation,activeTool==='climb_tunnel');
   const {settings:tunnelSettings,setSettings:setTunnelSettings,method:tunnelMethod,setMethod:setTunnelMethod,
     path:tunnelPath,setPath:setTunnelPath,draft:tunnelDraft,open:openTunnel,project:activeTunnel,
     selectKnot,setSection,knotIndex,point:sectionPoint,modified:sectionModified,hasPreview:sectionHasPreview,
@@ -233,11 +247,11 @@ export function useEditorController(params: {
   // The place matters here only while something is painted at the pointer: an open outline, a stamp or the brush circle
   const cursorShows = draftPoints.length > 0 || !!activePrefab || ['scenery', 'color_brush', 'light'].includes(activeTool);
   const cursorWorld = useSyncExternalStore(cursor.subscribe, () => (cursorShows ? cursor.get() : null));
-  const [symmetryAxisX, setSymmetryAxisX] = useState<number | null>(null);
-  // Mirrored decorating: one half's scenery is kept and mirrored; later scenery edits stay mirrored
-  const stopSceneryMirror = useCallback(() => {
+  /** The axis that is being chosen in the symmetry window */
+  const [axisPreview, setAxisPreview] = useState<MirrorAxis | null>(null);
+  const setMirror = useCallback((mirror: HalvesMirror | null) => {
     const doc = docRef.current;
-    if (doc) setSnapshot(doc.setSceneryMirror(null));
+    if (doc) setSnapshot(doc.setMirror(mirror));
   }, []);
   const [pointerMenu, setPointerMenu] = useState<EditorPointerMenu | null>(null);
   const [validationFocus, setValidationFocus] = useState<{ x: number; y: number; radius?: number } | null>(null);
@@ -262,20 +276,46 @@ export function useEditorController(params: {
   const getViewCenter = useCallback(() => viewCenterRef.current, []);
   const lastClickPickRef = useRef<{ x: number; y: number } | null>(null);
 
-  const mirrorSceneryFrom = useCallback((side: SymmetrySide, axisX: number) => {
-    const doc = docRef.current;
-    if (!doc || !unlocked(layersOf({ props: doc.getSnapshot().map.props }))) return;
-    setSnapshot(doc.mirrorSceneryFrom(side, axisX, fitsGame));
-  }, [unlocked, fitsGame]);
+  /** Makes the other half the mirror image of one, as one step, and edits both from then on. */
+  const matchHalves = useCallback((mirror: HalvesMirror, side: SymmetrySide, sceneryOnly: boolean): 'done' | 'refused' | 'no-terrain' => {
+    const now = docRef.current?.getSnapshot().map;
+    if (!now) return 'refused';
+    const made = sceneryOnly ? mirrorScenery(now, mirror, side) : symmetrizeMap(now, { axis: mirror, side, swapTeams: mirror.swapTeams })?.map;
+    if (!made) return 'no-terrain';
+    const next = groupImages(now, made, imagesOppositeOf(made, mirror, side, sceneryOnly ? 'props' : undefined), mirror);
+    if (!commitPanelEdit(sceneryOnly ? 'Make the scenery of both halves the same' : 'Make the map symmetric', next, emptySelection(), undefined, { alone: true })) return 'refused';
+    setMirror(mirror);
+    return 'done';
+  }, [commitPanelEdit, setMirror]);
+  const cutHalvesApart = useCallback((mirror: HalvesMirror) => {
+    const now = docRef.current?.getSnapshot().map;
+    if (now) commitPanelEdit('Cut polygons at the axis', cutAtAxis(now, mirror), emptySelection(), undefined, { alone: true });
+  }, [commitPanelEdit]);
+
+  const focusWorldRect = useCallback(
+    (b: { left: number; right: number; top: number; bottom: number }) => {
+      focusBoundsRef.current?.(b);
+    },
+    []
+  );
 
   const map = snapshot?.map ?? null;
+  const decoration = useDecoration(core, leftTab === 'assistant');
+  const { preview: withProposal, press: pressProposal, pieceUnder } = decoration;
+  const part = usePartRedraw(core, focusWorldRect), { overlay: partOverlay, press: pressPart, drag: dragPart, release: releasePart, restore: restorePart } = part;
+  const seenMap = part.shown ?? map;
+  const shownMap = useMemo(() => seenMap && withProposal(withoutHiddenGroups(seenMap)), [seenMap, withProposal]);
 
   // Rebuild spatial index whenever map polygons or props change
-  const spatialIndex = useMemo(() => (map ? new EditorSpatialIndex(map) : null), [map]);
+  const caughtAxis = snap.snapToEdges ? snapshot?.mirror ?? null : null;
+  const spatialIndex = useMemo(() => (map ? new EditorSpatialIndex(map, caughtAxis) : null), [map, caughtAxis]);
   const {
     playtest, setPlaytest, playtestTeam, setPlaytestTeam, playtestCarryingFlag, setPlaytestCarryingFlag, spawn: spawnPlaytestSoldier, hold, releaseKeys,
   } = usePlaytest(docRef, map, spatialIndex, activeTool === 'playtest');
-  const reach = useReach(map, rightTab === 'validation' && !panelsHidden);
+  const mode = snapshot && probableMode(snapshot, snapshot.sourceMapId === libraryMap?.id ? libraryMap?.modeGroupId : undefined);
+  // The checks say nothing about flags where the search cannot rule them out, so they need none there
+  const reach = useReach(map, rightTab === 'validation' && !panelsHidden && !!snapshot && !!mode && canRuleOut(snapshot.map, mode));
+  const botPaths = useBotPaths(core);
   const {
     assetCatalog, setAssetCatalog, assetsFailed, refreshAssetCatalog, texDims, solidTexture, sceneryPreviewDims, measureScenery, recentSceneries, rememberStamped,
     removeUnusedScenery, replaceSelectedScenery,
@@ -305,6 +345,9 @@ export function useEditorController(params: {
     setPointerMenu(null);
     setPlaytest(null);
     reach.reset();
+    botPaths.stop();
+    decoration.drop();
+    part.drop();
   }, []);
 
   const setActiveTool = useCallback(
@@ -323,6 +366,7 @@ export function useEditorController(params: {
       setLaserPreviewPoints(null);
       setActivePrefab(null);
       dropPictureRef.current();
+      part.close();
       if (tool === 'playtest') {
         spawnPlaytestSoldier();
       } else {
@@ -417,9 +461,9 @@ export function useEditorController(params: {
       if (!doc || !spatialIndex) return;
       const mode = activeTool === 'light' ? 'light' : 'brush', st = doc.getSnapshot();
       const nextMap = paintAt(st.map, spatialIndex, st.selection, { x, y }, mode, brushRef.current, layers, locks);
-      if (nextMap !== st.map) setSnapshot(doc.commit({ label: mode === 'light' ? 'Bake vertex light' : 'Paint vertex colors', nextMap, transactionId }));
+      if (nextMap !== st.map) commitMutation(mode === 'light' ? 'Light the corners' : 'Paint corner colours', nextMap, undefined, transactionId, { near: { x, y } });
     },
-    [activeTool, spatialIndex, layers, locks]
+    [activeTool, spatialIndex, layers, locks, commitMutation]
   );
 
   const paintType = useCallback(
@@ -428,9 +472,9 @@ export function useEditorController(params: {
       if (!doc || !spatialIndex) return;
       const st = doc.getSnapshot();
       const nextMap = paintTypes(stroke, st.map, spatialIndex, st.selection, { x, y }, brushRef.current, layers, locks);
-      if (nextMap !== st.map) setSnapshot(doc.commit({ label: 'Paint polygon types', nextMap, transactionId }));
+      if (nextMap !== st.map) commitMutation('Paint polygon types', nextMap, undefined, transactionId, { near: { x, y } });
     },
-    [spatialIndex, layers, locks]
+    [spatialIndex, layers, locks, commitMutation]
   );
 
   // The types are painted as colours over the map, so they are shown while the brush gives them
@@ -453,18 +497,22 @@ export function useEditorController(params: {
     [spatialIndex, layers, locks]
   );
 
+  /** What a click or a frame takes for the objects it found: whole groups. The filter for one kind of object takes just the objects. */
+  const filtered = selectionFilter !== 'all' && (activeTool === 'select' || activeTool === 'lasso');
+  const grow = useCallback((found: EditorSelection) => (filtered ? found : groups.withGroups(found)), [filtered, groups]);
+
   /** False when the map did not take the mirrored version; a message says why. */
   const applyMirror = useCallback(
-    (label: string, nextMap: PmsMapData, nextSelection: EditorSelection) => commitPanelEdit(label, nextMap, nextSelection) !== undefined,
+    (label: string, nextMap: PmsMapData, nextSelection: EditorSelection) => commitPanelEdit(label, nextMap, nextSelection, undefined, { alone: true }) !== undefined,
     [commitPanelEdit]
   );
 
   // Insert arbitrary CW polygons (from Image-to-Polygons Vectorizer or Procedural Island Generator)
   const insertGeneratedPolygons = useCallback(
-    (added: PmsPolygon[], label: string) => {
+    (shape: PmsPolygon[], label: string) => {
       const doc = docRef.current;
-      if (!doc || added.length === 0) return false;
-      const st = doc.getSnapshot();
+      if (!doc || shape.length === 0) return false;
+      const st = doc.getSnapshot(), added = st.mirror ? halfOfEvenShape(shape, st.mirror) : shape;
       const startIdx = st.map.polygons.length;
       if (!openLayers(['polygons'])) return false;
       return commitMutation(
@@ -531,6 +579,7 @@ export function useEditorController(params: {
     const doc = docRef.current;
     if (doc && 'txId' in drag) setSnapshot(doc.cancelTransaction(drag.txId));
     if (drag.kind === 'picture') restorePicture(drag);
+    if (isPartDrag(drag)) restorePart(drag);
     if ('baseSelection' in drag) updateSelection(drag.baseSelection);
     if (drag.kind === 'shape_drag') setDraftPoints([]);
     setMarqueeBox(null);
@@ -539,7 +588,7 @@ export function useEditorController(params: {
     setLaserPreviewPoints(null);
     setSnapIndicator(null);
     showGuides([]);
-  }, [updateSelection, showGuides, restorePicture]);
+  }, [updateSelection, showGuides, restorePicture, restorePart]);
 
   // Global keyboard shortcuts while editor is open. The handlers are rebuilt on every render (they read the
   // latest state) but registered only once per editor session through refs.
@@ -605,7 +654,9 @@ export function useEditorController(params: {
       case 'select-all': return handleSelectAll();
       case 'select-similar': return selectSimilar();
       case 'invert': return invertCurrentSelection();
-      case 'clear-selection': return updateSelection(emptySelection());
+      case 'group': return groups.join();
+      case 'ungroup': return groups.takeApart();
+      case 'clear-selection': return docRef.current?.getSnapshot().openGroup != null ? groups.leave() : updateSelection(emptySelection());
       case 'order':
         return docRef.current?.getSnapshot().selection.props.length ? handlePropDrawOrder(action.direction) : handlePolygonDrawOrder(action.direction);
       case 'remove-point': return setDraftPoints((points) => points.slice(0, -1));
@@ -614,6 +665,10 @@ export function useEditorController(params: {
       case 'drop-prefab': return setActivePrefab(null);
       case 'insert-picture': return void tracedPicture.putIn();
       case 'drop-picture': return tracedPicture.drop();
+      case 'part-look': return part.look(action.at);
+      case 'part-go': return part.go();
+      case 'part-leave': return part.job.running ? part.job.stop() : part.close();
+      case 'part-freehand': return part.setFreehand((on) => !on);
       case 'brush-radius': return setBrush((prev) => prev.paints === 'type'
         ? { ...prev, typeRadius: Math.max(2, Math.min(256, prev.typeRadius + action.by)) }
         : { ...prev, radius: Math.max(4, Math.min(600, prev.radius + action.by)) });
@@ -650,6 +705,7 @@ export function useEditorController(params: {
         closable: activeTool === 'poly_shape' && placement.polyShapeMode === 'polygon' && draftPoints.length >= 3,
         prefab: !!activePrefab,
         picture: !!picture,
+        part: part.open,
         selected: !!selection && !isSelectionEmpty(selection),
         gridSize: snap.gridSize,
       }
@@ -680,12 +736,21 @@ export function useEditorController(params: {
       }
       if (info.button !== 0) return false;
 
+      // A press on a proposal, and while one is drawn, moves the view
+      if (part.open) {
+        const held = pressPart(info.worldX, info.worldY, info.zoom);
+        if (held) activeDragRef.current = held;
+        return !!held;
+      }
+
       // A press beside the picture moves the view
       if (picture) {
         const held = pressPicture(info.worldX, info.worldY, info.zoom);
         if (held) activeDragRef.current = held;
         return !!held;
       }
+
+      if (activeTool === 'select' && !activePrefab && !reach.picking && pressProposal(info)) return true;
 
       const anchor = draftPoints.length > 0 ? draftPoints[draftPoints.length - 1] : null;
       const snapped = spatialIndex.snapPoint(info.worldX, info.worldY, info.zoom, snap, {
@@ -821,7 +886,7 @@ export function useEditorController(params: {
               if (picked) setPlacement((prev) => sampleStamp(prev, snapshot.map, picked));
               return true;
             }
-            const press = pressObject(snapshot.map, propHits, snapshot.selection, objectPress);
+            const press = pressObject(snapshot.map, propHits, snapshot.selection, objectPress, grow);
             if (press) return takeObject(press);
           }
 
@@ -863,9 +928,10 @@ export function useEditorController(params: {
         const index = snapshot.map.colliders.length;
         // Placing and the following size drag share one id, so they are one undo step
         const colliderTx = gestureId('col_create');
-        const placed = commitMutation('Place collider', placeCollider(snapshot.map, { x: sx, y: sy }, placement.colliderDiameter),
-          { ...emptySelection(), colliders: [index] }, colliderTx);
-        if (placed) activeDragRef.current = beginColliderSize(placed.map, index, info, colliderTx);
+        const placed = placeCollider(snapshot.map, { x: sx, y: sy }, placement.colliderDiameter);
+        if (commitMutation('Place collider', placed, { ...emptySelection(), colliders: [index] }, colliderTx)) {
+          activeDragRef.current = beginColliderSize(placed, index, info, colliderTx);
+        }
         return true;
       }
 
@@ -911,7 +977,7 @@ export function useEditorController(params: {
 
       // Objects; another click at the same spot takes the next one below
       if (activeTool === 'select') {
-        const press = pressObject(snapshot.map, pickAt(info, selectionFilter), snapshot.selection, objectPress);
+        const press = pressObject(snapshot.map, pickAt(info, selectionFilter), snapshot.selection, objectPress, grow);
         if (press) return takeObject(press);
       }
 
@@ -932,6 +998,9 @@ export function useEditorController(params: {
       reach.picking,
       picture,
       pressPicture,
+      part.open,
+      pressPart,
+      pressProposal,
       isOpen,
       snapshot,
       spatialIndex,
@@ -948,6 +1017,7 @@ export function useEditorController(params: {
       openLayers,
       changeable,
       refuseClosed,
+      grow,
       selectionSummary,
       commitMutation,
       polygonGestures,
@@ -970,6 +1040,14 @@ export function useEditorController(params: {
       const drag = activeDragRef.current;
       if (drag?.kind === 'picture') {
         dragPicture(drag, info.worldX, info.worldY, info.shiftKey);
+        return;
+      }
+      if (isPartDrag(drag)) {
+        dragPart(drag, info.worldX, info.worldY, info.zoom, info.shiftKey);
+        return;
+      }
+      if (!drag && part.open) {
+        cursor.set({ x: info.worldX, y: info.worldY });
         return;
       }
       if (!drag && picture) {
@@ -1012,7 +1090,7 @@ export function useEditorController(params: {
         if (!step) return;
         setSnapIndicator(step.indicator);
         showGuides(step.guides);
-        commitMutation(step.label, step.map, drag.selection, drag.txId);
+        commitMutation(step.label, step.map, drag.selection, drag.txId, { near: { x: drag.startWorldX, y: drag.startWorldY }, fromStart: true });
         return;
       }
 
@@ -1021,7 +1099,7 @@ export function useEditorController(params: {
         if (!base) return;
         // A click (or a tiny jitter) keeps the stamp at its preset size, centred on the click
         if (Math.hypot(info.clientX - drag.startClientX, info.clientY - drag.startClientY) < 5) {
-          commitMutation('Place scenery', drag.baseMap, { ...emptySelection(), props: [drag.propIndex] }, drag.txId);
+          commitMutation('Place scenery', drag.baseMap, { ...emptySelection(), props: [drag.propIndex] }, drag.txId, { fromStart: true });
           return;
         }
         const nextProps = [...drag.baseMap.props];
@@ -1030,7 +1108,8 @@ export function useEditorController(params: {
           'Place scenery',
           { ...drag.baseMap, props: nextProps },
           { ...emptySelection(), props: [drag.propIndex] },
-          drag.txId
+          drag.txId,
+          { fromStart: true }
         );
         return;
       }
@@ -1042,7 +1121,7 @@ export function useEditorController(params: {
           if (step) setLassoPoints([...drag.points]);
           if (!step || !step.select) return;
         } else setMarqueeBox({ x1: drag.startX, y1: drag.startY, x2: to.x, y2: to.y });
-        updateSelection(selectArea(drag, to, spatialIndex, activeTool, layers, locks, selectionFilter));
+        updateSelection(selectArea(drag, to, spatialIndex, activeTool, layers, locks, selectionFilter, grow));
         return;
       }
 
@@ -1070,7 +1149,8 @@ export function useEditorController(params: {
       }
 
       if (drag.kind === 'uv_drag') {
-        commitMutation('Transform texture UVs', dragTexture(drag, { x: info.worldX, y: info.worldY }, texDims), drag.selection, drag.txId);
+        commitMutation('Move the texture', dragTexture(drag, { x: info.worldX, y: info.worldY }, texDims), drag.selection, drag.txId,
+          { near: { x: drag.startWorldX, y: drag.startWorldY }, fromStart: true });
         return;
       }
 
@@ -1086,6 +1166,7 @@ export function useEditorController(params: {
       texDims,
       layers,
       locks,
+      grow,
       commitMutation,
       updateSelection,
       paint,
@@ -1095,6 +1176,8 @@ export function useEditorController(params: {
       picture,
       followPicture,
       dragPicture,
+      part.open,
+      dragPart,
     ]
   );
 
@@ -1107,8 +1190,9 @@ export function useEditorController(params: {
       if (clicked && drag.onClick) updateSelection(drag.onClick);
     }
     if (drag?.kind === 'lasso' && drag.points.length >= 3 && spatialIndex) {
-      updateSelection(selectArea(drag, { x: info.worldX, y: info.worldY }, spatialIndex, activeTool, layers, locks, selectionFilter));
+      updateSelection(selectArea(drag, { x: info.worldX, y: info.worldY }, spatialIndex, activeTool, layers, locks, selectionFilter, grow));
     }
+    if (isPartDrag(drag)) releasePart(drag, info.worldX, info.worldY, info.zoom);
     if (isPolygonDrag(drag)) {
       polygonGestures.end(drag, info, locks.polygons);
     } else if (isTunnelDrag(drag)) {
@@ -1119,7 +1203,7 @@ export function useEditorController(params: {
     setLassoPoints(null);
     setSnapIndicator(null);
     showGuides([]);
-  }, [polygonGestures, spatialIndex, layers, locks, activeTool, selectionFilter, updateSelection, setSection, setTunnelPath]);
+  }, [polygonGestures, spatialIndex, layers, locks, grow, activeTool, selectionFilter, updateSelection, setSection, setTunnelPath, releasePart]);
 
   const handleDoubleClick = useCallback(
     (info: { worldX: number; worldY: number; zoom: number }): boolean => {
@@ -1138,9 +1222,18 @@ export function useEditorController(params: {
           return true;
         }
       }
+      if ((activeTool === 'select' || activeTool === 'scenery') && !activePrefab && !picture && !part.open && !(activeTool === 'select' && pieceUnder(info))) {
+        const [hit] = seenFirst(pickAt(info, activeTool === 'select' ? selectionFilter : 'sceneries'));
+        const group = hit && snapshot.map[OBJECT_LIST[hit.kind]][hit.index].group;
+        if (group !== undefined && group !== snapshot.openGroup) {
+          groups.enter(group, selectionOf(hit));
+          return true;
+        }
+      }
       return false;
     },
-    [isOpen, snapshot, spatialIndex, activeTool, placement.polyShapeMode, draftPoints, snap.weldSharedVertices, commitDraftShape, commitMutation, changeable]
+    [isOpen, snapshot, spatialIndex, activeTool, placement.polyShapeMode, draftPoints, snap.weldSharedVertices, commitDraftShape, commitMutation, changeable,
+      activePrefab, picture, part.open, pieceUnder, pickAt, selectionFilter, groups.enter]
   );
 
   const handleWheel = useCallback(
@@ -1154,6 +1247,18 @@ export function useEditorController(params: {
         return true;
       }
       const st = docRef.current?.getSnapshot();
+      if (st && groupFormedBy(st.map, st.selection)) {
+        const chosen = changeable(st.selection), b = chosen && computeSelectionSummary(st.map, chosen).bounds;
+        if (!b) return true;
+        const x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2, factor = up ? 1.05 : 1 / 1.05;
+        commitMutation(
+          info.shiftKey ? 'Rotate selection' : 'Scale selection',
+          info.shiftKey ? rotateSelection(st.map, chosen, (up ? -5 : 5) * Math.PI / 180, x, y) : scaleSelection(st.map, chosen, factor, factor, x, y),
+          chosen,
+          info.shiftKey ? 'wheel_rotate' : 'wheel_scale'
+        );
+        return true;
+      }
       if (st?.selection.props.length) {
         const chosen = changeable({ ...emptySelection(), props: st.selection.props });
         if (!chosen) return true;
@@ -1195,15 +1300,15 @@ export function useEditorController(params: {
       return true;
     }
     // A drag rebuilds the map from the copy taken when it started, and the soldier is only watched
-    if (activeDragRef.current || activeTool === 'playtest' || picture) return true;
+    if (activeDragRef.current || activeTool === 'playtest' || picture || part.open) return true;
     const st = doc.getSnapshot();
     const press = pressObject(st.map, pickAt(info, activeTool === 'select' ? selectionFilter : 'all'), st.selection,
-      { shiftKey: false, altKey: false, repeated: false, center: null });
+      { shiftKey: false, altKey: false, repeated: false, center: null }, grow);
     if (press && press.selection !== st.selection) updateSelection(press.selection);
     const { x, y } = spatialIndex.snapPoint(info.worldX, info.worldY, info.zoom, snap);
     setPointerMenu({ clientX: info.clientX, clientY: info.clientY, at: { x, y }, on: press ? 'selection' : 'ground' });
     return true;
-  }, [isOpen, activeTool, draftPoints, activePrefab, picture, commitDraftShape, spatialIndex, pickAt, selectionFilter, snap, updateSelection]);
+  }, [isOpen, activeTool, draftPoints, activePrefab, picture, part.open, commitDraftShape, spatialIndex, pickAt, selectionFilter, snap, updateSelection, grow]);
 
   /** What the list at the pointer puts on the map */
   const placeAt = (at: { x: number; y: number }, what: { spawn: number } | 'collider') => {
@@ -1221,6 +1326,11 @@ export function useEditorController(params: {
     [cursorWorld, activePrefab, activeTool, placement, sceneryPreviewDims]);
   const laserPreview = useMemo(() => laserPreviewPoints ? laserStroke(laserPreviewPoints, placement, texDims) : [],
     [laserPreviewPoints, placement, texDims]);
+  const openGroup = useMemo(() => {
+    const group = snapshot && groupById(snapshot.map, snapshot.openGroup);
+    const bounds = group && computeSelectionExactBounds(snapshot.map, { ...emptySelection(), ...objectsOfGroup(snapshot.map, group.id) });
+    return bounds ? { name: group.name, bounds } : null;
+  }, [snapshot?.map, snapshot?.openGroup]);
   const tunnelOverlay = useTunnelOverlay(activeTool === 'climb_tunnel', snapshot?.map, tunnelWorkspace, laserPoints);
 
   const renderOverlayCallback = useCallback<ViewportEditorBridge['renderOverlay']>(
@@ -1244,19 +1354,23 @@ export function useEditorController(params: {
         draftPoints,
         closedDraft: activeTool === 'poly_shape' && placement.polyShapeMode !== 'polygon',
         brushRadius: givesTypes ? brush.typeRadius : activeTool === 'color_brush' ? brush.radius : activeTool === 'light' ? brush.lightRadius : null,
-        symmetryAxisX: symmetryAxisX ?? snapshot.sceneryMirror?.axisX ?? null,
+        axis: axisPreview ?? snapshot.mirror,
+        bothHalves: !!snapshot.mirror,
+        openGroup,
         validationFocus,
         ...ghosts,
         blueprint,
         picture: tracedPicture.overlay,
         playtest,
         reach: reach.overlay,
+        decoration: decoration.outlines,
+        part: partOverlay,
       });
     },
     [
       snapshot, activeTool, selectionSummary, snap.gridSize, snap.snapToGrid, layers.showGrid, cursorWorld, snapIndicator, smartGuides, marqueeBox,
       lassoPoints, laserPoints, laserPreview, placement.strokeMode, tunnelOverlay, draftPoints, placement.polyShapeMode, givesTypes, brush.typeRadius, brush.radius, brush.lightRadius,
-      symmetryAxisX, validationFocus, ghosts, blueprint, tracedPicture.overlay, playtest, reach.overlay,
+      axisPreview, openGroup, validationFocus, ghosts, blueprint, tracedPicture.overlay, playtest, reach.overlay, decoration.outlines, partOverlay,
     ]
   );
 
@@ -1277,13 +1391,6 @@ export function useEditorController(params: {
     []
   );
 
-  const focusWorldRect = useCallback(
-    (b: { left: number; right: number; top: number; bottom: number }) => {
-      focusBoundsRef.current?.(b);
-    },
-    []
-  );
-
   // Shift+F: zoom to the selection; Home: the whole map
   const frameSelection = useCallback(() => {
     const st = docRef.current?.getSnapshot();
@@ -1300,7 +1407,7 @@ export function useEditorController(params: {
     () => ({
       active: isOpen,
       cursorStyle:
-        picture ? 'move' : !reach.picking && (activeTool === 'select' || activeTool === 'lasso')
+        part.open ? (part.framing ? 'crosshair' : 'default') : picture ? 'move' : !reach.picking && (activeTool === 'select' || activeTool === 'lasso')
           ? 'default'
           : 'crosshair',
       wantsNativeRuler: () => activeTool === 'ruler' && !spaceHeldRef.current,
@@ -1320,6 +1427,8 @@ export function useEditorController(params: {
       isOpen,
       activeTool,
       !picture,
+      part.open,
+      part.framing,
       handlePointerDown,
       handlePointerMove,
       handlePointerUp,
@@ -1371,9 +1480,10 @@ export function useEditorController(params: {
     cursor,
     zoom,
     selectionSummary,
-    setSymmetryAxisX,
-    mirrorSceneryFrom,
-    stopSceneryMirror,
+    setAxisPreview,
+    matchHalves,
+    cutHalvesApart,
+    setMirror,
     setValidationFocus,
     pointerMenu,
     closePointerMenu: () => setPointerMenu(null),
@@ -1409,11 +1519,11 @@ export function useEditorController(params: {
       const auto=tunnelMethod==='auto';
       const draft=auto ? moveDraft(tunnelDraft,draftOffset(tunnelDraft,getViewCenter() ?? {x:0,y:0})) : tunnelDraft;
       const next=appendTunnel(current,draft,tunnelSettings,markers);
-      if (!next) { notify('error',t('This tunnel would exceed the PMS polygon or spawn limit.')); return; }
+      if (!next) { notify('error',t('With this tunnel the map would be over the limit of polygons or spawns.')); return; }
       const previous = current.editorTunnels ?? [];
       const recipe = createTunnelProject(draft,tunnelSettings,auto ? undefined : tunnelPath);
       if (!commitMutation('Insert climb tunnel',
-        {...next, editorSketch:undefined, editorTunnels:[...previous,recipe]},emptySelection())) return;
+        {...next, editorSketch:undefined, editorTunnels:[...previous,recipe]},emptySelection(),undefined,{alone:true})) return;
       tunnelWorkspace.inserted(previous.length,tunnelSettings);
       if (auto) {
         const xs=draft.stations.flatMap(({left,right})=>[left.x,right.x]), ys=draft.stations.flatMap(({left,right})=>[left.y,right.y]);
@@ -1490,5 +1600,26 @@ export function useEditorController(params: {
     focusWorldRect,
     viewportBridge,
     reach,
+    botPaths,
+    decoration,
+    part,
+    /** Opens "Draw a part again" over the map. The other tools rest until it is closed. */
+    drawPartAgain: () => {
+      if (part.open) return;
+      setActiveTool('select');
+      updateSelection(emptySelection());
+      decoration.close();
+      part.begin();
+    },
+    /** Opens "Decorate the map" in the left panel, with the tool whose clicks take pieces of a proposal out. */
+    decorate: () => {
+      setActiveTool('select');
+      setPanelsHidden(false);
+      setLeftTab('assistant');
+      decoration.begin();
+    },
+    groups,
+    /** The map as the view draws it: without hidden groups */
+    shownMap,
   };
 }

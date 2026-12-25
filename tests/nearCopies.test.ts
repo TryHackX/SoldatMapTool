@@ -355,7 +355,7 @@ test('versions of a map: one record more or less does not make all the others lo
     map.colliders = [{ index: 0, active: true, x: 1000, y: 400, radius: 20 }, ...map.colliders];
     map.waypoints = [waypointAt(1, 60, [2]), ...map.waypoints.map((w) => waypointAt(w.id + 1, w.x, w.connections.map((n) => n + 1)))];
   }, [[900, 650, 1000, 700], ...arena]);
-  assert.deepEqual(await differences(first, grown), ['Polygons: 8 → 10, 8 unchanged', 'Scenery placements: 4 → 5, 4 unchanged', 'Spawn points: 4 → 5, 4 unchanged',
+  assert.deepEqual(await differences(first, grown), ['Polygons: 8 → 10, 8 unchanged', 'Sceneries placed: 4 → 5, 4 unchanged', 'Spawn points: 4 → 5, 4 unchanged',
     'Colliders: 3 → 4, 3 unchanged', 'Waypoints: 4 → 5, 4 unchanged', 'Scenery files: 1 differ', '— → bush.png']);
   // The other way round the same records are gone
   assert.deepEqual((await differences(grown, first)).slice(-2), ['Scenery files: 1 differ', 'bush.png → —']);
@@ -365,7 +365,7 @@ test('versions of a map: one record more or less does not make all the others lo
     map.spawnpoints = [...map.spawnpoints.slice(1), { index: 0, active: true, x: 1000, y: 500, team: 3 }];
   }, [...arena.slice(1), [100, 900, 1900, 1000]]);
   const said = await differences(first, swapped);
-  for (const line of ['Polygons: 2 of 8 changed', 'Scenery placements: 1 of 4 changed', 'Spawn points: 1 of 4 changed']) assert.ok(said.includes(line), said.join(' | '));
+  for (const line of ['Polygons: 2 of 8 changed', 'Sceneries placed: 1 of 4 changed', 'Spawn points: 1 of 4 changed']) assert.ok(said.includes(line), said.join(' | '));
   // Two of a kind on one spot: a single one there on the other side is the same as one of them, not as both
   const twice = await versionOf((map) => { map.spawnpoints[1] = { ...map.spawnpoints[0] }; });
   assert.deepEqual(await differences(twice, first), ['Spawn points: 1 of 4 changed']);
@@ -400,7 +400,7 @@ test('versions of a map: polygons that do something else are named with their ty
 test('versions of a map: what is drawn first matters for polygons and scenery only, and records that are off only by their number', async () => {
   const first = await versionOf();
   const turned = await versionOf((map) => { map.polygons.reverse(); map.props.reverse(); map.spawnpoints.reverse(); map.colliders.reverse(); });
-  assert.deepEqual(await differences(first, turned), ['Polygons: in another order', 'Scenery placements: in another order']);
+  assert.deepEqual(await differences(first, turned), ['Polygons: in another order', 'Sceneries placed: in another order']);
   const off = (x: number) => versionOf((map) => { map.spawnpoints.push({ index: 4, active: false, x, y: 0, team: 1 }); });
   assert.deepEqual(await differences(await off(100), await off(900)), []);
   assert.deepEqual(await differences(first, await versionOf((map) => { map.spawnpoints[2].active = false; })), ['Spawn points: 1 of 4 changed']);
@@ -424,7 +424,7 @@ test('versions of a map: scenery files are paired by name, then by archive varia
   // Another file in its place is one line about the file, not a change of every scenery that uses it
   assert.deepEqual(await differences(first, await versionOf((map) => { map.scenery[0].filename = 'palm.png'; })), ['Scenery files: 1 differ', 'tree.png → palm.png']);
   // Another file chosen for one scenery is a change of that scenery
-  assert.deepEqual(await differences(first, await versionOf((map) => { map.props[0].style = 2; })), ['Scenery placements: 1 of 4 changed']);
+  assert.deepEqual(await differences(first, await versionOf((map) => { map.props[0].style = 2; })), ['Sceneries placed: 1 of 4 changed']);
 });
 
 /** A version read back, as the comparison window has it */
@@ -511,7 +511,7 @@ test('the changes of a map: a copy mirrored by the editor has none, whichever wa
     map.waypoints[1].right = false;
   });
   assert.ok(first.polygons.some((p) => p.vertices.some((v) => Math.abs(v.u) > 0.01)), 'the terrain has a texture to turn');
-  const turn = (mirrorUvs: boolean) => mirrorMapElements(first, { mode: 'flip_in_place', axisX: 1000, swapTeams: false, mirrorUvs }).nextMap;
+  const turn = (mirrorUvs: boolean) => mirrorMapElements(first, { mode: 'flip_in_place', axis: { kind: 'upright', x: 1000, y: 0 }, swapTeams: false, mirrorUvs }).nextMap;
   for (const second of [turn(true), turn(false)]) {
     const move = mapMove(first.polygons, second.polygons, true);
     assert.ok(move && Math.abs(move.dx - 2000) < 0.01, JSON.stringify(move));
@@ -573,7 +573,7 @@ test('near copies: maps that only look mirrored are compared as they lie, and a 
   const { compareMaps } = await import('../src/server/nearCopies');
   const { mirrorMapElements } = await import('../src/shared/pmsCompiler');
   const { parsePmsFull, serializePms } = await import('../src/shared/pmsParser');
-  const { createPolygonFromPoints } = await import('../src/shared/pmsCompiler');
+  const { createPolygonFromPoints, prepareMapForSave } = await import('../src/shared/pmsCompiler');
   // The big block went to the other side and the small ones stayed: the whole picture is closer to a mirrored one.
   // The roofs in the middle look the same from both sides, so they alone would do for a mirrored copy.
   const small = [[0, 980, 2000, 1000], [800, 100, 840, 120], [1100, 300, 1140, 320], [900, 500, 940, 520]] as const;
@@ -583,7 +583,7 @@ test('near copies: maps that only look mirrored are compared as they lie, and a 
   assert.equal(mapSimilarity(mapSignature(parsePmsFull(left)), mapSignature(parsePmsFull(right))).mirrored, true);
   assert.equal(compareMaps(left, right).mirrored, false);
   assert.deepEqual(await differences(left, right), ['Polygons: 2 of 14 changed']);
-  const turned = serializePms(mirrorMapElements(parsePmsFull(left), { mode: 'flip_in_place', axisX: 1000, swapTeams: false }).nextMap);
+  const turned = serializePms(prepareMapForSave(mirrorMapElements(parsePmsFull(left), { mode: 'flip_in_place', axis: { kind: 'upright', x: 1000, y: 0 }, swapTeams: false }).nextMap, { geometryDirty: true }));
   const result = compareMaps(left, turned);
   assert.deepEqual([result.mirrored, result.alike, result.differences], [true, true, []]);
 });
@@ -642,7 +642,7 @@ test('the selected maps: versions stand together from the oldest to the newest, 
   const { serializePms } = await import('../src/shared/pmsParser');
   const bare = (map: FullMap) => { map.props = []; map.scenery = []; };
   const plain = await readBack(bare, [[0, 0, 300, 1000], [300, 800, 2000, 1000], [600, 300, 900, 360], [1500, 500, 1700, 560]]);
-  const { nextMap } = mirrorMapElements(plain, { mode: 'flip_in_place', axisX: 1000, swapTeams: false });
+  const { nextMap } = mirrorMapElements(plain, { mode: 'flip_in_place', axis: { kind: 'upright', x: 1000, y: 0 }, swapTeams: false });
   nextMap.polygons.push(...(await readBack(bare, [[0, -900, 2000, -100]])).polygons);
   const one = put('one', serializePms(plain), 1), two = put('two', serializePms(prepareMapForSave({ ...nextMap, texture: 'snow.bmp' }, { geometryDirty: true })), 2);
   const turned = compareMaps(fs.readFileSync(one.file), fs.readFileSync(two.file));

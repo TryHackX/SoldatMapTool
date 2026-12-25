@@ -42,7 +42,7 @@ export async function exportGuardedMap(root: string, source: string, request: Re
       if (!placeNew(temporary,target) && !(await fs.readFile(target)).equals(output)) continue;
       return {added:plan.polygons.length,filename,folder};
     }
-    throw Error('Conflicting output map names.');
+    throw Error('Two maps would get the same name.');
   } finally {
     await fs.rm(temporary,{force:true});
   }

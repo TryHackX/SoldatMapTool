@@ -165,11 +165,11 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
       return refuse(t('Enter a name for the rule or custom category (e.g. "NS Clan Maps" or "RSCS Extra").'));
     }
     if (parsedPrefixes.length === 0 && !trimmedPattern) {
-      return refuse(t('Enter at least one prefix (e.g. ctf_ns_) or a wildcard/regex pattern (e.g. *_fix).'));
+      return refuse(t('Enter at least one prefix (e.g. ctf_ns_) or a pattern (e.g. *_fix).'));
     }
     // Saving drops what the classifier cannot use, so a typo is caught here instead of losing the rule on disk
     if (trimmedPattern && !isUsableRulePattern(trimmedPattern)) {
-      return refuse(t('The pattern is not a valid wildcard or regular expression (at most 200 characters).'));
+      return refuse(t('The pattern is not valid (at most 200 characters).'));
     }
     if (!form.id && rules.length >= MAX_CUSTOM_RULES) {
       return refuse(t('At most {max} rules are allowed. Remove a rule before adding another.', { max: MAX_CUSTOM_RULES }));
@@ -235,7 +235,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
         const parsed = JSON.parse(String(reader.result || '[]'));
         const legacy = Array.isArray(parsed);
         const input = legacy ? parsed : parsed?.customRules;
-        if (!Array.isArray(input)) throw new Error(t('The JSON file must contain an array of rules.'));
+        if (!Array.isArray(input)) throw new Error(t('The JSON file must contain a list of rules.'));
         const incoming = legacy ? undefined : readBuiltinPrefixOverrides(parsed.builtinPrefixOverrides);
         const valid = sanitizeCustomRules(input);
         if (valid.length === 0 && input.length > 0) {
@@ -247,14 +247,14 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
         if (incoming) setOverrides(incoming);
         setError(
           valid.length < input.length
-            ? t('Imported {valid} of {total} rules — invalid entries were skipped.', {
+            ? t('{valid} of {total} rules were read. Faulty ones were left out.', {
                 valid: valid.length,
                 total: input.length,
               })
             : null
         );
       } catch (err) {
-        setError(err instanceof Error ? t(err.message) : t('Invalid JSON file.'));
+        setError(err instanceof Error ? t(err.message) : t('This is not a valid JSON file.'));
       }
     };
     reader.readAsText(file);
@@ -474,7 +474,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                     onChange={(e) => editForm({ groupId: e.target.value })}
                     className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-1.5 text-zinc-200 focus:outline-none focus:border-emerald-500"
                   >
-                    <option value="">{t('★ Create a separate custom category in the Modes list')}</option>
+                    <option value="">{t('★ Make a category of its own on the list of modes')}</option>
                     {BUILTIN_MODE_GROUPS.filter((g) => g.id !== 'other').map((g) => (
                       <option key={g.id} value={g.id}>
                         {t('Attach to existing mode: {name}', { name: tText(g.name) })}
@@ -488,7 +488,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                   <div className="mt-2 space-y-3">
                     <div>
                       <label htmlFor="prefix-rule-pattern" className="block text-zinc-300 font-medium mb-1">
-                        {tr('Wildcard or regex pattern {optional}', {
+                        {tr('Pattern with a star or a regular expression {optional}', {
                           optional: <span className="text-zinc-500">{t('(optional)')}</span>,
                         })}
                       </label>
@@ -503,8 +503,8 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                     </div>
 
                     <div>
-                      <div className="block text-zinc-300 font-medium mb-1">{t('Badge color')}</div>
-                      <div role="group" aria-label={t('Badge color')} className="flex items-center gap-1.5 flex-wrap">
+                      <div className="block text-zinc-300 font-medium mb-1">{t('Colour of the badge')}</div>
+                      <div role="group" aria-label={t('Colour of the badge')} className="flex items-center gap-1.5 flex-wrap">
                         {PRESET_COLORS.map((c) => (
                           <button
                             key={c}
@@ -525,7 +525,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
                           value={form.color}
                           onChange={(e) => editForm({ color: e.target.value })}
                           className="w-6 h-6 bg-transparent border-0 cursor-pointer ml-1"
-                          title={t('Pick any HEX color')}
+                          title={t('Pick any colour')}
                         />
                       </div>
                     </div>
@@ -600,7 +600,7 @@ export const PrefixStudioModal: React.FC<PrefixStudioModalProps> = ({
               <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3 flex items-center justify-between gap-3">
                 <div className="flex-1">
                   <div className="text-[11px] text-zinc-400 mb-1">
-                    {t('Live classifier tester (type any map name):')}
+                    {t('Try where a map goes (type any map name):')}
                   </div>
                   <input
                     type="text"

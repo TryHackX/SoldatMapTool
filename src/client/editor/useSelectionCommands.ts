@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { OBJECT_LISTS } from '@shared/objectGroups';
 import { t, tp } from '../i18n';
 import type { CursorStore } from './cursorStore';
 import {
@@ -37,15 +38,8 @@ export function useSelectionCommands({
     const st = doc.getSnapshot();
     const chosen = changeable(st.selection);
     if (!chosen) return;
-    const nextMap = deleteSelection(st.map, chosen);
-    setSnapshot(
-      doc.commit({
-        label: 'Delete selection',
-        nextMap,
-        nextSelection: emptySelection(),
-      })
-    );
-  }, [changeable]);
+    commitMutation('Delete selection', deleteSelection(st.map, chosen), emptySelection());
+  }, [changeable, commitMutation]);
 
   const handleDuplicateSelection = useCallback(() => {
     const doc = docRef.current;
@@ -113,22 +107,22 @@ export function useSelectionCommands({
   const handleSelectAll = useCallback(() => {
     const doc = docRef.current;
     if (!doc || !spatialIndex) return;
-    const st = doc.getSnapshot();
+    const st = doc.getSnapshot(), inside = ({ group }: { group?: number }) => st.openGroup === null || group === st.openGroup;
     if (activeTool === 'vertex') {
-      const vertices: EditorSelection['vertices'] = [];
-      if (layers.showPolygons && !locks.polygons) {
-        for (let pi = 0; pi < st.map.polygons.length; pi++) {
-          vertices.push(
-            { polyIndex: pi, vertexIndex: 0 },
-            { polyIndex: pi, vertexIndex: 1 },
-            { polyIndex: pi, vertexIndex: 2 }
-          );
-        }
+      const vertices: EditorSelection['vertices'] = [], can = selectableFilter(st.map, layers, locks);
+      for (let pi = 0; pi < st.map.polygons.length; pi++) {
+        if (!can.polygon(pi) || !inside(st.map.polygons[pi])) continue;
+        vertices.push(
+          { polyIndex: pi, vertexIndex: 0 },
+          { polyIndex: pi, vertexIndex: 1 },
+          { polyIndex: pi, vertexIndex: 2 }
+        );
       }
       updateSelection({ ...emptySelection(), vertices });
       return;
     }
     const sel = spatialIndex.selectInBox(-1e6, -1e6, 1e6, 1e6, layers, locks, false, selectionFilter);
+    for (const [kind, list] of OBJECT_LISTS) sel[kind] = sel[kind].filter((i) => inside(st.map[list][i]));
     updateSelection(sel);
   }, [activeTool, layers, locks, selectionFilter, spatialIndex, updateSelection]);
 
@@ -140,15 +134,9 @@ export function useSelectionCommands({
       const chosen = changeable({ ...emptySelection(), props: st.selection.props });
       if (!chosen) return;
       const { nextMap, nextSelectedProps } = reorderSelectedProps(st.map, chosen.props, direction);
-      setSnapshot(
-        doc.commit({
-          label: `Scenery order: ${direction}`,
-          nextMap,
-          nextSelection: { ...st.selection, props: nextSelectedProps },
-        })
-      );
+      commitMutation(`Scenery order: ${direction}`, nextMap, { ...st.selection, props: nextSelectedProps });
     },
-    [changeable]
+    [changeable, commitMutation]
   );
 
   const selectSimilar = useCallback(() => {
@@ -175,14 +163,8 @@ export function useSelectionCommands({
     const chosen = changeable({ ...emptySelection(), polygons: st.selection.polygons });
     if (!chosen) return;
     const { nextMap, nextSelected } = reorderSelectedPolygons(st.map, chosen.polygons, direction);
-    setSnapshot(
-      doc.commit({
-        label: 'Polygon draw order',
-        nextMap,
-        nextSelection: { ...st.selection, polygons: nextSelected, vertices: [] },
-      })
-    );
-  }, [changeable]);
+    commitMutation('Polygon draw order', nextMap, { ...st.selection, polygons: nextSelected, vertices: [] });
+  }, [changeable, commitMutation]);
 
   return {
     handleDeleteSelection, handleDuplicateSelection, handleCopySelection, handlePasteClipboard, handleSelectAll,

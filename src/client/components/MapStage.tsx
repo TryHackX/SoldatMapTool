@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Crosshair, Minus, Plus } from 'lucide-react';
 import type { PmsMapData } from '@shared/pmsParser';
+import type { Point } from '@shared/polygonGeometry';
 import { loadSoldatObjectSprites, type ObjectSpritesBundle } from '../renderer/assetLoader';
 import type { ChangeMarks } from '../renderer/changeMarks';
 import { renderMapOverlays } from '../renderer/OverlayRenderer';
@@ -34,7 +35,7 @@ export function StageControls({camera,onCamera}:{
 }
 
 /** A map in a box as large as its place. The game renderer and the layers over it have the same camera. */
-export function MapStage({map,frame,geometryOnly=false,overlays=STAGE_OVERLAYS,changes,flipped=false,
+export function MapStage({map,frame,geometryOnly=false,overlays=STAGE_OVERLAYS,changes,places,flipped=false,
   camera,onCamera,onStage,onShown,controls=true}:{
   map:PmsMapData;
   frame?:PmsMapData['fullBounds'];
@@ -46,6 +47,8 @@ export function MapStage({map,frame,geometryOnly=false,overlays=STAGE_OVERLAYS,c
   overlays?:OverlayLayers;
   /** What differs from the map it is compared with: marked, and the rest of the picture is dimmed */
   changes?:ChangeMarks;
+  /** Places to look at, each in a ring */
+  places?:readonly Point[];
   /** The caller turns the picture of this stage over left to right; the markers keep their place and still read normally */
   flipped?:boolean;
   /** Given together, the caller keeps the camera and can move two stages as one. `onCamera` receives the change to make. */
@@ -194,9 +197,17 @@ export function MapStage({map,frame,geometryOnly=false,overlays=STAGE_OVERLAYS,c
         layers:{...DEFAULT_RENDER_LAYERS,...overlays},
         sprites,mirrorX:flipped,solidMesh:true,outlineColor,changes,
       });
+      ctx.strokeStyle='#fbbf24';
+      ctx.lineWidth=3;
+      for(const {x,y} of places??[]){
+        const across=(x-visible.left)/(visible.right-visible.left);
+        ctx.beginPath();
+        ctx.arc((flipped?1-across:across)*box.w,(y-visible.top)/(visible.bottom-visible.top)*box.h,22,0,2*Math.PI);
+        ctx.stroke();
+      }
     });
     return ()=>cancelAnimationFrame(frameId);
-  },[box,map,visible,overlays,sprites,flipped,outlineColor,changes,held]);
+  },[box,map,visible,overlays,sprites,flipped,outlineColor,changes,places,held]);
   return <div className="relative h-full overflow-hidden rounded-lg border border-zinc-700 bg-zinc-950">
     <div ref={scroll} className={'relative h-full overflow-hidden '+(zoom>1?'touch-none '+(dragging?'cursor-grabbing':'cursor-grab'):'')}
       onPointerDown={e=>{
@@ -225,6 +236,6 @@ export function MapStage({map,frame,geometryOnly=false,overlays=STAGE_OVERLAYS,c
     </div>
     {overlays.showPolyTypes && controls && <TerrainLegend polygons={map.polygons}/>}
     {controls && <StageControls camera={cam} onCamera={setCam}/>}
-    {loaded==='error' && <span className="absolute left-2 top-1 rounded bg-zinc-950/80 p-1 text-amber-300">{t('Geometry preview · textures unavailable')}</span>}
+    {loaded==='error' && <span className="absolute left-2 top-1 rounded bg-zinc-950/80 p-1 text-amber-300">{t('Only the shapes · the textures could not be loaded')}</span>}
   </div>;
 }

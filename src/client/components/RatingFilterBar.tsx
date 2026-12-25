@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { ListPlus, Plus, Search, SlidersHorizontal } from 'lucide-react';
-import { EXTRA_MODES, LOW_TRAINING_CONFIDENCE, TRAINING_MODES, type TrainingPage } from '@shared/trainingLabels';
+import { EXTRA_MODES, LOW_TRAINING_CONFIDENCE, MODE_NAMES, TRAINING_MODES, type TrainingPage } from '@shared/trainingLabels';
 import { locale, t } from '../i18n';
-import { modes } from '../utils/modeNames';
 import { moreFilters, NO_FILTERS, type RatingFilters } from '../utils/ratingFilters';
+import { LookHint, LookThrough } from './LookThrough';
 import { button, field, formatStars, modeOptions, name, starNumber, starValues } from './TrainingMapReview';
 
 const SHOWN: [RatingFilters['show'], string][] = [['', 'All maps'], ['unrated', 'Unrated'], ['rated', 'Rated maps'], ['uncategorised', 'Without my category'], ['excluded', 'Excluded maps']];
@@ -13,7 +13,7 @@ const stars = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 2
 const guesses = TRAINING_MODES.filter(mode => mode !== 'exclude');
 
 /** Which maps the ratings window shows and in which order. */
-export function RatingFilterBar({ page, filters, change, clear, activeId, packed, locked, manage, onManage, onList }: {
+export function RatingFilterBar({ page, filters, change, clear, activeId, packed, locked, manage, onManage, onList, onSameGround }: {
   page?: TrainingPage;
   filters: RatingFilters;
   change: (change: Partial<RatingFilters>) => void;
@@ -25,6 +25,7 @@ export function RatingFilterBar({ page, filters, change, clear, activeId, packed
   manage: boolean;
   onManage: () => void;
   onList: () => void;
+  onSameGround?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const count = moreFilters(filters), quality = page?.quality;
@@ -33,10 +34,6 @@ export function RatingFilterBar({ page, filters, change, clear, activeId, packed
     <label className="flex items-center gap-1.5" title={title}>
       <input type="checkbox" className="accent-cyan-400" checked={filters[key]} disabled={disabled && !filters[key]} onChange={event => change({ [key]: event.target.checked })}/>{label}
     </label>;
-  // A list of its own over the whole library, whatever was chosen before
-  const alone = (key: 'stale' | 'excludedCopies', n: number, label: string, title?: string) => (n > 0 || filters[key]) &&
-    <button type="button" aria-pressed={filters[key]} title={title} onClick={() => change({ ...NO_FILTERS, scope: 'library', [key]: !filters[key] })}
-      className={'rounded px-2 py-1 hover:underline ' + (filters[key] ? 'bg-amber-300 text-zinc-950' : 'text-amber-200')}>{label}</button>;
   const noModel = page?.aiState !== 'ready';
   return <>
     <div className="flex flex-wrap items-center gap-2">
@@ -64,19 +61,21 @@ export function RatingFilterBar({ page, filters, change, clear, activeId, packed
       <select className={field + ' disabled:opacity-50'} aria-label={t('Order of the maps')} disabled={!quality?.suggested && !filters.order} value={filters.order} onChange={pick('order')}>
         {ORDERS.map(([order, title]) => <option key={order} value={order}>{t(title)}</option>)}
       </select>
+      <LookThrough filters={filters} change={change} onSameGround={onSameGround}/>
       <button type="button" className={button + ' text-cyan-200'} aria-expanded={open} onClick={() => setOpen(on => !on)}><SlidersHorizontal size={13}/>
         {t(open ? 'Hide filters' : 'More filters')}{count ? ' · ' + count : ''}
       </button>
       {(Object.keys(NO_FILTERS) as (keyof RatingFilters)[]).some(key => key !== 'scope' && filters[key] !== NO_FILTERS[key]) && <button type="button" className="px-1 text-cyan-200 hover:underline" onClick={clear}>{t('Clear filters')}</button>}
     </div>
+    <LookHint filters={filters}/>
     {open && <div className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 p-2">
       <div className="flex flex-wrap items-center gap-2">
-        {check('needsReview', t('Needs review'), t('No detected mode and no manual category'))}
+        {check('needsReview', t('Needs review'), t('Maps without a recognised mode and without your category'))}
         <select className={field} value={filters.candidates} aria-label={t('To check in the whole library')}
           onChange={event => change({ ...(event.target.value && { ...NO_FILTERS, scope: 'library' }), candidates: event.target.value as RatingFilters['candidates'] })}>
           <option value="">{t('To check in the whole library')}</option>
           {(['rscs', ...EXTRA_MODES] as const).map(key =>
-            <option key={key} value={key}>{t(modes[key])} · {t('To check · {n}', { n: (key === 'rscs' ? page?.rscs : page?.additional?.[key])?.candidates ?? 0 })}</option>)}
+            <option key={key} value={key}>{t(MODE_NAMES[key])} · {t('To check · {n}', { n: (key === 'rscs' ? page?.rscs : page?.additional?.[key])?.candidates ?? 0 })}</option>)}
         </select>
         <select className={field} value={filters.labels} aria-label={t('Your categories')} onChange={pick('labels')}>
           <option value="">{t('Your categories')}</option>
@@ -90,22 +89,22 @@ export function RatingFilterBar({ page, filters, change, clear, activeId, packed
           {[.5, ...starValues].map(n => <option key={n} value={n}>{n >= 1 && n < 5 ? starNumber(n) + '–' + formatStars(n + .5) : formatStars(n)}</option>)}
         </select>
         <select className={field} value={filters.mode} aria-label={t('Filter by training mode')} onChange={pick('mode')}>
-          <option value="">{t('Any manual mode')}</option>{modeOptions}
+          <option value="">{t('Any mode set by hand')}</option>{modeOptions}
         </select>
         <select className={field + ' disabled:opacity-50'} aria-label={t('Filter by AI suggestion')} value={filters.aiMode} disabled={noModel && !filters.aiMode} onChange={pick('aiMode')}>
           <option value="">{t('Any AI suggestion')}</option>
-          {guesses.map(mode => <option key={mode} value={mode}>AI · {t(modes[mode])}</option>)}
+          {guesses.map(mode => <option key={mode} value={mode}>AI · {t(MODE_NAMES[mode])}</option>)}
         </select>
         <select className={field} value={filters.suggested} aria-label={t('Filter by automatic detection')} onChange={pick('suggested')}>
           <option value="">{t('Any suggested mode')}</option>
-          {guesses.map(mode => <option key={mode} value={mode}>{t('Automatic · {mode}', { mode: t(modes[mode]) })}</option>)}
+          {guesses.map(mode => <option key={mode} value={mode}>{t('Automatic · {mode}', { mode: t(MODE_NAMES[mode]) })}</option>)}
         </select>
         {check('noPrefix', t('No prefix'))}
-        {check('uncertain', t('Low AI confidence'), t('Unlabelled maps with no AI suggestion or less than {n}% confidence', { n: LOW_TRAINING_CONFIDENCE * 100 }), noModel)}
-        {check('disagreement', t('AI disagrees'), t('Show unlabelled maps where AI and the automatic rules suggest different modes'), noModel)}
-        {alone('stale', page?.stale ?? 0, t('Changed files · {n}', { n: (page?.stale ?? 0).toLocaleString(locale) }))}
-        {alone('excludedCopies', page?.excludedCopies ?? 0, t('Copies of excluded maps · {n}', { n: (page?.excludedCopies ?? 0).toLocaleString(locale) }),
-          t('Maps without your rating or category whose ground is that of a map you excluded'))}
+        {check('uncertain', t('Low AI confidence'), t('Maps without your category for which the AI has no suggestion or is less than {n}% sure', { n: LOW_TRAINING_CONFIDENCE * 100 }), noModel)}
+        {check('disagreement', t('AI disagrees'), t('Maps without your category for which the AI and the automatic rules suggest different modes'), noModel)}
+        {/* A list of its own over the whole library, whatever was chosen before */}
+        {(!!page?.stale || filters.stale) && <button type="button" aria-pressed={filters.stale} onClick={() => change({ ...NO_FILTERS, scope: 'library', stale: !filters.stale })}
+          className={'rounded px-2 py-1 hover:underline ' + (filters.stale ? 'bg-amber-300 text-zinc-950' : 'text-amber-200')}>{t('Changed files · {n}', { n: (page?.stale ?? 0).toLocaleString(locale) })}</button>}
       </div>
       {filters.labels === 'corrected' && <p className="text-[11px] text-zinc-400">{t('Your category differs from the original suggestion.')}</p>}
       <div className="flex flex-wrap items-center gap-2">
@@ -115,14 +114,14 @@ export function RatingFilterBar({ page, filters, change, clear, activeId, packed
           <summary className="w-fit cursor-pointer text-cyan-200 hover:underline">{t('How AI predicts your ratings · {n} examples', { n: quality.families })}</summary>
           <p>{t('AI learns from your stars after each save. Predictions never fill in ratings. Sort unrated maps to review them in order.')}</p>
           {quality.validation ? <p>
-            {t('Tests on unseen families · {n}   Mean error · {err} ★   Median baseline · {base} ★   Within 1 ★ · {ok}%', { n: quality.validation.count, err: stars(quality.validation.error),
+            {t('Tested on map families it did not know · {n}   Mean error · {err} ★   With the middle of your stars instead · {base} ★   Within 1 ★ · {ok}%', { n: quality.validation.count, err: stars(quality.validation.error),
               base: stars(quality.validation.baseline), ok: Math.round(100 * quality.validation.withinOne / quality.validation.count) })}
-            {quality.validation.error >= quality.validation.baseline && <span className="ml-1 text-amber-200">{t('No advantage over the median yet.')}</span>}
+            {quality.validation.error >= quality.validation.baseline && <span className="ml-1 text-amber-200">{t('The AI does not guess better than the middle of your stars yet.')}</span>}
           </p> : <p>{t('Rate at least 20 unrelated maps with different scores to start getting predictions.')}</p>}
           {filters.order === 'useful' && (['ctf', 'symmetric', 'trenchwars'] as const).map(key => {
             const score = quality.byMode?.[key];
-            return score && <p key={key} className="tabular-nums">{t('{mode} · {n} families · Mean error {err} ★ · Median baseline {base} ★',
-              { mode: t(modes[key]), n: score.count, err: stars(score.error), base: stars(score.baseline) })}</p>;
+            return score && <p key={key} className="tabular-nums">{t('{mode} · {n} map families · Mean error {err} ★ · With the middle of your stars instead {base} ★',
+              { mode: t(MODE_NAMES[key]), n: score.count, err: stars(score.error), base: stars(score.baseline) })}</p>;
           })}
         </details>}
       </div>

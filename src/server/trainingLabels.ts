@@ -9,15 +9,16 @@ import { Router, json } from 'express';
 import type { AiCategorySummary, MapCompactEntry, MapIndexEntry, MapQueryRequest } from '../shared/apiTypes';
 import {
   EXTRA_MODES, extraMode, generatorMode, isStarRating, ratingMatches, type ExtraMode,
-  LOW_TRAINING_CONFIDENCE, TRAINING_MODES, TRAINING_PAGE_SIZE, type TrainingCategory, type TrainingEdit, type TrainingEditResult, type TrainingMode,
+  LOW_TRAINING_CONFIDENCE, SHEET_MOST, TRAINING_MODES, TRAINING_PAGE_SIZE, type TrainingCategory, type TrainingEdit, type TrainingEditResult, type TrainingMode,
   validDeferredMaps, type JudgedMap, type MapEstimates, type MapReviewQueue, type QualityHint, type TrainingFilter, type TrainingMap, type TrainingPage, type TrainingPageRequest, type TrainingRef, type TrainingSourceLabel, type TrainingSuggestion,
 } from '../shared/trainingLabels';
-import { browseStep, validBrowse } from '../shared/trainingBrowse';
+import { browseOrder, browseStep, validBrowse, validBrowseSeed } from '../shared/trainingBrowse';
 import type { MapQueryLens, SoldatMapScanner } from './soldatScanner';
 import { extraCandidate, sourceSuggestion } from './trainingModes';
 import { getTrainingSuggestions, recognitionStamp } from './trainingSuggestions';
-import { asideId, DEFAULT_CATEGORIES, excludedBytes, exclusionRule, openStore, RatingsMissing, recordMover, sameMap, storeFile } from './trainingStore';
-import { copiesOfExcluded, type MapKeys } from './leftOutMaps';
+import { asideId, DEFAULT_CATEGORIES, excludedBytes, exclusionRule, MODE_COLUMN, openStore, RatingsMissing, recordMover, sameMap, storedRecords, storeFile } from './trainingStore';
+import { copiesOfExcluded, type MapKeys, type RemovedMap } from './leftOutMaps';
+import type { ExcludedCopies } from './excludedCopies';
 import { logOnce } from './apiErrors';
 import { WorkshopError } from './safeFileWriter';
 import { t } from './i18n';
@@ -26,13 +27,15 @@ import { clearAssignments, lastAssignment, rememberAssignment, undoAssignment, t
 import { auditKey } from './climbCollections';
 
 type Library = Pick<SoldatMapScanner, 'isIndexReady' | 'getMapEntry' | 'getMapEntryWithUserData' | 'getAllEntries' | 'queryMatchingCompacts'>
-  & Partial<Pick<SoldatMapScanner, 'getIndexStamp' | 'removedSince'>>;
+  & Partial<Pick<SoldatMapScanner, 'getIndexStamp' | 'removedSince' | 'changing'>>;
 type Predictor = (dir: string, entries: MapIndexEntry[], labels: ReadonlyMap<string, TrainingSourceLabel>,
   categories: ReadonlyMap<number, TrainingCategory>) => ReadonlyMap<string, TrainingSuggestion>;
 interface SuggestionSnapshot {revision:number; predictions?:ReturnType<Predictor>}
 interface Context { dir: string; scanner: Library; predict: Predictor; shown:SuggestionSnapshot; quality:ReturnType<typeof qualityCache>; opened:ReturnType<typeof openedEstimates>;
   /** Maps deleted in the program */
-  removed: () => readonly MapKeys[];
+  removed: () => ReadonlyArray<MapKeys & Partial<Pick<RemovedMap,'path'>>>;
+  /** The copies of excluded maps that were searched for by their looks */
+  excludedCopies: () => Pick<ExcludedCopies,'like'|'kept'|'search'> | undefined;
   /** The library list's "by AI" filter, so the training scope matches what the list shows */
   lens?: (db: DatabaseSync, q: MapQueryRequest) => MapQueryLens | undefined }
 class LabelError extends Error {
@@ -61,6 +64,9 @@ const undamaged=(entry:MapCompactEntry)=>!entry.limitViolationCount && !entry.pa
 function needsRating(entry:MapCompactEntry, label?:TrainingSourceLabel) {
   return !!label?.categoryId && label.mode!=='exclude' && !label.rating && undamaged(entry);
 }
+
+/** The category of the owner is not the one the AI thinks */
+const isMistake=(label?:TrainingSourceLabel,ai?:TrainingSuggestion)=>!!label?.categoryId&&label.mode!=='exclude'&&!!ai&&ai.mode!==label.mode;
 
 function currentLabels(db:DatabaseSync, scanner:Library){
   const categories = readCategories(db);
@@ -104,7 +110,7 @@ function ratingList(db:DatabaseSync,context:Context, input:{
   return {entries,changes,preview:{...report,revision:revisionNumber,selection:hash.digest('hex')}};
 }
 
-function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, removed, lens}: Context, f: TrainingFilter) {
+function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, removed, excludedCopies, lens}: Context, f: TrainingFilter) {
   check(f && typeof f === 'object' && !Array.isArray(f));
   check(f.reviewList===undefined||validList(f.reviewList));
   check(f.qualityOrder===undefined||['best','weak','uncertain','useful','differs'].includes(f.qualityOrder));
@@ -119,6 +125,7 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
   check(f.needsReview === undefined || typeof f.needsReview === 'boolean');
   check(f.stale === undefined || typeof f.stale === 'boolean');
   check(f.excludedCopies === undefined || typeof f.excludedCopies === 'boolean');
+  check(f.mistakes === undefined || typeof f.mistakes === 'boolean');
   check(f.rscsCandidates === undefined || typeof f.rscsCandidates === 'boolean');
   check(f.candidatesFor === undefined || (extraMode(f.candidatesFor)&&!f.rscsCandidates));
   check(f.categoryId === undefined || isNumber(f.categoryId));
@@ -139,7 +146,7 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
   }
   // The model sees the complete library independently of the visible search scope.
   const library = scanner.getAllEntries().map(e => scanner.getMapEntryWithUserData(e.id) ?? e);
-  const copies=new Set(copiesOfExcluded(library,rows,excluded,removed()).map(e=>e.id));
+  const copies=new Map(copiesOfExcluded(library,rows,excluded,removed(),excludedCopies()).map(({map,name,pairs})=>[map.id,{name,pairs}]));
   let taste:ReturnType<typeof quality>|undefined;
   try { taste=quality(library,revision(db),rows,stale,excluded); }
   catch (error) { logOnce('Star estimates are not available', error); } // They must never block manual reviews.
@@ -227,13 +234,14 @@ function filterLibrary(db: DatabaseSync, {dir, scanner, predict, quality, remove
       if (f.needsReview && (prediction !== undefined || label?.categoryId)) return false;
       if (f.suggested && (prediction ?? 'other') !== f.suggested) return false;
     }
+    if (f.mistakes && !isMistake(label,predictions.get(e.id))) return false;
     if (f.aiMode && predictions.get(e.id)?.mode !== f.aiMode) return false;
     if (f.uncertain && (aiUnavailable || label?.categoryId || (predictions.get(e.id)?.confidence ?? 0) >= LOW_TRAINING_CONFIDENCE)) return false;
     return !f.mode || label?.mode === f.mode;
   });
   // Surface unreviewed disagreements with strong model support first. The
   // uncertainty queue starts with close calls and leaves missing data last.
-  if(f.uncertain || f.disagreement) {
+  if(f.uncertain || f.disagreement || f.mistakes) {
     const priority = (id:string) => {
       const ai = predictions.get(id);
       return ai ? (f.uncertain ? ai.confidence : -ai.confidence) : 2;
@@ -316,16 +324,16 @@ function revision(db: DatabaseSync) {
 // Unlike the global recognition queue, a rating session follows the user's
 // visible filters, including custom categories, packs and search. Rank all
 // matching pages without reordering them or changing their selection digest.
-function recommendRatings({matches,rows,predictions,stale,excluded,qualityOrder,listProgress}:ReturnType<typeof filterLibrary>,
-  skipped:Set<string>,later:ReadonlyMap<string,number>,asMap:(entry:MapCompactEntry)=>TrainingMap,queueStart?:string):MapReviewQueue {
+function ratingQueue({matches,rows,predictions,stale,excluded,qualityOrder,listProgress}:ReturnType<typeof filterLibrary>,
+  skipped:Set<string>,later:ReadonlyMap<string,number>,queueStart?:string) {
   const rated=new Map<number,number>();
   for (const {categoryId,mode,rating} of rows.values()) {
     if (categoryId && mode!=='exclude' && rating) rated.set(categoryId,(rated.get(categoryId)??0)+1);
   }
-  const queue:MapReviewQueue={available:0,deferred:0};
+  const queue:{entry:MapCompactEntry;score:number}[]=[];
+  let deferred=0;
   const key=(entry:MapCompactEntry,categoryId:number)=>'r/'+createHash('sha256')
     .update(JSON.stringify([entry.id,entry.crc32,entry.fileSize,categoryId])).digest('hex').slice(0,24);
-  const front=nextTwo<MapCompactEntry>((a,b)=>a.id<b.id);
   // Rotate only the queue traversal. Count every matching row exactly once.
   const start=listProgress&&queueStart?Math.max(0,matches.findIndex(e=>e.id===queueStart)):0;
   for(let i=0;i<matches.length;i++) {
@@ -334,8 +342,7 @@ function recommendRatings({matches,rows,predictions,stale,excluded,qualityOrder,
     if(label?.rating)continue;
     if(!inOrder&&(label?.mode==='exclude'||stale.has(entry.id)||excluded(entry)||!undamaged(entry)))continue;
     const reviewKey=skipped.size||later.size?key(entry,own):'';
-    if(skipped.has(reviewKey)){queue.deferred++;continue;}
-    queue.available++;
+    if(skipped.has(reviewKey)){deferred++;continue;}
     let score=later.get(reviewKey)??(inOrder?-i:undefined);
     if(score===undefined){
       // Maps with the user's category come first. Prioritise mistaken or uncertain
@@ -346,8 +353,15 @@ function recommendRatings({matches,rows,predictions,stale,excluded,qualityOrder,
       const signal=!ai ? .25 : !own ? 1-ai.confidence : mismatch ? .6+.4*ai.confidence : .6*(1-ai.confidence);
       score=signal+(own ? 1+.5/Math.sqrt(1+(rated.get(own)??0)) : 0);
     }
-    front.offer(entry,score);
+    queue.push({entry,score});
   }
+  return {queue,deferred,key};
+}
+
+function recommendRatings({queue:entries,deferred,key}:ReturnType<typeof ratingQueue>,asMap:(entry:MapCompactEntry)=>TrainingMap):MapReviewQueue {
+  const queue:MapReviewQueue={available:entries.length,deferred};
+  const front=nextTwo<MapCompactEntry>((a,b)=>a.id<b.id);
+  for(const {entry,score} of entries)front.offer(entry,score);
   const [next,following]=front.found;
   if(next){
     const map=asMap(next);
@@ -358,7 +372,7 @@ function recommendRatings({matches,rows,predictions,stale,excluded,qualityOrder,
 }
 
 function page(db: DatabaseSync, context: Context, request:TrainingPageRequest): TrainingPage {
-  const {filter,pin,deferred,ratingDeferred,later=[],also=[],since,resumeId,queueStart,browse}=request;
+  const {filter,pin,deferred,ratingDeferred,later=[],also=[],since,resumeId,queueStart,browse,sheet}=request;
   let offset=request.offset??0;
   check(isNumber(offset));
   for(const id of [resumeId,queueStart])check(id===undefined||typeof id==='string'&&id.trim().length>0);
@@ -366,8 +380,9 @@ function page(db: DatabaseSync, context: Context, request:TrainingPageRequest): 
   check(deferred===undefined||validDeferredMaps(deferred));
   check(ratingDeferred===undefined||validDeferredMaps(ratingDeferred));
   check(validDeferredMaps({modelStamp:'',keys:later}));
-  check(Array.isArray(also)&&also.length<=50&&also.every(id=>typeof id==='string'));
+  check(Array.isArray(also)&&also.length<=2*SHEET_MOST+50&&also.every(id=>typeof id==='string'));
   check(since===undefined||isNumber(since));
+  check(sheet===undefined||sheet&&isNumber(sheet.size,1,SHEET_MOST)&&(sheet.seed===undefined||validBrowseSeed(sheet.seed)));
   const filtered=filterLibrary(db, context, filter);
   const { matches, categories, rows, suggest, predictions, aiUnavailable, stale, excluded, copies, selection, taste } = filtered;
   // Keep the already computed snapshot. An individual rating or correction
@@ -397,7 +412,7 @@ function page(db: DatabaseSync, context: Context, request:TrainingPageRequest): 
       candidate: filtered.candidates.get(e.id)?.mode,
       previous: stale.get(e.id), barred,
       excludedBefore: barred && ![...rows].some(([id, other]) => other.mode === 'exclude' && auditKey(context.scanner.getMapEntry(id)!) === auditKey(e)) || undefined,
-      excludedCopy: copies.has(e.id) || undefined, quality: hint && was.has(e.id) ? {...hint, was: was.get(e.id)} : hint,
+      excludedCopy: copies.get(e.id), isVanillaMap: e.isVanillaMap || undefined, quality: hint && was.has(e.id) ? {...hint, was: was.get(e.id)} : hint,
       suggestion: suggest(e.id), ai: predictions.get(e.id), noPrefix: e.prefix === '__none__' };
   }
   const items = matches.slice(offset, offset + TRAINING_PAGE_SIZE).map(asMap);
@@ -413,10 +428,19 @@ function page(db: DatabaseSync, context: Context, request:TrainingPageRequest): 
   // Behind all others, the one put aside first before the others
   const last=new Map(later.map((key,i)=>[key,-1e9-i]));
   const skippedRatings=new Set(ratingDeferred?.modelStamp===(modelStamp??'')?ratingDeferred.keys:[]);
-  return { revision: now, undo:lastAssignment(db,id=>!!context.scanner.getMapEntry(id)), labelled, quality:taste?.report, listProgress:filtered.listProgress, listOmitted:filtered.listOmitted, total, offset, selection, items, excludedCopies:copies.size, stale:stale.size, rscs:filtered.rscs, additional:filtered.additional, modelStamp,
+  const queue=ratingQueue(filtered,skippedRatings,last,queueStart), asked=[...also];
+  let order:string[]|undefined;
+  if(sheet){
+    order=(sheet.queue?queue.queue.toSorted((a,b)=>b.score-a.score||(a.entry.id<b.entry.id?-1:1)).map(({entry})=>entry)
+      :browseOrder(matches,{seed:sheet.seed,hideRated:!!sheet.hideRated},e=>!!rows.get(e.id)?.rating)).map(e=>e.id);
+    const at=Math.max(0,order.indexOf(sheet.from??'')),first=at-at%sheet.size;
+    asked.push(...order.slice(first,first+2*sheet.size));
+  }
+  return { revision: now, undo:lastAssignment(db,id=>!!context.scanner.getMapEntry(id)), labelled, quality:taste?.report, listProgress:filtered.listProgress, listOmitted:filtered.listOmitted, total, offset, selection, items, stale:stale.size, rscs:filtered.rscs, additional:filtered.additional, modelStamp,
     review:!filtered.listProgress&&predictions.size?recommendMaps(filtered,skipped,last,asMap):undefined,
-    ratings:recommendRatings(filtered,skippedRatings,last,asMap,queueStart),
-    also:also.flatMap(id=>{ const entry=context.scanner.getMapEntryWithUserData(id); return entry?[asMap(entry)]:[]; }),
+    ratings:recommendRatings(queue,asMap),
+    sheet:order,
+    also:asked.flatMap(id=>{ const entry=context.scanner.getMapEntryWithUserData(id); return entry?[asMap(entry)]:[]; }),
     since:opened?.since,
     moved:opened?.moved.length?{count:opened.moved.length,most:opened.moved.slice(0,2).map(({id,from,to})=>({map:asMap(context.scanner.getMapEntryWithUserData(id)!),from,to}))}:undefined,
     browse:walk?{position:walk.position,total:walk.total,
@@ -560,7 +584,7 @@ function edit(db: DatabaseSync, context: Context, edit: TrainingEdit, expected: 
     if (bytes.excludes({categoryId:categoryId??null})) {
       const {rows,excluded}=currentLabels(db,context.scanner);
       const grounds=new Set(entries.map(e=>context.scanner.getMapEntry(e.id)?.ground));
-      const copies=copiesOfExcluded(context.scanner.getAllEntries(),rows,excluded,[]).filter(e=>grounds.has(e.ground));
+      const copies=copiesOfExcluded(context.scanner.getAllEntries(),rows,excluded,[],context.excludedCopies()).map(({map})=>map).filter(e=>grounds.has(e.ground));
       if (copies.length) result.copies=copies.slice(0,TRAINING_PAGE_SIZE).map(({id,crc32,fileSize,baseName})=>({id,crc32,fileSize,baseName}));
     }
   }
@@ -596,10 +620,11 @@ function aiOptions(q: Pick<MapQueryRequest, 'aiCategories' | 'aiMinStars'>) {
 }
 
 /** Map query filter and rating order from the "by AI" view (undefined when the query uses neither) */
+const needsView = (q: MapQueryRequest) => !!q.aiCategories?.length || !!q.aiMinStars || q.sortField === 'rating';
 export function libraryLens(view: ReadonlyMap<string, LibraryAiEntry> | undefined, q: MapQueryRequest) {
   const {categories, minStars} = aiOptions(q);
   if (!categories && !minStars && q.sortField !== 'rating') return undefined;
-  if (!view) throw new WorkshopError(t('Map index is loading'), 503);
+  if (!view) throw new WorkshopError(t('The map list is still loading'), 503);
   const filtered = !!categories || minStars > 0;
   const allow = filtered ? new Set<string>() : undefined, stars = new Map<string, number>();
   for (const [id, entry] of view) {
@@ -629,7 +654,7 @@ export function aiCategorySummary(view: ReadonlyMap<string, LibraryAiEntry> | un
 }
 
 export function trainingLabelsRouter(dir: string, scanner: Library,
-  predict: Predictor = getTrainingSuggestions, removed: () => readonly MapKeys[] = () => []) {
+  predict: Predictor = getTrainingSuggestions, removed: Context['removed'] = () => [], excludedCopies: Context['excludedCopies'] = () => undefined) {
   const router = Router();
   const quality=qualityCache(dir), opened=openedEstimates();
   const shown:SuggestionSnapshot={revision:-1};
@@ -679,24 +704,95 @@ export function trainingLabelsRouter(dir: string, scanner: Library,
       return quality ? [[id, quality] as const] : [];
     }))};
   };
-  /** Rows of the map list with the owner's own stars. They come from his ratings alone, so the list never waits for the AI. */
+  /** Rows of the map list with the owner's own stars and exclusions. They come from his ratings alone, so the list never waits for the AI. */
   const withRatings = (items: MapCompactEntry[]): MapCompactEntry[] => {
     let db: DatabaseSync | undefined;
     try {
       db = openStore(dir);
-      const rated = new Map((db.prepare('SELECT * FROM training_source WHERE rating IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
-        .all(JSON.stringify(items.map(item => item.id))) as Stored[]).map(stored => [stored.id, stored]));
+      const judged = new Map((db.prepare(`SELECT s.*,${MODE_COLUMN} AS mode FROM training_source s LEFT JOIN training_category c ON c.id=s.categoryId
+        WHERE s.id IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify(items.map(item => item.id))) as (Stored & {mode: string | null})[]).map(stored => [stored.id, stored]));
       return items.map(item => {
-        const stored = rated.get(item.id);
-        return stored?.rating && sameMap(item, stored) ? {...item, rating: stored.rating} : item;
+        const stored = judged.get(item.id);
+        return stored && sameMap(item, stored) ? {...item, ...(stored.rating && {rating: stored.rating}), ...(stored.mode === 'exclude' && {excluded: true})} : item;
       });
     } catch (error) {
       logOnce('The ratings for the map list cannot be read', error);
       return items;
     } finally { db?.close(); }
   };
-  const lens = (db: DatabaseSync, q: MapQueryRequest) =>
-    libraryLens(q.aiCategories?.length || q.aiMinStars || q.sortField === 'rating' ? libraryView(db) : undefined, q);
+  /** The maps the filter by the owner's own word lets through */
+  const ownWord = (db: DatabaseSync, wanted: unknown): Set<string> | undefined => {
+    if (wanted !== 'unrated' && wanted !== 'rated' && wanted !== 'excluded') return undefined;
+    const rated = new Set<string>(), excluded = new Set<string>();
+    for (const record of storedRecords(db)) {
+      const entry = scanner.getMapEntry(record.id);
+      if (!entry || !sameMap(entry, record)) continue;
+      if (record.rating) rated.add(entry.id);
+      if (record.mode === 'exclude') excluded.add(entry.id);
+    }
+    return wanted === 'rated' ? rated : wanted === 'excluded' ? excluded
+      : new Set(scanner.getAllEntries().map(e => e.id).filter(id => !rated.has(id) && !excluded.has(id)));
+  };
+  const lens = (db: DatabaseSync, q: MapQueryRequest): MapQueryLens | undefined => {
+    const byView = libraryLens(needsView(q) ? libraryView(db) : undefined, q), own = ownWord(db, q.ownWord);
+    return own ? {...byView, allow: byView?.allow ? new Set([...own].filter(id => byView.allow!.has(id))) : own} : byView;
+  };
+  /** The last lists that follow the ratings, each as it was when its first page was read: the map he has just rated must
+   * not push the ones behind it over the edge of a page that is read later. */
+  let lists: {key: string; state: string; lens: MapQueryLens & {snapshot: number}}[] = [], snapshots = Date.now();
+  const listLens = (q: MapQueryRequest): MapQueryLens | undefined => {
+    if (!needsView(q) && !q.ownWord) return undefined;
+    const key = JSON.stringify([q.aiCategories, q.aiMinStars, q.ownWord, q.sortField === 'rating']);
+    const begun = lists.find(list => list.key === key && list.lens.snapshot === q.snapshot);
+    if (begun) return begun.lens;
+    const db = openStore(dir);
+    try {
+      if (needsView(q)) libraryView(db);
+      const state = JSON.stringify([revision(db), needsView(q) && view?.key, scanner.getIndexStamp?.()]);
+      let list = lists.find(one => one.key === key && one.state === state);
+      if (!list) {
+        list = {key, state, lens: {...lens(db, q), snapshot: ++snapshots}};
+        lists = [list, ...lists].slice(0, 6);
+      }
+      return list.lens;
+    } finally { db.close(); }
+  };
+  /** How long the lists of the maps are where the owner or the name says one thing and the AI another */
+  const countGuesses = () => {
+    const db = openStore(dir);
+    try {
+      const {categories, rows} = currentLabels(db, scanner), library = scanner.getAllEntries().map(e => scanner.getMapEntryWithUserData(e.id) ?? e);
+      let predictions: ReadonlyMap<string, TrainingSuggestion> = new Map();
+      try { predictions = predict(dir, library, rows, categories); }
+      catch (error) { logOnce('Categories by the AI are not available', error); }
+      const count = {ctfOrClimb: 0, mistakes: 0};
+      for (const e of library) {
+        const label = rows.get(e.id), ai = predictions.get(e.id);
+        if (isMistake(label, ai)) count.mistakes++;
+        else if (!label?.categoryId && ai?.mode === 'climb' && sourceSuggestion(e) === 'ctf') count.ctfOrClimb++;
+      }
+      return count;
+    } finally { db.close(); }
+  };
+  const context = {dir, scanner, predict, shown, quality, opened, removed, excludedCopies, lens};
+  /** The word that a map is junk, as the window would give it; a map he has excluded already stays as it is */
+  const exclude = ({id, crc32, fileSize}: TrainingRef, expected?: number): TrainingEditResult => {
+    const db = openStore(dir), map = {id, crc32, fileSize};
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const now = revision(db), own = db.prepare('SELECT * FROM training_source WHERE id=?').get(id) as Stored | undefined;
+      check(expected === undefined || expected === now, 'conflict', 409);
+      if (own && sameMap(own, map) && excludedBytes(db).excludes(own)) return {revision: now, count: 0};
+      const {id: categoryId} = db.prepare("SELECT id FROM training_category WHERE mode='exclude' ORDER BY id LIMIT 1").get() as {id: number};
+      const result = edit(db, context, {kind: 'assign', categoryId, target: [map]}, now);
+      db.exec('COMMIT');
+      if (shown.revision === now) shown.revision = result.revision;
+      return result;
+    } finally {
+      db.close();
+    }
+  };
   router.use(json({ limit: '12mb' }));
   router.use('/lists',savedRatingListsRouter(dir));
   router.use('/missing',missingRatingsRouter(dir));
@@ -706,19 +802,19 @@ export function trainingLabelsRouter(dir: string, scanner: Library,
     let db:DatabaseSync|undefined;
     try {
       if(existsSync(storeFile(dir)))db=new DatabaseSync(storeFile(dir),{readOnly:true});
-      res.json({revision:db?revision(db):0,modelStamp:recognitionStamp(dir),index:scanner.isIndexReady()?scanner.getIndexStamp?.():undefined});
+      res.json({revision:db?revision(db):0,modelStamp:recognitionStamp(dir),index:scanner.isIndexReady()?scanner.getIndexStamp?.():undefined,...(scanner.changing?.()&&{changing:true})});
     } catch (error) { logOnce('The ratings cannot be read', error); res.status(503).json({error:'storage'}); }
     finally { db?.close(); }
   });
   for (const operation of ['map','estimates','page','edit','rating-list'] as const) {
-    router.post('/' + operation, (req, res) => {
+    router.post('/' + operation, async (req, res) => {
       res.set('Cache-Control', 'no-store');
       if (!scanner.isIndexReady()) { res.status(503).json({error:'index'}); return; }
       let db: DatabaseSync | undefined;
       try {
         check(req.body && typeof req.body === 'object');
+        if (operation === 'page' && req.body.filter?.excludedCopies === true) await excludedCopies()?.search();
         db = openStore(dir);
-        const context = {dir, scanner, predict, shown, quality, opened, removed, lens};
         db.exec(operation === 'edit' ? 'BEGIN IMMEDIATE' : 'BEGIN');
         const response = operation === 'map' ? judged(db, scanner, req.body.id)
           : operation === 'estimates' ? estimates(db, req.body.ids)
@@ -739,5 +835,5 @@ export function trainingLabelsRouter(dir: string, scanner: Library,
       }
     });
   }
-  return Object.assign(router, {libraryView: () => libraryView(), withRatings});
+  return Object.assign(router, {libraryView: () => libraryView(), listLens, withRatings, exclude, countGuesses});
 }

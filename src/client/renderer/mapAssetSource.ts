@@ -27,6 +27,12 @@ export async function restoreAssetOrigin(map:PmsMapData,mapId?:string|null,signa
     // Keep the origin hint for a future reopen. The map can still use the current installation's assets.
   }
 }
+/** A scenery picture for a list, as this map shows it */
+export function sceneryPictureUrl(map:PmsMapData,name:string) {
+  const source=mapAssetSource(map);
+  return '/api/assets?category=scenery-gfx&name='+encodeURIComponent(name)+'&convert=png&colorkey=1'+
+    (source?'&mapId='+encodeURIComponent(source.mapId)+'&scope='+encodeURIComponent(source.key):'');
+}
 export function renderNameKey(name:string,source?:MapAssetSource){
   return JSON.stringify(source?[source.key,name]:[name]);
 }

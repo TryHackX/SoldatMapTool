@@ -71,12 +71,12 @@ test('Save and leave asks for a name once, leaves when the map is saved and stay
   await page.press('Leave');
   await page.press('Save and leave', 200);
   // The proposed name exists already: without the tick nothing is saved
-  assert.equal((get('button', /Overwrite/) as HTMLButtonElement).disabled, true);
+  assert.equal((get('button', /replace the \.pms/) as HTMLButtonElement).disabled, true);
   await page.press('Cancel');
   assert.ok(editor.now.isOpen && editor.now.isDirty);
   // Cancelled: an ordinary save afterwards does not leave
   await page.press('Save .pms', 200);
-  await type(get('field', 'Output map name (without .pms)'), 'ctf_ash_2');
+  await type(get('field', 'Name of the map (without .pms)'), 'ctf_ash_2');
   await page.draw(200);
   await click(get('button', 'Save .pms', document.querySelector('form')!));
   await page.draw();
@@ -106,8 +106,8 @@ test('Save and leave keeps the editor open when the disk refuses, and leaves aft
   assert.ok(editor.now.isOpen);
   assert.match(get('dialog').textContent!, /ctf_new\.pms already exists/);
   // The window has looked again and offers the overwrite
-  await click(get('checkbox', /overwrite ctf_new\.pms/));
-  await click(get('button', /Overwrite/));
+  await click(get('checkbox', /^Replace ctf_new\.pms/));
+  await click(get('button', /replace the \.pms/));
   await page.draw();
   assert.equal(editor.now.isOpen, false);
 });
@@ -134,12 +134,12 @@ test('the save window says which map would be replaced, and Enter after saving o
   t.after(files.restore);
   const page = await screen(editor);
   await page.press('Save .pms', 200);
-  assert.deepEqual(all('button', /Use safe/).length, 0, 'the name is the proposed one already');
+  assert.deepEqual(all('button', /Use the name/).length, 0, 'the name is the proposed one already');
   await page.press('Original (ctf_ash)', 200);
   const text = () => document.querySelector('form')!.textContent!;
   assert.match(text(), /This is the map you opened/);
   assert.match(text(), /copy of the file as it is now goes to data\/backups/);
-  const name = () => get('field', 'Output map name (without .pms)');
+  const name = () => get('field', 'Name of the map (without .pms)');
   await type(name(), 'ctf_two'); await page.draw(200);
   assert.match(text(), /Its title: Two/);
   await type(name(), 'ctf_mine'); await page.draw(200);
@@ -241,7 +241,7 @@ test('Save first in the New map window saves over it, and the window then has no
   await click(get('button', 'Save first'));
   await draw();
   await draw(200);
-  assert.equal(all('field', 'Output map name (without .pms)').length, 1);
+  assert.equal(all('field', 'Name of the map (without .pms)').length, 1);
   // Escape takes the window on top only
   await press('Escape');
   await draw();
@@ -270,11 +270,11 @@ test('a new map gets no mark of an edited copy, and a long name only a quiet hin
   t.after(files.restore);
   const page = await screen(editor);
   await page.press('Save .pms', 200);
-  assert.deepEqual(all('button', /Original|Use safe/).length, 0);
-  await type(get('field', 'Output map name (without .pms)'), 'ctf_kz_ai_1090216343');
+  assert.deepEqual(all('button', /Original|Use the name/).length, 0);
+  await type(get('field', 'Name of the map (without .pms)'), 'ctf_kz_ai_1090216343');
   await page.draw();
   await page.press('Suggest a short filename');
-  assert.equal((get('field', 'Output map name (without .pms)') as HTMLInputElement).value, 'ctf_kz_ai_109021');
+  assert.equal((get('field', 'Name of the map (without .pms)') as HTMLInputElement).value, 'ctf_kz_ai_109021');
 });
 
 test('a project is written to its file and left; cancelling its window stays', async t => {

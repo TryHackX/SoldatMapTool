@@ -26,8 +26,8 @@ export function ProjectRouteTrial({knotIndex,pending,full,onLocate,onChooseVaria
   };
   return <section aria-label={t('Tunnel pilot')} className="space-y-2 rounded-lg border border-zinc-700 bg-zinc-950/60 p-2.5">
     {pending && <p className="text-[11px] text-zinc-400">{t('The pilot uses the section preview and the rest of the map.')}</p>}
-    <div role="status" className="text-[11px] text-zinc-200">{busy ? t('Simulating movement…') :
-      full.error ? t('Movement simulation unavailable.') : report && describeTrial(report.trial,report.sketch)}</div>
+    <div role="status" className="text-[11px] text-zinc-200">{busy ? t('Trying the moves…') :
+      full.error ? t('The movement of the soldier could not be tried.') : report && describeTrial(report.trial,report.sketch)}</div>
     {report && <>
       {report.sketch && <p className="text-[11px] text-amber-200">{t('This trial runs between the ends of your sketch.')}</p>}
       {locate(report.trial)}
@@ -42,7 +42,7 @@ export function ProjectRouteTrial({knotIndex,pending,full,onLocate,onChooseVaria
       {busy && <button type="button" onClick={full.cancel} className="text-zinc-300 hover:text-white">{t('Cancel')}</button>}
     </div>
     {section && <div className="text-[11px] text-zinc-300">
-      <p>{section.trial ? describeSectionTrial(section.trial,knotIndex) : t('Movement simulation unavailable.')}</p>
+      <p>{section.trial ? describeSectionTrial(section.trial,knotIndex) : t('The movement of the soldier could not be tried.')}</p>
       {locate(section.trial)}
     </div>}
     {report && <TunnelRunSplits trial={report.trial} reference={report.reference} onChooseVariant={onChooseVariant}/>}

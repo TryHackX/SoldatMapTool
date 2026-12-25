@@ -8,6 +8,8 @@ import { logOnce } from './apiErrors';
 import { isZipSymlink, zipEntryProblem } from './zipSafety';
 import { t } from './i18n';
 import { GeneratorService } from './generatorService';
+import { MAP_AI_JOBS, MAP_AI_MODES } from '../shared/mapgen/api';
+import { questionDir } from '../../scripts/ai/mapgen/publish';
 import { writeFileAtomic } from './safeFileWriter';
 import { readTrainingCheckpoint, type TrainingKind } from './trainingCheckpoint';
 
@@ -72,6 +74,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
     if(!admin)delete status.automatic;
     return res.json(status);
   }
+  const modeOf=(req:express.Request)=>MAP_AI_MODES.find(mode=>mode===req.query.mode);
   router.get('/generator',generatorStatus);
   router.get('/generator/results',(req,res)=>{
     // Keep individual labels, paths, hashes and test answers on the local server.
@@ -91,7 +94,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
   router.post(['/setup', '/login'], express.json({limit: '4kb'}), async (req, res) => {
     const setup = req.path === '/setup';
     const configured = fs.existsSync(accountFile);
-    if (configured === setup) { res.status(409).json({error: t('Reload the admin page.')}); return; }
+    if (configured === setup) { res.status(409).json({error: t('Load this page again.')}); return; }
     const now = Date.now();
     while (attempts.length && attempts[0] <= now - 60000) attempts.shift();
     if (attempts.length >= 8) { res.status(429).json({error: t('Try again in a minute.')}); return; }
@@ -116,7 +119,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
         }
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-        res.status(409).json({error: t('Reload the admin page.')}); return;
+        res.status(409).json({error: t('Load this page again.')}); return;
       } finally { fs.unlinkSync(temp); }
     } else {
       const account = JSON.parse(fs.readFileSync(accountFile, 'utf8'));
@@ -152,15 +155,30 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
     generatorStatus(req,res);
   });
   router.post('/generator/train-map-ai', (req,res) => {
-    // `resume` goes on with an unfinished training, `accept` takes a Map AI that came out worse than the installed one.
-    const run=(['continue','clean','full','resume','accept'] as const).find(name=>name===req.query.run);
-    if (!run) { res.sendStatus(400); return; }
-    res.status(generator.start(false,false,true,run) ? 202 : 409);
+    const run=MAP_AI_JOBS.find(name=>name===req.query.run),mode=modeOf(req);
+    if (!run || run==='lesson' && !mode) { res.sendStatus(400); return; }
+    res.status(generator.start(false,false,true,run,{mode,beside:req.query.beside==='1'}) ? 202 : 409);
     generatorStatus(req,res);
   });
   router.post('/generator/discard-map-ai', (req,res) => {
     res.status(generator.discardMapAi() ? 200 : 409);
     generatorStatus(req,res);
+  });
+  router.post('/generator/decline-map-ai', (req,res) => {
+    res.status(generator.declineMapAi() ? 200 : 409);
+    generatorStatus(req,res);
+  });
+  router.post('/generator/drop-lesson', (req,res) => {
+    const mode=modeOf(req);
+    if (!mode) { res.sendStatus(400); return; }
+    res.status(generator.dropLesson(mode) ? 200 : 409);
+    generatorStatus(req,res);
+  });
+  // The same map drawn by the installed Map AI and by the one that waits
+  router.get('/generator/pair/:name', (req,res) => {
+    const file=path.join(questionDir(path.join(dir,'..','generator','mapgen')),req.params.name);
+    if (!/^[a-z_]+-\d+-(old|new)\.jpg$/.test(req.params.name) || !fs.existsSync(file)) { res.sendStatus(404); return; }
+    res.type('jpeg').send(fs.readFileSync(file));
   });
   router.post('/logout', (req, res) => {
     sessions.delete(session(req));
@@ -180,7 +198,7 @@ export function createAdminRouter(dir: string, generator = new GeneratorService(
   });
   const onError: express.ErrorRequestHandler = (err, _req, res, _next) => {
     const status = Number(err.status);
-    res.status(status >= 400 && status <= 499 ? status : 500).json({ error: t('Administration request failed.') });
+    res.status(status >= 400 && status <= 499 ? status : 500).json({ error: t('The request failed. Try again.') });
   };
   router.use(onError);
   return router;

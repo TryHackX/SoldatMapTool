@@ -76,6 +76,8 @@ test('the words for searching belong to the language file, an own translation ca
   assert.deepEqual(store.list().find(language => language.id === 'pl'), before);
   store.change('pl', { Cancel: 'Zostaw' });
   assert.equal(store.get('pl')!.search!.crate, 'kuferek', 'a change of the texts keeps them');
+  store.change('pl', {}, undefined, { crate: 'x'.repeat(400) });
+  assert.equal(store.get('pl')!.search!.crate, 'kuferek', 'words that cannot be used take nothing away');
   store.change('pl', {}, undefined, { crate: '' });
   assert.equal(store.get('pl')!.search!.crate, POLISH.search!.crate);
   store.add('de', 'Deutsch');
@@ -121,7 +123,7 @@ test('the administration has one line about new pictures, and none without them'
   t.after(server.restore);
   const page = await render(createElement(NewPictures));
   await settle();
-  assert.match(page.box.textContent!, /^3 new scenery pictures have no description yet.*scenery-sheets\.ts make --append/);
+  assert.match(page.box.textContent!, /^3 new scenery pictures have no description yet.*scenery-sheets\.ts make --append.*scenery-sheets\.ts check/);
   await page.close();
   answer = { count: 0 };
   const quiet = await render(createElement(NewPictures));
@@ -159,11 +161,13 @@ test('the Assets tab searches by content, filters by kind and tells the caption'
   await type(field(), '');
   await click(get('button', 'Budowle i ściany'));
   assert.equal(shown(), FILES.join(' '));
-  // Without the descriptions the names still work, and the panel says why the rest does not
+  // Without the descriptions the names still work, also with a kind still chosen, and the panel says why the rest does not
+  await click(get('button', 'Budowle i ściany'));
   answer = new Response('{"error":"storage"}', { status: 503 });
   await page.rerender(dock('assets', catalog()));
   await settle();
   assert.equal(all('button', 'Budowle i ściany').length, 0);
+  assert.equal(shown(), FILES.join(' '));
   assert.match(document.querySelector('[role="alert"]')!.textContent!, /tylko po nazwie/);
   await type(field(), 'tree2');
   assert.equal(shown(), 's_Tree2_x.bmp');

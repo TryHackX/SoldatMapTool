@@ -19,13 +19,14 @@ const RATINGS = 'generator/training-labels.sqlite';
 /** The owner's own word, below the data folder. Putting a copy back replaces these. */
 const DECISIONS = [
   RATINGS, 'generator/scenery-labels.sqlite', 'generator/saved-rating-lists.sqlite', 'generator/editor-choices.sqlite', 'generator/settings.json',
+  'generator/drawing-ratings.json',
   'config.json', 'user-data.json', 'pack-presets.json', 'editor-prefabs.json', 'copy-decisions.json',
 ];
 /** What the program noted by itself. These may know more than a copy does, so they come back only when they are gone,
  * like drafts and corrections. */
 const NOTES = [
   'removed-maps.json', 'first-names.json', 'cache/generated-outputs.json', 'generator/trained-maps.json', 'generator/trained-maps.previous.json',
-  'generator/trained-mapai.json', 'generator/trained-scenery.json', 'generator/accepted-loss.json',
+  'generator/trained-mapai.json', 'generator/trained-scenery.json', 'generator/accepted-loss.json', 'generator/drawn-grounds.txt',
 ];
 /** 32 MB that hardly ever change: every state of them is copied once, beside the folders with a date. */
 const MOVEMENTS = 'generator/movements.sqlite';

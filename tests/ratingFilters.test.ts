@@ -24,6 +24,8 @@ test('a new filter switches off exactly the ones that contradict it', () => {
     [[{ category: '4' }, { show: 'uncategorised' }], { show: 'uncategorised' }],
     [[{ needsReview: true }, { category: '4' }], { category: '4' }],
     [[{ mode: 'climb' }, { disagreement: true }], { disagreement: true }],
+    [[{ show: 'excluded' }, { mistakes: true }, { stars: '4' }], { mistakes: true, stars: '4' }],
+    [[{ mistakes: true }, { show: 'uncategorised' }], { show: 'uncategorised' }],
     [[{ labels: 'labelled' }, { uncertain: true }], { uncertain: true }],
     // Excluded maps have no estimate and stand in no queue
     [[{ order: 'best' }, { category: '6' }], { category: '6' }],
@@ -48,7 +50,7 @@ test('taking a filter away leaves the others alone', () => {
 test('the request says each filter once, and only the ones behind "More filters" are counted', () => {
   const request = filterRequest(choose({ category: '4' }, { show: 'unrated' }, { order: 'best' }, { noPrefix: true }, { aiMode: 'ctf' }), library);
   assert.deepEqual(JSON.parse(JSON.stringify(request)), { query: { searchQuery: 'dust' }, search: '', categoryId: 4, rating: 0, qualityOrder: 'best', aiMode: 'ctf', noPrefix: true,
-    rscsCandidates: false, needsReview: false, uncertain: false, disagreement: false, stale: false, excludedCopies: false });
+    rscsCandidates: false, needsReview: false, uncertain: false, disagreement: false, stale: false, excludedCopies: false, mistakes: false });
   assert.equal(moreFilters(choose({ category: '4' }, { show: 'unrated' }, { noPrefix: true }, { aiMode: 'ctf' })), 2);
   assert.equal(filterRequest(choose({ show: 'uncategorised' }), library).categoryId, 0);
   assert.equal(filterRequest(choose({ show: 'excluded' }), library).labelState, 'excluded');

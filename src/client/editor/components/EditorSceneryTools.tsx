@@ -190,7 +190,7 @@ export const SceneryColorTools: React.FC<SceneryToolsProps> = ({ map, indices, o
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-zinc-300 text-[11px] font-medium flex items-center gap-1.5">
           <Palette className="w-3.5 h-3.5 text-cyan-300" />
-          {t('Colorize')}
+          {t('Colourize')}
           {mixed && <span className="text-[10px] text-zinc-500">{t('(mixed)')}</span>}
         </span>
         <div className="flex items-center gap-1.5">
@@ -424,7 +424,7 @@ export const SceneryGradientTools: React.FC<SceneryToolsProps> = ({ map, indices
 export const SceneryVariationTools: React.FC<{
   map: PmsMapData;
   selection: EditorSelection;
-  /** Returns what the document holds afterwards: mirrored decorating rebuilds the map and moves the selection with it */
+  /** Returns what the document holds afterwards: editing both halves adds to the edit and moves the selection with it */
   onCommit: (label: string, nextMap: PmsMapData, nextSelection: EditorSelection, transactionId: string) => EditorDocumentSnapshot | undefined;
 }> = ({ map, selection, onCommit }) => {
   const [scale, setScale] = useState(15);
@@ -481,7 +481,7 @@ export const SceneryVariationTools: React.FC<{
       {row(t('Opacity'), alpha, 128, setAlpha, '')}
       <label className="flex items-center gap-2 text-[10px] text-zinc-300">
         <input type="checkbox" checked={flipX} onChange={(e) => setFlipX(e.target.checked)} className="accent-cyan-500" />
-        <span>{t('Random horizontal mirror')}</span>
+        <span>{t('Mirror some of them left to right')}</span>
       </label>
       <div className="grid grid-cols-2 gap-1">
         <button
@@ -499,7 +499,7 @@ export const SceneryVariationTools: React.FC<{
           className="py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] flex items-center justify-center gap-1 cursor-pointer"
         >
           <Dices className="w-3 h-3" />
-          {t('Re-roll')}
+          {t('Roll again')}
         </button>
       </div>
     </FoldSection>
@@ -679,7 +679,7 @@ export const SceneryHazeTools: React.FC<{ map: PmsMapData; onCommit: CommitFn }>
         </div>
       </label>
       {row(t('Back (0)'), back, setBack)}
-      {row(t('Mid (1)'), middle, setMiddle)}
+      {row(t('Middle (1)'), middle, setMiddle)}
       {row(t('Front (2)'), front, setFront)}
       <button
         type="button"

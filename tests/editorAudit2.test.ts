@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { computePropAabb, computePropCorners, parsePmsFull, parsePmsSummary, serializePms, soldatCrc32, type PmsProp } from '../src/shared/pmsParser';
 import { createPolygonFromPoints, prepareMapForSave, reindexWaypointsAfterDelete } from '../src/shared/pmsCompiler';
-import { symmetrizeMap } from '../src/shared/symmetrizeMap';
+import { uprightAxis } from '../src/shared/mirrorAxis';
+import { mirrorScenery, symmetrizeMap } from '../src/shared/symmetrizeMap';
 import { alignSelection, computePropQuadCenter, EditorDocument, emptySelection, extractSelectionBundle, scaleSelection, translateSelection, withUpdatedBounds } from '../src/client/editor/EditorDocument';
-import { mirrorAxisFor } from '../src/shared/mirroredScenery';
 import { createEmptyMap } from '../src/shared/emptyMap';
 import { pmsWriteIssues, validateMapDocument } from '../src/shared/mapValidator';
 import { collectChoices, countChoices, lessonStart } from '../src/client/editor/choiceHistory';
@@ -181,7 +181,7 @@ test('E-06: unusable untouched rows are reported in the editor and refused by th
   const send = (bytes: Uint8Array) => service.saveEditedMap({ baseName: 'raw', destination: 'exports_editor',
     pmsBase64: Buffer.from(bytes).toString('base64') }, { skipRescan: true });
   await assert.rejects(send(serializePms(prepareMapForSave({ ...imported, mapName: 'Edited' }))),
-    (err: unknown) => err instanceof WorkshopError && err.status === 400 && /Non-finite/.test(err.message) && /connection counts/.test(err.message));
+    (err: unknown) => err instanceof WorkshopError && err.status === 400 && /faulty place, turn or scale/.test(err.message) && /wrong number of links/.test(err.message));
   // A sector table naming a polygon that does not exist: reported, rebuilt on save, refused if sent as it is
   const triangle = createPolygonFromPoints([{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 0, y: 60 }]);
   const valid = parsePmsFull(serializePms(prepareMapForSave({ ...base, polygons: [triangle] }, { geometryDirty: true })));
@@ -234,7 +234,7 @@ test('a polygon or an active collider with a number that is none is named in the
   const send = (bytes: Uint8Array) => service.saveEditedMap({ baseName: 'nan', destination: 'exports_editor',
     pmsBase64: Buffer.from(bytes).toString('base64') }, { skipRescan: true });
   await assert.rejects(send(serializePms(opened)), (err: unknown) => err instanceof WorkshopError &&
-    /polygon corners or normals \(2 polygons\): #2, #3/.test(err.message) && /active colliders \(1\): #2/.test(err.message));
+    /faulty corners or collisions \(2\): #2, #3/.test(err.message) && /Colliders with a faulty place or size \(1\): #2/.test(err.message));
   const moved = translateSelection(opened, { ...emptySelection(), polygons: [1, 2], colliders: [1] }, 5, 0);
   assert.deepEqual(pmsWriteIssues(moved), []);
   await send(serializePms(prepareMapForSave(moved, { geometryDirty: true })));
@@ -268,7 +268,7 @@ test('E-09: deleting, keeping a half and extracting waypoints keep every link on
   const left = createPolygonFromPoints([{ x: -100, y: 0 }, { x: -40, y: 0 }, { x: -100, y: 60 }]);
   const asymmetric = { ...base, polygons: [left],
     waypoints: [{ ...wpRow(1, 1, [3]), x: -100 }, { ...wpRow(2, 2), x: 90 }, { ...wpRow(3, 3), x: -50 }] };
-  const made = symmetrizeMap(asymmetric, { axisX: 0, side: 'left', swapTeams: true })!;
+  const made = symmetrizeMap(asymmetric, { axis: uprightAxis(0), side: 'left', swapTeams: true })!;
   const reopened = parsePmsFull(serializePms(made.map)).waypoints;
   const at = (slot: number) => reopened[slot - 1].x;
   assert.deepEqual(reopened.map(w => w.x), [-100, -50, 100, 50]);
@@ -329,32 +329,36 @@ const centreX = (p: PmsProp) => { const b = computePropAabb(p); return Math.roun
 const centres = (m: { props: PmsProp[]; scenery: { filename: string }[] }) =>
   m.props.map(p => m.scenery[p.style - 1].filename + '@' + centreX(p)).sort();
 
+/** An editor of both halves on a map whose scenery is the same on both. */
+function mirroredEditor() {
+  const doc = new EditorDocument({ map: mirrorScenery({ ...mirrorFixture(), props: [mprop(1, -110)] }, uprightAxis(0), 'left') });
+  doc.setMirror({ ...uprightAxis(0), swapTeams: true });
+  return doc;
+}
+
 test('E-11: a stamp that barely moves keeps both halves, and a prop dragged across the axis leaves no extra pair', () => {
-  const map = { ...mirrorFixture(), props: [mprop(1, -110)] };
-  const doc = new EditorDocument({ map });
-  doc.mirrorSceneryFrom('left', 0);
+  const doc = mirroredEditor();
   const start = doc.getSnapshot().map; // a@-100, a@100
   const stamp = (x: number) => ({ ...start, props: [...start.props, mprop(2, x, start.props.length)] });
   const tx = 'prop_stamp_size_1797000000000';
-  doc.commit({ label: 'Place scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx });
+  doc.commit({ label: 'Place scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   // The pointer moved less than the resize threshold: the same frame comes again, rebuilt from the start
-  let snap = doc.commit({ label: 'Place scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx });
+  let snap = doc.commit({ label: 'Place scenery', nextMap: stamp(-210), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   assert.deepEqual(centres(snap.map), ['a.png@-100', 'a.png@100', 'b.png@-200', 'b.png@200']);
-  snap = doc.commit({ label: 'Place scenery', nextMap: stamp(-209), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx });
+  snap = doc.commit({ label: 'Place scenery', nextMap: stamp(-209), nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   assert.deepEqual(centres(snap.map), ['a.png@-100', 'a.png@100', 'b.png@-199', 'b.png@199']);
-  assert.equal(snap.undoStack.length, 2, 'the mirror and one stamp');
+  assert.equal(snap.undoStack.length, 1, 'one stamp');
 
   // Drag the left tree from -100 across the axis to +50: the pair moves, the old pair at ±100 does not stay
-  const trees = new EditorDocument({ map: { ...mirrorFixture(), props: [mprop(1, -110)] } });
-  trees.mirrorSceneryFrom('left', 0);
+  const trees = mirroredEditor();
   const before = trees.getSnapshot().map;
   const left = before.props.findIndex(p => centreX(p) < 0);
   const sel = { ...emptySelection(), props: [left] };
   trees.setSelection(sel);
   const drag = (x: number) => ({ ...before, props: before.props.map((p, i) => (i === left ? { ...p, x: x - 10 } : p)) });
   const move = 'obj_move_1797000000001';
-  let moved = trees.commit({ label: 'Move selection', nextMap: drag(-60), transactionId: move });
-  moved = trees.commit({ label: 'Move selection', nextMap: drag(50), transactionId: move });
+  let moved = trees.commit({ label: 'Move selection', nextMap: drag(-60), transactionId: move, fromStart: true });
+  moved = trees.commit({ label: 'Move selection', nextMap: drag(50), transactionId: move, fromStart: true });
   assert.deepEqual(centres(moved.map), ['a.png@-50', 'a.png@50']);
   assert.equal(centreX(moved.map.props[moved.selection.props[0]]), 50, 'the dragged tree stays selected');
   assert.deepEqual(centres(trees.undo().map), ['a.png@-100', 'a.png@100']);
@@ -362,14 +366,13 @@ test('E-11: a stamp that barely moves keeps both halves, and a prop dragged acro
 });
 
 test('E-10: a mirrored stamp teaches two added props, a mirrored move two moves, never a replacement', () => {
-  const doc = new EditorDocument({ map: { ...mirrorFixture(), props: [mprop(1, -110)] } });
-  doc.mirrorSceneryFrom('left', 0);
+  const doc = mirroredEditor();
   const start = lessonStart(doc.getSnapshot());
   const base = doc.getSnapshot().map;
   const tx = 'prop_stamp_size_1797000000002';
   const stamp = { ...base, props: [...base.props, mprop(2, -210, base.props.length)] };
-  doc.commit({ label: 'Place scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx });
-  const snap = doc.commit({ label: 'Place scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx });
+  doc.commit({ label: 'Place scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
+  const snap = doc.commit({ label: 'Place scenery', nextMap: stamp, nextSelection: { ...emptySelection(), props: [2] }, transactionId: tx, fromStart: true });
   const read = () => collectChoices([...doc.getSnapshot().undoStack], start, 'ctf').examples;
   assert.deepEqual(countChoices(read()), { added: 2, removed: 0, replaced: 0, moved: 0 });
   assert.deepEqual(read().map(e => e.after?.file), ['b.png', 'b.png']);
@@ -393,7 +396,6 @@ test('E-12: terrain inserted far from the origin moves the stored bounds that Ho
   assert.equal(inserted.polyBounds.right, 3600);
   assert.equal(inserted.polyBounds.bottom, 1566);
   assert.ok(inserted.fullBounds.right >= 3600);
-  assert.equal(mirrorAxisFor(inserted), 3300, 'the "map centre" axis follows the new terrain');
 });
 
 test('E-17: snapping never moves the point further than the snap radius, whatever the vertex order', () => {

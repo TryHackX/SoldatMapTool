@@ -105,7 +105,7 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
   return <section className="min-h-0 overflow-y-auto p-5 space-y-3 text-xs text-zinc-200">
     <div className="space-y-1">
       <h3 className="text-sm font-bold">{t('Remove missing scenery from PMS copies')}</h3>
-      <p className="text-zinc-400">{t('The scan checks the game, downloads and enabled sources. It keeps stock files, case variants and PNG overrides.')}</p>
+      <p className="text-zinc-400">{t('The program looks in the game folder, the downloads and the sources that are on. Sceneries of the game, files with other letter case and PNG replacements are kept.')}</p>
       <p>{t('Only the copies lose the listed entries and their objects. Original maps and images stay intact. Textures are reported separately.')}</p>
     </div>
     <div className="flex flex-wrap gap-2">
@@ -143,10 +143,10 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
       </details>}
       {report.folder && <div className="space-y-1">
         <button type="button" className={button + ' break-all text-left'} onClick={() => openPathInExplorer(report.folder!)}>
-          <FolderOpen size={15}/>{t('Open output folder')} · {report.folder}
+          <FolderOpen size={15}/>{t('Open the folder with the results')} · {report.folder}
         </button>
         {report.reportError && <p role="alert" className="text-rose-300">{t('Could not save report.json')} · {report.reportError}</p>}
-        <p>{t('Only PMS files were copied. Include the remaining assets in your server pack and test the copies before changing the rotation.')}</p>
+        <p>{t('Only PMS files were copied. Add the other files to your server pack and test the copies in the game before you change the map list of the server.')}</p>
       </div>}
       {rows.length > 1 && <div className="flex flex-wrap items-center gap-2">
         <input type="search" value={query} disabled={busy}
@@ -186,6 +186,7 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
               count: row.removedProps, active: row.activeProps, left: row.remainingActiveProps,
             })}</p>
             {row.activeProps > 0 && !row.remainingActiveProps && <p className="font-semibold text-amber-300">{t('The copy will have no visible scenery.')}</p>}
+            {row.madeSolid && <p>{t('Nothing was solid: players fell through the whole map. The copy has solid ground.')}</p>}
             {!row.activeProps && <p className="text-zinc-400">{t('No active objects use these files.')}</p>}
             <div className="flex flex-wrap gap-1">{row.missing.map(file => <span key={file.name} className="rounded bg-zinc-800 px-2 py-1 font-mono break-all">
               {file.name} × {file.activeProps}
@@ -210,11 +211,11 @@ export function MissingSceneryPanel({ current, batchCount, batchLabel, resolve, 
         </p>}
         <label className="flex items-center gap-2">
           <input type="checkbox" className="accent-amber-500" checked={confirmed} disabled={busy || !selection.length} onChange={e => setConfirmed(e.target.checked)}/>
-          {t('Remove the listed references from the selected copies. Objects removed · {n}', { n: selection.reduce((sum, row) => sum + row.removedProps, 0) })}
+          {t('Remove the listed entries from the selected copies. Objects removed · {n}', { n: selection.reduce((sum, row) => sum + row.removedProps, 0) })}
         </label>
         <button type="button" className="rounded-md bg-amber-500 px-4 py-2 font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
           disabled={busy || !confirmed || !selection.length} onClick={() => run('export')}>{t('Export *_m.pms copies ({n})', { n: selection.length })}</button>
-        <p className="w-full text-zinc-400">{t('A new folder under exports/missing-scenery will contain the PMS files and report.json.')}</p>
+        <p className="w-full text-zinc-400">{t('The PMS files and report.json go to a new folder in exports/missing-scenery.')}</p>
       </div>}
     </>}
   </section>;

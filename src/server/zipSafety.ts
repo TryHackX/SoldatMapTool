@@ -28,7 +28,7 @@ export function zipEntryProblem(entry: AdmZip.IZipEntry): string | null {
     return t('File {file} is encrypted — such archives are not supported.', { file: entry.entryName });
   }
   if (entry.header.method !== STORED && entry.header.method !== DEFLATED) {
-    return t('File {file} uses an unsupported compression method ({method}) — extract the archive with another program.', {
+    return t('File {file} is packed in a way this program cannot read ({method}) — unpack the archive with another program.', {
       file: entry.entryName,
       method: entry.header.method,
     });
@@ -47,7 +47,7 @@ function memberProblem(member: ZipMember, limits: ZipLimits): string | null {
   }
   const method = /^Unsupported ZIP compression (\d+)/.exec(member.problem ?? '');
   if (method) {
-    return t('File {file} uses an unsupported compression method ({method}) — extract the archive with another program.', {
+    return t('File {file} is packed in a way this program cannot read ({method}) — unpack the archive with another program.', {
       file,
       method: method[1],
     });
@@ -179,7 +179,7 @@ export async function extractZipSafely(
       if (problem) throw new ZipSafetyError(problem);
       totalBytes += member.size;
       if (totalBytes > limits.maxTotalBytes) {
-        throw new ZipSafetyError(t('The extracted archive contents would exceed the size limit.'));
+        throw new ZipSafetyError(t('Unpacked, the archive would be over the size limit.'));
       }
       plan.push({ member, rel: relative });
     }
@@ -223,7 +223,7 @@ async function writeExtracted(root: string, plan: Array<{ member: ZipMember; rel
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         if ((await fs.promises.stat(staged)).isFile() && data.equals(await fs.promises.readFile(staged))) continue;
-        throw new ZipSafetyError(t('Different entries share a destination filename. Use Clean archive to keep both versions: {path}', { path: rel }));
+        throw new ZipSafetyError(t('Two different files would get the same name. Use Clean archive to keep both versions: {path}', { path: rel }));
       }
       distinct.push(rel);
       distinctBytes += data.length;

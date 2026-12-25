@@ -243,7 +243,7 @@ test('EditorDocument: unlimited undo/redo, drag coalescing, history jump, and mu
   // Align two spawns horizontally
   const spawnSel = { ...emptySelection(), spawns: [0, 1] };
   const aligned = alignSelection(doc.getSnapshot().map, spawnSel, 'left');
-  doc.commit({ label: 'Align left', nextMap: aligned, nextSelection: spawnSel });
+  doc.commit({ label: 'Align at the left', nextMap: aligned, nextSelection: spawnSel });
   assert.equal(
     doc.getSnapshot().map.spawnpoints[0].x,
     doc.getSnapshot().map.spawnpoints[1].x,

@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MapCompactEntry, MapSortField } from '@shared/apiTypes';
-import type { ListJump } from '../utils/mapPages';
+import { PAGE_SIZE, type ListJump } from '../utils/mapPages';
 import type { ActiveFilter } from '../utils/useLibraryFilters';
 import { ActiveFilters, ClearAllFilters } from './ActiveFilters';
 import { RateButton } from './LearningTools';
 import { GRID_ROW_HEIGHT, LIST_ROW_HEIGHT, MapGridCard, MapListRow } from './MapRows';
 import { useEstimates } from './QualityBadge';
 import { locale, t } from '../i18n';
-import { ArrowDown, ArrowUp, HelpCircle, LayoutGrid, List, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, HelpCircle, LayoutGrid, List, Package, Search } from 'lucide-react';
 
 /** The order a field starts with: names from A, everything else from the most */
 export const naturalOrder = (field: MapSortField) => (field === 'name' ? 'asc' : 'desc');
@@ -24,11 +24,15 @@ interface MapBrowserPanelProps {
   onSelectMapAt: (index: number, map: MapCompactEntry) => void;
   packMapIds: Set<string>;
   onToggleMapInPack: (mapId: string) => void;
+  /** Stars given on the row of a map */
+  onRateMap: (map: MapCompactEntry, rating: number) => void;
   /** The right button on a map, which was opened as with a click */
   onMapMenu: (map: MapCompactEntry, at: { x: number; y: number }) => void;
   /** Ticks or unticks every row between the map clicked last and this one */
   onSelectRange: (last: RowOf, clicked: RowOf, add: boolean) => void;
   onSelectAllResults: () => void;
+  /** Opens the pack builder with the maps the list shows */
+  onPackResults: () => void;
   /** What can be done with the ticked maps, while some are ticked */
   selectionBar?: React.ReactNode;
   onOpenTrainingLibrary: () => void;
@@ -55,7 +59,7 @@ export const searchExamples = (): Array<[string, string]> => [
   ['props>300', t('more than 300 sceneries (also polys, colliders, spawns, w, h, kb)')],
   ['tex:ananas', t('texture contains “ananas” (scen:, title:, name:, src:, mode:, crc:)')],
   ['prefix:ctf_cs_', t('name starts with ctf_cs_')],
-  ['is:fav', t('favorites (is:broken, is:dup, is:vanilla, is:custom, is:bad)')],
+  ['is:fav', t('favourites (is:broken, is:dup, is:vanilla, is:custom, is:bad)')],
   [t('tag:tournament'), t('maps with your tag')],
   [t('weather:snow'), t('weather: none, rain, sand, snow')],
   ['-is:dup', t('minus before a filter = exclude')],
@@ -72,9 +76,11 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
   onSelectMapAt,
   packMapIds,
   onToggleMapInPack,
+  onRateMap,
   onMapMenu,
   onSelectRange,
   onSelectAllResults,
+  onPackResults,
   selectionBar,
   onOpenTrainingLibrary,
   activeFilters,
@@ -95,6 +101,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(700);
   const [showSearchHelp, setShowSearchHelp] = useState(false);
+  const lastJump = useRef(jump);
   /** The map ticked last, where a range with Shift begins */
   const lastTicked = useRef<RowOf | null>(null);
 
@@ -162,9 +169,27 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
     [itemsPerRow, rowHeight]
   );
 
+  // Maps that come or go above do not move what he looks at: the first row he sees keeps its place. At the top new ones show up.
+  const firstSeen = useRef<{ id: string; index: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = scrollRef.current, seen = firstSeen.current;
+    if (!el) return;
+    if (seen && el.scrollTop > 0 && lastJump.current === jump && getItemAt(seen.index) && getItemAt(seen.index)!.id !== seen.id) {
+      let by = 1;
+      while (by <= PAGE_SIZE && getItemAt(seen.index + by)?.id !== seen.id && getItemAt(seen.index - by)?.id !== seen.id) by++;
+      const now = by > PAGE_SIZE ? seen.index : getItemAt(seen.index + by)?.id === seen.id ? seen.index + by : seen.index - by;
+      const moved = Math.floor(now / itemsPerRow) - Math.floor(seen.index / itemsPerRow);
+      if (moved) {
+        el.scrollTop += moved * rowHeight;
+        setScrollTop(el.scrollTop);
+      }
+    }
+    const index = Math.floor(el.scrollTop / rowHeight) * itemsPerRow, item = getItemAt(index);
+    firstSeen.current = item ? { id: item.id, index } : null;
+  });
+
   // Another filter or order starts at the top. The list goes to the open map when it appears (at the start and after the
   // editor), when the rows get another height, and when a map was opened from another window.
-  const lastJump = useRef(jump);
   const freshList = useRef(false);
   useLayoutEffect(() => {
     const top = lastJump.current !== jump && jump.to === 'top';
@@ -181,8 +206,8 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
   }, [jump, viewMode]);
 
   // Stable, so that a tick or a new number draws only its own row again
-  const latest = useRef({ packMapIds, getItemAt, onSelectMapAt, onToggleMapInPack, onSelectRange, onMapMenu });
-  latest.current = { packMapIds, getItemAt, onSelectMapAt, onToggleMapInPack, onSelectRange, onMapMenu };
+  const latest = useRef({ packMapIds, getItemAt, onSelectMapAt, onToggleMapInPack, onRateMap, onSelectRange, onMapMenu });
+  latest.current = { packMapIds, getItemAt, onSelectMapAt, onToggleMapInPack, onRateMap, onSelectRange, onMapMenu };
   const select = useCallback((index: number, map: MapCompactEntry) => {
     freshList.current = false;
     latest.current.onSelectMapAt(index, map);
@@ -195,6 +220,8 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
     else now.onToggleMapInPack(id);
     lastTicked.current = { index, id };
   }, []);
+
+  const handleRate = useCallback((map: MapCompactEntry, rating: number) => latest.current.onRateMap(map, rating), []);
 
   const handleMenu = useCallback((index: number, map: MapCompactEntry, at: { x: number; y: number }) => {
     select(index, map);
@@ -277,7 +304,7 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
       >
         {shown.slice(i, i + itemsPerRow).map(({ index, map }) => map ? (
           <Row key={index} map={map} index={index} isActive={map.id === activeMapId} ticked={packMapIds.has(map.id)}
-            estimate={estimates[map.id]} onSelect={select} onTick={handleTick} onMenu={handleMenu} />
+            estimate={estimates[map.id]} onSelect={select} onTick={handleTick} onRate={handleRate} onMenu={handleMenu} />
         ) : (
           <div key={index} className={'animate-pulse ' + (viewMode === 'grid' ? 'h-[164px] rounded-lg bg-zinc-900/40 border border-zinc-800/50' : 'h-[42px] rounded-md bg-zinc-900/35')} />
         ))}
@@ -304,9 +331,9 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
           <button
             type="button"
             onClick={() => setShowSearchHelp((v) => !v)}
-            aria-label={t('Search syntax')}
+            aria-label={t('How to search')}
             aria-expanded={showSearchHelp}
-            title={t('Search syntax (filters props>300, tex:, is:fav…)')}
+            title={t('How to search more exactly (e.g. props>300, tex:, is:fav…)')}
             className={`absolute right-7 top-1/2 -translate-y-1/2 cursor-pointer ${
               showSearchHelp ? 'text-emerald-300' : 'text-zinc-500 hover:text-zinc-300'
             }`}
@@ -418,6 +445,16 @@ export const MapBrowserPanel: React.FC<MapBrowserPanelProps> = ({
             className="px-1.5 py-0.5 rounded text-violet-200 hover:bg-violet-500/20 disabled:opacity-40 cursor-pointer"
           >
             {t('Select all results')}
+          </button>
+          <button
+            type="button"
+            onClick={onPackResults}
+            disabled={totalFiltered === 0}
+            title={t('Pack these maps')}
+            aria-label={t('Pack these maps')}
+            className="p-1 rounded text-violet-200 hover:bg-violet-500/20 disabled:opacity-40 cursor-pointer"
+          >
+            <Package className="w-3.5 h-3.5" />
           </button>
         </div>
         <RateButton onOpen={onOpenTrainingLibrary} />

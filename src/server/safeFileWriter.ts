@@ -46,15 +46,28 @@ export function writeFileAtomic(targetPath: string, data: Uint8Array, flush = tr
   }
 }
 
-/** Gives a finished file its name only when the name is free: a hard link is created atomically, drives without them get
- * an exclusive copy. The finished file stays. */
+/** Gives a finished file its name only when the name is free: a hard link is created atomically. From another drive the
+ * file is first copied beside its place, and drives without links get an exclusive copy. The finished file stays. */
 export function placeNew(file: string, target: string): boolean {
-  try {
+  /** False when this drive has no links or `from` lies on another one */
+  const link = (from: string) => {
     try {
-      fs.linkSync(file, target);
+      fs.linkSync(from, target);
+      return true;
     } catch (err) {
-      if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
-      fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
+      if (['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'].includes((err as NodeJS.ErrnoException).code ?? '')) return false;
+      throw err;
+    }
+  };
+  try {
+    if (link(file)) return true;
+    const part = `${target}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fs.copyFileSync(file, part, fs.constants.COPYFILE_EXCL);
+      flushFile(part);
+      if (!link(part)) fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
+    } finally {
+      fs.rmSync(part, { force: true });
     }
     return true;
   } catch (err) {

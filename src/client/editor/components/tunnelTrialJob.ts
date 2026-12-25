@@ -12,7 +12,7 @@ export function describeSectionTrial(trial: TunnelTrialResult, section: number) 
   if (trial.reason === 'no-run-up') return t('The pilot could not start safely on the approach.');
   if (trial.reason === 'invalid-route') return t('The pilot could not follow this route axis.');
   return trial.reason === 'budget'
-    ? t('Section {section} unconfirmed. The simulation ran out of search steps.', {section})
+    ? t('Section {section} unconfirmed. The pilot ran out of attempts.', {section})
     : t('Section {section} unconfirmed. The pilot stopped before the exit.', {section});
 }
 
@@ -25,7 +25,7 @@ export function describeTrial(trial: TunnelTrialResult, sketchEnds = false) {
   if (trial.reason === 'invalid-route') return t('The pilot could not follow this route axis.');
   const n = Math.round(trial.progress * 100);
   return trial.reason === 'budget'
-    ? t('Simulation limit reached after {n}% of the route.', { n })
+    ? t('The pilot ran out of attempts after {n}% of the route.', { n })
     : t('Pilot stopped at {n}% of the route.', { n });
 }
 

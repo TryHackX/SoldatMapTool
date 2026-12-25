@@ -26,7 +26,7 @@ test('closing a review or opening a map waits through both writes and the revisi
   function tryExits(){
     for(const action of ['preview','categories','open in library'])edits.exit(()=>exits.push(action));
     const html=renderToStaticMarkup(createElement(TrainingPreview,{
-      map,page,save:noop,locked:edits.pending,saving:edits.pending,frozen:false,close:noop,navigate:noop,open:noop,jumpTo:noop,notice:'',
+      map,page,save:noop,locked:edits.pending,saving:edits.pending,frozen:false,close:noop,navigate:noop,open:noop,jumpTo:noop,junk() {}, keepCopy() {},onUndo:noop,notice:'',
     }));
     const button=html.match(/<button[^>]+aria-label="Close preview"[^>]*>/)?.[0];
     assert.ok(button);
@@ -116,7 +116,7 @@ test('after a failed page load unsent edits can be given up, but never a write i
   assert.equal(writing.start({kind:'assign',target:[map],rating:4}),false);
   assert.equal(writing.unsent,false);
   const render=(discard?:()=>void)=>renderToStaticMarkup(createElement(TrainingPreview,{
-    map,page,save:noop,locked:true,saving:true,frozen:true,close:noop,navigate:noop,open:noop,jumpTo:noop,notice:'',reload:noop,discard,
+    map,page,save:noop,locked:true,saving:true,frozen:true,close:noop,navigate:noop,open:noop,jumpTo:noop,junk() {}, keepCopy() {},onUndo:noop,notice:'',reload:noop,discard,
   }));
   assert.match(render(noop),/Discard unsent changes/);
   assert.doesNotMatch(render(),/Discard unsent changes/);
@@ -178,7 +178,7 @@ test('the full catalogue includes reviewed and extra artwork, excludes textures 
   const dialog=renderToStaticMarkup(createElement(SceneryReviewDialog,{design,model,queue}));
   assert.match(dialog,/Restore AI settings/);
   assert.match(dialog,/Logo.bmp/);
-  assert.doesNotMatch(dialog,/Skip artwork/);
+  assert.doesNotMatch(dialog,/Skip the picture/);
   const updated=updateSceneryReview(model,5,{...tree,name:extra.name});
   assert.deepEqual(artworkMatches(updated,'','reviewed'),[reviewed]);
   assert.equal(updated.reviewRevision,5);
@@ -186,12 +186,12 @@ test('the full catalogue includes reviewed and extra artwork, excludes textures 
     renderToStaticMarkup(createElement(SceneryInbox,{onClose:noop})),
     renderToStaticMarkup(createElement(SceneryReviewDialog,{design:{...design,browseArtwork:noop},model,queue:{...queue,uncertain:true}})),
     renderToStaticMarkup(createElement(GeneratorSettings,{request:async()=>{throw Error();}})),
-  ])assert.match(html,/Browse all artwork/);
+  ])assert.match(html,/Look through all pictures/);
 });
 
 test('the large preview has the layer buttons of the main preview, after its own switch to bare terrain',()=>{
   const html=renderToStaticMarkup(createElement(TrainingPreview,{
-    map,page,save:noop,locked:false,saving:false,frozen:false,close:noop,navigate:noop,open:noop,jumpTo:noop,notice:'',
+    map,page,save:noop,locked:false,saving:false,frozen:false,close:noop,navigate:noop,open:noop,jumpTo:noop,junk() {}, keepCopy() {},onUndo:noop,notice:'',
   }));
   const chips=[...html.matchAll(/<button type="button"(?: aria-pressed="(true|false)")?(?: title="[^"]*")? data-layer-chip=""[^>]*>(?:<svg.*?<\/svg>)?(?:<span>)?([^<]+)/g)];
   assert.deepEqual(chips.map(m=>m[2]),['Terrain only','Flags','Spawn points','Bonuses','Colliders','Polygon types','Wireframe','Outline','Bots','Sectors','GIFs','All objects']);

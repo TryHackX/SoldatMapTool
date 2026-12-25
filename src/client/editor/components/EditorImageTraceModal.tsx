@@ -12,7 +12,7 @@ import { hexToRgbOr, rgbToHex } from '../colorTools';
 import { cornerOnMap, pictureSource, type PictureSource } from '../placedPicture';
 import type { PlacedPictureTool } from '../usePlacedPicture';
 import { NumberInput } from './EditorFields';
-import { COARSEST, FINEST } from './PictureBar';
+import { COARSEST, FINEST, TOO_MANY } from './PictureBar';
 
 interface EditorImageTraceModalProps {
   open: boolean;
@@ -160,13 +160,13 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
     .slice(0, 60);
 
   return (
-    <div {...backdropProps} aria-label={t('Image → Polygons & Reference Blueprint')} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div {...backdropProps} aria-label={t('Image to polygons')} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-4xl bg-zinc-900 border border-zinc-700/80 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="h-11 px-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-950/70 shrink-0">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-100">
             <Sparkles className="w-4 h-4 text-emerald-400" />
-            {t('Image → Polygons & Reference Blueprint')}
+            {t('Image to polygons')}
           </div>
           <button
             type="button"
@@ -194,7 +194,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                 }`}
               >
                 <Upload className="w-3.5 h-3.5" />
-                {t('Upload Local Image')}
+                {t('Choose a picture from the disk')}
               </button>
               <button
                 type="button"
@@ -207,7 +207,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                 }`}
               >
                 <FileImage className="w-3.5 h-3.5" />
-                {t('Pick Soldat Scenery')}
+                {t('Pick a scenery')}
               </button>
             </div>
 
@@ -215,10 +215,10 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
               <label className="relative focus-within:ring-1 focus-within:ring-emerald-400 border border-dashed border-zinc-700 hover:border-emerald-500/60 bg-zinc-950/60 rounded-lg p-3 flex items-center justify-between gap-3 cursor-pointer transition">
                 <div className="space-y-0.5">
                   <div className="text-zinc-200 font-semibold">
-                    {source ? source.name : t('Choose PNG, BMP, JPG, or SVG image...')}
+                    {source ? source.name : t('Choose a PNG, BMP, JPG or SVG picture...')}
                   </div>
                   <div className="text-[11px] text-zinc-500">
-                    {t('Transparent PNGs, #00FF00 Soldat sprites, or black-and-white sketches')}
+                    {t('Transparent PNGs, Soldat pictures with the green #00FF00, or black-and-white sketches')}
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded bg-zinc-800 text-zinc-200 text-[11px] font-semibold shrink-0">
@@ -241,7 +241,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                   type="text"
                   value={sceneryFilter}
                   onChange={(e) => setSceneryFilter(e.target.value)}
-                  placeholder={t('Filter scenery-gfx sprites...')}
+                  placeholder={t('Search in scenery-gfx...')}
                   className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-100"
                 />
                 <div className="max-h-24 overflow-y-auto flex flex-wrap gap-1">
@@ -273,8 +273,8 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                   <span className="text-zinc-300 font-mono truncate">
                     {source.name} ({source.width}×{source.height}px)
                   </span>
-                  <span className="text-emerald-300 font-semibold shrink-0">
-                    {traced && t(traced.islandsFound > traced.islandCount
+                  <span role="status" className={traced?.tooMany ? 'text-amber-200' : 'text-emerald-300 font-semibold shrink-0'}>
+                    {traced && t(traced.tooMany ? TOO_MANY : traced.islandsFound > traced.islandCount
                       ? '{tris} triangles • {islands} of {found} shapes, the smallest are left out'
                       : '{tris} triangles • {islands} shapes', {
                       tris: traced.polygons.length,
@@ -285,7 +285,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                 </div>
               ) : (
                 <div className="absolute inset-0 flex items-center justify-center text-zinc-500 text-xs pointer-events-none">
-                  {t('Select an image or Soldat scenery sprite above to preview traced polygons')}
+                  {t('Choose a picture or a scenery above to see the polygons')}
                 </div>
               )}
             </div>
@@ -300,9 +300,9 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
                 onChange={(e) => change({ mode: e.target.value as ImageTraceMode })}
                 className="w-full bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 text-zinc-100"
               >
-                <option value="alpha">{t('Alpha / Silhouette (PNG & #00FF00)')}</option>
-                <option value="luminance_dark">{t('Dark Ink / Sketch on Light BG')}</option>
-                <option value="luminance_light">{t('Bright Shape on Dark BG')}</option>
+                <option value="alpha">{t('Transparency / silhouette (PNG and #00FF00)')}</option>
+                <option value="luminance_dark">{t('Dark ink or sketch on a light background')}</option>
+                <option value="luminance_light">{t('Bright shape on a dark background')}</option>
               </select>
             </label>
 
@@ -373,7 +373,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
 
             {picture && (
               <div className="grid grid-cols-4 gap-2 pt-1 border-t border-zinc-800">
-                {([['Width', 'width'], ['Height', 'height'], ['Center X', 'x'], ['Center Y', 'y']] as const).map(([label, side]) => (
+                {([['Width', 'width'], ['Height', 'height'], ['Centre X', 'x'], ['Centre Y', 'y']] as const).map(([label, side]) => (
                   <label key={side} className="space-y-0.5 block">
                     <span className="text-[10px] text-zinc-400">{t(label)}</span>
                     <NumberInput
@@ -415,7 +415,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
               {!settings.pictureColors && (
                 <input
                   type="color"
-                  title={t('Color')}
+                  title={t('Colour')}
                   value={rgbToHex(settings.color)}
                   onChange={(e) => change({ color: hexToRgbOr(e.target.value, settings.color) })}
                   className="w-7 h-6 rounded bg-transparent cursor-pointer"
@@ -442,7 +442,7 @@ export const EditorImageTraceModal: React.FC<EditorImageTraceModalProps> = ({
               className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5" />
-              {t('Insert Polygons ({count})', { count: traced?.polygons.length ?? 0 })}
+              {t('Insert polygons ({count})', { count: traced?.polygons.length ?? 0 })}
             </button>
           )}
         </div>

@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MapIndexEntry, ResolvedAssetInfo } from '../shared/apiTypes';
+import { withMissingGrid } from '../shared/mapFaults';
 import {
-  checkSoldatMapLimits, isPropRenderable, makeDerivedMapName, mapLimitCounts, parsePmsFull, parsePmsSummary, patchPmsPropsAndScenery,
+  checkSoldatMapLimits, isBottomless, isPropRenderable, makeDerivedMapName, mapLimitCounts, parsePmsFull, parsePmsSummary, patchPmsPropsAndScenery,
   soldatCrc32, type DerivedMapSuffix, type PmsMapData, type PmsProp, type PmsSceneryDef,
 } from '../shared/pmsParser';
 import { patchPropFields, propsWithScenery, pruneUnusedScenery, removeSceneryStyles } from '../shared/sceneryDependencies';
@@ -104,6 +105,8 @@ export class ServerMaps {
     if (!run) throw new WorkshopError(t('These copies are gone. Make the maps ready again.'), 404);
     const done = run.work.catch(() => undefined).then(() => {
       run.ended.signal.throwIfAborted();
+      // A pack of thousands of maps takes longer than any waiting time
+      run.lastUsed = Infinity;
       return work(run);
     });
     run.work = done;
@@ -139,17 +142,20 @@ export class ServerMaps {
     if (notMerged) line.notes.push(t('The layers were not merged: {reason}', { reason: notMerged.slice(0, 400) }));
 
     const original = readMap(entry.fullPath), mergedMap = merged === undefined ? undefined : this.mergedMap(run, merged);
-    const bytes = mergedMap ? readMap(mergedMap.file) : original, source = parseMap(bytes);
+    let bytes: Uint8Array = mergedMap ? readMap(mergedMap.file) : original, source = parseMap(bytes);
     if (source.version !== 11) line.notes.push(t('The file says format {version} instead of 11. Try the map on your server first.', { version: source.version }));
     if (source.parseWarnings.length) throw damaged(source.parseWarnings.map(warning => t(warning)).join(' '));
     const summary = parsePmsSummary(bytes, { inspectSectorReferences: true });
-    if (summary.invalidSectorReferences) {
+    const grid = summary.invalidSectorReferences ? undefined : withMissingGrid(bytes);
+    if (summary.invalidSectorReferences || (!grid && isBottomless(source))) {
       throw new WorkshopError(t('The collision grid is damaged. Open the map in the editor and save it under another name, that repairs the grid.'), 400);
     }
-
-    let { props, scenery }: { props: PmsProp[]; scenery: PmsSceneryDef[] } = source, changed = Boolean(mergedMap);
-    // The merged layers were made from the right sizes already
+    // The merged layers were made from the right sizes already, and merging gives a map its missing grid
     const unmerged = mergedMap ? parseMap(original) : source;
+    if (isBottomless(unmerged)) line.done.push(t('Nothing was solid: players fell through the whole map. The copy has solid ground.'));
+    if (grid) source = parseMap(bytes = grid);
+
+    let { props, scenery }: { props: PmsProp[]; scenery: PmsSceneryDef[] } = source, changed = Boolean(mergedMap || grid);
     if (mergedMap) {
       const before = unmerged.props.filter(prop => isPropRenderable(prop, unmerged.scenery.length)).length;
       line.done.push(t('Layers merged: {before} objects became {after}', { before, after: props.length }));
@@ -194,6 +200,11 @@ export class ServerMaps {
     if (gone.size) {
       line.done.push(tp(gone.size, '{n} missing picture taken out with its objects: {files}', '{n} missing pictures taken out with their objects: {files}',
         { files: [...gone].map(([file, count]) => `${file} × ${count}`).join(', ') }));
+      const unread = scanner.getScanStatus().unavailableSources;
+      if (unread.length) {
+        line.notes.push(t('These map folders cannot be read now: {folders}. If the missing pictures lie there, connect the drive and make the pack again.',
+          { folders: unread.map(source => source.path).join(', ') }));
+      }
       if (!props.some(prop => isPropRenderable(prop, scenery.length))) line.notes.push(t('No scenery is left to see on the map.'));
     }
 
@@ -284,7 +295,11 @@ export class ServerMaps {
       }
       // Only the first name of an unchanged map is its own
       if ((repaired || n > 1) && !(run.library.get(key) ?? []).every(isCopy)) continue;
-      if (layers.some(layer => run.taken.has(layer.name.toLowerCase()) || resolver.getExactDiskEntry('scenery-gfx', layer.name))) continue;
+      const foreign = ({ name: layer, file }: ReadyMap['layers'][number]) => {
+        const there = resolver.getExactDiskEntry('scenery-gfx', layer);
+        return there && !(there.size === fs.statSync(file).size && fs.readFileSync(there.fullPath).equals(fs.readFileSync(file)));
+      };
+      if (layers.some(layer => run.taken.has(layer.name.toLowerCase()) || foreign(layer))) continue;
       return { name, bytes: copy, layers };
     }
   }

@@ -122,7 +122,7 @@ test('a training is announced with the test on his own labels, and the fixed rev
   await click(get('button',/Training results/));
   await settle(100);
   const report=document.body.textContent!;
-  assert.match(report,/Test on your labelsCorrect · 26 of 40/);
+  assert.match(report,/Test on your categoriesCorrect · 26 of 40/);
   assert.match(report,/Visual review · CTF and Climb · 2\/4/,'the old reviews are one of the details');
 });
 

@@ -43,16 +43,16 @@ export function ArtworkCatalogue({model,open}:{model:VisualModel;open:(batch:Bat
     <div className="flex flex-wrap gap-2">
       <input type="search" className={field+' flex-1 basis-52'} aria-label={t('Search by file name or content')}
         placeholder={t('Search by file name or content')} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>
-      <select className={field} aria-label={t('Filter artwork')} value={scope} onChange={e=>{setScope(e.target.value);setPage(0);}}>
-        <option value="">{t('All artwork')}</option>
+      <select className={field} aria-label={t('Filter pictures')} value={scope} onChange={e=>{setScope(e.target.value);setPage(0);}}>
+        <option value="">{t('All pictures')}</option>
         <option value="reviewed">{t('My corrections')}</option>
-        <option value="inspected">{t('Reviewed in the audit')}</option>
+        <option value="inspected">{t('Reviewed before')}</option>
         <option value="barred">{t('Never used in generated maps')}</option>
       </select>
     </div>
     <div className="flex items-center justify-between">
       <button type="button" className="p-1 disabled:opacity-30" disabled={!current} aria-label={t('Previous page')} onClick={()=>setPage(current-1)}><ChevronLeft size={16}/></button>
-      <span role="status">{matches.length?(offset+1)+'–'+Math.min(matches.length,offset+perPage)+' / '+matches.length:t('No matching artwork')}</span>
+      <span role="status">{matches.length?(offset+1)+'–'+Math.min(matches.length,offset+perPage)+' / '+matches.length:t('No picture fits')}</span>
       <button type="button" className="p-1 disabled:opacity-30" disabled={current>=last} aria-label={t('Next page')} onClick={()=>setPage(current+1)}><ChevronRight size={16}/></button>
     </div>
     <div className="grid gap-2 overflow-y-auto overscroll-contain sm:grid-cols-2">
@@ -65,7 +65,7 @@ export function ArtworkCatalogue({model,open}:{model:VisualModel;open:(batch:Bat
           <span className="break-all font-semibold">{a.name}</span>
           <span className="block text-zinc-400">{sceneryLabel(a.label)} · {a.width}×{a.height}</span>
           {a.review?<span className="block text-emerald-300">{t('My correction')}</span>:
-            a.inspected&&<span className="block text-sky-300">{t('Reviewed in the audit')}</span>}
+            a.inspected&&<span className="block text-sky-300">{t('Reviewed before')}</span>}
           {a.barred&&<span className="block text-amber-300">{t('Never used in generated maps')}</span>}
         </span>
         <Pencil size={14} className="shrink-0 text-cyan-200"/>
@@ -100,7 +100,7 @@ export default function SceneryInbox({onClose,all=false}:{onClose:()=>void;all?:
     return ()=>controller.abort();
   },[catalogue]);
   const dismiss=useModalDismiss(!batch,onClose);
-  const heading=t(catalogue?'All artwork':'Review uncertain artwork');
+  const heading=t(catalogue?'All pictures':'Review pictures the AI is not sure about');
   return <>
     {model&&batch&&<SceneryReviewDialog queue={batch} model={model}
     design={{
@@ -123,10 +123,10 @@ export default function SceneryInbox({onClose,all=false}:{onClose:()=>void;all?:
         <h2 className="font-semibold">{heading}</h2>
         <button type="button" onClick={onClose} aria-label={t('Close')} className="rounded p-1 hover:bg-zinc-700"><X size={18}/></button>
       </header>
-      {catalogue&&model?<ArtworkCatalogue model={model} open={setBatch}/>:state!=='ready'&&<p role="status" className="text-zinc-300">{state==='failed'?problem??t('Unable to load artwork. Reopen this window to retry.'):
-        state==='empty'?t('No uncertain artwork left in this session. Check again after visual training.'):
-        state==='legacy'?t('Train visual AI under Settings → AI training to get suggestions for the pictures.'):t('Checking the artwork library…')}</p>}
-      {!catalogue&&<button type="button" className="text-left text-cyan-200 hover:underline" onClick={browse}>{t('Browse all artwork')}</button>}
+      {catalogue&&model?<ArtworkCatalogue model={model} open={setBatch}/>:state!=='ready'&&<p role="status" className="text-zinc-300">{state==='failed'?problem??t('Could not load the pictures. Open this window again.'):
+        state==='empty'?t('No uncertain picture is left. Look again after the next training of the pictures.'):
+        state==='legacy'?t('Train visual AI under Settings → AI training to get suggestions for the pictures.'):t('Checking the scenery pictures…')}</p>}
+      {!catalogue&&<button type="button" className="text-left text-cyan-200 hover:underline" onClick={browse}>{t('Look through all pictures')}</button>}
       {!batch&&state!=='loading'&&<TrainingProgress kind="scenery" revision={model?.reviewRevision} created={model?.report.created}/>}
     </div>
   </div></>;
