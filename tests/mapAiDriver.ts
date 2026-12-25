@@ -126,7 +126,8 @@ export function mapAiLibrary(count: number) {
     },
     /** Starts the driver and ends it, as the end of the program does, once `reached` answers true. */
     async cutShort(args: string[], reached: () => boolean) {
-      const child = spawn(process.execPath, [...command, ...args], { cwd: root, env, stdio: 'ignore' });
+      // Its trainers end with it, as when the computer goes off: Windows sees to that, elsewhere the whole group is ended
+      const group = process.platform !== 'win32', child = spawn(process.execPath, [...command, ...args], { cwd: root, env, stdio: 'ignore', detached: group });
       const gone = new Promise(done => child.once('close', done));
       try {
         for (const until = Date.now() + 120_000; !reached() && child.exitCode === null;) {
@@ -135,7 +136,8 @@ export function mapAiLibrary(count: number) {
         }
         if (child.exitCode !== null) throw new Error(`The training ended by itself with ${child.exitCode}`);
       } finally {
-        child.kill('SIGKILL');
+        if (group && child.exitCode === null) process.kill(-child.pid!, 'SIGKILL');
+        else child.kill('SIGKILL');
         await gone;
       }
       return started();
